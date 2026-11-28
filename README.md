@@ -229,8 +229,8 @@ build sets up the 2.6.2 branches of both repositories as git worktrees in
 and builds with this checkout's `game/`, `save/` and `cache/shaders/`; 2.6.2 has fewer
 mods. `python3 tools/mods.py --version 2.6.2` selects it at start. The page has a
 switch for each mod grouped by kind, a side panel with what is switched
-on, a Build button and a Start game button, and tabs for the Cheats tools and the
-controls. The mods it offers are listed in `config/mods.json`: `group` is the heading
+on, a Build button and a Start game button, and tabs for the Cheats tools, the Armory and
+the controls. The mods it offers are listed in `config/mods.json`: `group` is the heading
 a mod sits under, `parent` puts an option inside another mod's card (the world boss
 timer under Events), and `follows` hides an option the page sets itself: Seasons lists
 only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
@@ -374,7 +374,18 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   monsters, no durability loss, gold for every kill, vendors that restock on talk, no
   experience, no Area Damage, and turning off town portals, headstones and the like. The
   page writes them to `cheats/rules.txt` in the save folder and they stay for later games;
-  rules that would lose saves are not offered. Turn it off with `-DD3_MOD_CHEATS=`.
+  rules that would lose saves are not offered. The page's **Armory** tab designs full
+  loadouts for the in-game armory, five per class as the game has: gear for each body slot
+  with the gems for its sockets, the potion, six skills with runes, four passives, the four
+  Kanai's Cube powers, the slot's name and tab icon, and whether new gear rolls normal,
+  ancient or primal ancient. Send to game fills that armory slot of the hero being played
+  (`armory 1` to `armory 5`; `armory 2 equip` also puts it on, as the armory's Equip
+  button does): gear and gems the hero owns are used, the rest is made in the stash, with
+  every socket the gear can have when it was given gems and new legendary gems raised to
+  the chosen rank. Equip it at the armory beside the stash. Copy from game brings a slot of
+  the hero's armory into the page. The game lists the classes' skills, the gear by slot and
+  class, gems, potions and cube powers in `cheats/armory.json`, and the page keeps its
+  designs in `cheats/armory/` (`src/mods/armory.inc`). Turn it off with `-DD3_MOD_CHEATS=`.
 - `-DD3_MOD_MOUSE=1`: a mouse or trackpad alongside the controller. The Switch's menus
   only follow the controller, so the pointer drives them the same way: pointing at a
   menu entry selects it, a left click chooses it (A), and a click on a dialog's

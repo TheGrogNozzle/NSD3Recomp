@@ -334,7 +334,7 @@
     "id": "D3_MOD_CHEATS",
     "title": "Cheats (for testing)",
     "group": "Extras",
-    "description": "In the game, F1 raises your hero to level 70, F2 adds 100 paragon levels and F3 adds 10,000,000 gold. While the game runs, the Cheats tab on this page can also add gold, give you any item, unlock Kanai's Cube, count greater rifts up to a tier as cleared solo (which opens Challenge Rifts) and give Horadric Caches from any act (at the game's current difficulty). Changes are saved with your hero.",
+    "description": "In the game, F1 raises your hero to level 70, F2 adds 100 paragon levels and F3 adds 10,000,000 gold. While the game runs, the Cheats tab on this page can also add gold, give you any item, unlock Kanai's Cube, count greater rifts up to a tier as cleared solo (which opens Challenge Rifts) and give Horadric Caches from any act (at the game's current difficulty), and the Armory tab designs full loadouts (gear, gems, skills, passives, Kanai's Cube) and puts them in the in-game armory. Changes are saved with your hero.",
     "type": "toggle",
     "default": "1",
     "pattern": "^1$"

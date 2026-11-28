@@ -191,7 +191,7 @@ def cheats_status():
 
 
 # What the page may ask the game to do (src/mods/cheats.cpp reads the same lines).
-CHEAT = re.compile(r"^(level ([1-9]|[1-6][0-9]|70)|paragon [1-9][0-9]{0,3}|item [A-Za-z0-9_\-]{1,127}( ([1-9]|[1-4][0-9]|50))?|gold [1-9][0-9]{0,10}|cube|rifts ([1-9]|[1-9][0-9]|1[0-4][0-9]|150)|cache [1-5]( ([1-9]|1[0-9]|20))?|spawn [A-Za-z0-9_\-]{1,127}( (normal|champion|rare|boss))?)$")
+CHEAT = re.compile(r"^(level ([1-9]|[1-6][0-9]|70)|paragon [1-9][0-9]{0,3}|item [A-Za-z0-9_\-]{1,127}( ([1-9]|[1-4][0-9]|50))?|gold [1-9][0-9]{0,10}|cube|armory list|rifts ([1-9]|[1-9][0-9]|1[0-4][0-9]|150)|cache [1-5]( ([1-9]|1[0-9]|20))?|spawn [A-Za-z0-9_\-]{1,127}( (normal|champion|rare|boss))?)$")
 
 
 # Game rules: the game type's own switches (GameParamFlags) and two server switches, which
@@ -218,6 +218,72 @@ RULES = [
     ("ADJUST_EXP_WITH_RELATIVE_LEVEL", "Experience by level difference", "Off: monsters far below or above your level give full experience.", True),
 ]
 RULE_NAMES = {r[0] for r in RULES}
+
+
+# The Armory tab. The page keeps its loadout designs in armory/designs.json in the cheats
+# folder: for each class (PlayerClass 0-6) five loadouts, as the in-game armory has. "Send"
+# writes one as armory/<slot>.txt and asks the game for "armory <slot> [equip]", which
+# src/mods/armory.inc reads. Everything is checked here before it reaches the game.
+GAME_NAME = re.compile(r"^[A-Za-z0-9_\-]{1,127}$")
+QUALITIES = ("normal", "ancient", "primal")
+
+
+def armory_dir():
+    return cheats_dir() / "armory"
+
+
+def clean_name(value):
+    """A game name (an item or a power) or ""."""
+    value = str(value or "")
+    return value if GAME_NAME.match(value) else ""
+
+
+def clean_int(value, low, high, fallback):
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return fallback
+
+
+def clean_loadout(asked):
+    """A loadout as the page sends it, with anything the game would not take dropped."""
+    asked = asked if isinstance(asked, dict) else {}
+    title = "".join(c for c in str(asked.get("name", "")) if c.isprintable()).strip()
+    while len(title.encode("utf-8")) > 52:        # LoadoutSavedData::usName is 53 bytes
+        title = title[:-1]
+    slots = {}
+    for key, slot in (asked.get("slots") or {}).items() if isinstance(asked.get("slots"), dict) else []:
+        number = clean_int(key, 0, 99, 0)
+        if 1 <= number <= 13 and isinstance(slot, dict) and clean_name(slot.get("item")):
+            gems = [clean_name(g) for g in (slot.get("gems") or [])[:3] if isinstance(slot.get("gems"), list)]
+            slots[str(number)] = {"item": clean_name(slot.get("item")), "gems": [g for g in gems if g]}
+    skills = asked.get("skills") if isinstance(asked.get("skills"), list) else []
+    skills = [[clean_name(k[0]), clean_int(k[1], -1, 4, -1)] if isinstance(k, list) and len(k) == 2 else ["", -1]
+              for k in (skills + [["", -1]] * 6)[:6]]
+    four = lambda key: [clean_name(v) for v in ((asked.get(key) if isinstance(asked.get(key), list) else []) + [""] * 4)[:4]]
+    quality = asked.get("quality") if asked.get("quality") in QUALITIES else "ancient"
+    return {"name": title, "icon": clean_int(asked.get("icon"), 0, 99, 0), "quality": quality,
+            "gemrank": clean_int(asked.get("gemrank"), 0, 150, 100), "slots": slots,
+            "potion": clean_name(asked.get("potion")), "skills": skills, "passives": four("passives"), "cube": four("cube")}
+
+
+def armory_text(loadout, player_class):
+    lines = [f"class {player_class}", f"name {loadout['name']}", f"icon {loadout['icon']}",
+             f"quality {loadout['quality']}", f"gemrank {loadout['gemrank']}"]
+    lines += [f"slot {n} {' '.join([s['item']] + s['gems'])}" for n, s in sorted(loadout["slots"].items(), key=lambda x: int(x[0]))]
+    if loadout["potion"]:
+        lines.append(f"potion {loadout['potion']}")
+    lines += [f"skill {i} {power} {rune}" for i, (power, rune) in enumerate(loadout["skills"]) if power]
+    lines += [f"passive {i} {power}" for i, power in enumerate(loadout["passives"]) if power]
+    lines += [f"cube {i} {item}" for i, item in enumerate(loadout["cube"]) if item]
+    return "\n".join(lines) + "\n"
+
+
+def read_designs():
+    designs = read_json(armory_dir() / "designs.json", {})
+    if not isinstance(designs, dict):
+        designs = {}
+    return {str(c): [clean_loadout(l) for l in ((designs.get(str(c)) or []) + [{}] * 5)[:5]] for c in range(7)}
 
 
 def read_rules():
@@ -444,6 +510,26 @@ PAGE = r"""<!doctype html>
   #cheatstate { padding:10px 14px; border-radius:10px; background:var(--raise); margin:0 0 16px; font-size:14px; }
   .controls { max-width:560px; border:1px solid var(--line); border-radius:10px; overflow:hidden; background:var(--card); }
   .controls th { position:static; }
+  #armorystate { padding:10px 14px; border-radius:10px; background:var(--raise); margin:0 0 16px; font-size:14px; }
+  .armbar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .armbar .seg { display:flex; gap:4px; background:var(--raise); padding:4px; border-radius:10px; }
+  .armbar .seg button { border:0; background:none; padding:6px 12px; border-radius:7px; color:var(--dim); }
+  .armbar .seg button[aria-pressed=true] { background:var(--card); color:var(--ink); box-shadow:0 1px 2px #0002; }
+  .armbar .seg button.used::after { content:" \2022"; color:var(--accent); }
+  #armory select, #armory input[type=text] { font:inherit; font-size:13.5px; padding:6px 8px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--ink); min-width:0; }
+  .armcols { display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:16px; align-items:start; }
+  @media (max-width:1000px) { .armcols { grid-template-columns:1fr; } }
+  .armgrid { display:grid; grid-template-columns:92px minmax(0,1fr); gap:6px 10px; align-items:center; }
+  .armgrid > label { font-size:13px; color:var(--dim); font-weight:600; }
+  .armgrid .line { display:flex; gap:6px; flex-wrap:wrap; }
+  .armgrid .line select.main { flex:1 1 220px; }
+  .armgrid .line select.gem { flex:1 1 120px; font-size:12.5px; }
+  .armgrid .line select.rune { flex:1 1 150px; }
+  .armgrid .line input.short { width:64px; }
+  .armgrid h3 { grid-column:1 / -1; margin:12px 0 2px; font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); }
+  .armgrid h3:first-child { margin-top:0; }
+  .armfoot { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; align-items:center; }
+  #armory option.set { color:var(--set); } #armory option.legendary { color:var(--leg); }
   kbd { font:12.5px ui-monospace, Menlo, monospace; background:var(--bg); border:1px solid var(--line); border-bottom-width:2px; border-radius:5px; padding:1px 6px; }
 </style></head><body><div class="wrap">
 <header>
@@ -451,6 +537,7 @@ PAGE = r"""<!doctype html>
   <nav role="tablist">
     <button role="tab" data-tab="mods" aria-selected="true">Mods</button>
     <button role="tab" data-tab="cheats" id="cheatstab" hidden>Cheats</button>
+    <button role="tab" data-tab="armory" id="armorytab" hidden>Armory</button>
     <button role="tab" data-tab="theme" id="themetab" hidden>Season theme</button>
     <button role="tab" data-tab="arenas" id="arenastab" hidden>1.0 arenas</button>
     <button role="tab" data-tab="controls">Controls</button>
@@ -496,6 +583,27 @@ PAGE = r"""<!doctype html>
   <p class="note" id="itemnote"></p>
   <h2>What the game did</h2>
   <pre id="cheatlog" aria-label="What the game did" style="height:140px"></pre>
+</section>
+
+<section data-panel="armory" id="armory" hidden>
+  <p id="armorystate">Start the game with a hero once: the armory lists its gear and skills from the game.</p>
+  <div class="armbar">
+    <select id="armclass" aria-label="Class"></select>
+    <div class="seg" id="armslots" role="group" aria-label="Armory slot"></div>
+    <label class="hint" style="margin:0; display:flex; gap:6px; align-items:center"><input type="checkbox" id="armall"> All gear, not only legendary and set</label>
+  </div>
+  <div class="armcols">
+    <div class="panel"><div class="armgrid" id="armgear"></div></div>
+    <div class="panel"><div class="armgrid" id="armrest"></div></div>
+  </div>
+  <div class="armfoot">
+    <button class="primary" id="armsend">Send to game</button>
+    <button id="armequip">Send and equip</button>
+    <button id="armcopy">Copy from game</button>
+    <button id="armclear">Clear</button>
+    <span class="hint" id="armnote" style="margin:0"></span>
+  </div>
+  <p class="note">Each class has five loadouts, as the armory in game has; they are kept on this computer as you edit them. Send to game fills that armory slot of the hero you are playing: gear the hero owns is used, the rest is made in your stash at the quality chosen (with every socket it can have, if you gave it gems), with the gems and potion the loadout needs. Equip it in game at the armory (beside the stash), or use Send and equip to put it on at once. The hero must be the loadout's class, and high enough level for the gear and skills. Copy from game takes the hero's own armory slot into this page.</p>
 </section>
 
 <section data-panel="theme" id="theme" hidden>
@@ -732,6 +840,176 @@ $("cheats").addEventListener("click", e => {
 });
 ["itemsearch", "rarity", "current"].forEach(id => $(id).addEventListener("input", drawItems));
 
+// Armory.
+const SLOTS = [[1, "Head"], [8, "Shoulders"], [13, "Neck"], [2, "Chest"], [10, "Bracers"], [5, "Hands"], [6, "Waist"],
+  [9, "Legs"], [7, "Feet"], [4, "Main hand"], [3, "Off hand"], [11, "Ring"], [12, "Ring"]];
+const CUBE = ["Weapon", "Armor", "Jewelry", "Fourth slot"];
+const QUALITY = [["normal", "Normal"], ["ancient", "Ancient"], ["primal", "Primal ancient"]];
+let arm = null, armCls = null, armSlot = 1, armShown = false, armSave = null, armCache = {};
+const emptyLoadout = () => ({name: "", icon: 0, quality: "ancient", gemrank: 100, slots: {}, potion: "", skills: Array.from({length: 6}, () => ["", -1]), passives: ["", "", "", ""], cube: ["", "", "", ""]});
+const armLoadout = () => arm.designs[armCls][armSlot - 1];
+async function loadArmory() {
+  try { arm = await (await fetch(`/armory?t=${T}`)).json(); } catch (e) { return; }
+  const c = arm.catalogue;
+  if (c) {
+    const dropping = new Set(c.gear.filter(g => g.drops).map(g => g.display));
+    c.gear.forEach(g => { g.old = g.rarity && !g.drops && dropping.has(g.display); });
+    const byName = {};
+    c.gear.forEach(g => { byName[g.name] = g; });
+    c.byName = byName;
+  }
+  if (armCls === null) armCls = arm.hero ? String(arm.hero.class) : "1";
+  armCache = {};
+  drawArmory();
+}
+function opts(list, chosen, none) {
+  const seen = {};
+  list.forEach(i => { seen[i.display] = (seen[i.display] || 0) + 1; });
+  let found = !chosen;
+  const html = list.map(i => {
+    if (i.name === chosen) found = true;
+    const label = seen[i.display] > 1 ? `${i.display} · ${i.name}` : i.display;
+    return `<option value="${esc(i.name)}" class="${i.rarity || ""}"${i.name === chosen ? " selected" : ""}>${esc(label)}</option>`;
+  }).join("");
+  // Keep a choice the lists no longer show (another filter), so nothing is lost silently.
+  return `<option value="">${none}</option>` + (found ? "" : `<option value="${esc(chosen)}" selected>${esc(chosen)}</option>`) + html;
+}
+function gearFor(slot) {
+  const key = `${armCls}/${slot}/${$("armall").checked}`;
+  if (armCache[key]) return armCache[key];
+  const all = $("armall").checked, bit = 1 << Number(armCls);
+  const list = arm.catalogue.gear.filter(g => (g.slots & (1 << slot)) && (g.classes & bit) && !g.old && g.display && (all || g.rarity));
+  const rank = g => g.rarity === "set" ? 0 : g.rarity === "legendary" ? 1 : 2;
+  list.sort((a, b) => rank(a) - rank(b) || a.display.localeCompare(b.display));
+  return armCache[key] = list;
+}
+// One gem per name: the game keeps old copies (Diablo III's own before Reaper of Souls, test
+// ones, Whisper of Atonement's many), so prefer the newest-looking name.
+function armGems(c) {
+  if (c.gemList) return c.gemList;
+  const score = n => (/_PTR$/i.test(n) ? 100 : 0) + (/^x1_|_x1$/.test(n) ? 0 : 10) + n.length / 100;
+  const best = {};
+  c.gems.forEach(g => { const b = best[g.display]; if (!b || score(g.name) < score(b.name)) best[g.display] = g; });
+  return c.gemList = Object.values(best).sort((a, b) => (a.legendary - b.legendary) || a.display.localeCompare(b.display));
+}
+function drawArmory() {
+  if (!arm) return;
+  const c = arm.catalogue, h = arm.hero;
+  $("armclass").innerHTML = (c ? c.classes : [0, 1, 2, 3, 4, 5, 6].map(i => ({id: i, name: ["Demon Hunter", "Barbarian", "Wizard", "Witch Doctor", "Monk", "Crusader", "Necromancer"][i]})))
+    .map(k => `<option value="${k.id}"${String(k.id) === armCls ? " selected" : ""}>${esc(k.name)}</option>`).join("");
+  $("armslots").innerHTML = [1, 2, 3, 4, 5].map(n => {
+    const l = arm.designs[armCls][n - 1], used = l.name || Object.keys(l.slots).length || l.skills.some(k => k[0]);
+    return `<button data-armslot="${n}" aria-pressed="${n === armSlot}" class="${used ? "used" : ""}">${esc(l.name || `Loadout ${n}`)}</button>`;
+  }).join("");
+  const heroText = h ? `${h.hero || "Your hero"}: level ${h.level} ${c ? c.classes[h.class].name : ""}.` : "";
+  $("armorystate").textContent = !c ? "Start the game with this mod once: the armory lists its gear and skills from the game." :
+    h ? heroText + (String(h.class) !== armCls ? " These loadouts are for another class; Send needs a hero of this class." : "") : "Load a hero to send loadouts.";
+  ["armsend", "armequip", "armcopy", "armclear"].forEach(id => { $(id).disabled = !c; });
+  if (!c) { $("armgear").innerHTML = ""; $("armrest").innerHTML = ""; return; }
+  const l = armLoadout(), cls = c.classes[Number(armCls)];
+  const gems = armGems(c);
+  $("armgear").innerHTML = "<h3>Gear</h3>" + SLOTS.map(([slot, title]) => {
+    const pick = l.slots[slot] || {item: "", gems: []}, item = c.byName[pick.item];
+    const sockets = Math.min(3, item ? item.sockets : 0), jewelry = slot >= 11;
+    let gemSel = "";
+    for (let g = 0; g < sockets; g++)
+      gemSel += `<select class="gem" data-gem="${slot}/${g}" aria-label="${title} gem ${g + 1}">${opts(gems.filter(x => jewelry || !x.legendary), pick.gems[g] || "", "No gem")}</select>`;
+    return `<label for="arm_s${slot}">${title}</label><div class="line"><select class="main" id="arm_s${slot}" data-slot="${slot}">${opts(gearFor(slot), pick.item, "Nothing")}</select>${gemSel}</div>`;
+  }).join("");
+  const skillList = cls.skills.filter(k => k.name).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const passiveList = cls.passives.filter(k => k.name).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const named = list => list.map(k => ({name: k.power, display: k.name}));
+  const skillRows = l.skills.map(([power, rune], i) => {
+    const k = cls.skills.find(x => x.power === power);
+    const runes = k ? `<select class="rune" data-rune="${i}" aria-label="Skill ${i + 1} rune"><option value="-1">No rune</option>` +
+      k.runes.map((r, j) => r ? `<option value="${j}"${j === rune ? " selected" : ""}>${esc(r)}</option>` : "").join("") + `</select>` : "";
+    return `<label for="arm_k${i}">Skill ${i + 1}</label><div class="line"><select class="main" id="arm_k${i}" data-skill="${i}">${opts(named(skillList), power, "None")}</select>${runes}</div>`;
+  }).join("");
+  const passiveRows = l.passives.map((power, i) =>
+    `<label for="arm_p${i}">Passive ${i + 1}</label><div class="line"><select class="main" id="arm_p${i}" data-passive="${i}">${opts(named(passiveList), power, "None")}</select></div>`).join("");
+  const bit = 1 << Number(armCls);
+  const cubeRows = l.cube.map((item, i) => {
+    const list = c.cube.filter(p => (i === 3 || p.slot === i) && (p.classes & bit)).sort((a, b) => a.display.localeCompare(b.display));
+    return `<label for="arm_c${i}">${CUBE[i]}</label><div class="line"><select class="main" id="arm_c${i}" data-cube="${i}">${opts(list, item, "None")}</select></div>`;
+  }).join("");
+  const potions = c.potions.slice().sort((a, b) => a.display.localeCompare(b.display));
+  $("armrest").innerHTML = `<h3>Loadout</h3>` +
+    `<label for="arm_name">Name</label><div class="line"><input type="text" id="arm_name" maxlength="40" value="${esc(l.name)}" placeholder="Loadout ${armSlot}" style="flex:1"></div>` +
+    `<label for="arm_icon">Tab icon</label><div class="line"><input type="text" class="short" inputmode="numeric" id="arm_icon" value="${l.icon}"></div>` +
+    `<label for="arm_quality">New gear</label><div class="line"><select id="arm_quality">${QUALITY.map(([v, t]) => `<option value="${v}"${v === l.quality ? " selected" : ""}>${t}</option>`).join("")}</select></div>` +
+    `<label for="arm_gemrank">Gem rank</label><div class="line"><input type="text" class="short" inputmode="numeric" id="arm_gemrank" value="${l.gemrank}"><span class="hint" style="margin:0">for new legendary gems</span></div>` +
+    `<label for="arm_potion">Potion</label><div class="line"><select class="main" id="arm_potion">${opts(potions, l.potion, "The usual potion")}</select></div>` +
+    `<h3>Skills</h3>` + skillRows + `<h3>Passives</h3>` + passiveRows + `<h3>Kanai's Cube</h3>` + cubeRows;
+}
+function armChanged() {
+  clearTimeout(armSave);
+  armSave = setTimeout(() => armPost("/armorysave"), 400);
+}
+async function armPost(path, extra) {
+  clearTimeout(armSave);
+  const r = await (await fetch(`${path}?t=${T}`, {method: "POST", body: JSON.stringify(Object.assign({class: Number(armCls), slot: armSlot, loadout: armLoadout()}, extra || {}))})).json();
+  if (r.error) $("armnote").textContent = r.error;
+  else if (path === "/armorysend") $("armnote").textContent = "Sent. The game fills the armory slot within a second; see the Cheats tab's log.";
+  return r;
+}
+$("armory").addEventListener("change", e => {
+  const t = e.target, l = arm && arm.catalogue ? armLoadout() : null;
+  if (t.id === "armclass") { armCls = t.value; drawArmory(); return; }
+  if (t.id === "armall") { drawArmory(); return; }
+  if (!l) return;
+  if (t.dataset.slot) {
+    if (t.value) l.slots[t.dataset.slot] = {item: t.value, gems: (l.slots[t.dataset.slot] || {gems: []}).gems};
+    else delete l.slots[t.dataset.slot];
+  } else if (t.dataset.gem) {
+    const [slot, g] = t.dataset.gem.split("/").map(Number), pick = l.slots[slot];
+    if (pick) { pick.gems[g] = t.value; pick.gems = pick.gems.map(x => x || ""); while (pick.gems.length && !pick.gems[pick.gems.length - 1]) pick.gems.pop(); }
+  } else if (t.dataset.skill) l.skills[t.dataset.skill] = [t.value, -1];
+  else if (t.dataset.rune) l.skills[t.dataset.rune][1] = Number(t.value);
+  else if (t.dataset.passive) l.passives[t.dataset.passive] = t.value;
+  else if (t.dataset.cube) l.cube[t.dataset.cube] = t.value;
+  else if (t.id === "arm_quality") l.quality = t.value;
+  else if (t.id === "arm_potion") l.potion = t.value;
+  else if (t.id === "arm_name") l.name = t.value;
+  else if (t.id === "arm_icon") l.icon = Math.max(0, parseInt(t.value, 10) || 0);
+  else if (t.id === "arm_gemrank") l.gemrank = Math.max(0, Math.min(150, parseInt(t.value, 10) || 0));
+  else return;
+  drawArmory();
+  armChanged();
+});
+$("armory").addEventListener("click", async e => {
+  const b = e.target.closest("button");
+  if (!b || !arm) return;
+  if (b.dataset.armslot) { armSlot = Number(b.dataset.armslot); drawArmory(); return; }
+  if (b.id === "armsend" || b.id === "armequip") {
+    await armPost("/armorysend", {equip: b.id === "armequip"});
+    setTimeout(loadArmory, 2500);
+  } else if (b.id === "armclear") {
+    arm.designs[armCls][armSlot - 1] = emptyLoadout();
+    drawArmory(); armChanged();
+  } else if (b.id === "armcopy") {
+    await cheat("armory list");
+    setTimeout(async () => {
+      await loadArmory();
+      const h = arm.hero, g = h && h.loadouts[armSlot - 1];
+      if (!g || g.empty) { $("armnote").textContent = "That armory slot of your hero is empty."; return; }
+      if (String(h.class) !== armCls) { $("armnote").textContent = "Your hero is another class: pick that class first."; return; }
+      const l = armLoadout();
+      l.name = g.name; l.icon = g.icon; l.slots = {};
+      Object.entries(g.slots).forEach(([n, x]) => { l.slots[n] = {item: x.item, gems: x.gems}; });
+      l.potion = g.potion; l.skills = g.skills; l.passives = g.passives; l.cube = g.cube;
+      drawArmory(); await armPost("/armorysave");
+      $("armnote").textContent = "Copied from your hero's armory.";
+    }, 1500);
+  }
+});
+function drawArmoryTab(s) {
+  const on = s.cheats && s.build === "2.7.7";   // the 2.6.2 branch's cheats have no armory
+  $("armorytab").hidden = !on;
+  if (!on) { if (!$("armory").hidden) showTab("mods"); return; }
+  if (!armShown) { armShown = true; loadArmory(); }
+  else if (arm && !arm.catalogue && s.cheat_status && Date.now() / 1000 - s.cheat_status.updated < 10) loadArmory();
+}
+
 // Season theme.
 let themesDrawn = false;
 function drawTheme(s) {
@@ -795,7 +1073,7 @@ async function poll() {
   if (!drawn || s.build !== drawnBuild) {
     mods = s.mods;
     drawMods(s.values);
-    if (drawn) { items = null; cheatsShown = false; themesDrawn = false; }  // another build has its own save folder
+    if (drawn) { items = null; cheatsShown = false; themesDrawn = false; arm = null; armShown = false; armCls = null; }  // another build has its own save folder
     drawn = true; drawnBuild = s.build;
     $("version").innerHTML = s.builds.map(b => `<option value="${esc(b.id)}"${b.id === s.build ? " selected" : ""}>${esc(b.label)}</option>`).join("");
     $("versionbox").hidden = s.builds.length < 2;
@@ -805,6 +1083,7 @@ async function poll() {
   sync();
   $("version").disabled = s.building || s.running;
   drawCheats(s);
+  drawArmoryTab(s);
   drawTheme(s);
   drawArenas(s);
   if (s.lines.length) {
@@ -879,6 +1158,9 @@ class Handler(BaseHTTPRequestHandler):
                         rules=[{"name": n, "title": t, "text": d, "normal": on} for n, t, d, on in RULES], rule_states=read_rules(),
                         loose=bool(values.get("D3_MOD_LOOSE_FILES")) and current_version() == "2.7.7", arenas=arenas_status())
             return self.send(body)
+        if self.path.startswith("/armory"):
+            return self.send({"catalogue": read_json(cheats_dir() / "armory.json", None),
+                              "hero": read_json(cheats_dir() / "loadouts.json", None), "designs": read_designs()})
         if self.path.startswith("/items"):
             try:
                 return self.send((cheats_dir() / "items.json").read_bytes())
@@ -923,6 +1205,29 @@ class Handler(BaseHTTPRequestHandler):
             with open(folder / "commands.txt", "a") as f:
                 f.write(command + "\n")
             return self.send({"ok": True})
+        if self.path.startswith("/armorysave") or self.path.startswith("/armorysend"):
+            try:
+                asked = json.loads(body or b"{}")
+                player_class, slot = clean_int(asked.get("class"), -1, 6, -1), clean_int(asked.get("slot"), 0, 5, 0)
+            except (ValueError, AttributeError):
+                player_class, slot = -1, 0
+            if player_class < 0 or not 1 <= slot <= 5:
+                return self.send({"error": "unknown class or armory slot"}, code=400)
+            loadout = clean_loadout(asked.get("loadout"))
+            designs = read_designs()
+            designs[str(player_class)][slot - 1] = loadout
+            folder = armory_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            temporary = folder / "designs.json.tmp"
+            temporary.write_text(json.dumps(designs, indent=1))
+            temporary.replace(folder / "designs.json")
+            if self.path.startswith("/armorysend"):
+                temporary = folder / f"{slot}.txt.tmp"
+                temporary.write_text(armory_text(loadout, player_class))
+                temporary.replace(folder / f"{slot}.txt")
+                with open(cheats_dir() / "commands.txt", "a") as f:
+                    f.write(f"armory {slot}{' equip' if asked.get('equip') else ''}\n")
+            return self.send({"ok": True, "loadout": loadout})
         if self.path.startswith("/theme"):
             try:
                 request = str(json.loads(body or b"{}").get("request", "")).strip()

@@ -22,6 +22,9 @@
 //                          add a monster near the hero by its actor's SNO name, e.g.
 //                          "spawn X1_LR_Boss_MorluSpellcaster_Ice boss": Rime, the ice
 //                          Morlu rift guardian the BlizzCon 2017 rift's encounter names
+//       armory <1-5> [equip]
+//                          fill that armory slot from the page's loadout (armory.inc)
+//       armory list        list the hero's armory again
 // The game answers in <save>/cheats/status.json and lists every item, with its in-game
 // name, in <save>/cheats/items.json for the page's item picker.
 #include "X/Common/ActorCommonData.h"
@@ -38,6 +41,17 @@
 #include "X/Common/SNO/SNOFiles.h"
 #include "X/Common/GameTemplate.h"
 #include "X/Sigma/DataStructures/XVar.h"
+#include "X/Common/ActorInventory.h"
+#include "X/Common/GlobalSNO.h"
+#include "X/Common/WorldPlace.h"
+#include "X/Common/Attributes/FastAttribute.h"
+#include "X/Common/Definitions/SkillKitDefinition.h"
+#include "X/Common/Definitions/StringListDefinition.h"
+#include "X/Common/Powers/PowersCommon.h"
+#include "X/Common/Protobuf/Items.pb.h"
+#include "X/Server/Loot/Loot.h"
+#include "X/Server/SItems.h"
+#include "BlizzardCore/Include/Blizzard/String.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -56,6 +70,20 @@ BOOL ExperienceGrantDirectly(ActorCommonData & tACDPlayer, const uint64 nExpGran
 ActorID GBAddWithEncounterAddStruct(ActorAddStruct & tActorAdd, EncounterAddStruct & tEncounterAdd);   // X/Server/Actors/Actors.cpp
 BOOL SPlayerFindGoodSpawnLocation(const WorldPlace & placeStart, WorldPlace & placeResult, float flSearchRadius);  // X/Server/SPlayer.cpp
 BOOL ScenesCommonNavMeshNodeFromPlace(const WorldPlace & tPlace, NavMeshHandle * ptNavMeshHandle, const BOOL fCanActivateScenes, const BOOL fProcessInactive);  // X/Common/SceneCommon.cpp
+
+// The armory (armory.inc).
+void SPlayerLoadout_Equip(Player & tPlayer, int32 nLoadoutIndex);                                  // X/Server/SPlayer.cpp
+void PlayerSendHeroStateLoadoutToClient(Player & tPlayer, int32 nLoadoutIndex, BOOL bOnSave);     // X/Server/SPlayer.cpp
+void PlayerLoadoutItemUpdate(LoadoutItemData & tLoadoutItem, const ActorCommonData & tACDItem);     // X/Common/Player.cpp
+void PlayerLoadoutPotionUpdate(LoadoutPotionData & tLoadoutPotion, const ActorCommonData & tACDItem);  // X/Common/Player.cpp
+BOOL PlayerLoadoutItemIsInValidInventorySlot(const ActorCommonData & tACDItem, ACDID idACDPlayer);  // X/Common/Player.cpp
+BOOL ItemMeetsOwnerClassRestrictions(const GBID gbidItem, const PlayerClass ePlayerClass, BOOL bCheckLegendaryClassDropWeight);  // X/Common/Items.cpp
+BOOL ItemCanExtractLegendaryPower(GBID gbidItem);           // X/Common/Items.cpp
+LegendaryPowerSlotType ItemGetLegendaryPowerSlot(GBID gbidItem);  // X/Common/Items.cpp
+int32 ItemGetMaxNumberOfSocketsFromGBID(const GBID & gbidItem);    // X/Common/Items.cpp
+BOOL ItemIsJewel(GBID gbidItem);                             // X/Common/Items.cpp
+CRefString PowerGetRuneName(SNO snoPower, RuneType eRuneType);  // X/Common/Powers/PowersCommon.cpp
+ACDID SItemPlayerReplace(ActorCommonData & tACDOldItem, D3::Items::Generator & tNewItemGenerator, Player & tPlayer, BOOL bResocketGems);  // X/Server/SItems.cpp
 
 extern XVarBool s_varGameDisableAreaDamage;     // X/Server/SGame.cpp
 extern XVarBool s_varGameDisableDOTAreaDamage;  // X/Server/SGame.cpp
@@ -370,6 +398,8 @@ void Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity)
     Say(std::string("spawned ") + sMonster.str() + " (" + SNOToString(ACTOR_SNO, tName.snoHandle).str() + ")");
 }
 
+#include "armory.inc"
+
 void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonData & tACD)
 {
     char szRarity[16] = {};
@@ -388,6 +418,15 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
         // reason the scripts' three-argument call passes.
         PlayerWarpToWorld(idACDPlayer, "PVP_Duel_Small", "DuelWorld_Entrance", 0.0f, (PlayerWarpReason)10);
         Say("sent to the dueling world");
+    }
+    else if (strcmp(szLine, "armory list") == 0)
+    {
+        WriteLoadouts(tPlayer, tACD);
+        Say("listed the hero's armory");
+    }
+    else if (sscanf(szLine, "armory %d %15s", &nValue, szWord) >= 1)
+    {
+        ApplyLoadout(tPlayer, tACD, nValue, strcmp(szWord, "equip") == 0);
     }
     else if (sscanf(szLine, "cache %d %d", &nAct, &nValue) >= 1)
     {
@@ -556,6 +595,7 @@ void D3ModCheatsUpdate()
     {
         listed = true;
         WriteItemList();
+        WriteArmoryList();
     }
 
     if (updates % 30 == 0)
@@ -572,6 +612,13 @@ void D3ModCheatsUpdate()
             WriteStatus(NULL);
         }
         return;
+    }
+
+    static ACDID idListedHero = ACDID_INVALID;
+    if (idListedHero != ptACD->id)
+    {
+        idListedHero = ptACD->id;
+        WriteLoadouts(*ptPlayer, *ptACD);
     }
 
     bool changed = false;
