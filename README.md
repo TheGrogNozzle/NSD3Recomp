@@ -5,6 +5,19 @@ by recompiling the decompiled source from
 [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) for desktop
 platforms. macOS on Apple silicon is the first target.
 
+**A recompilation from source, not a static recompilation.** Some projects called
+recomps translate a game's machine code into C one instruction at a time. That output
+runs, but nobody can read it, so changes have to be patched around it. This one
+compiles NSDiablo3Decomp, the game rewritten by hand as readable C++ with real names,
+classes and structures, which makes it a source port. Only the Switch-specific
+layers are replaced: Metal draws in place of NVN, a new sound engine stands in for
+FMOD, and the Nintendo SDK calls get desktop versions. Every system in the game can be
+changed in its source, from loot and seasons to PvP, the camera and the renderer. The
+[mods](#mods) below are all made this way, as is porting 1.0's PvP arenas into 2.7.7.
+A few data tables are still read from your own copy of the game when it is built
+(`tools/extract_data.py`). Some 2.7.7 functions are best-effort C++ that does not yet
+compile to the exact original instructions. Neither of these is translated machine code.
+
 > **Not affiliated with Blizzard Entertainment or Nintendo.** This is an unofficial
 > fan project, not endorsed by either company. Diablo is a trademark of Blizzard
 > Entertainment, Inc.; Nintendo Switch is a trademark of Nintendo. This repository
