@@ -1053,6 +1053,13 @@ void Mix(float * out, int frames)
                 }
                 f += made;
                 c.position += source;
+                // A looping stream's position wraps at its length, as FMOD's does: the
+                // cinematics' sound is a one-second loop whose position is their clock
+                // (SoundPlatform::GetOVTStreamPos counts the wraps).
+                if ((s->mode & FMOD_LOOP_NORMAL) && s->frames && c.position >= s->frames)
+                {
+                    c.position = fmod(c.position, static_cast<double>(s->frames));
+                }
             }
             continue;
         }
