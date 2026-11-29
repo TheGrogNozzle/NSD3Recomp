@@ -254,15 +254,16 @@
     "id": "D3_MOD_EVENTS",
     "title": "Events",
     "group": "Seasons and events",
-    "description": "Turn on events Blizzard's servers ran. The Anniversary opens the Darkening of Tristram (its portal is in New Tristram) and gives the anniversary experience and magic-find buff; without this it still opens every January, from the game's own dates. The cow level is the game's not-a-cow-level easter egg. Double blood shards and double rift keystones double those rewards. Events apply to every hero. World bosses is our own event: every few minutes, while you are out of town and not in a rift, the game announces that a rift guardian waits somewhere else in your area, named on screen and in chat, and marks the spot on the minimap. The boss appears when you get there, then shows on the minimap as a quest monster; its death is announced too.",
+    "description": "Turn on events Blizzard's servers ran. The Anniversary opens the Darkening of Tristram (its portal is in New Tristram) and gives the anniversary experience and magic-find buff; without this it still opens every January, from the game's own dates. The cow level is the game's not-a-cow-level easter egg. Secret areas opens two developer jokes the game ships but never spawns: Development Hell, a crypt under the Act 1 graveyard full of Unburied named after the developers (Jay Wilson among them), and the Quality Well, a cave in Act 1. Their entrances appear in adventure mode only. Double blood shards and double rift keystones double those rewards. Events apply to every hero. World bosses is our own event: every few minutes, while you are out of town and not in a rift, the game announces that a rift guardian waits somewhere else in your area, named on screen and in chat, and marks the spot on the minimap. The boss appears when you get there, then shows on the minimap as a quest monster; its death is announced too.",
     "type": "multi",
-    "default": "Anniversary",
-    "pattern": "^(Anniversary|CowLevel|DoubleBloodShards|DoubleRiftKeystones|WorldBoss)(,(Anniversary|CowLevel|DoubleBloodShards|DoubleRiftKeystones|WorldBoss))*$",
+    "default": "Anniversary,CowLevel,SecretAreas",
+    "pattern": "^(Anniversary|CowLevel|DoubleBloodShards|DoubleRiftKeystones|SecretAreas|WorldBoss)(,(Anniversary|CowLevel|DoubleBloodShards|DoubleRiftKeystones|SecretAreas|WorldBoss))*$",
     "choices": [
       "Anniversary",
       "CowLevel",
       "DoubleBloodShards",
       "DoubleRiftKeystones",
+      "SecretAreas",
       "WorldBoss"
     ],
     "labels": [
@@ -270,6 +271,7 @@
       "Cow level",
       "Double blood shards",
       "Double rift keystones",
+      "Secret areas: Development Hell and the Quality Well",
       "World bosses"
     ]
   },

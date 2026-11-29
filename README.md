@@ -288,7 +288,12 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
 - `-DD3_MOD_EVENTS=Anniversary`: events Blizzard's servers ran, comma-separated.
   `Anniversary` opens the Darkening of Tristram (its portal is in New Tristram) and gives
   the anniversary buff; without it the dungeon still opens every January, from the game's
-  own dates. `CowLevel` is the game's not-a-cow-level easter egg. `DoubleBloodShards` and
+  own dates. `CowLevel` is the game's not-a-cow-level easter egg. `SecretAreas` opens
+  Development Hell (a crypt under the Act 1 graveyard whose Unburied are named after the
+  developers, Jay Wilson among them) and the Quality Well (an Act 1 cave): the game ships
+  both, but their entrance scripts keep the entrance at a chance of 0.0. The mod makes the
+  chance certain as each script loads; the entrances still appear in adventure mode only.
+  `DoubleBloodShards` and
   `DoubleRiftKeystones` double those rewards. The first two change the defaults of the
   settings the servers would have sent; the doubles are community buffs, given as the
   theme mod gives its own. `src/mods/events.cpp`; turn it off with `-DD3_MOD_EVENTS=`.

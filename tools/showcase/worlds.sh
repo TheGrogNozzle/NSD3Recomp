@@ -14,3 +14,7 @@ GAMMA=1 "$H/worldmap.sh" cow_level p2_TotallyNotACowLevel
 "$H/worldmap.sh" goblin_vault p1_TGoblin_Realm_BossRoom
 # Whimsydale is generated: each load is a new layout.
 GAMMA=1 "$H/worldmap.sh" whimsydale p1_a1Dun_Random_Level_Goblin
+# The two developer joke areas the game never spawns (D3_MOD_EVENTS=SecretAreas opens their
+# entrances; here they are loaded directly).
+"$H/worldmap.sh" development_hell a1dun_crypt_dev_hell
+"$H/worldmap.sh" quality_well a1trDun_Cave_QA_Well

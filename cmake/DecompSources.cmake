@@ -479,13 +479,15 @@ endif()
 
 # D3_MOD_EVENTS turns on events Blizzard's servers ran, comma-separated (src/mods/events.cpp):
 # Anniversary (the Darkening of Tristram and the anniversary buff), CowLevel, and the
-# DoubleBloodShards and DoubleRiftKeystones community buffs, and WorldBoss, our own event
+# DoubleBloodShards and DoubleRiftKeystones community buffs, SecretAreas (Development Hell and
+# the Quality Well, two developer joke areas the data never spawns), and WorldBoss, our own event
 # (src/mods/worldboss.cpp): every D3_MOD_WORLD_BOSS_MINUTES a rift guardian is announced and
 # its spot in the hero's area marked on the minimap; it appears when the hero gets there. The first two change the
 # defaults of the cvars the lobby would have set; the buffs go to the season theme mod.
-set(D3_MOD_EVENTS "" CACHE STRING "Mod: events (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, WorldBoss; comma-separated); empty for off")
+set(D3_MOD_EVENTS "" CACHE STRING "Mod: events (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, SecretAreas, WorldBoss; comma-separated); empty for off")
 set(D3_MOD_WORLD_BOSS_MINUTES "10" CACHE STRING "Mod: minutes between world bosses (with D3_MOD_EVENTS=WorldBoss)")
 set(_theme_event_keys "")  # the events' buffs, kept on whatever the theme
+set(_events_secret_areas "")
 if(D3_MOD_EVENTS)
     string(REPLACE "," ";" _events "${D3_MOD_EVENTS}")
     foreach(_event IN LISTS _events)
@@ -497,6 +499,13 @@ if(D3_MOD_EVENTS)
         elseif(_event STREQUAL "CowLevel")
             d3_patch_source("X/Common/CommunityBuffs.cpp"
                 --replace "\"EasterEggWorldEnabled\", false)" "\"EasterEggWorldEnabled\", true)")
+        elseif(_event STREQUAL "SecretAreas")
+            # Development Hell and the Quality Well: their entrance scripts' 0.0 chance
+            # becomes 2.0 as the script loads (src/mods/events.cpp, D3ModEventsScript).
+            d3_patch_source("X/Server/LuaScript/LuaScript.cpp"
+                --replace "    int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>"
+                          "    { void D3ModEventsScript(const ScriptDefinition *)$<SEMICOLON> D3ModEventsScript(ptScriptDef)$<SEMICOLON> } int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>")
+            set(_events_secret_areas 1)
         elseif(_event MATCHES "^(DoubleBloodShards|DoubleRiftKeystones)$")
             list(APPEND _theme_event_keys "${_event}")
         elseif(_event STREQUAL "WorldBoss")
@@ -508,12 +517,15 @@ if(D3_MOD_EVENTS)
             set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/worldboss.cpp" PROPERTIES COMPILE_DEFINITIONS
                 "D3_MOD_WORLD_BOSS_MINUTES=${D3_MOD_WORLD_BOSS_MINUTES}")
         else()
-            message(FATAL_ERROR "D3_MOD_EVENTS: unknown event '${_event}' (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, WorldBoss)")
+            message(FATAL_ERROR "D3_MOD_EVENTS: unknown event '${_event}' (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, SecretAreas, WorldBoss)")
         endif()
     endforeach()
     message(STATUS "Mod: events ${D3_MOD_EVENTS}")
     list(APPEND D3_SHARED_HOOKS EVENTS)  # update
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/events.cpp")
+    if(_events_secret_areas)
+        set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/events.cpp" PROPERTIES COMPILE_DEFINITIONS "D3_MOD_SECRET_AREAS=1")
+    endif()
 endif()
 
 # D3_MOD_THEME turns on a season theme offline (src/mods/theme.cpp). 2.7.7's themes are

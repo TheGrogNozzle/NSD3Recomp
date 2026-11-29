@@ -1,7 +1,7 @@
 # Showcase capture tools
 
 Scripts that drive the macOS build to capture the feature showcase (offline seasons, Challenge
-Rifts, community buffs, PvP, the 1.0 arenas, whole-world orbits and flat maps) at 2560x1440.
+Rifts, community buffs, PvP, the 1.0 arenas, the secret areas, whole-world orbits and flat maps) at 2560x1440.
 Everything they read and write stays inside this repo in folders git ignores, so nothing here
 is ever committed except the scripts:
 
@@ -67,7 +67,9 @@ Act 3 `a3dun_hub_keep` 172909 (Bastion's Keep), Act 5 `X1_Westmarch_Hub` 304235 
 level `p2_TotallyNotACowLevel` 434649, the goblin realms `p1_TGoblin_Realm` 379962,
 `p1_TGoblin_Realm_BossRoom` 380753, `p1_TGoblin_Realm_Ancient` 483057 and
 `p1_TGoblin_Realm_BossRoom_Ancient` 483086, and Whimsydale (the Whimsyshire goblin's portal)
-`p1_a1Dun_Random_Level_Goblin` 409093. Act 4's last area before Diablo, the Crystal Arch, is
+`p1_a1Dun_Random_Level_Goblin` 409093. The developer joke areas: Development Hell
+`a1dun_crypt_dev_hell` 222591 (its Unburied are named after the developers; Jay Wilson is
+`Unburied_A_TMUnique_01`) and the Quality Well `a1trDun_Cave_QA_Well` 230288. Act 4's last area before Diablo, the Crystal Arch, is
 `a4dun_spire_DiabloEntrance`.
 
 ## What the build changes for this
