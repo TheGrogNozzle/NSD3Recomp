@@ -243,6 +243,11 @@ unsigned int D3ModSceneSwap(unsigned int snoScene)
 #include "X/Common/SceneCommon.h"
 #include "X/Client/Camera/Camera.h"
 #include "X/Client/Camera/CameraManager.h"
+#include "X/Client/Lights.h"
+#include "X/Client/Gfx/GfxCommon.h"
+#include "X/Sigma/Math/Transform.h"
+
+LightID LightAdd(const uint32 dwFlags, const SNO sno, const PRTransform & transform, const int32 nPriorityBoost, const RenderContext eContext);  // X/Client/Lights.cpp
 
 #include <math.h>
 #include <sys/stat.h>
@@ -663,6 +668,42 @@ void sCaptureUpdate()
 // small world, such as an arena, whose heroes start at its edge. A negative distance is
 // that many times the world's width. With an orbit speed the camera circles the middle on
 // its own (the sticks still tilt it), for flybys. D3_FREECAM_NOFOG=1 also turns the fog off.
+// D3_FULLBRIGHT=1: with the free camera, a sun over the whole world, so dungeons with no
+// light of their own, which draw black away from the hero, can be mapped. Blizzard's builds
+// had a debug full-bright light for this (GLOBALSNO_LIGHT_DEBUG_FULL_BRIGHT, and a slot for it
+// in LightGlobals), but 2.7.7's data leaves that global unset, so the default is the editor's
+// manual sun lights instead: ManualSunLightScene (20171) for the scenes and
+// ManualSunLightActor (20170) for actors. D3_FULLBRIGHT=<sno>[,<sno>...] picks other lights.
+void sFullBrightOn(const Vector3D & wpCentre)
+{
+    static bool bOn = false;
+    if (bOn)
+    {
+        return;
+    }
+    bOn = true;
+    const char * szList = getenv("D3_FULLBRIGHT");
+    if (strcmp(szList, "1") == 0)
+    {
+        szList = "20171,20170";
+    }
+    // A light shines along its transform's z axis turned by q: half a turn about x points the
+    // sun straight down (with no turn the floors stay dark).
+    const Quaternion q(Vector3D(1.0f, 0.0f, 0.0f), 0.0f);
+    for (const char * sz = szList; *sz; )
+    {
+        const SNO snoLight = (SNO)strtol(sz, NULL, 10);
+        const LightID idLight = LightAdd(0, snoLight, PRTransform(q, wpCentre), 1000, RENDERCONTEXT_DEFAULT);
+        fprintf(stderr, "dev: full-bright light %d (light %d)\n", (int)idLight, (int)snoLight);
+        const char * szComma = strchr(sz, ',');
+        if (!szComma)
+        {
+            break;
+        }
+        sz = szComma + 1;
+    }
+}
+
 void sFreeCameraCentre()
 {
     stFree.flOrbitRate = 0.0f;
@@ -699,6 +740,10 @@ void sFreeCameraCentre()
     if (getenv("D3_FREECAM_NOFOG"))
     {
         AppDrawFlagSet(D3MOD_APP_DRAW_NO_FOG_BIT, TRUE);  // seen from afar, a small world's fog hides it
+    }
+    if (getenv("D3_FULLBRIGHT"))
+    {
+        sFullBrightOn(wpCentre);
     }
     fprintf(stderr, "dev: free camera on the world's middle (%.0f, %.0f); its %d scenes span %.0f by %.0f\n", wpCentre.x,
             wpCentre.y, nScenes, wpMax.x - wpMin.x, wpMax.y - wpMin.y);

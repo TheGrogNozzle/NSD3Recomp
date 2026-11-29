@@ -28,6 +28,8 @@ kills any earlier one first and force-closes its own when its time is up.
 - `arenas.sh <worlds...>`: a 15-second orbit of each arena.
 - `worldmap.sh <label> <world> [orbit|map|both]`: a whole world loaded at once, orbited and mapped.
 - `worlds.sh`: `worldmap.sh` for every town and special world, with the settings that worked.
+- `secrets.sh`: `worldmap.sh` for the worlds the game ships but nothing in its data leads to
+  (Pages of Fate, the rift hub, Development Hell and others), each lit by `D3_FULLBRIGHT`.
 - `fight.sh <label> <A> <B> <world>`: two monsters fight each other while a follow camera films it
   (`diablo_vs_butcher Pandemonium_Diablo Butcher PvP_Zolt_Arena`); the hero takes no damage.
 
@@ -61,6 +63,11 @@ takes up to a minute to load; F9 then turns the free camera on. `worldmap.sh` ti
   script `| 20:F9 21:MINUS`. `D3_MAP_SIZE` is also a width or `WxH` in world units. ffmpeg can't
   read the 16k PNG, so shrink it with `sips -Z 4096` first, then `eq=gamma=1.5:saturation=1.15`.
 - Arenas: foggy ones read better closer, `DIST=120`.
+- Dungeons: most have no light of their own and draw black away from the hero, so their
+  maps and orbits come out black. `D3_FULLBRIGHT=1` puts the editor's manual sun lights
+  (light SNOs 20171 and 20170) over the whole world, pointing down, when the free camera comes
+  on; `D3_FULLBRIGHT=<sno>,<sno>` picks other lights. 2.7.7's data leaves the game's own debug
+  full-bright light unset, so it can't be used.
 
 Town and special worlds (2.7.7 SNOs): Act 1 `trOUT_Town` 71150 (New Tristram), Act 2 `caOUT_RefugeeCamp` 161472 (the Hidden Camp),
 Act 3 `a3dun_hub_keep` 172909 (Bastion's Keep), Act 5 `X1_Westmarch_Hub` 304235 (Act 4 has no town), the cow
