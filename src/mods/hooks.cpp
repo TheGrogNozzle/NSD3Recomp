@@ -23,6 +23,10 @@ void D3ModEventsUpdate();  // src/mods/events.cpp
 #if D3_HOOK_LOOSE
 const char * D3ModLooseString(SNO snoStringList, const char * szLabel);  // src/mods/loose_files.cpp
 #endif
+#if D3_HOOK_PVP
+const char * D3ModPvpString(SNO snoStringList, const char * szLabel);  // src/mods/pvp.cpp
+void D3ModPvpServerUpdate();
+#endif
 #if D3_HOOK_WORLDBOSS
 const char * D3ModWorldBossString(SNO snoStringList, const char * szLabel);  // src/mods/worldboss.cpp
 void D3ModWorldBossUpdate();
@@ -61,6 +65,12 @@ const char * D3ModString(SNO snoStringList, const char * szLabel)
         szText = D3ModWorldBossString(snoStringList, szLabel);
     }
 #endif
+#if D3_HOOK_PVP
+    if (!szText)
+    {
+        szText = D3ModPvpString(snoStringList, szLabel);
+    }
+#endif
 #if D3_HOOK_LOOSE
     if (!szText)
     {
@@ -87,5 +97,8 @@ void D3ModServerUpdate()
 #endif
 #if D3_HOOK_WORLDBOSS
     D3ModWorldBossUpdate();
+#endif
+#if D3_HOOK_PVP
+    D3ModPvpServerUpdate();
 #endif
 }

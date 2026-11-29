@@ -342,6 +342,15 @@
     "pattern": "^1$"
   },
   {
+    "id": "D3_MOD_PVP",
+    "title": "PvP matches and Griffyth",
+    "group": "Extras",
+    "description": "Brings back what 1.0's arena script did. In a team deathmatch (D3_GAME_TYPE=tdm) the announcer calls the start, the countdown, first kill, kill streaks and the result, and the match pays gold, experience, Renown and arena tokens. Griffyth the Warmaster, 1.0.7's PvP merchant, stands outside New Tristram's inn and trades 100 tokens for a roll of his own treasure class.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_CORRUPT",
     "title": "Corrupted legendaries",
     "group": "Extras",

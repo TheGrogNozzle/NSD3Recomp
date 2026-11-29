@@ -433,6 +433,26 @@ if(D3_MOD_VENDOR)
     endif()
 endif()
 
+# D3_MOD_PVP=1 stands in for the arena script 2.7.7 no longer ships (src/mods/pvp.cpp): the
+# announcer's callouts and the rewards of a PvP game type's match, and Griffyth the
+# Warmaster in New Tristram's inn, who trades 100 arena tokens for his treasure class.
+set(D3_MOD_PVP "" CACHE STRING "Mod: PvP match announcer, rewards and Griffyth's token trade; 1 to turn on, empty for off")
+if(D3_MOD_PVP)
+    message(STATUS "Mod: PvP matches")
+    list(APPEND D3_SHARED_HOOKS PVP)  # update, strings (see "shared hooks")
+    d3_patch_source("X/Server/PVP.cpp"
+        --replace "void PVPUpdate()"
+                  "void D3ModPvpUpdate()$<SEMICOLON> static void sD3PVPUpdateGame()$<SEMICOLON> void PVPUpdate() { sD3PVPUpdateGame()$<SEMICOLON> D3ModPvpUpdate()$<SEMICOLON> } static void sD3PVPUpdateGame()"
+        --replace "    sPVPDetermineGameResult()$<SEMICOLON>"
+                  "    sPVPDetermineGameResult()$<SEMICOLON> { void D3ModPvpMatchEnd()$<SEMICOLON> D3ModPvpMatchEnd()$<SEMICOLON> }"
+        --replace "SMSG_PVP_KILL, &tKillMessage, sizeof(tKillMessage))$<SEMICOLON>"
+                  "SMSG_PVP_KILL, &tKillMessage, sizeof(tKillMessage))$<SEMICOLON> { void D3ModPvpOnKill(ACDID, ACDID)$<SEMICOLON> D3ModPvpOnKill(ptPlayerKiller->idPlayerACD, idACDVictim)$<SEMICOLON> }")
+    d3_patch_source("X/Server/SNPC.cpp"
+        --replace "    sHandleNPCMenu(tACDNPC, tACDPlayer, ePreferredMenu, bSkipAllConversations)$<SEMICOLON>"
+                  "    { BOOL D3ModPvpVendorOperate(ActorCommonData &, ActorCommonData &)$<SEMICOLON> if (D3ModPvpVendorOperate(tACDNPC, tACDPlayer)) return$<SEMICOLON> } sHandleNPCMenu(tACDNPC, tACDPlayer, ePreferredMenu, bSkipAllConversations)$<SEMICOLON>")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/pvp.cpp")
+endif()
+
 # D3_MOD_CORRUPT=1 adds a "Corrupt" recipe to Kanai's Cube (src/mods/corrupt.cpp): a
 # legendary item comes out carrying a random boss's skill, which it casts now and then
 # when the hero hits something. The corruption is saved as an affix, so heroes holding

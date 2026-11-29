@@ -8,6 +8,12 @@ void D3ModPvpTrace()
     {
         const char * szLog = getenv("D3_PVP_LOG");
         nOn = szLog && *szLog ? 1 : 0;
+        if (nOn)
+        {
+            SNO snoScript = GlobalSNOGet(GLOBALSNO_SCRIPT_PVPARENA);
+            fprintf(stderr, "pvp: end-of-match script (GLOBALSNO_SCRIPT_PVPARENA) %d, token redemption cost %d\n",
+                    (int)snoScript, (int)ScopedGlobalDefinitionLockR()->nPVPTokenRedemptionCost);
+        }
     }
     static uint32 dwLast;
     uint32 dwNow = GameGetServerTime();

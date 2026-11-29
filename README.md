@@ -410,6 +410,24 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   Shard: Speed every 10). The gems are added to the game's item table as it loads, so
   they are saved with the hero; a hero holding one needs this mod on to load. Add gems
   in the table at the top of `src/mods/vendor.cpp`. Turn it off with `-DD3_MOD_VENDOR=`.
+- `-DD3_MOD_PVP=1`: what 1.0's PvP arena script did, which 2.7.7 still has the data for but
+  no longer ships (`GLOBALSNO_SCRIPT_PVPARENA` is empty). In a team deathmatch
+  (`D3_GAME_TYPE=tdm`, below) the announcer's callout conversations play for the match's
+  start, the countdown, "go", one minute left, first kill, kill streaks of 3, 5, 7 and 10
+  and the result. At the end each hero is paid from the experience table's PvP rows: a
+  level-1 win is 300 gold, 270 experience, 400 Renown (PvP experience) and 27 arena tokens.
+  The pregame rules and the result show as the game's centre text, since the console
+  client has none of the PC's PvP screens, and the round's "new round" banner gets the text
+  2.7.7 lost. Griffyth the Warmaster, 1.0.7's PvP merchant, stands outside the Slaughtered
+  Calf Inn in New Tristram (beside the barkeep when the town has its people, otherwise
+  under the inn's sign). Talking to him with 100 tokens (the price 2.7.7's global
+  definitions still hold) trades them for a roll of his own treasure class,
+  `PvPVendor_TokenRedemption`, dropped at his feet. The tokens are taken only if the roll
+  made something. Tokens are saved with the account and Renown with the hero, in the
+  game's own save lists. `D3_PVP_TRACE=1` logs what the mod does. For tests,
+  `D3_PVP_TOKENS=<n>` gives the hero n tokens, `D3_PVP_WARP=1` takes the hero to Griffyth
+  and `D3_PVP_TRADE=<n>` talks to him n times. `src/mods/pvp.cpp`; turn it off with
+  `-DD3_MOD_PVP=`.
 - `-DD3_MOD_CORRUPT=1`: Kanai's Cube gains a last page, Corrupt Legendary: 1 legendary
   item, 25 Death's Breath, 5 Forgotten Souls and 1 Corrupted Angel Flesh. The item gains
   a hidden affix holding one boss skill, picked at random from 27 (Diablo, Belial,
