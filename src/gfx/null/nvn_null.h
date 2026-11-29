@@ -31,6 +31,8 @@ void d3_nvn_last_buffer(void ** memory, size_t * size);
 // Waits so that frames are presented at the display rate (60 a second divided by the
 // interval the game asked for).
 void d3_present_pace(void);
+// 1 when presenting waits for the display (D3_MOD_VSYNC, D3_VSYNC).
+int d3_vsync(void);
 
 // Called by every generated function, for tracing (see D3_NVN_TRACE in nvn_null.cpp).
 void d3_nvn_called(const char * name);

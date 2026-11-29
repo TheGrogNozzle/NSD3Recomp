@@ -117,6 +117,11 @@ has not been observed: with no controller there is no way to skip them yet.
 - [x] A private static C++ library for the whole program (see architecture): without it the game's replacement of `operator new` collided with the system's libraries
 - [x] Hero Creation renders correctly apart from the video panel: hero models, lighting, effects and colour grading all match what the screen should look like
 - [ ] The class video panel is solid green. No video frame is ever handed to the driver, so this is not a drawing fault: playback is not running. The video archives are opened at start-up (`enUS_CommonCutscene.cpk` and the per-act ones), so the data is found. Videos as such do work: the owner saw cinematics playing in copies of the game started with an empty save folder. Why this panel's video does not start is unknown
+- [ ] Cinematics stay black. An act's cinematic (`D3_CUTSCENE=1` with the developer tools) gets to
+  playback, but its frame stops at 23, about a second in, at any frame rate: playback follows the
+  audio stream's position (Cutscene.cpp, `s_bCutsceneAudioSync`), and that position stops moving.
+  The game's first-launch intro does not play either. Cutscenes are timed by the audio clock or the
+  wall clock, never by frames drawn, so frame rates above 60 should not change them once they play
 - [ ] 2 start-up shaders do not translate (three integer instruction forms)
 - [ ] The first run has no translated shaders and draws nothing; translation should happen inside the program
 - [x] Plain-row ("linear") textures: row size reported to the game and contents uploaded as rows

@@ -84,6 +84,13 @@ if(D3_MOD_FPS_CAP MATCHES "^[0-9]+$")
 elseif(D3_MOD_FPS_CAP)
     message(FATAL_ERROR "D3_MOD_FPS_CAP must be a number")
 endif()
+# D3_MOD_VSYNC=1 presents in step with the display (src/gfx/metal/nvn_metal.mm), which then
+# paces the game at its refresh rate; D3_VSYNC=1 or 0 when starting the game overrides it.
+set(D3_MOD_VSYNC "" CACHE STRING "Mod: vsync; 1 to turn on, empty for off")
+if(D3_MOD_VSYNC)
+    message(STATUS "Mod: vsync")
+    target_compile_definitions(d3_platform PRIVATE D3_MOD_VSYNC=1)
+endif()
 # D3_MOD_GRAPHICS (set in cmake/DecompSources.cmake): the choices the Metal renderer
 # (src/gfx/metal/nvn_metal.mm) draws:
 #   Anisotropic    16x anisotropic filtering, so slanted textures such as the floor stay sharp;
@@ -185,7 +192,7 @@ if(TARGET d3_extracted)
     # of this program is shared with the system's libraries (see D3_LIBCXX_ROOT above).
     target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
     target_link_libraries(d3 PRIVATE "${D3_LIBCXX_ROOT}/lib/c++/libc++.a" "${D3_LIBCXX_ROOT}/lib/c++/libc++abi.a")
-    target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation"
+    target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
         "-framework ImageIO" "-framework CoreGraphics")
     set_target_properties(d3_decomp PROPERTIES EXCLUDE_FROM_ALL OFF)
 endif()

@@ -23,6 +23,7 @@
 #include "../null/nvn_null.h"
 #include "host/window.h"
 
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
@@ -2376,7 +2377,11 @@ extern "C" int d3_nvn_metal_start(void)
         g_layer.device = g_device;
         g_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
         g_layer.framebufferOnly = getenv("D3_SCREENSHOT_WINDOW") ? NO : YES;  // the window's image can be read back
-        g_layer.displaySyncEnabled = NO;       // pacing is done by the driver, as on the Switch
+        // Presenting is paced by d3_present_pace (nvn_null.cpp), as the Switch's display does,
+        // or with vsync on by the display itself.
+        g_layer.displaySyncEnabled = d3_vsync() ? YES : NO;
+        fprintf(stderr, "metal: vsync %s; the display refreshes up to %ld times a second\n", d3_vsync() ? "on" : "off",
+                static_cast<long>([NSScreen mainScreen].maximumFramesPerSecond));
 
         NSError * error = nil;
         id<MTLLibrary> library = [g_device newLibraryWithSource:@(kPresentSource) options:nil error:&error];

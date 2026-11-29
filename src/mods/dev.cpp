@@ -237,6 +237,7 @@ unsigned int D3ModSceneSwap(unsigned int snoScene)
 #include "X/Client/CGame.h"
 #include "X/Common/Game.h"
 #include "X/Client/CPlayer.h"
+#include "X/Common/Player.h"
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/SceneCommon.h"
@@ -847,10 +848,28 @@ bool D3ModPhotoPlainColor()  // asked by PostFX.cpp, on the render thread
     return stCapture.eKind != CAPTURE_NONE;
 }
 
+// Cutscene.cpp; Cutscene.h does not declare it.
+void CutscenePlayActCutscene(const Act eAct, const BOOL fUseNoLogoVersion, void (*pfnOnFinishedCallback)(),
+                             int32 nControllerIndex);
+
 void D3ModDevToolsUpdate()
 {
     // In a game only; a key pressed before then waits.
     ActorCommonData * ptACD = CGameIsValid() ? ACDTryToGet(LocalPlayerACDGet()) : NULL;
+    // D3_CUTSCENE=<act, 1 to 5> plays that act's cinematic once the hero is first in a game
+    // (for checking cutscenes at other frame rates).
+    static bool bCutscenePlayed = false;
+    Player * ptPrimary = ptACD ? LocalPlayerGetPrimary() : NULL;
+    if (ptPrimary && !bCutscenePlayed && getenv("D3_CUTSCENE"))
+    {
+        bCutscenePlayed = true;
+        const int nAct = atoi(getenv("D3_CUTSCENE"));
+        if (nAct >= 1 && nAct <= 5)
+        {
+            CutscenePlayActCutscene((Act)(nAct - 1), FALSE, NULL, ptPrimary->nControllerIndex);
+            fprintf(stderr, "dev: playing act %d's cinematic\n", nAct);
+        }
+    }
     if (!ptACD)
     {
         if (stFree.bOn)

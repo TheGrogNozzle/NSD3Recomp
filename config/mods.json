@@ -51,6 +51,15 @@
     "pattern": "^[0-9]{1,3}$"
   },
   {
+    "id": "D3_MOD_VSYNC",
+    "title": "Vsync",
+    "group": "Display",
+    "description": "Show each frame in step with the display, so the picture never tears. The display then sets the frame rate (120 on a ProMotion Mac) unless a frame-rate cap is also chosen. Starting the game with D3_VSYNC=0 or 1 overrides it.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_FPS",
     "title": "Frame-rate counter",
     "group": "Display",

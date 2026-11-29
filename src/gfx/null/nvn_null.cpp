@@ -248,11 +248,29 @@ static void CommandBufferSignalEvent(void * commandBuffer, const EventState * ev
 // (MaxForegroundFPS, 150) still applies without a cap here. Game time is measured, not
 // counted in frames, so the game plays at the same speed at any rate.
 
+// D3_MOD_VSYNC=1 (or D3_VSYNC=1 at launch; 0 turns it off) has the Metal renderer present
+// in step with the display, which then paces the game at its refresh rate (up to 120 on a
+// ProMotion display) without tearing; with it, no cap is set here unless one is asked for.
+
 #ifndef D3_MOD_FPS_CAP
-#define D3_MOD_FPS_CAP 60
+#define D3_MOD_FPS_CAP -1
+#endif
+#ifndef D3_MOD_VSYNC
+#define D3_MOD_VSYNC 0
 #endif
 
 static int g_presentInterval = 1;
+
+extern "C" int d3_vsync(void)
+{
+    static int vsync = -1;
+    if (vsync < 0)
+    {
+        const char * env = getenv("D3_VSYNC");
+        vsync = env && *env ? atoi(env) != 0 : D3_MOD_VSYNC;
+    }
+    return vsync;
+}
 
 static int FpsCap()
 {
@@ -263,7 +281,7 @@ static int FpsCap()
         cap = env && *env ? atoi(env) : D3_MOD_FPS_CAP;
         if (cap < 0)
         {
-            cap = 0;
+            cap = d3_vsync() ? 0 : 60;  // the display paces, or the Switch's 60
         }
         if (cap)
         {
