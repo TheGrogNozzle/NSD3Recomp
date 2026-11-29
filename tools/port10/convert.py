@@ -269,8 +269,9 @@ LEAF_TRIANGLES = 4
 def build_collision_mesh(verts, tris):
     """verts: [(x,y,z)], tris: [(i1,i2,i3,material)] -> dict of 2.7.7 arrays and fields."""
     import math
-    lo = [min(v[k] for v in verts) for k in range(3)]
-    hi = [max(v[k] for v in verts) for k in range(3)]
+    # A mesh can have no triangles (PvP_Maze_Arena_01 has one, and no vertices either).
+    lo = [min((v[k] for v in verts), default=0.0) for k in range(3)]
+    hi = [max((v[k] for v in verts), default=0.0) for k in range(3)]
     center = [(lo[k] + hi[k]) / 2 for k in range(3)]
     extents = [max((hi[k] - lo[k]) / 2, 1e-3) * 1.001 for k in range(3)]
     unq = [extents[k] / 32767 for k in range(3)]
@@ -297,8 +298,9 @@ def build_collision_mesh(verts, tris):
         return max(-32767, min(32767, x))
     def build(ts, depth):
         height[0] = max(height[0], depth + 1)
-        blo = [min(boxes[t][0][k] for t in ts) for k in range(3)]
-        bhi = [max(boxes[t][1][k] for t in ts) for k in range(3)]
+        # Only an empty mesh reaches here with no triangles: its tree is one empty leaf.
+        blo = [min((boxes[t][0][k] for t in ts), default=0.0) for k in range(3)]
+        bhi = [max((boxes[t][1][k] for t in ts), default=0.0) for k in range(3)]
         me = len(nodes)
         nodes.append(None)
         box = [q(blo[k], k, False) for k in range(3)] + [q(bhi[k], k, True) for k in range(3)]
@@ -333,7 +335,8 @@ def rule_physmesh(cv, t10, s, t277, out, d):
         # The 1.0.x patches' collision files (version 21; the discs' are 15) already store the
         # later mesh, in 32-bit form: per 0x88-byte mesh, the centre at 0x20, the vertices
         # relative to it as four floats (serialize data at 0x60) and the triangles as seven
-        # shorts, three corners, three wings and the material (0x68); the tree (0x78) is
+        # shorts, three corners, three wings and the material (0x68, or seven ints at 0x70
+        # for meshes too big for shorts); the tree (0x78) is
         # rebuilt below, as for the discs' meshes.
         for m in range(size // 0x88):
             ms = cv.base + off + m * 0x88
@@ -345,6 +348,13 @@ def rule_physmesh(cv, t10, s, t277, out, d):
             for i in range(ts // 14):
                 a, b, cc, _, _, _, mat = cv.rd('<7H', cv.base + to + i * 14)
                 tris.append((a, b, cc, mat))
+            if not ts:
+                # A mesh of more than 65535 vertices (PvP_Maze_Arena_01) keeps its triangles
+                # as seven ints instead (0x70), the short array left empty.
+                to, ts = cv.rd('<2I', ms + 0x70)
+                for i in range(ts // 28):
+                    a, b, cc, _, _, _, mat = cv.rd('<7i', cv.base + to + i * 28)
+                    tris.append((a, b, cc, mat & 0xffff))
             meshes.append(build_collision_mesh(verts, tris))
     for m in range(size // 0x88 if not meshes else 0):
         ms = cv.base + off + m * 0x88
