@@ -241,10 +241,41 @@ static void CommandBufferSignalEvent(void * commandBuffer, const EventState * ev
 
 // ---- presenting ----
 // On the Switch, presenting a frame waits for the display, which is what paces the
-// game. With nothing to display, wait here instead: 60 frames a second divided by
-// the interval the game asked for.
+// game. With nothing to display, wait here instead: 60 frames a second (the Switch's
+// rate) divided by the interval the game asked for.
+// D3_MOD_FPS_CAP=N paces at N frames a second instead, and 0 not at all; D3_FPS_CAP=N
+// when starting the game does the same whatever the build says. The game's own limit
+// (MaxForegroundFPS, 150) still applies without a cap here. Game time is measured, not
+// counted in frames, so the game plays at the same speed at any rate.
+
+#ifndef D3_MOD_FPS_CAP
+#define D3_MOD_FPS_CAP 60
+#endif
 
 static int g_presentInterval = 1;
+
+static int FpsCap()
+{
+    static int cap = -1;
+    if (cap < 0)
+    {
+        const char * env = getenv("D3_FPS_CAP");
+        cap = env && *env ? atoi(env) : D3_MOD_FPS_CAP;
+        if (cap < 0)
+        {
+            cap = 0;
+        }
+        if (cap)
+        {
+            fprintf(stderr, "present: paced at %d frames a second\n", cap);
+        }
+        else
+        {
+            fprintf(stderr, "present: not paced\n");
+        }
+    }
+    return cap;
+}
 
 static void SetPresentInterval(void * window, int interval)
 {
@@ -255,8 +286,13 @@ static void SetPresentInterval(void * window, int interval)
 void d3_present_pace(void)
 {
     static uint64_t next;
+    const int cap = FpsCap();
+    if (cap == 0)
+    {
+        return;
+    }
     uint64_t now = NowNs();
-    uint64_t frame = 1000000000ull / 60 * g_presentInterval;
+    uint64_t frame = 1000000000ull / static_cast<uint64_t>(cap) * g_presentInterval;
     if (next < now || next > now + frame)
     {
         next = now;                 // first frame, or running behind: do not try to catch up

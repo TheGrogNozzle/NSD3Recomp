@@ -74,6 +74,16 @@ if(D3_MOD_FPS)
     message(STATUS "Mod: frame-rate counter")
     target_compile_definitions(d3_platform PRIVATE D3_MOD_FPS=1)
 endif()
+# D3_MOD_FPS_CAP=N paces presenting at N frames a second instead of the Switch's 60
+# (src/gfx/null/nvn_null.cpp); 0 leaves only the game's own limit of 150. D3_FPS_CAP=N when
+# starting the game overrides it.
+set(D3_MOD_FPS_CAP "" CACHE STRING "Mod: frame-rate cap; empty for the Switch's 60, 0 for none")
+if(D3_MOD_FPS_CAP MATCHES "^[0-9]+$")
+    message(STATUS "Mod: frame-rate cap ${D3_MOD_FPS_CAP}")
+    target_compile_definitions(d3_platform PRIVATE D3_MOD_FPS_CAP=${D3_MOD_FPS_CAP})
+elseif(D3_MOD_FPS_CAP)
+    message(FATAL_ERROR "D3_MOD_FPS_CAP must be a number")
+endif()
 # D3_MOD_GRAPHICS (set in cmake/DecompSources.cmake): the choices the Metal renderer
 # (src/gfx/metal/nvn_metal.mm) draws:
 #   Anisotropic    16x anisotropic filtering, so slanted textures such as the floor stay sharp;

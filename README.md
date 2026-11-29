@@ -347,6 +347,11 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   - `NoRestrictions`: items kept for later acts, for rifts, for hardcore heroes or for
     a season's unlocks drop anywhere.
   - `KadalaLegendaries`: every Kadala purchase is a legendary or set item.
+- `-DD3_MOD_FPS_CAP=120`: draw up to that many frames a second instead of the Switch's 60;
+  `0` leaves only the game's own limit of 150 (about 130 to 140 on an M-series Mac at
+  2560x1440). Game time is measured, not counted in frames, so the game plays at the same
+  speed: a scripted fight lasts the same 85 to 88 seconds at 60 and at 130. `D3_FPS_CAP=N`
+  when starting the game overrides it.
 - `-DD3_MOD_FPS=1`: a frame-rate counter in the window's top-left corner: frames per
   second, the time per frame, and how much of it the game's own work (CPU) and drawing
   (GPU) took, averaged over half a second and printed every ten seconds. `D3_FPS=0` or `1`

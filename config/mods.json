@@ -40,6 +40,17 @@
     "pattern": "^[0-9]{1,2}(\\.[0-9]{1,3})?$"
   },
   {
+    "id": "D3_MOD_FPS_CAP",
+    "title": "Frame-rate cap",
+    "group": "Display",
+    "description": "How many frames a second the game draws. The Switch runs at 60; 120 suits a 120 Hz (ProMotion) display; No cap leaves only the game's own limit of 150. The game plays at the same speed at any rate. Starting the game with D3_FPS_CAP=N overrides it.",
+    "type": "choice",
+    "choices": ["60", "120", "144", "0"],
+    "labels": ["60 (the Switch's)", "120", "144", "No cap"],
+    "default": "60",
+    "pattern": "^[0-9]{1,3}$"
+  },
+  {
     "id": "D3_MOD_FPS",
     "title": "Frame-rate counter",
     "group": "Display",
