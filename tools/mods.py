@@ -21,6 +21,8 @@ The page builds one of two game versions:
 
 --version picks the one selected at start (2.7.7 by default).
 
+A "Secret worlds" tab starts the game in a world nothing in it leads to (any build with
+dev.cpp's D3_LOAD_WORLD: Loose Files, Dev Tools, BlizzCon or a start world set).
 With the Loose Files mod built, a "1.0 arenas" tab runs tools/port10/port10.py: it sets up
 from the 1.0 discs in build/D3C1.0, ports arenas into the save folder's loose/ folder and
 starts the game in one.
@@ -142,6 +144,24 @@ try:
     from port10 import ARENAS
 except ImportError:
     ARENAS = {}
+
+
+# The secret worlds tab: worlds 2.7.7 ships that nothing in the game leads to (or, for the
+# first two, only an entrance that never stays), started with D3_LOAD_WORLD (src/mods/dev.cpp)
+# like tools/showcase/secrets.sh. They are the game's own files, so nothing needs porting.
+SECRET_WORLDS = [
+    ("a1dun_crypt_dev_hell", "Development Hell",
+     "The developers' crypt under the Act 1 graveyard; its Unburied carry the developers' names, Jay Wilson among them."),
+    ("a1trDun_Cave_QA_Well", "The Quality Well", "A small Act 1 cave, named for QA."),
+    ("X1_POF_DungeonLayout_Level_01", "Pages of Fate, level 1", "Reaper of Souls' cut Pages of Fate dungeon."),
+    ("X1_POF_DungeonLayout_Level_02", "Pages of Fate, level 2", "Its second level."),
+    ("X1_POF_DungeonBoss_01", "Pages of Fate, the boss arena", "The Skeletal Throne, where one of the cut bosses waited."),
+    ("X1_LR_HubWorld", "The rift hub", "A hub world for the rifts that the game never uses."),
+    ("X1_LR_Tileset_Monster_Prototypes", "Rift monster prototypes", "A rift test tileset."),
+    ("x1_fortress_TEMP_MalthaelArena", "Malthael's temporary arena", "A temporary arena for the Malthael fight, left in the files."),
+    ("X1_TEST_ChallengeTestWorld", "Challenge test world", "An empty test plane."),
+]
+SECRET_NAMES = {n for n, _, _ in SECRET_WORLDS}
 
 
 def arenas_status():
@@ -502,6 +522,7 @@ PAGE = r"""<!doctype html>
   #items td:last-child { text-align:right; width:1%; }
   #items button { padding:3px 12px; font-size:13px; }
   #themestate { padding:10px 14px; border-radius:10px; background:var(--raise); margin:0 0 16px; font-size:14px; }
+  #secretlist .n { color:var(--dim); font:12px ui-monospace, Menlo, monospace; }
   #themes td.n { color:var(--dim); font:12px ui-monospace, Menlo, monospace; }
   #themes td:last-child { text-align:right; width:1%; white-space:nowrap; }
   #themes button { padding:3px 12px; font-size:13px; }
@@ -540,6 +561,7 @@ PAGE = r"""<!doctype html>
     <button role="tab" data-tab="armory" id="armorytab" hidden>Armory</button>
     <button role="tab" data-tab="theme" id="themetab" hidden>Season theme</button>
     <button role="tab" data-tab="arenas" id="arenastab" hidden>1.0 arenas</button>
+    <button role="tab" data-tab="secrets" id="secretstab" hidden>Secret worlds</button>
     <button role="tab" data-tab="controls">Controls</button>
   </nav>
 </header>
@@ -618,6 +640,12 @@ PAGE = r"""<!doctype html>
   <div class="row" style="display:flex; gap:8px; margin-bottom:12px"><button id="arenasetup">Set up</button><button id="arenaall">Port all</button></div>
   <div class="tablewrap"><table id="arenalist"></table></div>
   <p class="note">The PvP arenas of Diablo III's 1.0 PC release (2012), converted from your own 1.0 discs by tools/port10. Put the discs' contents in build/D3C1.0 (Tome-1, Tome-2, Tome-3), then Set up once: it reads the 1.0 and 2.7.7 file layouts and takes a few minutes. Its first step needs the Unicorn emulator in a private Python environment: run python3 -m venv build/port10/venv, then build/port10/venv/bin/python3 -m pip install unicorn. Port converts an arena into the loose folder in your save folder (Port all does every arena in one go); Play starts the game in it with a throwaway developer hero, and in a normal game Nek the Brawler in New Tristram sends heroes to the ported arenas that look finished, starting at a random one. Each arena's area is called by its own name (1.0's, from your disc, for the four that had one). The list also has four other 1.0 worlds 2.7.7 lacks: the PvP Training Inn and Training Ground, Diablo's Taunt Realm in the Spire, and the ruined cathedral room 1.0's title screen showed (Tod_LoadScreen; a backdrop, its walls do not block). The Neph arena brings 1.0's BlizzCon PvP music. After updating, run Set up again (quick) before porting. Nothing converted leaves your computer. A few 1.0 actors are still left out (Keep's steam vents, the crypts' barricades). Progress shows in the build output.</p>
+</section>
+
+<section data-panel="secrets" id="secrets" hidden>
+  <p id="secretstate"></p>
+  <div class="tablewrap"><table id="secretlist"></table></div>
+  <p class="note">Worlds the game ships that nothing in it leads to. Play starts the game straight in one with a throwaway developer hero of each class, as the 1.0 arenas' Play does; quit to leave. They are the game's own files, so nothing is ported. Development Hell and the Quality Well can also be found in adventure mode with the SecretAreas event on: Development Hell at a crypt entrance in the Cemetery of the Forsaken, the Quality Well in the Old Ruins (each only in some layouts). Some are dark or unfinished: they were never lit or dressed for play.</p>
 </section>
 
 <section data-panel="controls" hidden>
@@ -1064,6 +1092,27 @@ $("arenas").addEventListener("click", async e => {
   else if (r && !b.dataset.arena) $("logbox").open = true;
 });
 
+// Secret worlds.
+let secretsDrawn = "";
+function drawSecrets(s) {
+  $("secretstab").hidden = !s.secrets;
+  if (!s.secrets) { if (!$("secrets").hidden) showTab("mods"); return; }
+  $("secretstate").textContent = !s.built ? "Build first." : s.running ? "The game is running; quit it to start another world." : "Ready.";
+  const key = JSON.stringify([s.built, s.running, s.building]);
+  if (key === secretsDrawn) return;
+  secretsDrawn = key;
+  const off = !s.built || s.running || s.building;
+  $("secretlist").innerHTML = "<tr><th>World</th><th></th><th></th></tr>" + s.secret_worlds.map(w =>
+    `<tr><td>${esc(w.title)}<br><span class="n">${esc(w.name)}</span></td><td>${esc(w.text)}</td>` +
+    `<td><button data-world="${esc(w.name)}"${off ? " disabled" : ""}>Play</button></td></tr>`).join("");
+}
+$("secrets").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-world]");
+  if (!b) return;
+  const r = await (await fetch(`/play?t=${T}`, {method: "POST", body: JSON.stringify({world: b.dataset.world})})).json();
+  $("secretstate").textContent = r.error ? r.error : "Starting…";
+});
+
 // Build and play.
 async function poll() {
   let s;
@@ -1086,6 +1135,7 @@ async function poll() {
   drawArmoryTab(s);
   drawTheme(s);
   drawArenas(s);
+  drawSecrets(s);
   if (s.lines.length) {
     const log = $("log");
     log.textContent += s.lines.join("\n") + "\n"; shown += s.lines.length; log.scrollTop = log.scrollHeight;
@@ -1156,7 +1206,11 @@ class Handler(BaseHTTPRequestHandler):
                         theme=theme_built(values), theme_status=read_json(theme_dir() / "status.json", None),
                         themes=read_json(theme_dir() / "themes.json", []),
                         rules=[{"name": n, "title": t, "text": d, "normal": on} for n, t, d, on in RULES], rule_states=read_rules(),
-                        loose=bool(values.get("D3_MOD_LOOSE_FILES")) and current_version() == "2.7.7", arenas=arenas_status())
+                        loose=bool(values.get("D3_MOD_LOOSE_FILES")) and current_version() == "2.7.7", arenas=arenas_status(),
+                        # D3_LOAD_WORLD is read by dev.cpp, built with any of these (DecompSources.cmake).
+                        secrets=current_version() == "2.7.7" and any(values.get(k) for k in
+                            ("D3_MOD_LOAD_WORLD", "D3_MOD_BLIZZCON", "D3_MOD_DEV_TOOLS", "D3_MOD_LOOSE_FILES")),
+                        secret_worlds=[{"name": n, "title": t, "text": d} for n, t, d in SECRET_WORLDS])
             return self.send(body)
         if self.path.startswith("/armory"):
             return self.send({"catalogue": read_json(cheats_dir() / "armory.json", None),
@@ -1304,8 +1358,8 @@ class Handler(BaseHTTPRequestHandler):
                 world = str(json.loads(body or b"{}").get("world", ""))
             except (ValueError, AttributeError):
                 world = ""
-            if world and world not in ARENAS:
-                return self.send({"error": "unknown arena"}, code=400)
+            if world and world not in ARENAS and world not in SECRET_NAMES:
+                return self.send({"error": "unknown world"}, code=400)
             if not game_running():
                 # The game's output, including the crash handler's call stack, goes to
                 # game.log in the build directory; the run before is kept as game.prev.log.
