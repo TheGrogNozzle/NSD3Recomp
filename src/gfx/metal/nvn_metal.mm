@@ -27,6 +27,7 @@
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
+#import <MetalFX/MetalFX.h>
 #include <atomic>
 #include <math.h>
 #include <mutex>
@@ -207,6 +208,7 @@ id<MTLCommandBuffer> g_commands;
 id<MTLRenderCommandEncoder> g_pass;
 TextureState * g_color;
 TextureState * g_depth;
+TextureState * g_lastDepth;     // the last depth target drawn with (the picture filters' depth)
 unsigned g_frame;
 id<MTLTexture> g_depthCopy, g_depthCopyOf;      // see CopyOfDepth
 unsigned g_drawIndex, g_drawsLastFrame;      // draws so far this frame, for D3_DRAW_SWEEP and D3_DRAW_LOG
@@ -552,6 +554,7 @@ void TextureFinalize(TextureState * t)
             EndPass();
             g_color = g_color == t ? nullptr : g_color;
             g_depth = g_depth == t ? nullptr : g_depth;
+            g_lastDepth = g_lastDepth == t ? nullptr : g_lastDepth;
         }
         CFRelease(t->metal);
         t->metal = nullptr;
@@ -602,6 +605,10 @@ void SetRenderTargets(void * cb, int numColors, TextureState * const * colors, c
         FlushClears();
         g_color = color;
         g_depth = depth;
+        if (depth)
+        {
+            g_lastDepth = depth;
+        }
         if (getenv("D3_DRAW_LOG") && g_frame == static_cast<unsigned>(atoi(getenv("D3_DRAW_LOG"))))
         {
             fprintf(stderr, "targets: colour %p (%dx%d format %d) depth %p, after draw %u\n", static_cast<void *>(color), color ? color->desc.width : 0,
@@ -1854,6 +1861,372 @@ void QueueFinish(void * queue)
     }
 }
 
+// ---- picture filters (src/mods/filters.cpp) ----
+// The game calls d3_scene_filters once its 3D picture is in the swap chain and before the
+// HUD is drawn over it, with the scene's depth buffer as the depth target. The picture is
+// copied, ambient occlusion is worked out from the depth into a half-size texture, and one
+// full-screen pass draws the filtered picture back over the swap chain.
+
+// Shared with src/mods/filters.cpp (keep the two in step).
+struct D3SceneFilters
+{
+    int look;
+    float strength;
+    float vignette, grain, fringe, crt, pixel;
+    float tiltshift, ao, fog, outline;
+    int upscale;
+    float proj[4];
+    int width, height;
+};
+
+const char * kFilterSource =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct V { float4 position [[position]]; float2 uv; };\n"
+    "vertex V filter_vertex(uint id [[vertex_id]]) {\n"
+    "    float2 p = float2((id << 1) & 2, id & 2);\n"
+    "    V v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); v.uv = float2(p.x, 1.0 - p.y); return v;\n"
+    "}\n"
+    // a: look, strength, vignette, grain; b: fringe, crt, pixel, tilt-shift;
+    // c: ao, fog, outline, time; proj: _11, _22, _33 (signed), _43;
+    // size: picture width, height, then the 3D picture's width and height in the depth buffer.
+    "struct P { float4 a, b, c, proj, size; };\n"
+    // Distance and view-space position from a depth value.
+    "float dist(constant P & p, float d) { return p.proj.w / (d - p.proj.z); }\n"
+    "float3 viewpos(constant P & p, float2 uv, float d) {\n"
+    "    float t = dist(p, d);\n"
+    "    return float3((uv.x * 2.0 - 1.0) * t / p.proj.x, (1.0 - uv.y * 2.0) * t / p.proj.y, t);\n"
+    "}\n"
+    "float depthat(depth2d<float> dt, constant P & p, float2 uv) {\n"
+    "    uint2 ip = uint2(clamp(uv * p.size.zw, float2(0.0), p.size.zw - 1.0));\n"
+    "    return dt.read(ip);\n"
+    "}\n"
+    "float noise(float2 q) { return fract(52.9829189 * fract(dot(q, float2(0.06711056, 0.00583715)))); }\n"
+    // Ambient occlusion: the share of a hemisphere around each point (its normal from the
+    // neighbouring depths) that nearby surfaces cover, from 12 samples on a spiral.
+    "fragment float ao_fragment(V v [[stage_in]], depth2d<float> dt [[texture(1)]], constant P & p [[buffer(0)]]) {\n"
+    "    float2 uv = v.uv;\n"
+    "    float d = depthat(dt, p, uv);\n"
+    "    if (d >= 0.99999) return 1.0;\n"
+    "    float3 c = viewpos(p, uv, d);\n"
+    "    float2 px = 1.0 / p.size.zw;\n"
+    "    float3 r = viewpos(p, uv + float2(px.x, 0), depthat(dt, p, uv + float2(px.x, 0)));\n"
+    "    float3 l = viewpos(p, uv - float2(px.x, 0), depthat(dt, p, uv - float2(px.x, 0)));\n"
+    "    float3 u = viewpos(p, uv - float2(0, px.y), depthat(dt, p, uv - float2(0, px.y)));\n"
+    "    float3 dn = viewpos(p, uv + float2(0, px.y), depthat(dt, p, uv + float2(0, px.y)));\n"
+    "    float3 dx = abs(r.z - c.z) < abs(c.z - l.z) ? r - c : c - l;\n"
+    "    float3 dy = abs(dn.z - c.z) < abs(c.z - u.z) ? dn - c : c - u;\n"
+    "    float3 n = normalize(cross(dx, dy));\n"
+    "    if (dot(n, -c) < 0.0) n = -n;\n"
+    "    const float R = 8.0;\n"
+    "    float rpx = clamp(R * p.proj.x * 0.5 * p.size.z / c.z, 6.0, 96.0);\n"
+    "    float a0 = noise(v.position.xy) * 6.2831853;\n"
+    "    float occ = 0.0;\n"
+    "    for (int i = 0; i < 12; i++) {\n"
+    "        float ang = a0 + float(i) * 2.3999632;\n"
+    "        float rad = sqrt((float(i) + 0.5) / 12.0) * rpx;\n"
+    "        float2 suv = uv + float2(cos(ang), sin(ang)) * rad * px;\n"
+    "        float sd = depthat(dt, p, suv);\n"
+    "        if (sd >= 0.99999) continue;\n"
+    "        float3 w = viewpos(p, suv, sd) - c;\n"
+    "        float len = length(w);\n"
+    "        occ += max(0.0, dot(n, w / max(len, 1e-4)) - 0.15) * saturate(1.0 - len / R);\n"
+    "    }\n"
+    "    return pow(saturate(1.0 - occ / 12.0 * 3.0), 1.6);\n"
+    "}\n"
+    "float3 grade(float3 c, int look) {\n"
+    "    float l = dot(c, float3(0.2126, 0.7152, 0.0722));\n"
+    "    switch (look) {\n"
+    "    case 1: c = mix(float3(l), c, 1.4); c = (c - 0.5) * 1.08 + 0.5; break;\n"
+    "    case 2: c = mix(float3(l), c, 0.55) * float3(1.04, 1.0, 0.86); c = (c - 0.5) * 1.15 + 0.48; break;\n"
+    "    case 3: c = float3((l - 0.5) * 1.35 + 0.5); break;\n"
+    "    case 4: c = float3(dot(c, float3(0.393, 0.769, 0.189)), dot(c, float3(0.349, 0.686, 0.168)), dot(c, float3(0.272, 0.534, 0.131))); break;\n"
+    "    case 5: c *= float3(1.08, 1.0, 0.88); break;\n"
+    "    case 6: c *= float3(0.88, 0.98, 1.1); break;\n"
+    "    case 7: { float3 o = select(1.0 - 2.0 * (1.0 - l) * (1.0 - c), 2.0 * l * c, float3(l) < 0.5);\n"
+    "              c = mix(float3(l), mix(c, o, 0.7), 0.75); } break;\n"
+    "    }\n"
+    "    return saturate(c);\n"
+    "}\n"
+    "fragment float4 filter_fragment(V v [[stage_in]], texture2d<float> t [[texture(0)]], depth2d<float> dt [[texture(1)]],\n"
+    "                                texture2d<float> aot [[texture(2)]], constant P & p [[buffer(0)]]) {\n"
+    "    constexpr sampler s(filter::linear, address::clamp_to_edge);\n"
+    "    float2 size = p.size.xy, uv = v.uv;\n"
+    "    if (p.b.z >= 2.0) uv = (floor(uv * size / p.b.z) + 0.5) * p.b.z / size;\n"
+    "    float3 c;\n"
+    "    float tilt = p.b.w * smoothstep(0.1, 0.45, abs(uv.y - 0.52));\n"
+    "    if (tilt > 0.01) {\n"
+    "        float rad = tilt * 0.012;\n"
+    "        float2 asp = float2(size.y / size.x, 1.0);\n"
+    "        c = float3(0.0);\n"
+    "        for (int i = 0; i < 24; i++) {\n"
+    "            float ang = float(i) * 2.3999632, r = sqrt((float(i) + 0.5) / 24.0) * rad;\n"
+    "            c += t.sample(s, uv + float2(cos(ang), sin(ang)) * r * asp).rgb;\n"
+    "        }\n"
+    "        c /= 24.0;\n"
+    "        c = mix(float3(dot(c, float3(0.2126, 0.7152, 0.0722))), c, 1.0 + 0.25 * p.b.w);\n"
+    "    } else {\n"
+    "        c = t.sample(s, uv).rgb;\n"
+    "    }\n"
+    "    if (p.b.x > 0.0) {\n"
+    "        float2 off = (uv - 0.5) * p.b.x * 0.012;\n"
+    "        c.r = t.sample(s, uv + off).r;\n"
+    "        c.b = t.sample(s, uv - off).b;\n"
+    "    }\n"
+    "    bool depth = p.c.x > 0.0 || p.c.y > 0.0 || p.c.z > 0.0;\n"
+    "    float d = depth ? depthat(dt, p, uv) : 1.0;\n"
+    "    if (p.c.x > 0.0) {\n"
+    "        float2 hp = 1.0 / float2(aot.get_width(), aot.get_height());\n"
+    "        float ao = 0.0;\n"
+    "        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) ao += aot.sample(s, uv + float2(x, y) * hp * 1.5).r;\n"
+    "        c *= mix(1.0, ao / 9.0, p.c.x);\n"
+    "        if (p.a.x > 99.5 && p.a.x < 100.5) return float4(float3(ao / 9.0), 1.0);\n"
+    "    }\n"
+    "    if (p.a.x > 100.5) return float4(float3(fract(dist(p, d) / 20.0)), 1.0);\n"
+    "    if (p.c.z > 0.0 && d < 0.99999) {\n"
+    "        float2 px = 1.0 / p.size.zw;\n"
+    "        float t0 = dist(p, d), e = 0.0;\n"
+    "        e = max(e, abs(dist(p, depthat(dt, p, uv + float2(px.x, 0))) - t0));\n"
+    "        e = max(e, abs(dist(p, depthat(dt, p, uv - float2(px.x, 0))) - t0));\n"
+    "        e = max(e, abs(dist(p, depthat(dt, p, uv + float2(0, px.y))) - t0));\n"
+    "        e = max(e, abs(dist(p, depthat(dt, p, uv - float2(0, px.y))) - t0));\n"
+    "        c *= 1.0 - p.c.z * 0.85 * smoothstep(0.015, 0.05, e / t0);\n"
+    "    }\n"
+    "    if (p.c.y > 0.0) {\n"
+    "        float tc = dist(p, depthat(dt, p, float2(0.5, 0.5)));\n"
+    "        float t0 = d < 0.99999 ? dist(p, d) : tc * 3.0;\n"
+    "        float f = p.c.y * smoothstep(tc * 0.85, tc * 1.7, t0);\n"
+    "        c = mix(c, float3(0.52, 0.55, 0.6), f * 0.85);\n"
+    "    }\n"
+    "    if (p.a.x > 0.0) c = mix(c, grade(c, int(p.a.x)), p.a.y);\n"
+    "    if (p.a.z > 0.0) {\n"
+    "        float r = length((v.uv - 0.5) * float2(size.x / size.y, 1.0)) / length(float2(size.x / size.y, 1.0) * 0.5);\n"
+    "        c *= 1.0 - p.a.z * 0.85 * smoothstep(0.4, 1.0, r);\n"
+    "    }\n"
+    "    if (p.b.y > 0.0) {\n"
+    "        float2 q = v.position.xy;\n"
+    "        float line = 0.5 + 0.5 * cos(q.y * 2.0943951);\n"
+    "        c *= 1.0 - p.b.y * 0.45 * (1.0 - line);\n"
+    "        uint m = uint(q.x) % 3;\n"
+    "        float3 mask = m == 0 ? float3(1.0, 0.75, 0.75) : m == 1 ? float3(0.75, 1.0, 0.75) : float3(0.75, 0.75, 1.0);\n"
+    "        c *= mix(float3(1.0), mask, p.b.y * 0.5) * (1.0 + 0.2 * p.b.y);\n"
+    "    }\n"
+    "    if (p.a.w > 0.0) {\n"
+    "        float n = noise(v.position.xy + fract(p.c.w * 7.31) * 512.0) - 0.5;\n"
+    "        c += n * p.a.w * 0.16;\n"
+    "    }\n"
+    "    if (p.b.z >= 2.0) c = floor(c * 24.0 + 0.5) / 24.0;\n"
+    "    return float4(saturate(c), 1.0);\n"
+    "}\n";
+
+double NowSeconds();
+
+struct FilterGpu
+{
+    float a[4], b[4], c[4], proj[4], size[4];
+};
+
+id<MTLLibrary> g_filterLibrary;
+NSMutableDictionary<NSNumber *, id<MTLRenderPipelineState>> * g_filterPipelines;
+id<MTLRenderPipelineState> g_aoPipeline;
+id<MTLTexture> g_aoTexture, g_noDepth;
+
+id<MTLRenderPipelineState> FilterPipeline(NSString * fragment, MTLPixelFormat format)
+{
+    NSError * error = nil;
+    if (!g_filterLibrary)
+    {
+        g_filterLibrary = [g_device newLibraryWithSource:@(kFilterSource) options:nil error:&error];
+        if (!g_filterLibrary)
+        {
+            fprintf(stderr, "filters: could not build the filter shaders: %s\n", error.localizedDescription.UTF8String);
+            return nil;
+        }
+    }
+    MTLRenderPipelineDescriptor * p = [MTLRenderPipelineDescriptor new];
+    p.vertexFunction = [g_filterLibrary newFunctionWithName:@"filter_vertex"];
+    p.fragmentFunction = [g_filterLibrary newFunctionWithName:fragment];
+    p.colorAttachments[0].pixelFormat = format;
+    id<MTLRenderPipelineState> state = [g_device newRenderPipelineStateWithDescriptor:p error:&error];
+    if (!state)
+    {
+        fprintf(stderr, "filters: could not build %s: %s\n", fragment.UTF8String, error.localizedDescription.UTF8String);
+    }
+    return state;
+}
+
+void SceneFilters(const D3SceneFilters & f)
+{
+    id<MTLTexture> color = Metal(g_color);
+    id<MTLTexture> depth = Metal(g_depth) ? Metal(g_depth) : Metal(g_lastDepth);
+    if (depth && (static_cast<int>(depth.width) < f.width || static_cast<int>(depth.height) < f.height))
+    {
+        depth = nil;        // not the scene's
+    }
+    static bool logged;
+    if (!logged)
+    {
+        logged = true;
+        fprintf(stderr, "filters: picture %lux%lu format %lu, depth %lux%lu format %lu\n",
+                static_cast<unsigned long>(color.width), static_cast<unsigned long>(color.height),
+                static_cast<unsigned long>(color.pixelFormat), static_cast<unsigned long>(depth.width),
+                static_cast<unsigned long>(depth.height), static_cast<unsigned long>(depth.pixelFormat));
+    }
+    if (!color)
+    {
+        return;
+    }
+    if (!g_filterPipelines)
+    {
+        g_filterPipelines = [NSMutableDictionary dictionary];
+    }
+    id<MTLRenderPipelineState> pipeline = g_filterPipelines[@(color.pixelFormat)];
+    if (!pipeline)
+    {
+        pipeline = FilterPipeline(@"filter_fragment", color.pixelFormat);
+        if (!pipeline)
+        {
+            return;
+        }
+        g_filterPipelines[@(color.pixelFormat)] = pipeline;
+    }
+    if (!g_noDepth)
+    {
+        MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float width:1 height:1 mipmapped:NO];
+        d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+        d.storageMode = MTLStorageModePrivate;
+        g_noDepth = [g_device newTextureWithDescriptor:d];
+        MTLRenderPassDescriptor * clear = [MTLRenderPassDescriptor renderPassDescriptor];
+        clear.depthAttachment.texture = g_noDepth;
+        clear.depthAttachment.loadAction = MTLLoadActionClear;
+        clear.depthAttachment.clearDepth = 1.0;
+        clear.depthAttachment.storeAction = MTLStoreActionStore;
+        FlushClears();
+        [[Commands() renderCommandEncoderWithDescriptor:clear] endEncoding];
+    }
+    const bool useDepth = depth && (f.ao > 0 || f.fog > 0 || f.outline > 0);
+    FilterGpu gpu = {};
+    gpu.a[0] = static_cast<float>(f.look);
+    // D3_FILTER_DEBUG=ao shows the ambient occlusion alone, =depth the distance in bands of 20.
+    static const char * debug = getenv("D3_FILTER_DEBUG");
+    if (debug && strcmp(debug, "ao") == 0)
+    {
+        gpu.a[0] = 100;
+    }
+    else if (debug && strcmp(debug, "depth") == 0)
+    {
+        gpu.a[0] = 101;
+    }
+    gpu.a[1] = f.strength;
+    gpu.a[2] = f.vignette;
+    gpu.a[3] = f.grain;
+    gpu.b[0] = f.fringe;
+    gpu.b[1] = f.crt;
+    gpu.b[2] = f.pixel;
+    gpu.b[3] = f.tiltshift;
+    gpu.c[0] = useDepth ? f.ao : 0;
+    gpu.c[1] = useDepth ? f.fog : 0;
+    gpu.c[2] = useDepth ? f.outline : 0;
+    gpu.c[3] = static_cast<float>(fmod(NowSeconds(), 1000.0));
+    memcpy(gpu.proj, f.proj, sizeof gpu.proj);
+    gpu.size[0] = static_cast<float>(color.width);
+    gpu.size[1] = static_cast<float>(color.height);
+    gpu.size[2] = static_cast<float>(f.width > 0 ? f.width : (depth ? depth.width : color.width));
+    gpu.size[3] = static_cast<float>(f.height > 0 ? f.height : (depth ? depth.height : color.height));
+    id<MTLTexture> picture = CopyOfTarget(color);           // ends the game's pass
+    id<MTLTexture> depthCopy = useDepth ? CopyOfDepth(depth) : g_noDepth;
+    if (gpu.c[0] > 0)
+    {
+        const NSUInteger w = (color.width + 1) / 2, h = (color.height + 1) / 2;
+        if (!g_aoTexture || g_aoTexture.width != w || g_aoTexture.height != h)
+        {
+            MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm width:w height:h mipmapped:NO];
+            d.usage = MTLTextureUsageShaderRead | MTLTextureUsageRenderTarget;
+            d.storageMode = MTLStorageModePrivate;
+            g_aoTexture = [g_device newTextureWithDescriptor:d];
+        }
+        if (!g_aoPipeline)
+        {
+            g_aoPipeline = FilterPipeline(@"ao_fragment", MTLPixelFormatR8Unorm);
+        }
+        if (g_aoPipeline)
+        {
+            MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
+            d.colorAttachments[0].texture = g_aoTexture;
+            d.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            d.colorAttachments[0].storeAction = MTLStoreActionStore;
+            id<MTLRenderCommandEncoder> pass = [Commands() renderCommandEncoderWithDescriptor:d];
+            [pass setRenderPipelineState:g_aoPipeline];
+            [pass setFragmentTexture:depthCopy atIndex:1];
+            [pass setFragmentBytes:&gpu length:sizeof gpu atIndex:0];
+            [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            [pass endEncoding];
+        }
+        else
+        {
+            gpu.c[0] = 0;
+        }
+    }
+    MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
+    d.colorAttachments[0].texture = color;
+    d.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+    d.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLRenderCommandEncoder> pass = [Commands() renderCommandEncoderWithDescriptor:d];
+    [pass setRenderPipelineState:pipeline];
+    [pass setFragmentTexture:picture atIndex:0];
+    [pass setFragmentTexture:depthCopy atIndex:1];
+    [pass setFragmentTexture:gpu.c[0] > 0 ? g_aoTexture : picture atIndex:2];
+    [pass setFragmentBytes:&gpu length:sizeof gpu atIndex:0];
+    [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [pass endEncoding];
+}
+
+// MetalFX upscaling (the filters' "upscale"): the game's picture, HUD included, is scaled
+// to the window's size by Apple's spatial upscaler instead of the present pass's bilinear
+// stretch. Only when the window is larger than the picture.
+std::atomic<int> g_upscale;
+id<MTLFXSpatialScaler> g_scaler;
+id<MTLTexture> g_upscaled;
+
+id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger height)
+{
+    if (!g_upscale || width <= source.width || height <= source.height)
+    {
+        return source;
+    }
+    if (!g_scaler || g_scaler.inputWidth != source.width || g_scaler.inputHeight != source.height ||
+        g_scaler.outputWidth != width || g_scaler.outputHeight != height || g_scaler.colorTextureFormat != source.pixelFormat)
+    {
+        MTLFXSpatialScalerDescriptor * d = [MTLFXSpatialScalerDescriptor new];
+        d.inputWidth = source.width;
+        d.inputHeight = source.height;
+        d.outputWidth = width;
+        d.outputHeight = height;
+        d.colorTextureFormat = source.pixelFormat;
+        d.outputTextureFormat = source.pixelFormat;
+        d.colorProcessingMode = MTLFXSpatialScalerColorProcessingModePerceptual;
+        g_scaler = [MTLFXSpatialScalerDescriptor supportsDevice:g_device] ? [d newSpatialScalerWithDevice:g_device] : nil;
+        if (!g_scaler)
+        {
+            fprintf(stderr, "filters: MetalFX upscaling is not available on this Mac\n");
+            g_upscale = 0;
+            return source;
+        }
+        MTLTextureDescriptor * t = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:source.pixelFormat width:width height:height mipmapped:NO];
+        t.usage = g_scaler.outputTextureUsage | MTLTextureUsageShaderRead;
+        t.storageMode = MTLStorageModePrivate;
+        g_upscaled = [g_device newTextureWithDescriptor:t];
+        fprintf(stderr, "filters: MetalFX upscaling %lux%lu to %lux%lu\n", static_cast<unsigned long>(source.width),
+                static_cast<unsigned long>(source.height), static_cast<unsigned long>(width), static_cast<unsigned long>(height));
+    }
+    g_scaler.colorTexture = source;
+    g_scaler.outputTexture = g_upscaled;
+    g_scaler.inputContentWidth = source.width;
+    g_scaler.inputContentHeight = source.height;
+    [g_scaler encodeToCommandBuffer:Commands()];
+    return g_upscaled;
+}
+
 // ---- presenting ----
 
 const char * kPresentSource =
@@ -2218,13 +2591,14 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         id<CAMetalDrawable> drawable = source ? [g_layer nextDrawable] : nil;
         if (drawable)
         {
+            id<MTLTexture> shown = Upscaled(source, drawable.texture.width, drawable.texture.height);
             MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
             d.colorAttachments[0].texture = drawable.texture;
             d.colorAttachments[0].loadAction = MTLLoadActionDontCare;
             d.colorAttachments[0].storeAction = MTLStoreActionStore;
             id<MTLRenderCommandEncoder> pass = [Commands() renderCommandEncoderWithDescriptor:d];
             [pass setRenderPipelineState:g_presentPipeline];
-            [pass setFragmentTexture:source atIndex:0];
+            [pass setFragmentTexture:shown atIndex:0];
             FpsOverlay overlay = {};
             if (FpsShown())
             {
@@ -2264,6 +2638,19 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
 }
 
 }  // namespace
+
+extern "C" void d3_scene_filters(const D3SceneFilters * filters)
+{
+    @autoreleasepool
+    {
+        SceneFilters(*filters);
+    }
+}
+
+extern "C" void d3_set_upscale(int on)
+{
+    g_upscale = on;
+}
 
 extern "C" void d3_present_size(int * width, int * height)
 {

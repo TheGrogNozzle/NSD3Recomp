@@ -199,6 +199,53 @@ def theme_built(values):
     return bool(values.get("D3_MOD_THEME")) or "DoubleBloodShards" in events or "DoubleRiftKeystones" in events
 
 
+# The picture filters (src/mods/filters.cpp reads <save>/filters.txt, "name value" a line).
+FILTER_LOOKS = ["none", "vivid", "gritty", "noir", "sepia", "warm", "cold", "bleach"]
+FILTER_SLIDERS = ["strength", "vignette", "grain", "fringe", "crt", "tiltshift", "ao", "fog", "outline"]
+FILTER_PIXEL = [0, 2, 3, 4, 6, 8]
+
+
+def read_filters():
+    values = {"look": "none", "strength": 1.0, "pixel": 0, "retro": 0, "upscale": 0}
+    values.update({k: 0.0 for k in FILTER_SLIDERS if k != "strength"})
+    try:
+        for line in (save_dir() / "filters.txt").read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 2 and parts[0] in values:
+                values[parts[0]] = parts[1] if parts[0] == "look" else float(parts[1])
+    except (OSError, ValueError):
+        pass
+    return values
+
+
+def write_filters(asked):
+    lines = []
+    look = str(asked.get("look", "none"))
+    if look in FILTER_LOOKS and look != "none":
+        lines.append(f"look {look}")
+    for k in FILTER_SLIDERS:
+        try:
+            v = min(1.0, max(0.0, float(asked.get(k, 1.0 if k == "strength" else 0.0))))
+        except (TypeError, ValueError):
+            continue
+        if v != (1.0 if k == "strength" else 0.0):
+            lines.append(f"{k} {v:.2f}")
+    try:
+        pixel = int(asked.get("pixel", 0))
+    except (TypeError, ValueError):
+        pixel = 0
+    if pixel in FILTER_PIXEL and pixel:
+        lines.append(f"pixel {pixel}")
+    for k in ("retro", "upscale"):
+        if asked.get(k):
+            lines.append(f"{k} 1")
+    folder = save_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    temporary = folder / "filters.txt.tmp"
+    temporary.write_text("".join(l + "\n" for l in lines))
+    temporary.replace(folder / "filters.txt")
+
+
 # A season theme request (src/mods/theme.cpp reads the same): a season, off or default.
 THEME = re.compile(r"^(1[4-9]|2[0-9]|3[0-7]|off|default)$")
 
@@ -229,6 +276,7 @@ RULES = [
     ("NO_EXPERIENCE", "No experience", "Kills and quests give no experience.", False),
     ("LIMIT_WEAPON_EFFECTS", "Fewer weapon effects", "Weapons draw fewer of their glow and trail effects.", False),
     ("NO_AREA_DAMAGE", "No Area Damage", "The Area Damage stat does nothing (a server switch).", False),
+    ("HERO_NO_DAMAGE", "Hero takes no damage", "Monsters still attack, but your life never drops (a cheat of ours).", False),
     ("NO_DOT_AREA_DAMAGE", "No Area Damage from damage over time", "Damage over time no longer sets off Area Damage (a server switch).", False),
     ("ALLOW_TOWN_PORTALS", "Town portals", "Off: Town Portal cannot be used.", True),
     ("QUEST_UI", "Quest journal", "Off: the quest journal cannot be opened.", True),
@@ -522,6 +570,9 @@ PAGE = r"""<!doctype html>
   #items td:last-child { text-align:right; width:1%; }
   #items button { padding:3px 12px; font-size:13px; }
   #themestate { padding:10px 14px; border-radius:10px; background:var(--raise); margin:0 0 16px; font-size:14px; }
+  .filtergrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px 18px; }
+  .filtergrid label { display:flex; flex-direction:column; gap:4px; font-size:13.5px; color:var(--dim); }
+  .filtergrid label.check { flex-direction:row; align-items:center; gap:8px; color:inherit; }
   #secretlist .n { color:var(--dim); font:12px ui-monospace, Menlo, monospace; }
   #themes td.n { color:var(--dim); font:12px ui-monospace, Menlo, monospace; }
   #themes td:last-child { text-align:right; width:1%; white-space:nowrap; }
@@ -562,6 +613,7 @@ PAGE = r"""<!doctype html>
     <button role="tab" data-tab="theme" id="themetab" hidden>Season theme</button>
     <button role="tab" data-tab="arenas" id="arenastab" hidden>1.0 arenas</button>
     <button role="tab" data-tab="secrets" id="secretstab" hidden>Secret worlds</button>
+    <button role="tab" data-tab="filters" id="filterstab" hidden>Filters</button>
     <button role="tab" data-tab="controls">Controls</button>
   </nav>
 </header>
@@ -646,6 +698,28 @@ PAGE = r"""<!doctype html>
   <p id="secretstate"></p>
   <div class="tablewrap"><table id="secretlist"></table></div>
   <p class="note">Worlds the game ships that nothing in it leads to. Play starts the game straight in one with a throwaway developer hero of each class, as the 1.0 arenas' Play does; quit to leave. They are the game's own files, so nothing is ported. Development Hell and the Quality Well can also be found in adventure mode with the SecretAreas event on: Development Hell at a crypt entrance in the Cemetery of the Forsaken, the Quality Well in the Old Ruins (each only in some layouts). Some are dark or unfinished: they were never lit or dressed for play.</p>
+</section>
+
+<section data-panel="filters" id="filters" hidden>
+  <p class="hint">Changes reach the game within a second, while you play, and are kept for the next start. They are drawn under the HUD, so menus and text stay sharp.</p>
+  <div class="filtergrid">
+    <label>Look <select id="f_look"></select></label>
+    <label>Look strength <input type="range" id="f_strength" min="0" max="1" step="0.05"></label>
+    <label>Vignette <input type="range" id="f_vignette" min="0" max="1" step="0.05"></label>
+    <label>Film grain <input type="range" id="f_grain" min="0" max="1" step="0.05"></label>
+    <label>Colour fringing <input type="range" id="f_fringe" min="0" max="1" step="0.05"></label>
+    <label>Scanlines (CRT) <input type="range" id="f_crt" min="0" max="1" step="0.05"></label>
+    <label>Pixel art <select id="f_pixel"></select></label>
+    <label>Tilt-shift (miniature) <input type="range" id="f_tiltshift" min="0" max="1" step="0.05"></label>
+    <label>Ambient occlusion <input type="range" id="f_ao" min="0" max="1" step="0.05"></label>
+    <label>Distance fog <input type="range" id="f_fog" min="0" max="1" step="0.05"></label>
+    <label>Outlines <input type="range" id="f_outline" min="0" max="1" step="0.05"></label>
+    <label class="check"><input type="checkbox" id="f_retro"> Darkening of Tristram (Diablo 1 look)</label>
+    <label class="check"><input type="checkbox" id="f_upscale"> MetalFX upscaling</label>
+  </div>
+  <div class="row" style="display:flex; gap:8px; margin-top:12px"><button id="f_reset">All off</button></div>
+  <p id="filterstate" class="sub"></p>
+  <p class="note">Looks: vivid (richer colour), gritty (muted and brown, like Diablo II), noir (black and white), sepia, warm, cold and bleach bypass. Tilt-shift blurs the top and bottom of the picture so the world looks like a model. Ambient occlusion darkens corners and where things meet the ground, which the game itself never draws; fog and outlines also read the depth of the picture. The Darkening of Tristram look is the 2017 anniversary event's own filter (low resolution, dithering, fewer animation frames), switched on for every area. MetalFX upscaling scales the game's picture to the window with Apple's upscaler when the window is larger than the picture; pair it with a lower resolution under Higher resolution for speed.</p>
 </section>
 
 <section data-panel="controls" hidden>
@@ -1092,6 +1166,39 @@ $("arenas").addEventListener("click", async e => {
   else if (r && !b.dataset.arena) $("logbox").open = true;
 });
 
+// Picture filters.
+const F_SLIDERS = ["strength", "vignette", "grain", "fringe", "crt", "tiltshift", "ao", "fog", "outline"];
+let filtersDrawn = false, filterTimer = 0;
+function drawFilters(s) {
+  $("filterstab").hidden = !s.filters;
+  if (!s.filters) { if (!$("filters").hidden) showTab("mods"); return; }
+  if (filtersDrawn) return;
+  filtersDrawn = true;
+  $("f_look").innerHTML = ["none", "vivid", "gritty", "noir", "sepia", "warm", "cold", "bleach"].map(l =>
+    `<option value="${l}">${l === "bleach" ? "bleach bypass" : l}</option>`).join("");
+  $("f_pixel").innerHTML = [0, 2, 3, 4, 6, 8].map(n => `<option value="${n}">${n ? n + " px" : "off"}</option>`).join("");
+  setFilters(s.filter_values);
+}
+function setFilters(v) {
+  $("f_look").value = v.look; $("f_pixel").value = String(v.pixel | 0);
+  F_SLIDERS.forEach(k => $("f_" + k).value = v[k]);
+  $("f_retro").checked = !!v.retro; $("f_upscale").checked = !!v.upscale;
+}
+function sendFilters() {
+  clearTimeout(filterTimer);
+  filterTimer = setTimeout(async () => {
+    const v = {look: $("f_look").value, pixel: +$("f_pixel").value, retro: $("f_retro").checked, upscale: $("f_upscale").checked};
+    F_SLIDERS.forEach(k => v[k] = +$("f_" + k).value);
+    const r = await (await fetch(`/filters?t=${T}`, {method: "POST", body: JSON.stringify(v)})).json();
+    $("filterstate").textContent = r.error ? r.error : "Sent.";
+  }, 150);
+}
+$("filters").addEventListener("input", sendFilters);
+$("f_reset").addEventListener("click", () => {
+  setFilters({look: "none", strength: 1, pixel: 0, retro: 0, upscale: 0, vignette: 0, grain: 0, fringe: 0, crt: 0, tiltshift: 0, ao: 0, fog: 0, outline: 0});
+  sendFilters();
+});
+
 // Secret worlds.
 let secretsDrawn = "";
 function drawSecrets(s) {
@@ -1136,6 +1243,7 @@ async function poll() {
   drawTheme(s);
   drawArenas(s);
   drawSecrets(s);
+  drawFilters(s);
   if (s.lines.length) {
     const log = $("log");
     log.textContent += s.lines.join("\n") + "\n"; shown += s.lines.length; log.scrollTop = log.scrollHeight;
@@ -1210,7 +1318,8 @@ class Handler(BaseHTTPRequestHandler):
                         # D3_LOAD_WORLD is read by dev.cpp, built with any of these (DecompSources.cmake).
                         secrets=current_version() == "2.7.7" and any(values.get(k) for k in
                             ("D3_MOD_LOAD_WORLD", "D3_MOD_BLIZZCON", "D3_MOD_DEV_TOOLS", "D3_MOD_LOOSE_FILES")),
-                        secret_worlds=[{"name": n, "title": t, "text": d} for n, t, d in SECRET_WORLDS])
+                        secret_worlds=[{"name": n, "title": t, "text": d} for n, t, d in SECRET_WORLDS],
+                        filters=bool(values.get("D3_MOD_FILTERS")) and current_version() == "2.7.7", filter_values=read_filters())
             return self.send(body)
         if self.path.startswith("/armory"):
             return self.send({"catalogue": read_json(cheats_dir() / "armory.json", None),
@@ -1294,6 +1403,15 @@ class Handler(BaseHTTPRequestHandler):
             temporary = folder / "request.txt.tmp"
             temporary.write_text(request + "\n")
             temporary.replace(folder / "request.txt")
+            return self.send({"ok": True})
+        if self.path.startswith("/filters"):
+            try:
+                asked = json.loads(body or b"{}")
+                if not isinstance(asked, dict):
+                    raise ValueError
+            except ValueError:
+                return self.send({"error": "bad request"}, code=400)
+            write_filters(asked)
             return self.send({"ok": True})
         if self.path.startswith("/rules"):
             try:

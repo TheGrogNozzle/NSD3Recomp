@@ -253,6 +253,19 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   on water. Ambient occlusion is not offered: the game can be made to draw it, but
   the Switch's material shaders never read it. The game's clutter and physics detail
   are already at their highest. Turn it off with `-DD3_MOD_GRAPHICS=`.
+- `-DD3_MOD_FILTERS=1`: picture filters, switched while the game runs from the Mods page's
+  Filters tab (it writes `<save>/filters.txt`; see `src/mods/filters.cpp`). Colour looks
+  (vivid, gritty, noir, sepia, warm, cold, bleach bypass), vignette, film grain, colour
+  fringing, scanlines, pixel art, tilt-shift, and three that read the depth buffer:
+  ambient occlusion (worked out by the Metal renderer itself, since the game's own SSAO
+  never reaches the Switch's materials), distance fog and outlines. They are drawn once
+  the 3D picture is finished and before the HUD, so menus and text are left alone.
+  `retro` puts every area in the Darkening of Tristram's Diablo 1 look (the 2017
+  anniversary event's filter: every area is given that dungeon's weather, whose colour
+  grade, lights and retro switch make the look), and
+  `upscale` scales the picture to the window with Apple's MetalFX spatial upscaler when
+  the window is larger. Starting the game with `D3_FILTERS=<file>` reads another file;
+  `D3_FILTER_DEBUG=ao` or `depth` shows the ambient occlusion or the distances alone.
 - `-DD3_MOD_CAMERA_DISTANCE=1.5`: move the in-game camera to that multiple of its
   normal distance from the hero. Turn it off with `-DD3_MOD_CAMERA_DISTANCE=`.
 - `-DD3_MOD_SEASON=1`: make that season number active without the online service,

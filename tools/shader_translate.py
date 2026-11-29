@@ -314,6 +314,26 @@ class Translator:
             return (first + " " + second).strip()
         if op == "iadd":
             return self.set_u(o[0], f"{self.u(o[1])} + {self.u(o[2])}")
+        if op == "iadd3":
+            # a + b + c; .rs/.ls shift a + b right/left by 16 before c is added (with xmad,
+            # the high half of a 32-bit multiply).
+            if any(x not in ("rs", "ls") for x in fl):
+                return None
+            ab = f"({self.u(o[1])} + {self.u(o[2])})"
+            if "rs" in fl:
+                ab = f"({ab} >> 16)"
+            elif "ls" in fl:
+                ab = f"({ab} << 16)"
+            return self.set_u(o[0], f"{ab} + {self.u(o[3])}")
+        if op == "imnmx":
+            # Integer min (predicate true) or max, signed unless .u32.
+            if any(x not in ("s32", "u32") for x in fl):
+                return None
+            if "u32" in fl:
+                a, b = self.u(o[1]), self.u(o[2])
+                return self.set_u(o[0], f"{self.p(o[3])} ? min({a}, {b}) : max({a}, {b})")
+            a, b = f"int({self.u(o[1])})", f"int({self.u(o[2])})"
+            return self.set_u(o[0], f"uint({self.p(o[3])} ? min({a}, {b}) : max({a}, {b}))")
         if op == "shl":
             return self.set_u(o[0], f"{self.u(o[1])} << ({self.u(o[2])} & 31u)")
         if op == "shr":
@@ -388,7 +408,8 @@ class Translator:
 
     def xmad(self, fl, o):
         # 16-bit multiply-add, the building block of 32-bit integer multiplies.
-        if any(x not in ("psl",) for x in fl):
+        # .chi/.clo take the high/low 16 bits of the addend.
+        if any(x not in ("psl", "chi", "clo") for x in fl):
             return None
         a = self.u(o[1])
         a16 = f"({a} >> 16)" if "h1" in o[1][1] else f"({a} & 0xffffu)"
@@ -397,7 +418,12 @@ class Translator:
         prod = f"({a16} * {b16})"
         if "psl" in fl:
             prod = f"({prod} << 16)"
-        return self.set_u(o[0], f"{prod} + {self.u(o[3])}")
+        c = self.u(o[3])
+        if "chi" in fl:
+            c = f"({c} >> 16)"
+        elif "clo" in fl:
+            c = f"({c} & 0xffffu)"
+        return self.set_u(o[0], f"{prod} + {c}")
 
     def load(self, fl, o):
         t = o[1][0]

@@ -134,6 +134,25 @@ endif()
 #                is on, as on PC (water reflecting the scene). Not yet seen on water.
 # Ambient occlusion (SSAO) is not offered: the game can be made to draw it, but the
 # Switch's material shaders were built without reading it, so nothing changes.
+# D3_MOD_FILTERS=1: picture filters (colour looks, vignette, grain, colour fringing,
+# scanlines, pixel art, tilt-shift, ambient occlusion, fog, outlines, the Darkening of
+# Tristram's retro look, MetalFX upscaling), switched while the game runs from the Mods page's
+# Filters tab (<save>/filters.txt). src/mods/filters.cpp is called once the 3D picture is in
+# the swap chain and before the HUD is drawn, and the Metal renderer draws the filters.
+set(D3_MOD_FILTERS "" CACHE STRING "Mod: picture filters, switched from the Mods page; 1 to turn on, empty for off")
+if(D3_MOD_FILTERS)
+    message(STATUS "Mod: picture filters")
+    d3_patch_source("X/Client/CGame.cpp"
+        --replace "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON>"
+                  "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON> { void D3ModSceneFilters(RWindow &, const IRect2D &)$<SEMICOLON> D3ModSceneFilters(tRWindow, rectViewport3D)$<SEMICOLON> }")
+    d3_patch_source("X/Client/Weather.cpp"
+        --replace "void Weather::Update("
+                  "SNO D3ModFiltersWeather(SNO)$<SEMICOLON> void Weather::Update("
+        --replace "    SNO snoWeatherToUse = GetWeatherToUse(tRWindow)$<SEMICOLON>"
+                  "    SNO snoWeatherToUse = D3ModFiltersWeather(GetWeatherToUse(tRWindow))$<SEMICOLON>")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/filters.cpp")
+endif()
+
 set(D3_MOD_GRAPHICS "" CACHE STRING "Mod: picture improvements (Anisotropic, TextureDetail, Sharpen, Shadows, Reflections; comma-separated); empty for off")
 string(REPLACE "," ";" _gfx_options "${D3_MOD_GRAPHICS}")
 if("Shadows" IN_LIST _gfx_options)

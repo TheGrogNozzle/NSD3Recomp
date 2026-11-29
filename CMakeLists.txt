@@ -193,6 +193,6 @@ if(TARGET d3_extracted)
     target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
     target_link_libraries(d3 PRIVATE "${D3_LIBCXX_ROOT}/lib/c++/libc++.a" "${D3_LIBCXX_ROOT}/lib/c++/libc++abi.a")
     target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
-        "-framework ImageIO" "-framework CoreGraphics")
+        "-framework ImageIO" "-framework CoreGraphics" "-framework MetalFX")
     set_target_properties(d3_decomp PROPERTIES EXCLUDE_FROM_ALL OFF)
 endif()

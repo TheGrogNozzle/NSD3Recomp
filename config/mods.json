@@ -31,6 +31,15 @@
     ]
   },
   {
+    "id": "D3_MOD_FILTERS",
+    "title": "Picture filters",
+    "group": "Display",
+    "description": "Looks and effects for the game's picture, switched while you play from the Filters tab: colour looks (vivid, gritty, noir, sepia, warm, cold, bleach bypass), vignette, film grain, colour fringing, scanlines, pixel art, tilt-shift (the world as a miniature), ambient occlusion, distance fog, outlines, the Darkening of Tristram's Diablo 1 look everywhere, and Apple's MetalFX upscaling. They are drawn under the HUD, so menus and text stay sharp. All start off.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_CAMERA_DISTANCE",
     "title": "Pulled-back camera",
     "group": "Display",

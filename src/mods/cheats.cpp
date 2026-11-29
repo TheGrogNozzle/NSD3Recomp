@@ -59,6 +59,7 @@
 #include "BlizzardCore/Include/Blizzard/String.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -635,9 +636,44 @@ const Rule kRules[] = {
     {"IGNORE_DURABILITY_LOSS", GPF_IGNORE_DURABILITY_LOSS, NULL},
     {"NO_AREA_DAMAGE", -1, &s_varGameDisableAreaDamage},
     {"NO_DOT_AREA_DAMAGE", -1, &s_varGameDisableDOTAreaDamage},
+    {"HERO_NO_DAMAGE", -1, NULL},   // ours: see HeroNoDamage
 };
 
 std::atomic<unsigned long long> gRulesOn(0), gRulesOff(0);
+bool gHeroNoDamage;
+
+// HERO_NO_DAMAGE (or D3_HERO_NO_DAMAGE=1 at start-up, which the showcase captures use): the
+// hero absorbs all damage, as hirelings absorb part of theirs (SHireling.cpp), so monsters
+// still attack but life never drops and the screen never flashes red. Making the hero
+// ATTRIBUTE_INVULNERABLE instead would stop monsters swinging at all. Life is topped up too,
+// for damage that does not go through the absorb (falls, scripted hits).
+void HeroNoDamage(ActorCommonData & tACD)
+{
+    static bool s_bSet;
+    static const bool s_bEnv = getenv("D3_HERO_NO_DAMAGE") && atoi(getenv("D3_HERO_NO_DAMAGE")) != 0;
+    const bool bOn = gHeroNoDamage || s_bEnv;
+    if (bOn)
+    {
+        if (tACD.AttributesGetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL) != 1.0f)
+        {
+            tACD.AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 1.0f);
+        }
+        const float flMax = tACD.AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL);
+        if (flMax > 0.0f && tACD.AttributesGetFloat(ATTRIBUTE_HITPOINTS_CUR) < flMax)
+        {
+            tACD.AttributesSetFloat(ATTRIBUTE_HITPOINTS_CUR, flMax);
+        }
+    }
+    else if (s_bSet)
+    {
+        tACD.AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 0.0f);
+    }
+    if (bOn != s_bSet)
+    {
+        fprintf(stderr, "cheats: hero takes %s\n", bOn ? "no damage" : "damage again");
+    }
+    s_bSet = bOn;
+}
 
 void ReadRules()
 {
@@ -692,6 +728,7 @@ void ReadRules()
     }
     gRulesOn = on;
     gRulesOff = off;
+    gHeroNoDamage = summary.find("HERO_NO_DAMAGE on") != std::string::npos;
     Say("game rules: " + (summary.empty() ? std::string("the game's own") : summary));
 }
 
@@ -759,6 +796,7 @@ void D3ModCheatsUpdate()
     }
     d3_input_in_game();
     TraceFight();
+    HeroNoDamage(*ptACD);
 
     static ACDID idListedHero = ACDID_INVALID;
     if (idListedHero != ptACD->id)
