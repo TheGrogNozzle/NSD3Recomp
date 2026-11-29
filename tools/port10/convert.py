@@ -329,7 +329,24 @@ def rule_physmesh(cv, t10, s, t277, out, d):
     f10 = [f for f in T10['PhysMesh']['fields'] if f['type'] == 'DT_VARIABLEARRAY'][0]
     off, size = cv.ser10(s + f10['offset'], f10)
     meshes = []
-    for m in range(size // 0x88):
+    if cv.rd('<I', 4)[0] >= 21:
+        # The 1.0.x patches' collision files (version 21; the discs' are 15) already store the
+        # later mesh, in 32-bit form: per 0x88-byte mesh, the centre at 0x20, the vertices
+        # relative to it as four floats (serialize data at 0x60) and the triangles as seven
+        # shorts, three corners, three wings and the material (0x68); the tree (0x78) is
+        # rebuilt below, as for the discs' meshes.
+        for m in range(size // 0x88):
+            ms = cv.base + off + m * 0x88
+            c = cv.rd('<3f', ms + 0x20)
+            vo, vs = cv.rd('<2I', ms + 0x60)
+            to, ts = cv.rd('<2I', ms + 0x68)
+            verts = [tuple(a + b for a, b in zip(cv.rd('<3f', cv.base + vo + i * 16), c)) for i in range(vs // 16)]
+            tris = []
+            for i in range(ts // 14):
+                a, b, cc, _, _, _, mat = cv.rd('<7H', cv.base + to + i * 14)
+                tris.append((a, b, cc, mat))
+            meshes.append(build_collision_mesh(verts, tris))
+    for m in range(size // 0x88 if not meshes else 0):
         ms = cv.base + off + m * 0x88
         vf = {f['offset']: f for f in T10['CollisionMesh']['fields']}
         vo, vs = cv.ser10(ms + 0x30, vf[0x30])

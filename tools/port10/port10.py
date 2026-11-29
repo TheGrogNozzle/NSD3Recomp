@@ -12,6 +12,7 @@ repository: every input comes from your own copies of the two versions, and the 
 stay on your computer.
 
     python3 tools/port10/port10.py setup [--disc build/D3C1.0] [--game game/2.7.7] [--d3 BUILD/d3]
+    python3 tools/port10/port10.py update [--patches build/D3C1.0/d3-update107us]
     python3 tools/port10/port10.py list
     python3 tools/port10/port10.py port PvP_Neph_Arena [more arenas] [--out FOLDER]
     python3 tools/port10/port10.py selftest
@@ -24,6 +25,13 @@ setup     reads what the conversion needs into build/port10/:
               with D3_DUMP_TYPES and quits once it has written them);
             CoreTOC.dat (2.7.7's file list) and a few 2.7.7 files used as templates,
               from game/2.7.7/romfs/CPKs.
+update    applies the 1.0.x patches (to 1.0.7, build 14633: a folder of MPQ archives in base/,
+          enUS/, Win/ and Updates/) to the disc's files (mpq.py) and keeps the files they add
+          or change in build/port10/update/. From then on port uses those versions: the
+          revised arenas (Keep, Caldeum Sewers, Nephalem, Caldeum Outskirts, with team
+          starts) and the arenas 1.0.7 added (Leoric's Garden, Zoltun Kulle Small, the Duel
+          Box). Delete that folder to port the disc's versions again. The original Zoltun
+          Kulle Arena, which 1.0.7 removed, still comes from the disc.
 list      the arenas on the disc, with their scenes.
 port      converts arenas into the loose folder (default save/2.7.7/loose) and adds their
           files to its index.txt. Start one with D3_LOAD_WORLD=<the world's name>.
@@ -31,13 +39,15 @@ selftest  converts a marker set that both versions ship (trDun_ButcherLair_Jump)
           compares it with 2.7.7's own copy.
 
 --disc is the folder holding the 1.0 discs' contents (Tome-1, Tome-2, Tome-3, each with
-"Diablo III/Data_D3/PC/MPQs/<archive>.MPQ/<group>/<file>" extracted).
+"Diablo III/Data_D3/PC/MPQs/<archive>.MPQ/<group>/<file>" extracted). The patches stay as
+the MPQ archives they come in.
 """
 import argparse
 import glob
 import json
 import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -47,6 +57,7 @@ sys.path.insert(0, str(HERE))
 import check  # noqa: E402
 import convert  # noqa: E402
 import cpk  # noqa: E402
+import mpq  # noqa: E402
 import sound  # noqa: E402
 import texture  # noqa: E402
 import world  # noqa: E402
@@ -117,6 +128,12 @@ ARENAS = {
     # of that name is the load screen's; it does not place this scene, so pairing them is
     # ours.
     "Tod_LoadScreen": ["trDun_StartScreen"],
+    # Added by the 1.0.x patches (port10.py update): two arenas from build 12480 and, from
+    # 14633, a dueling room with twelve numbered destinations. 1.0.7's PvP_Duel_Small and
+    # PvP_Duel_Small_Multi are left out: 2.7.7 ships its own worlds and tiles of those names.
+    "PvP_LeoricsGarden_Arena": ["PvP_LeoricsGarden_Arena"],
+    "PvP_Zolt_Small_Arena": ["PvP_Zolt_Small_Arena"],
+    "PvP_Duel_Box": ["PvP_Duel_Box"],
 }
 # Worlds that are not for dueling: the template's dueling flag and script are taken off and
 # their scenes get this 2.7.7 level area instead of the dueling world's.
@@ -124,12 +141,17 @@ NOT_DUELING = {
     "a4dun_Spire_Diablo_TauntRealm": "a4dun_Diablo_ShadowRealm_01",
     "Tod_LoadScreen": "a1_trDun_Level01",
 }
+# What `update` reads from the patches: the ported groups, and the string lists for names.
+PATCHED_GROUPS = list(GROUPS) + ["StringList"]
 NAV_SQUARE = 2.5  # a navmesh square's width in world units
 # What the game calls each arena (shown where it would say "Scorched Chapel", the dueling
 # world's area) and whether Nek the Brawler sends heroes there. Four have a name in 1.0's
 # LevelAreaNames, read from the disc at port time (1.0 label); the others get the name
 # here. The unfinished ones (blockout, test or untextured maps) are left out of Nek's
 # rotation and are still reachable with D3_DUEL_ARENA=<world>.
+# Arenas the 1.0.x patches finished: the Keep's 1.0.7 model is textured (the disc's is a grey
+# box), so with the update (port10.py update) Nek sends heroes there too.
+PATCHED_FINISHED = {"pvp_keep_arena"}
 ARENA_NAMES = {
     "PVP_Butcher_Arena_01": ("Butcher Arena", None, True),
     "PvP_Cald_Swr_Ver2": ("Caldeum Sewers Arena", None, True),
@@ -151,6 +173,9 @@ ARENA_NAMES = {
     "PVP_TrainingGround": ("Training Ground", None, False),
     "a4dun_Spire_Diablo_TauntRealm": ("Diablo's Taunt Realm", None, False),
     "Tod_LoadScreen": ("Title Screen Cathedral", None, False),
+    "PvP_LeoricsGarden_Arena": ("Leoric's Garden Arena", None, True),
+    "PvP_Zolt_Small_Arena": ("Zoltun Kulle Small Arena", None, True),
+    "PvP_Duel_Box": ("Duel Box", None, False),
 }
 # 1.0 actors 2.7.7 no longer has, placed as a 2.7.7 actor of the same kind instead: 1.0 SNO
 # -> (1.0 name, 2.7.7 Actor name). The training rooms' dummies (levels 5, 10 and 60) become
@@ -179,17 +204,26 @@ def say(*a):
 # Inputs
 
 class Disc:
-    """The 1.0 files of the ported groups, by SNO number and by name."""
+    """The 1.0 files of the ported groups, by SNO number and by name: the patched (1.0.7)
+    versions in build/port10/update/ where there are any (port10.py update), else the
+    disc's."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, patched=True):
         self.folder = pathlib.Path(folder)
         self.by_id, self.by_name = {}, {}
-        mpqs = sorted(glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Data_D3" / "PC" / "MPQs" / "*.MPQ")))
-        if not mpqs:
+        disc = sorted(glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Data_D3" / "PC" / "MPQs" / "*.MPQ")))
+        if not disc:
             sys.exit(f"No 1.0 data under {self.folder} (expected Tome-*/Diablo III/Data_D3/PC/MPQs/*.MPQ).")
-        for mpq in mpqs:
+        self.disc_roots = disc
+        self.patches = None
+        source = WORK / "update" / "patches.txt"
+        if patched and source.exists():
+            self.patches = mpq.Patches(source.read_text().strip(), PATCHED_GROUPS)
+        self.patched = self.patches is not None
+        self.roots = ([str(WORK / "update")] if self.patched else []) + disc
+        for archive in self.roots:
             for group, (_, _, ext, _) in GROUPS.items():
-                for path in sorted(glob.glob(os.path.join(mpq, group, "*" + ext))):
+                for path in sorted(glob.glob(os.path.join(archive, group, "*" + ext))):
                     with open(path, "rb") as f:
                         head = f.read(0x14)
                     if len(head) < 0x14 or head[:4] != b"\xef\xbe\xad\xde":
@@ -200,10 +234,36 @@ class Disc:
                     self.by_id.setdefault(sno, entry)
                     self.by_name.setdefault((group, name.lower()), entry)
 
+    def read(self, path):
+        """A 1.0 file's bytes: as 1.0.7 has them if the patches change it (patched once, then
+        kept in build/port10/update/), else as on the disc."""
+        path = str(path)
+        root = next((r for r in self.disc_roots if path.startswith(r + os.sep)), None)
+        if not self.patched or root is None:
+            return open(path, "rb").read()
+        rel = os.path.relpath(path, root)
+        key = rel.replace(os.sep, "\\").lower()
+        if key not in self.patches.versions:
+            return open(path, "rb").read()
+        cached = WORK / "update" / rel
+        if cached.exists():
+            return cached.read_bytes()
+        copies = [open(os.path.join(r, rel), "rb").read() for r in self.disc_roots if os.path.exists(os.path.join(r, rel))]
+        try:
+            data, changed = self.patches.final(key, copies)
+        except ValueError as e:
+            say(f"    {rel}: {e}; the disc's copy is used")
+            return copies[0]
+        if data is None or not changed:
+            return copies[0]  # deleted by the update (kept), or only its header changed
+        cached.parent.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(data)
+        return data
+
     def describe(self, snos):
         """{sno: "Group/name"} for 1.0 files of any group (reads every file's header once)."""
         want, found = set(snos), {}
-        for path in glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Data_D3" / "PC" / "MPQs" / "*.MPQ" / "*" / "*")):
+        for path in (p for root in self.roots for p in glob.glob(os.path.join(root, "*", "*"))):
             try:
                 with open(path, "rb") as f:
                     head = f.read(0x14)
@@ -222,7 +282,7 @@ class Disc:
         found = glob.glob(str(self.folder / "Tome-*" / "Diablo III" / "Data_D3" / "PC" / "MPQs" / "enUS_Text.MPQ" / "StringList" / "LevelAreaNames.stl"))
         if not found:
             return {}
-        b, out = open(found[0], "rb").read(), {}
+        b, out = self.read(found[0]), {}
         off, size = struct.unpack_from("<2I", b, 0x10 + 0x18)
         for i in range(size // 0x50):
             e = 0x10 + off + i * 0x50
@@ -329,6 +389,46 @@ def setup(args):
 
 
 # ---------------------------------------------------------------------------------------
+# update
+
+def update(args):
+    """Lists what the 1.0.x patches touch and writes the files they add to
+    build/port10/update/. The files they change are patched when a port first reads them
+    (Disc.read) and kept there too."""
+    patches = pathlib.Path(args.patches).resolve()
+    if not (patches / "base").is_dir():
+        sys.exit(f"No patches under {patches} (expected base/ and enUS/ with d3-update-*.MPQ).")
+    disc = Disc(args.disc, patched=False)
+    on_disc = set()
+    for root in disc.roots:
+        for here, _, names in os.walk(root):
+            rel = os.path.relpath(here, root)
+            if rel != ".":
+                on_disc.update((rel.replace(os.sep, "\\") + "\\" + n).lower() for n in names)
+    p = mpq.Patches(patches, PATCHED_GROUPS)
+    say(f"Patches up to build {p.newest}: {len(p.versions)} files of the ported groups touched")
+    out = WORK / "update"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    new = 0
+    for key in sorted(k for k in p.versions if k not in on_disc):
+        try:
+            data, _ = p.final(key, [])
+        except ValueError as e:
+            say(f"  {p.name(key)}: {e}")
+            continue
+        if data is not None:
+            path = out.joinpath(*p.name(key).split("\\"))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            new += 1
+    (out / "patches.txt").write_text(str(patches) + "\n")
+    say(f"{new} new files in {out}; changed files are patched when a port needs them.")
+    say("Keep them out of git: they are made from your copy of the game (build/ is ignored).")
+
+
+# ---------------------------------------------------------------------------------------
 # list
 
 def arena_scenes(disc, world_name):
@@ -417,7 +517,7 @@ class Port:
         while self.queue:
             group, sno, name, path = self.queue.pop(0)
             new = self.new_ids[sno]
-            src = open(path, "rb").read()
+            src = self.disc.read(path)
             if group == "Textures":
                 data, log = texture.convert_texture(src, self.game.sample(group), new)
             elif group == "Music":
@@ -428,7 +528,7 @@ class Port:
                 folder = self.out / "SoundBank" / name
                 for f in files or []:
                     folder.mkdir(parents=True, exist_ok=True)
-                    (folder / f).write_bytes(open(os.path.join(path[:-len(".sbk")], f), "rb").read())
+                    (folder / f).write_bytes(self.disc.read(os.path.join(path[:-len(".sbk")], f)))
             else:
                 data, log = convert.convert_file(GROUPS[group][3], src, self.game.sample(group),
                                                  self.on_sno, self.has, sno=new)
@@ -452,7 +552,7 @@ class Port:
         self.marker_sets = set()
         placed = []
         for entry in scenes:
-            src = open(entry[3], "rb").read()
+            src = self.disc.read(entry[3])
             nav = next(f["offset"] for f in convert.T10["Scene"]["fields"] if f["type"] == "NavMeshDef")
             size = struct.unpack_from("<i", src, 0x10 + nav)[0] * NAV_SQUARE
             if len(scenes) == 1:
@@ -477,7 +577,7 @@ class Port:
         def port_env(sno):
             entry = self.disc.by_id.get(sno)
             return self.number_for(entry) if entry and entry[0] != "Worlds" else None
-        env, log = world.environment(open(w[3], "rb").read(), self.game.sample("Worlds"), self.game.ids, port_env)
+        env, log = world.environment(self.disc.read(w[3]), self.game.sample("Worlds"), self.game.ids, port_env)
         for line in log:
             say("    " + line)
         self.drain()
@@ -521,6 +621,8 @@ class Port:
                     rows[parts[0].lower()] = line
         for w in worlds:
             own, label, rotation = info[w.lower()]
+            if w.lower() in PATCHED_FINISHED and self.disc.patched:
+                rotation = True
             rows[w.lower()] = f"{w}\t{int(rotation)}\t{names.get(label, own)}"
         head = "# Arenas the Loose Files mod knows: <world>\t<1 if Nek sends heroes there>\t<name>.\n"
         path.write_text(head + "\n".join(rows[k] for k in sorted(rows)) + "\n")
@@ -600,7 +702,7 @@ def selftest(args):
     if theirs is None:
         sys.exit(f"{name} is not in the 2.7.7 archives.")
     has = lambda g, s: game.ids.get(s, (None,))[0] == g  # noqa: E731
-    ours, _ = convert.convert_file("MarkerSet", open(entry[3], "rb").read(), game.sample("MarkerSet"), None, has)
+    ours, _ = convert.convert_file("MarkerSet", disc.read(entry[3]), game.sample("MarkerSet"), None, has)
     a, b = markers(ours), markers(theirs)
     shared = set(a) & set(b)
     differ = [h for h in shared if a[h] != b[h]]
@@ -621,6 +723,9 @@ def main():
     sub = ap.add_subparsers(dest="command", required=True)
     s = sub.add_parser("setup")
     s.add_argument("--d3", help="a build's d3 with the Loose Files mod, for the 2.7.7 type tables")
+    s = sub.add_parser("update")
+    s.add_argument("--patches", default=str(ROOT / "build" / "D3C1.0" / "d3-update107us"),
+                   help="the folder of 1.0.x patch archives (base/, enUS/)")
     sub.add_parser("list")
     s = sub.add_parser("port")
     s.add_argument("arenas", nargs="+")
@@ -628,7 +733,7 @@ def main():
     sub.add_parser("selftest")
     args = ap.parse_args()
     WORK = pathlib.Path(args.work)
-    {"setup": setup, "list": list_arenas, "port": port, "selftest": selftest}[args.command](args)
+    {"setup": setup, "update": update, "list": list_arenas, "port": port, "selftest": selftest}[args.command](args)
 
 
 if __name__ == "__main__":

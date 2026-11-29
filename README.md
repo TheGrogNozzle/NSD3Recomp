@@ -536,6 +536,29 @@ and cathedral level areas. 2.7.7 has no
 dummies of levels 5, 10 or 60, so those are its level-40 dummy, and the Taunt Realm's unique
 Mallet Lord (gone from 2.7.7) is a normal one (`STANDINS` in `port10.py`).
 
+The 1.0.x patches (to 1.0.7, build 14633) revised some arenas and added three. With the
+patch archives in `build/D3C1.0/d3-update107us` (`base/`, `enUS/`, `Win/`, `Updates/`),
+`port10.py update` applies them to the disc's files (`mpq.py`: the archives' encrypted
+tables, zlib, bzip2 and LZMA sectors, and the bsdiff deltas, checked against their MD5s)
+and keeps the 2,647 files whose contents change in `build/port10/update/`. From then on
+`port` uses those versions; delete that folder to port the disc's again.
+
+- Revised: `PvP_Keep_Arena` gets a fully textured forge model (the disc's is a grey box,
+  so with the update it joins Nek's rotation), a new navmesh and collision, and 132
+  markers with eight team starts. `PvP_Cald_Swr_Ver2`, `PvP_Neph_Arena` and
+  `PvP_caOut_Arena_01` get new lighting, team starts and dressing.
+- Added: `PvP_LeoricsGarden_Arena` (Leoric's manor gardens, 20 starts),
+  `PvP_Zolt_Small_Arena` (Zoltun Kulle's halls, sand walls and torches, 20 starts), both
+  in Nek's rotation, and `PvP_Duel_Box`, an untextured developer room with twelve duel
+  destinations (left out). 1.0.7's `PvP_Duel_Small` and `PvP_Duel_Small_Multi` are not
+  ported: 2.7.7 ships a world and tiles with those names.
+- The patches' collision files are a later format (version 21: vertices as four floats
+  around the mesh's centre, triangles as seven shorts); `convert.py` reads both. Zolt
+  Small names a collision file (236090) the patches do not contain, so it has none. The
+  new arena ambiences (241771 to 241773) are not in 2.7.7, so those arenas keep the
+  template's, and the steam vents (`Pvp_SteamVents_Base`) and duel portal are dropped.
+  The original Zoltun Kulle Arena, which 1.0.7 deleted, still comes from the disc.
+
 You need: the 1.0 discs' contents in `build/D3C1.0` (`Tome-1`, `Tome-2`, `Tome-3`, each
 with `Diablo III/Data_D3/PC/MPQs/<archive>.MPQ/<group>/<file>` extracted, and the Mac
 client `Diablo III.app` on the first), your 2.7.7 dump in `game/2.7.7`, a build with
@@ -634,7 +657,8 @@ What carries over and what does not:
   unfinished in 1.0 and look it: PvP_CraterST_Arena's ground, PvP_Garden_Arena,
   PvP_Keep_Arena, PVP_Pillar_01, PvP_Stairs_Arena_01 and PvP_Octagon_Arena_01 are grey boxes (untextured or
   placeholder materials in the 1.0 files), and Keep's own weather (a3Dun_Keep_A_Forge_PVP)
-  has no sun, so it is very dark. Map2, Maze, Octagon, Pillar and Stairs have no minimap:
+  has no sun, so it is very dark (1.0.7's Keep, above, is textured and uses the forge's
+  weather). The seven arenas from the update load and draw as well. Map2, Maze, Octagon, Pillar and Stairs have no minimap:
   1.0 ships none for them. Players start where the 1.0 start markers put them, near the
   arena's corners. Nek sends heroes into each of the 16 without trouble. The converted
   actors load (caOut's waypoint bases load their model near the start), but none has
