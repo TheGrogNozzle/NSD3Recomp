@@ -241,6 +241,8 @@ unsigned int D3ModSceneSwap(unsigned int snoScene)
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/SceneCommon.h"
+#include "X/Common/Nav/NavZone.h"
+#include "X/Common/Nav/NavigationMesh.h"
 #include "X/Client/Camera/Camera.h"
 #include "X/Client/Camera/CameraManager.h"
 #include "X/Client/Lights.h"
@@ -447,6 +449,51 @@ int sWorldBox(SWorldID idSWorld, Vector3D & wpMin, Vector3D & wpMax)
         nScenes++;
     }
     return nScenes;
+}
+
+// The box around the floor of a world the hero can walk on (its scenes' nav cells that allow
+// walking), with the floor's mean height in wpMin.z; 0 if none. A world's scenes often reach
+// well past it: an arena on a rock island, or a pit ringed with water.
+int sWalkBox(SWorldID idSWorld, Vector3D & wpMin, Vector3D & wpMax)
+{
+    wpMin = Vector3D(1e9f, 1e9f, 0.0f);
+    wpMax = Vector3D(-1e9f, -1e9f, 0.0f);
+    int nCells = 0;
+    double flArea = 0.0, flZ = 0.0;
+    SceneCommonDataIterator tIterator;
+    SceneCommonData * ptSCD = NULL;
+    while (SceneCommonDataArrayIterate(tIterator, ptSCD, SkipHolodeckScenes))
+    {
+        if (ptSCD->idSWorld != idSWorld || !ptSCD->ptNavZoneInst)
+        {
+            continue;
+        }
+        ScopedNavZoneDefLock tLock(ptSCD->ptNavZoneInst);
+        const NavZoneDefinition * ptZone = ptSCD->ptNavZoneInst->GetZoneDef();
+        if (!ptZone)
+        {
+            continue;
+        }
+        const Vector3D & wpScene = ptSCD->transformWorld.wp;
+        for (uint32 i = 0; i < ptZone->uNavCellCount; i++)
+        {
+            const NavCell & tCell = ptZone->arNavCells[i];
+            if (!(tCell.uFlags & (1 << CELL_STATIC_ALLOW_WALK)))
+            {
+                continue;
+            }
+            wpMin.x = fminf(wpMin.x, wpScene.x + tCell.tMin.x);
+            wpMin.y = fminf(wpMin.y, wpScene.y + tCell.tMin.y);
+            wpMax.x = fmaxf(wpMax.x, wpScene.x + tCell.tMax.x);
+            wpMax.y = fmaxf(wpMax.y, wpScene.y + tCell.tMax.y);
+            const double flA = (double)(tCell.tMax.x - tCell.tMin.x) * (tCell.tMax.y - tCell.tMin.y);
+            flArea += flA;
+            flZ += flA * (wpScene.z + (tCell.tMin.z + tCell.tMax.z) * 0.5f);
+            nCells++;
+        }
+    }
+    wpMin.z = flArea > 0.0 ? (float)(flZ / flArea) : 0.0f;
+    return nCells;
 }
 
 void sCaptureSetTile()
@@ -663,8 +710,8 @@ void sCaptureUpdate()
 }
 
 // D3_FREECAM_CENTER=<distance>,<degrees down>[,<yaw degrees>[,<orbit degrees a second>]]
-// starts the free camera looking at the middle of the hero's world (the box around its
-// scenes) from that far away, instead of where the game's camera is: for showing a whole
+// starts the free camera looking at the middle of the hero's world (the box around the floor
+// it can walk on, or else around its scenes) from that far away, instead of where the game's camera is: for showing a whole
 // small world, such as an arena, whose heroes start at its edge. A negative distance is
 // that many times the world's width. With an orbit speed the camera circles the middle on
 // its own (the sticks still tilt it), for flybys. D3_FREECAM_NOFOG=1 also turns the fog off.
@@ -722,7 +769,19 @@ void sFreeCameraCentre()
     {
         return;
     }
-    Vector3D wpCentre((wpMin.x + wpMax.x) * 0.5f, (wpMin.y + wpMax.y) * 0.5f, tHero.wp.z);
+    // Centred on the floor the hero can walk on, where the world has one.
+    const char * szWhat = "world's middle";
+    Vector3D wpWalkMin, wpWalkMax;
+    float flFloorZ = tHero.wp.z;
+    if (sWalkBox(tHero.idSWorld, wpWalkMin, wpWalkMax) > 0)
+    {
+        szWhat = "walkable floor's middle";
+        flFloorZ = wpWalkMin.z;
+        wpWalkMin.z = wpWalkMax.z = 0.0f;
+        wpMin = wpWalkMin;
+        wpMax = wpWalkMax;
+    }
+    Vector3D wpCentre((wpMin.x + wpMax.x) * 0.5f, (wpMin.y + wpMax.y) * 0.5f, flFloorZ);
     if (flDist < 0.0f)
     {
         flDist = -flDist * fmaxf(wpMax.x - wpMin.x, wpMax.y - wpMin.y);
@@ -745,8 +804,8 @@ void sFreeCameraCentre()
     {
         sFullBrightOn(wpCentre);
     }
-    fprintf(stderr, "dev: free camera on the world's middle (%.0f, %.0f); its %d scenes span %.0f by %.0f\n", wpCentre.x,
-            wpCentre.y, nScenes, wpMax.x - wpMin.x, wpMax.y - wpMin.y);
+    fprintf(stderr, "dev: free camera on the %s (%.0f, %.0f, %.0f); its %d scenes, %.0f by %.0f\n", szWhat, wpCentre.x,
+            wpCentre.y, wpCentre.z, nScenes, wpMax.x - wpMin.x, wpMax.y - wpMin.y);
 }
 
 void sFreeCameraStart()
