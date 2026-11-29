@@ -192,6 +192,18 @@ if(D3_MOD_CAMERA_DISTANCE)
                   "Vector3D wvModFrom = csThis.wvLookFrom$<SEMICOLON> wvModFrom.x = csThis.wvLookAt.x + (csThis.wvLookFrom.x - csThis.wvLookAt.x) * ${_k}$<SEMICOLON> wvModFrom.y = csThis.wvLookAt.y + (csThis.wvLookFrom.y - csThis.wvLookAt.y) * ${_k}$<SEMICOLON> wvModFrom.z = csThis.wvLookAt.z + (csThis.wvLookFrom.z - csThis.wvLookAt.z) * ${_k}$<SEMICOLON> csThis.transform.Set(wvModFrom, csThis.wvLookAt, cgwvZAxis)$<SEMICOLON>")
 endif()
 
+# D3_MOD_CHASE_CAMERA=1: F4 switches to a camera behind and above the hero (a third-person
+# chase view) and back. src/mods/chase_camera.cpp replaces the console camera's view once
+# ConsoleViewController has made it; the game's own camera state is left alone.
+set(D3_MOD_CHASE_CAMERA "" CACHE STRING "Mod: a chase camera behind the hero on F4; 1 to turn on, empty for off")
+if(D3_MOD_CHASE_CAMERA)
+    message(STATUS "Mod: chase camera")
+    d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
+        --replace "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON>"
+                  "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON> { void D3ModChaseCamera(CameraState &)$<SEMICOLON> D3ModChaseCamera(csThis)$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/chase_camera.cpp")
+endif()
+
 # D3_MOD_SEASON=1 makes a season active without the online service. Normally the
 # season's number and state arrive from the servers; here they start out as "season
 # <number>, active", the game is told the season data has arrived, and the check made

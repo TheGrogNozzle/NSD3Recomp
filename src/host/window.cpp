@@ -169,8 +169,8 @@ int Clamp(int value)
 // after the window opened. Names: A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN, and
 // LSUP LSDOWN LSLEFT LSRIGHT to push the left stick. "@seconds" after a name holds it
 // longer: "40:LSRIGHT@2"; RSUP RSDOWN RSLEFT RSRIGHT push the right stick. "*fraction" after
-// a stick's name pushes it only part way: "40:RSRIGHT*0.2@6". F1-F3 and F5-F9
-// press that hotkey once. Entries after a "|" are timed from when a hero is first in a
+// a stick's name pushes it only part way: "40:RSRIGHT*0.2@6". F1-F9 press that
+// hotkey once. Entries after a "|" are timed from when a hero is first in a
 // game (d3_input_in_game) instead, as loading takes a varying time: "12:A 16:A | 3:LSUP@2".
 int g_scriptStickX, g_scriptStickY, g_scriptRStickX, g_scriptRStickY;
 std::atomic<Uint32> g_inGameTicks{0};
@@ -232,7 +232,7 @@ uint64_t ScriptedButtons()
         const int full = static_cast<int>(32767 * (scale < 0 ? 0 : scale > 1 ? 1 : scale));
         if (name[0] == 'F' && name[1] >= '1' && name[1] <= '9' && name[2] == 0)
         {
-            static const int kKeys[] = {D3_HOTKEY_LEVEL_MAX, D3_HOTKEY_PARAGON, D3_HOTKEY_GOLD, 0,
+            static const int kKeys[] = {D3_HOTKEY_LEVEL_MAX, D3_HOTKEY_PARAGON, D3_HOTKEY_GOLD, D3_HOTKEY_CHASE_CAMERA,
                                         D3_HOTKEY_CAMERA, D3_HOTKEY_TARGET_NAME, D3_HOTKEY_STICK_VIEW, D3_HOTKEY_DESIGNER,
                                         D3_HOTKEY_FREECAM};
             if (now >= at && entry < 64 && !fired[entry])
@@ -448,6 +448,7 @@ int d3_window_pump(void)
                 int key = e.key.keysym.scancode == SDL_SCANCODE_F1   ? D3_HOTKEY_LEVEL_MAX
                           : e.key.keysym.scancode == SDL_SCANCODE_F2 ? D3_HOTKEY_PARAGON
                           : e.key.keysym.scancode == SDL_SCANCODE_F3 ? D3_HOTKEY_GOLD
+                          : e.key.keysym.scancode == SDL_SCANCODE_F4 ? D3_HOTKEY_CHASE_CAMERA
                           : e.key.keysym.scancode == SDL_SCANCODE_F5 ? D3_HOTKEY_CAMERA
                           : e.key.keysym.scancode == SDL_SCANCODE_F6 ? D3_HOTKEY_TARGET_NAME
                           : e.key.keysym.scancode == SDL_SCANCODE_F7 ? D3_HOTKEY_STICK_VIEW

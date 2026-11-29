@@ -49,6 +49,15 @@
     "pattern": "^[0-9]{1,2}(\\.[0-9]{1,3})?$"
   },
   {
+    "id": "D3_MOD_CHASE_CAMERA",
+    "title": "Chase camera (F4)",
+    "group": "Display",
+    "description": "F4 switches to a camera behind and above your hero, a third-person view between the game's top-down one and first person, and F4 again goes back. It swings round behind you as you walk, and up on the left stick always walks away from the camera. The levels were built to be seen from above, so walls and ceilings can sometimes block the view.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_FPS_CAP",
     "title": "Frame-rate cap",
     "group": "Display",

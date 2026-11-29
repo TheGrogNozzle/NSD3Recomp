@@ -266,6 +266,10 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   `upscale` scales the picture to the window with Apple's MetalFX spatial upscaler when
   the window is larger. Starting the game with `D3_FILTERS=<file>` reads another file;
   `D3_FILTER_DEBUG=ao` or `depth` shows the ambient occlusion or the distances alone.
+- `-DD3_MOD_CHASE_CAMERA=1`: F4 switches to a chase camera behind and above the hero (a
+  third-person view) and back; `D3_CHASE_CAMERA=1` starts with it on. It swings round
+  behind the hero while they walk; the left stick already works through the screen, so up
+  always walks away from the camera.
 - `-DD3_MOD_CAMERA_DISTANCE=1.5`: move the in-game camera to that multiple of its
   normal distance from the hero. Turn it off with `-DD3_MOD_CAMERA_DISTANCE=`.
 - `-DD3_MOD_SEASON=1`: make that season number active without the online service,
