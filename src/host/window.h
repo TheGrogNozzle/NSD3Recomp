@@ -69,6 +69,9 @@ int d3_mouse_take(struct d3_mouse_event * out, int max);
 void d3_pad_tap(int button, int milliseconds);
 // Tilts the left stick by (x, y), -32767..32767 with Y up, until set back to (0, 0).
 void d3_mouse_stick(int x, int y);
+// Marks the first frame with a hero in a game: D3_INPUT_SCRIPT's entries after a "|" are
+// timed from then. Any thread; later calls do nothing.
+void d3_input_in_game(void);
 
 #ifdef __cplusplus
 }

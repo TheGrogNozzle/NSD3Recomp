@@ -1967,7 +1967,9 @@ void FpsUpdate(FpsOverlay & overlay, double cpu, double gpu, unsigned height)
     overlay.scale = height / 300 > 2 ? height / 300 : 2;
 }
 
-void SaveScreenshot(id<MTLTexture> texture, const char * path)
+void EncodePng(NSData * data, NSUInteger w, NSUInteger h, const char * path, unsigned frame);
+
+void SaveScreenshot(id<MTLTexture> texture, const char * path, bool background = false)
 {
     NSUInteger w = texture.width, h = texture.height;
     NSMutableData * data = [NSMutableData dataWithLength:w * h * 4];
@@ -1982,6 +1984,22 @@ void SaveScreenshot(id<MTLTexture> texture, const char * path)
             p[i * 4 + 2] = b;
         }
     }
+    if (background)
+    {
+        // A run of frames (D3_SCREENSHOT_FRAME listing many) is encoded off the render
+        // thread, so the game keeps its pace while they are saved.
+        std::string copy = path;
+        unsigned frame = g_frame;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            EncodePng(data, w, h, copy.c_str(), frame);
+        });
+        return;
+    }
+    EncodePng(data, w, h, path, g_frame);
+}
+
+void EncodePng(NSData * data, NSUInteger w, NSUInteger h, const char * path, unsigned frame)
+{
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
     CGImageRef image = CGImageCreate(w, h, 8, 32, w * 4, space, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrderDefault, provider, nullptr,
@@ -1993,7 +2011,7 @@ void SaveScreenshot(id<MTLTexture> texture, const char * path)
         CGImageDestinationAddImage(dest, image, nullptr);
         CGImageDestinationFinalize(dest);
         CFRelease(dest);
-        fprintf(stderr, "metal: frame %u saved to %s (%lux%lu)\n", g_frame, path, static_cast<unsigned long>(w), static_cast<unsigned long>(h));
+        fprintf(stderr, "metal: frame %u saved to %s (%lux%lu)\n", frame, path, static_cast<unsigned long>(w), static_cast<unsigned long>(h));
     }
     CFRelease(url);
     CGImageRelease(image);
@@ -2033,7 +2051,7 @@ void MaybeScreenshot(id<MTLTexture> texture)
             {
                 snprintf(name, sizeof name, "%s", path);
             }
-            SaveScreenshot(texture, name);
+            SaveScreenshot(texture, name, many);
         }
         p = *end == ',' ? end + 1 : end;
     }

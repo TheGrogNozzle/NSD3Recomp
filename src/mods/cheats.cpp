@@ -22,6 +22,11 @@
 //                          add a monster near the hero by its actor's SNO name, e.g.
 //                          "spawn X1_LR_Boss_MorluSpellcaster_Ice boss": Rime, the ice
 //                          Morlu rift guardian the BlizzCon 2017 rift's encounter names
+//       fight <actor> <actor> [distance [at <x> <y>]]
+//                          two monsters, on either side of the hero or of world spot x, y
+//                          (40 apart unless given), that fight each other and ignore
+//                          heroes, e.g. "fight Uber_TerrorDiablo x1_LR_Boss_Butcher 30 at
+//                          150 150" (the story bosses wait for their encounter scripts)
 //       armory <1-5> [equip]
 //                          fill that armory slot from the page's loadout (armory.inc)
 //       armory list        list the hero's armory again
@@ -64,6 +69,10 @@
 #include <string>
 #include <vector>
 
+AIStateType AIStateGetCurrState(ActorID idActor);  // X/Server/AI/AIStates.cpp
+int32 BrainAPIGetNumEnemyTargets(ActorID idActor);  // X/Server/AI/BrainComponents.cpp
+int32 ActorGetBrainType(const ActorID idActor);  // X/Server/AI/ActorAI.cpp (ActorBrain is an int32)
+
 BOOL ExperienceGrantDirectly(ActorCommonData & tACDPlayer, const uint64 nExpGranted, const BOOL bNotifyClient,
                              const BOOL bGrantToAllPlayersIfLocal);  // X/Server/Experience.cpp
 
@@ -90,6 +99,7 @@ extern XVarBool s_varGameDisableDOTAreaDamage;  // X/Server/SGame.cpp
 
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 extern "C" int d3_hotkeys_take(void);       // src/host/window.cpp
+extern "C" void d3_input_in_game(void);     // src/host/window.cpp
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
 
 namespace {
@@ -345,17 +355,18 @@ void GiveItem(ACDID idACDPlayer, const char * szName, int nCount)
     }
 }
 
-// A monster near the hero, by actor name, as the world boss mod adds its bosses.
-void Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity)
+// A monster near the hero, by actor name, as the world boss mod adds its bosses: on
+// <eTeam> (TEAM_MONSTER_0 unless given), <flDX> along the world's x from the hero.
+ACDID Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity, Team eTeam = (Team)10,
+            float flDX = 15.0f, const Vector3D * pwpAt = NULL)
 {
     SNOName tName;
-    Team eTeam = (Team)10;  // TEAM_MONSTER_0
     tName.snoGroup = ACTOR_SNO;
     tName.snoHandle = SNOFileLookupGUID(ACTOR_SNO, szName);
     if (tName.snoHandle == SNO_NONE)
     {
         Say(std::string("no actor named ") + szName);
-        return;
+        return ACDID_INVALID;
     }
     MonsterRarity eRarity = MR_NORMAL;
     if (strcmp(szRarity, "champion") == 0)
@@ -366,7 +377,12 @@ void Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity)
         eRarity = MR_BOSS;
 
     WorldPlace tPlace = tHero.GetPlace();
-    tPlace.wp.x += 15.0f;
+    if (pwpAt)
+    {
+        tPlace.wp.x = pwpAt->x;
+        tPlace.wp.y = pwpAt->y;
+    }
+    tPlace.wp.x += flDX;
     WorldPlace tFound;
     if (SPlayerFindGoodSpawnLocation(tPlace, tFound, 20.0f))
     {
@@ -388,7 +404,7 @@ void Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity)
     if (idActor == ACTORID_INVALID || !ACDTryToGet(ACDFindByActor(idActor)))
     {
         Say(std::string("the game would not add ") + szName);
-        return;
+        return ACDID_INVALID;
     }
     CRefString sMonster;
     if (!MonsterGetBaseName(tName, sMonster))
@@ -396,6 +412,110 @@ void Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity)
         sMonster = SNOToString(ACTOR_SNO, tName.snoHandle);
     }
     Say(std::string("spawned ") + sMonster.str() + " (" + SNOToString(ACTOR_SNO, tName.snoHandle).str() + ")");
+    return ACDFindByActor(idActor);
+}
+
+// The last fight's two monsters, whose health the log shows every second.
+ACDID gFightA = ACDID_INVALID, gFightB = ACDID_INVALID;
+
+// The point midway between the fighters, for the developer tools' free camera
+// (D3_FREECAM_FOLLOW=fight), which runs on another thread.
+std::mutex gFocusLock;
+Vector3D gFocus;
+bool gHaveFocus = false;
+
+void TraceFight()
+{
+    static uint32 n = 0;
+    if (gFightA == ACDID_INVALID)
+    {
+        return;
+    }
+    ActorCommonData * ptA = ACDTryToGet(gFightA);
+    ActorCommonData * ptB = ACDTryToGet(gFightB);
+    if (ptA && ptB)
+    {
+        // Their encounter scripts would end a boss's intro invulnerability; with no script,
+        // it is taken away here, every update, as buffs put it back.
+        ptA->AttributesSetInt(ATTRIBUTE_INVULNERABLE, 0);
+        ptB->AttributesSetInt(ATTRIBUTE_INVULNERABLE, 0);
+        // Rift guardians stay untargetable after their entrance; nothing would fight them.
+        ptA->AttributesSetInt(ATTRIBUTE_UNTARGETABLE, 0);
+        ptB->AttributesSetInt(ATTRIBUTE_UNTARGETABLE, 0);
+        const Vector3D & a = ptA->GetPlace().wp;
+        const Vector3D & b = ptB->GetPlace().wp;
+        std::lock_guard<std::mutex> lock(gFocusLock);
+        gFocus = Vector3D((a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f, (a.z + b.z) * 0.5f);
+        gHaveFocus = true;
+    }
+    if (++n % 60)
+    {
+        return;
+    }
+    for (ActorCommonData * pt : {ptA, ptB})
+    {
+        if (pt)
+        {
+            ActorID idActor = (ActorID)ACDGetOwner(pt->id);
+            fprintf(stderr, "cheats: fight %d: team %d, brain %d, ai state %d, %d targets, forced %d, targetable %d, "
+                    "invulnerable %d, untargetable %d, hidden %d, disabled %d\n", (int)pt->id, (int)pt->GetTeam(),
+                    (int)ActorGetBrainType(idActor), (int)AIStateGetCurrState(idActor), (int)BrainAPIGetNumEnemyTargets(idActor),
+                    pt->AttributesGetInt(ATTRIBUTE_FORCED_ENEMY_ACDID), (int)pt->IsTargetable(),
+                    pt->AttributesGetInt(ATTRIBUTE_INVULNERABLE), pt->AttributesGetInt(ATTRIBUTE_UNTARGETABLE),
+                    pt->AttributesGetInt(ATTRIBUTE_HIDDEN), pt->AttributesGetInt(ATTRIBUTE_DISABLED));
+        }
+    }
+    fprintf(stderr, "cheats: fight hp %.0f/%.0f (%s) vs %.0f/%.0f (%s)\n",
+            ptA ? ptA->AttributesGetFloat(ATTRIBUTE_HITPOINTS_CUR) : 0.0f, ptA ? ptA->AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL) : 0.0f,
+            ptA && ptA->IsAlive() ? "alive" : "dead",
+            ptB ? ptB->AttributesGetFloat(ATTRIBUTE_HITPOINTS_CUR) : 0.0f, ptB ? ptB->AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL) : 0.0f,
+            ptB && ptB->IsAlive() ? "alive" : "dead");
+    if (!(ptA && ptA->IsAlive()) || !(ptB && ptB->IsAlive()))
+    {
+        gFightA = gFightB = ACDID_INVALID;
+    }
+}
+
+// Two monsters that fight each other and leave every hero alone: each on its own
+// TEAM_HATE_ALL_EXCEPT_PLAYERS team (15 and 16), which TeamCommon.cpp makes hostile to every
+// other team except the players', on either side of the hero, <flApart> apart.
+// <pwpAt>, when given, is the middle point instead of the hero (only its x and y count).
+void Fight(ActorCommonData & tHero, const char * szA, const char * szB, float flApart, const Vector3D * pwpAt)
+{
+    ACDID idA = Spawn(tHero, szA, "", (Team)15, -flApart * 0.5f, pwpAt);
+    ACDID idB = Spawn(tHero, szB, "", (Team)16, flApart * 0.5f, pwpAt);
+    // Each goes for the other, as a taunt makes a monster do (AIStates.cpp reads the forced
+    // enemy before its usual choice), so neither waits for a hero to wake it.
+    ActorCommonData * ptA = ACDTryToGet(idA);
+    ActorCommonData * ptB = ACDTryToGet(idB);
+    if (ptA && ptB)
+    {
+        ptA->AttributesSetInt(ATTRIBUTE_FORCED_ENEMY_ACDID, (int32)idB);
+        ptB->AttributesSetInt(ATTRIBUTE_FORCED_ENEMY_ACDID, (int32)idA);
+        // Bosses start invulnerable until their encounter's script begins it (Diablo does),
+        // and the AI never swings at an invulnerable target.
+        ptA->AttributesSetInt(ATTRIBUTE_INVULNERABLE, 0);
+        ptB->AttributesSetInt(ATTRIBUTE_INVULNERABLE, 0);
+        // D3_FIGHT_HP=a,b starts each at that fraction of its life, so a fight can be made to
+        // end in the time a clip has.
+        float aflHP[2] = {1.0f, 1.0f};
+        if (const char * szHP = getenv("D3_FIGHT_HP"))
+        {
+            sscanf(szHP, "%f,%f", &aflHP[0], &aflHP[1]);
+        }
+        ActorCommonData * aptFighter[2] = {ptA, ptB};
+        for (int i = 0; i < 2; ++i)
+        {
+            if (aflHP[i] > 0.0f && aflHP[i] < 1.0f)
+            {
+                aptFighter[i]->AttributesSetFloat(ATTRIBUTE_HITPOINTS_CUR,
+                    aptFighter[i]->AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL) * aflHP[i]);
+            }
+        }
+        gFightA = idA;
+        gFightB = idB;
+    }
+    fprintf(stderr, "cheats: fight %s (%d) against %s (%d)\n", szA, (int)idA, szB, (int)idB);
 }
 
 #include "armory.inc"
@@ -405,6 +525,7 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     char szRarity[16] = {};
     char szWord[32] = {};
     char szName[128] = {};
+    char szOther[64] = {};
     int nValue = 0;
     long long nGold = 0;
     int nAct = 0;
@@ -447,6 +568,15 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     else if (sscanf(szLine, "paragon %d", &nValue) == 1)
     {
         AddParagon(tACD, std::max(0, std::min(nValue, 20000)));
+    }
+    else if (sscanf(szLine, "fight %127s %63s %d", szName, szOther, &nValue) >= 2)
+    {
+        float flX = 0.0f, flY = 0.0f;
+        Vector3D wpAt;
+        bool bAt = sscanf(szLine, "fight %*s %*s %*d at %f %f", &flX, &flY) == 2;
+        wpAt.x = flX;
+        wpAt.y = flY;
+        Fight(tACD, szName, szOther, (float)(nValue > 0 ? nValue : 40), bAt ? &wpAt : NULL);
     }
     else if (sscanf(szLine, "spawn %127s %15s", szName, szRarity) >= 1)
     {
@@ -570,6 +700,20 @@ std::vector<std::string> gQueue;  // from the designer menu (src/mods/designer_m
 
 }  // namespace
 
+// Where the current fight is (see TraceFight); false when there is none. Any thread.
+bool D3ModFightFocus(float * pflXYZ)
+{
+    std::lock_guard<std::mutex> lock(gFocusLock);
+    if (!gHaveFocus)
+    {
+        return false;
+    }
+    pflXYZ[0] = gFocus.x;
+    pflXYZ[1] = gFocus.y;
+    pflXYZ[2] = gFocus.z;
+    return true;
+}
+
 // GameIsParamFlagSet (X/Common/Game.cpp, patched) asks for the game type's flags through
 // this, from any thread.
 unsigned long long D3ModRulesApply(unsigned long long uFlags)
@@ -613,6 +757,8 @@ void D3ModCheatsUpdate()
         }
         return;
     }
+    d3_input_in_game();
+    TraceFight();
 
     static ACDID idListedHero = ACDID_INVALID;
     if (idListedHero != ptACD->id)

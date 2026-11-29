@@ -239,6 +239,7 @@ unsigned int D3ModSceneSwap(unsigned int snoScene)
 #include "X/Client/CPlayer.h"
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/GlobalSNO.h"
+#include "X/Common/SceneCommon.h"
 #include "X/Client/Camera/Camera.h"
 #include "X/Client/Camera/CameraManager.h"
 
@@ -287,6 +288,12 @@ BOOL AppDrawFlagIsSet(int32 nFlag);                 // X/Common/Game.cpp
 BOOL AppRenderLayerIsHidden(int32 nFlag);           // X/Common/Game.cpp
 enum { D3MOD_RENDERLAYER_UI = 10, D3MOD_RENDERLAYER_UI_OVERLAY = 19 };  // X/Client/Gfx/GfxCommon.h
 
+// Where the Cheats mod's fight is (cheats.cpp); this stand-in answers when that mod is off.
+__attribute__((weak)) bool D3ModFightFocus(float *)
+{
+    return false;
+}
+
 namespace {
 
 bool sbFixedCamera;  // F5's view is on
@@ -299,6 +306,9 @@ struct FreeCamera {
     double flLastTime;
     unsigned long long uLastButtons;
     bool bHidUI, bPaused;  // photo mode's doing, undone when the free camera stops
+    Vector3D wpOrbit;      // D3_FREECAM_CENTER: the point the camera circles, how far from it,
+    float flOrbitDist;     // and how fast (radians a second; 0 for still)
+    float flOrbitRate;
 };
 FreeCamera stFree;
 
@@ -408,6 +418,31 @@ void sPhotoPath(char * szOut, size_t cb, const char * szKind)
     snprintf(szOut, cb, "%s/%s %s.png", szDir, szKind, szStamp);
 }
 
+// The box around every scene of a world the client has, and how many there are.
+int sWorldBox(SWorldID idSWorld, Vector3D & wpMin, Vector3D & wpMax)
+{
+    wpMin = Vector3D(1e9f, 1e9f, 0.0f);
+    wpMax = Vector3D(-1e9f, -1e9f, 0.0f);
+    int nScenes = 0;
+    SceneCommonDataIterator tIterator;
+    SceneCommonData * ptSCD = NULL;
+    while (SceneCommonDataArrayIterate(tIterator, ptSCD, SkipHolodeckScenes))
+    {
+        if (ptSCD->idSWorld != idSWorld)
+        {
+            continue;
+        }
+        Vector3D wpLo = ptSCD->transformWorld.wp + ptSCD->aabbBoundsLocalLogical.wp - ptSCD->aabbBoundsLocalLogical.wvExt;
+        Vector3D wpHi = ptSCD->transformWorld.wp + ptSCD->aabbBoundsLocalLogical.wp + ptSCD->aabbBoundsLocalLogical.wvExt;
+        wpMin.x = fminf(wpMin.x, wpLo.x);
+        wpMin.y = fminf(wpMin.y, wpLo.y);
+        wpMax.x = fmaxf(wpMax.x, wpHi.x);
+        wpMax.y = fmaxf(wpMax.y, wpHi.y);
+        nScenes++;
+    }
+    return nScenes;
+}
+
 void sCaptureSetTile()
 {
     Capture & c = stCapture;
@@ -453,17 +488,28 @@ void sCaptureStart(CaptureKind eKind, const ActorCommonData & tHero)
     else
     {
         CameraState cms = CameraManagerGetCameraState(CAMERA_CURRENT);
-        float flSize = (float)sEnvInt("D3_MAP_SIZE", 360, 20, 4000);
-        c.flTileH = (float)sEnvInt("D3_MAP_TILE", 60, 5, 1000);
+        // D3_MAP_SIZE is the area's width, "<width>x<height>" (across and up the map), or
+        // "world": every scene of the hero's world, whatever the camera shows.
+        const char * szSize = getenv("D3_MAP_SIZE");
+        float flSizeW = (float)sEnvInt("D3_MAP_SIZE", 360, 20, 12000), flSizeH = flSizeW;
+        if (const char * szX = szSize ? strchr(szSize, 'x') : NULL)
+        {
+            int nH = atoi(szX + 1);
+            flSizeH = (float)(nH < 20 ? 20 : nH > 12000 ? 12000 : nH);
+        }
+        Vector3D wpWorldMin, wpWorldMax;
+        bool bWholeWorld = szSize && strcmp(szSize, "world") == 0 &&
+                           sWorldBox(tHero.GetWorldLocation().idSWorld, wpWorldMin, wpWorldMax) > 0;
+        c.flTileH = (float)sEnvInt("D3_MAP_TILE", 60, 5, 2000);
         c.flTileW = c.flTileH * (cms.flAspectRatio > 0.1f ? cms.flAspectRatio : 16.0f / 9.0f);
-        c.nCols = (int)ceilf(flSize / c.flTileW);
-        c.nRows = (int)ceilf(flSize / c.flTileH);
+        c.nCols = (int)ceilf(flSizeW / c.flTileW);
+        c.nRows = (int)ceilf(flSizeH / c.flTileH);
         while (c.nCols * c.nRows > 256)
         {
             c.flTileH *= 1.25f;
             c.flTileW *= 1.25f;
-            c.nCols = (int)ceilf(flSize / c.flTileW);
-            c.nRows = (int)ceilf(flSize / c.flTileH);
+            c.nCols = (int)ceilf(flSizeW / c.flTileW);
+            c.nRows = (int)ceilf(flSizeH / c.flTileH);
         }
         // Square to the world (whose scenes are laid out on its axes), with the world axis
         // nearest the view's forward at the top.
@@ -479,6 +525,25 @@ void sCaptureStart(CaptureKind eKind, const ActorCommonData & tHero)
         }
         c.wvUp = Vector3D(roundf(cosf(flYaw)), roundf(sinf(flYaw)), 0.0f);
         c.wvRight = Vector3D(c.wvUp.y, -c.wvUp.x, 0.0f);
+        if (bWholeWorld)
+        {
+            float flDX = (wpWorldMax.x - wpWorldMin.x) * 1.02f, flDY = (wpWorldMax.y - wpWorldMin.y) * 1.02f;
+            c.wpCentre = Vector3D((wpWorldMin.x + wpWorldMax.x) * 0.5f, (wpWorldMin.y + wpWorldMax.y) * 0.5f, flGroundZ);
+            float flW = fabsf(c.wvRight.x) * flDX + fabsf(c.wvRight.y) * flDY;
+            float flH = fabsf(c.wvUp.x) * flDX + fabsf(c.wvUp.y) * flDY;
+            c.flTileH = fmaxf(c.flTileH, flH / 16.0f);
+            c.flTileW = c.flTileH * (cms.flAspectRatio > 0.1f ? cms.flAspectRatio : 16.0f / 9.0f);
+            c.nCols = (int)ceilf(flW / c.flTileW);
+            c.nRows = (int)ceilf(flH / c.flTileH);
+            while (c.nCols * c.nRows > 256)
+            {
+                c.flTileH *= 1.1f;
+                c.flTileW *= 1.1f;
+                c.nCols = (int)ceilf(flW / c.flTileW);
+                c.nRows = (int)ceilf(flH / c.flTileH);
+            }
+            fprintf(stderr, "dev: map of the whole world, %.0f by %.0f\n", flW, flH);
+        }
         c.flCameraZ = tHero.GetWorldLocation().transform.wp.z + (float)sEnvInt("D3_MAP_HEIGHT", 120, 10, 2000);
         sPhotoPath(c.szOut, sizeof c.szOut, "Map");
     }
@@ -591,6 +656,53 @@ void sCaptureUpdate()
     }
 }
 
+// D3_FREECAM_CENTER=<distance>,<degrees down>[,<yaw degrees>[,<orbit degrees a second>]]
+// starts the free camera looking at the middle of the hero's world (the box around its
+// scenes) from that far away, instead of where the game's camera is: for showing a whole
+// small world, such as an arena, whose heroes start at its edge. A negative distance is
+// that many times the world's width. With an orbit speed the camera circles the middle on
+// its own (the sticks still tilt it), for flybys. D3_FREECAM_NOFOG=1 also turns the fog off.
+void sFreeCameraCentre()
+{
+    stFree.flOrbitRate = 0.0f;
+    const char * sz = getenv("D3_FREECAM_CENTER");
+    float flDist = 0.0f, flDown = 45.0f, flYawDeg = 0.0f, flOrbitDeg = 0.0f;
+    int n = sz ? sscanf(sz, "%f,%f,%f,%f", &flDist, &flDown, &flYawDeg, &flOrbitDeg) : 0;
+    ActorCommonData * ptHero = ACDTryToGet(LocalPlayerACDGet());
+    if (n < 1 || flDist == 0.0f || !ptHero)
+    {
+        return;
+    }
+    const WorldPlace & tHero = ptHero->GetPlace();
+    Vector3D wpMin, wpMax;
+    int nScenes = sWorldBox(tHero.idSWorld, wpMin, wpMax);
+    if (!nScenes)
+    {
+        return;
+    }
+    Vector3D wpCentre((wpMin.x + wpMax.x) * 0.5f, (wpMin.y + wpMax.y) * 0.5f, tHero.wp.z);
+    if (flDist < 0.0f)
+    {
+        flDist = -flDist * fmaxf(wpMax.x - wpMin.x, wpMax.y - wpMin.y);
+    }
+    if (n >= 3)
+    {
+        stFree.flYaw = flYawDeg * (float)(M_PI / 180.0);
+    }
+    stFree.flPitch = -flDown * (float)(M_PI / 180.0);
+    Vector3D wvLook = sLook(stFree);
+    stFree.wp = Vector3D(wpCentre.x - wvLook.x * flDist, wpCentre.y - wvLook.y * flDist, wpCentre.z - wvLook.z * flDist);
+    stFree.wpOrbit = wpCentre;
+    stFree.flOrbitDist = flDist;
+    stFree.flOrbitRate = n >= 4 ? flOrbitDeg * (float)(M_PI / 180.0) : 0.0f;
+    if (getenv("D3_FREECAM_NOFOG"))
+    {
+        AppDrawFlagSet(D3MOD_APP_DRAW_NO_FOG_BIT, TRUE);  // seen from afar, a small world's fog hides it
+    }
+    fprintf(stderr, "dev: free camera on the world's middle (%.0f, %.0f); its %d scenes span %.0f by %.0f\n", wpCentre.x,
+            wpCentre.y, nScenes, wpMax.x - wpMin.x, wpMax.y - wpMin.y);
+}
+
 void sFreeCameraStart()
 {
     CameraState cms = CameraManagerGetCameraState(CAMERA_CURRENT);
@@ -604,6 +716,7 @@ void sFreeCameraStart()
     stFree.bHidUI = stFree.bPaused = false;
     stFree.bOn = true;
     sbFixedCamera = false;
+    sFreeCameraCentre();
     CinematographyStaticView(cms);
     d3_input_capture(1);
     sFreeCameraApply();
@@ -707,6 +820,23 @@ void sFreeCameraUpdate()
     stFree.wp.x += wvLook.x * flForward + wvRight.x * flSide;
     stFree.wp.y += wvLook.y * flForward + wvRight.y * flSide;
     stFree.wp.z += wvLook.z * flForward + flUp;
+    // D3_FREECAM_FOLLOW=fight: the orbit's centre drifts after the Cheats mod's fight.
+    static const bool bFollow = getenv("D3_FREECAM_FOLLOW") && strcmp(getenv("D3_FREECAM_FOLLOW"), "fight") == 0;
+    float aflFocus[3];
+    if (bFollow && D3ModFightFocus(aflFocus))
+    {
+        float flK = fminf(1.0f, flDt * 1.5f);
+        stFree.wpOrbit.x += (aflFocus[0] - stFree.wpOrbit.x) * flK;
+        stFree.wpOrbit.y += (aflFocus[1] - stFree.wpOrbit.y) * flK;
+        stFree.wpOrbit.z += (aflFocus[2] + 4.0f - stFree.wpOrbit.z) * flK;
+    }
+    if (stFree.flOrbitRate != 0.0f || bFollow)
+    {
+        stFree.flYaw += stFree.flOrbitRate * flDt;
+        wvLook = sLook(stFree);
+        stFree.wp = Vector3D(stFree.wpOrbit.x - wvLook.x * stFree.flOrbitDist, stFree.wpOrbit.y - wvLook.y * stFree.flOrbitDist,
+                             stFree.wpOrbit.z - wvLook.z * stFree.flOrbitDist);
+    }
     sFreeCameraApply();
 }
 

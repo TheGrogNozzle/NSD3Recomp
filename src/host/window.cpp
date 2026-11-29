@@ -22,6 +22,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
 #include <vector>
 
 namespace {
@@ -167,9 +168,12 @@ int Clamp(int value)
 // presses each named button for a quarter of a second at the given number of seconds
 // after the window opened. Names: A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN, and
 // LSUP LSDOWN LSLEFT LSRIGHT to push the left stick. "@seconds" after a name holds it
-// longer: "40:LSRIGHT@2"; RSUP RSDOWN RSLEFT RSRIGHT push the right stick. F1-F3 and F5-F9
-// press that hotkey once.
+// longer: "40:LSRIGHT@2"; RSUP RSDOWN RSLEFT RSRIGHT push the right stick. "*fraction" after
+// a stick's name pushes it only part way: "40:RSRIGHT*0.2@6". F1-F3 and F5-F9
+// press that hotkey once. Entries after a "|" are timed from when a hero is first in a
+// game (d3_input_in_game) instead, as loading takes a varying time: "12:A 16:A | 3:LSUP@2".
 int g_scriptStickX, g_scriptStickY, g_scriptRStickX, g_scriptRStickY;
+std::atomic<Uint32> g_inGameTicks{0};
 
 uint64_t ScriptedButtons()
 {
@@ -193,17 +197,39 @@ uint64_t ScriptedButtons()
         char name[8] = {};
         double at = 0;
         int used = 0;
+        while (*p == ' ')
+        {
+            p++;
+        }
+        if (*p == '|')
+        {
+            const Uint32 inGame = g_inGameTicks.load();
+            if (!inGame)
+            {
+                break;
+            }
+            now = (SDL_GetTicks() - inGame) / 1000.0;
+            p++;
+            entry--;
+            continue;
+        }
         if (sscanf(p, " %lf:%7[A-Z0-9]%n", &at, name, &used) != 2)
         {
             break;
         }
         p += used;
-        double hold = 0.25;
+        double hold = 0.25, scale = 1.0;
         int more = 0;
+        if (sscanf(p, "*%lf%n", &scale, &more) == 1)
+        {
+            p += more;
+        }
+        more = 0;
         if (sscanf(p, "@%lf%n", &hold, &more) == 1)
         {
             p += more;
         }
+        const int full = static_cast<int>(32767 * (scale < 0 ? 0 : scale > 1 ? 1 : scale));
         if (name[0] == 'F' && name[1] >= '1' && name[1] <= '9' && name[2] == 0)
         {
             static const int kKeys[] = {D3_HOTKEY_LEVEL_MAX, D3_HOTKEY_PARAGON, D3_HOTKEY_GOLD, 0,
@@ -220,10 +246,10 @@ uint64_t ScriptedButtons()
         }
         if (now >= at && now < at + hold)
         {
-            g_scriptStickX += strcmp(name, "LSRIGHT") == 0 ? 32767 : strcmp(name, "LSLEFT") == 0 ? -32767 : 0;
-            g_scriptStickY += strcmp(name, "LSUP") == 0 ? 32767 : strcmp(name, "LSDOWN") == 0 ? -32767 : 0;
-            g_scriptRStickX += strcmp(name, "RSRIGHT") == 0 ? 32767 : strcmp(name, "RSLEFT") == 0 ? -32767 : 0;
-            g_scriptRStickY += strcmp(name, "RSUP") == 0 ? 32767 : strcmp(name, "RSDOWN") == 0 ? -32767 : 0;
+            g_scriptStickX += strcmp(name, "LSRIGHT") == 0 ? full : strcmp(name, "LSLEFT") == 0 ? -full : 0;
+            g_scriptStickY += strcmp(name, "LSUP") == 0 ? full : strcmp(name, "LSDOWN") == 0 ? -full : 0;
+            g_scriptRStickX += strcmp(name, "RSRIGHT") == 0 ? full : strcmp(name, "RSLEFT") == 0 ? -full : 0;
+            g_scriptRStickY += strcmp(name, "RSUP") == 0 ? full : strcmp(name, "RSDOWN") == 0 ? -full : 0;
             for (const auto & n : kNames)
             {
                 if (strcmp(n.name, name) == 0)
@@ -492,6 +518,12 @@ void d3_mouse_stick(int x, int y)
     g_mouseStickX = x;
     g_mouseStickY = y;
     pthread_mutex_unlock(&g_lock);
+}
+
+void d3_input_in_game(void)
+{
+    Uint32 none = 0;
+    g_inGameTicks.compare_exchange_strong(none, SDL_GetTicks() | 1);
 }
 
 int d3_mouse_take(struct d3_mouse_event * out, int max)

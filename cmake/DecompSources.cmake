@@ -213,6 +213,21 @@ if(D3_MOD_CHEATS)
     d3_patch_source("X/Common/Game.cpp"
         --replace "    return (tGCD.tTemplate.uFlags >> eFlag) & 1$<SEMICOLON>"
                   "    { unsigned long long D3ModRulesApply(unsigned long long)$<SEMICOLON> return (D3ModRulesApply(tGCD.tTemplate.uFlags) >> eFlag) & 1$<SEMICOLON> }")
+    # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
+    # server also sends the hero every scene of it, as for a world flagged to be treated
+    # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
+    # can then fly over all of it.
+    d3_patch_source("X/Server/Network/KnownList.cpp"
+        --replace "    BOOL bTreatAsOneScene = WorldTreatAsOneScene(idSWorld)$<SEMICOLON>"
+                  "    BOOL bTreatAsOneScene = WorldTreatAsOneScene(idSWorld) || GameIsParamFlagSet(GPF_KEEP_ALL_SCENES_ACTIVE)$<SEMICOLON>")
+    # The client draws at most 2560 scene sub-objects a frame and stops the game past that;
+    # a camera looking over a whole loaded world sees far more, so the list (moved off the
+    # stack, as it is now ~4 MB) holds 32768.
+    d3_patch_source("X/Client/Scene.cpp"
+        --replace "    ThreadedSubObjectInfo arThreadedSubObjectInfo[2560]$<SEMICOLON>"
+                  "    static ThreadedSubObjectInfo arThreadedSubObjectInfo[32768]$<SEMICOLON>"
+        --replace "        if (nVisibleSubObjectCount >= 2560)"
+                  "        if (nVisibleSubObjectCount >= 32768)")
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheats.cpp")
 endif()
 

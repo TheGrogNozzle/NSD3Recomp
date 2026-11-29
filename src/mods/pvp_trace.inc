@@ -1,5 +1,5 @@
 // D3_PVP_LOG=1: every five seconds of a PvP game type (D3_GAME_TYPE), the match's state on
-// stderr: its phase, the round's clock, the team scores, and each hero's team and life.
+// stderr: its phase, the round's clock, the team scores, and each hero's team, place and life.
 // Appended to the decomp's X/Server/PVP.cpp, whose PVPUpdate calls it (DecompSources.cmake).
 void D3ModPvpTrace()
 {
@@ -28,8 +28,10 @@ void D3ModPvpTrace()
         ActorCommonData * ptACD = ACDTryToGet(ptPlayer->idPlayerACD);
         if (ptACD)
         {
-            fprintf(stderr, "pvp:   team %d (actor %d), life %.0f of %.0f%s%s%s%s%s, pvp reduction %.2f\n", (int)ptPlayer->eTeam,
-                    (int)ptACD->GetTeam(), ptACD->GetHitPointsCurrent(), ptACD->GetHitPointsMaxTotal(),
+            const Vector3D & wp = ptACD->GetPlace().wp;
+            fprintf(stderr, "pvp:   team %d (actor %d) at (%.0f, %.0f), life %.0f of %.0f%s%s%s%s%s, pvp reduction %.2f\n",
+                    (int)ptPlayer->eTeam,
+                    (int)ptACD->GetTeam(), wp.x, wp.y, ptACD->GetHitPointsCurrent(), ptACD->GetHitPointsMaxTotal(),
                     ptACD->IsAlive() ? "" : ", dead", ptACD->IsDueling() ? ", dueling" : "",
                     ptACD->AttributesGetInt(ATTRIBUTE_INVULNERABLE) ? ", invulnerable" : "",
                     ptACD->AttributesGetInt(ATTRIBUTE_UNTARGETABLE) ? ", untargetable" : "",
