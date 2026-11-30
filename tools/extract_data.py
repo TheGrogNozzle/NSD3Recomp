@@ -233,8 +233,15 @@ def main():
         objs = [l for l in Path(a.skip_defined_in).read_text().splitlines() if l and Path(l).is_file()]
         defined = set()
         for i in range(0, len(objs), 200):
-            nm = subprocess.run(["nm", "-g", "-U", "-j"] + objs[i:i + 200], capture_output=True, text=True).stdout
-            defined.update(l[1:] if l.startswith("_") else l for l in nm.splitlines())
+            if sys.platform == "darwin":
+                # Mach-O names carry a leading underscore the C names do not.
+                nm = subprocess.run(["nm", "-g", "-U", "-j"] + objs[i:i + 200], capture_output=True, text=True).stdout
+                defined.update(l[1:] if l.startswith("_") else l for l in nm.splitlines())
+            else:
+                # ELF names are the C names as they are (GNU nm and llvm-nm both take these).
+                nm = subprocess.run(["nm", "-g", "--defined-only", "--format=just-symbols"] + objs[i:i + 200],
+                                    capture_output=True, text=True).stdout
+                defined.update(l for l in nm.splitlines() if l and not l.endswith(":"))
         skipped = [w for w in wanted if w in defined]
         wanted = [w for w in wanted if w not in defined]
         print(f"{len(skipped)} symbols skipped: the decomp defines them now", file=sys.stderr)

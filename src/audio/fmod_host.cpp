@@ -24,7 +24,7 @@
 #include "Contrib/Contrib/OggVorbis/libogg/include/ogg/ogg.h"
 #include "Contrib/Contrib/OggVorbis/libvorbis/include/vorbis/codec.h"
 
-#include <malloc/malloc.h>
+#include "../compat/d3_host_malloc.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -54,10 +54,10 @@ namespace {
 
 // In this program malloc is the game's, and it draws on heaps of a fixed size that
 // were never meant to hold decoded sound. Everything here comes from the host.
-void * HostAlloc(size_t size) { return malloc_zone_malloc(malloc_default_zone(), size); }
-void * HostZero(size_t size) { return malloc_zone_calloc(malloc_default_zone(), 1, size); }
-void * HostRealloc(void * p, size_t size) { return malloc_zone_realloc(malloc_default_zone(), p, size); }
-void HostFree(void * p) { malloc_zone_free(malloc_default_zone(), p); }
+void * HostAlloc(size_t size) { return d3_host_malloc(size); }
+void * HostZero(size_t size) { return d3_host_calloc(1, size); }
+void * HostRealloc(void * p, size_t size) { return d3_host_realloc(p, size); }
+void HostFree(void * p) { d3_host_free(p); }
 
 const int kRate = 48000;
 const int kMaxChannels = 256;

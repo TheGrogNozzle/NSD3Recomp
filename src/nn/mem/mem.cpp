@@ -10,18 +10,13 @@
 // allocator has to be reached by another name.
 #include <stddef.h>
 
-#ifdef __APPLE__
-#include <malloc/malloc.h>
+#include "../../compat/d3_host_malloc.h"
 static void * HostAlloc(size_t size, size_t alignment)
 {
-    malloc_zone_t * zone = malloc_default_zone();
-    return alignment > 16 ? malloc_zone_memalign(zone, alignment, size) : malloc_zone_malloc(zone, size);
+    return alignment > 16 ? d3_host_memalign(alignment, size) : d3_host_malloc(size);
 }
-static void * HostRealloc(void * p, size_t size) { return malloc_zone_realloc(malloc_default_zone(), p, size); }
-static void HostFree(void * p) { malloc_zone_free(malloc_default_zone(), p); }
-#else
-#error "nn::mem: name the host allocator for this platform"
-#endif
+static void * HostRealloc(void * p, size_t size) { return d3_host_realloc(p, size); }
+static void HostFree(void * p) { d3_host_free(p); }
 
 namespace nn { namespace mem {
 

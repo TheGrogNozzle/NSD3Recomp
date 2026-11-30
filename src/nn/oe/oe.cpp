@@ -6,9 +6,23 @@
 #include "nn/nn_types.h"
 
 #include <pthread.h>
+#ifndef __APPLE__
+#include <sys/syscall.h>
+#endif
 
 #include <stdlib.h>
 #include <string.h>
+
+
+// Whether the caller is the process's first thread (window and input live there).
+static bool d3_is_main_thread()
+{
+#ifdef __APPLE__
+    return pthread_main_np() != 0;
+#else
+    return syscall(SYS_gettid) == getpid();
+#endif
+}
 
 namespace nn { namespace settings {
 
@@ -106,7 +120,7 @@ settings::LanguageCode GetDesiredLanguage()
 bool TryPopNotificationMessage(unsigned int * message)
 {
     static bool exitSent;
-    if (!pthread_main_np())
+    if (!d3_is_main_thread())
     {
         return false;
     }

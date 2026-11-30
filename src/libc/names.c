@@ -1,4 +1,6 @@
 // Two C library names the source uses with the Switch libc's spelling.
+// glibc already has both (__errno_location and a variable named stdin), so this is macOS only.
+#ifdef __APPLE__
 #include <errno.h>
 #include <stdio.h>
 
@@ -19,3 +21,4 @@ __attribute__((constructor)) static void d3_init_stdin(void)
 {
     d3_stdin = __stdinp;
 }
+#endif

@@ -443,6 +443,14 @@ void ToggleFullScreen()
 
 }  // namespace
 
+// The window carries a Metal view on macOS. Elsewhere there is no renderer yet
+// (src/gfx/headless/), so the window is plain: it gives input and a place to draw later.
+#ifdef __APPLE__
+#define D3_WINDOW_RENDERER SDL_WINDOW_METAL
+#else
+#define D3_WINDOW_RENDERER 0
+#endif
+
 void d3_window_create(void)
 {
     if (g_started || getenv("D3_HEADLESS"))
@@ -456,16 +464,18 @@ void d3_window_create(void)
     }
     g_started = true;
     g_window = SDL_CreateWindow("Diablo III", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
-                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_METAL |
+                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER |
                                     (StartFullScreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!g_window)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
     }
+#ifdef __APPLE__
     else
     {
         g_metalView = SDL_Metal_CreateView(g_window);
     }
+#endif
     OpenControllers();
     if (getenv("D3_INPUT_TRACE"))
     {

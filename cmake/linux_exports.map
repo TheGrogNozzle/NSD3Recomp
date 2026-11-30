@@ -1,0 +1,7 @@
+/* Linux: export nothing but main from the program, as -exported_symbol does on macOS.
+   The game defines malloc, free, operator new and more; exported, they would replace
+   the C library's for every shared library (SDL, the GPU driver) as well. */
+{
+    global: main;
+    local: *;
+};

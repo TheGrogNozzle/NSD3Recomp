@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
-project(NSD3Recomp LANGUAGES C CXX OBJCXX)
+project(NSD3Recomp LANGUAGES C CXX)
+if(APPLE)
+    enable_language(OBJCXX)   # the Metal driver (src/gfx/metal/nvn_metal.mm)
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,9 +17,26 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # other. So this program gets its own static C++ library, built against the same
 # headers, and shares no C++ symbols with the system. It comes from an LLVM
 # installation (on macOS: `brew install llvm`).
-set(D3_LIBCXX_ROOT "/opt/homebrew/opt/llvm" CACHE PATH "LLVM installation providing a static libc++")
-if(NOT EXISTS "${D3_LIBCXX_ROOT}/lib/c++/libc++.a")
-    message(FATAL_ERROR "No static libc++ in ${D3_LIBCXX_ROOT}. Install LLVM (brew install llvm) or set D3_LIBCXX_ROOT.")
+# It comes from an LLVM installation (on macOS: `brew install llvm`; on Ubuntu:
+# `apt install libc++-18-dev libc++abi-18-dev`, root /usr/lib/llvm-18).
+if(APPLE)
+    set(_libcxx_root "/opt/homebrew/opt/llvm")
+else()
+    file(GLOB _llvm_roots "/usr/lib/llvm-*")
+    list(SORT _llvm_roots COMPARE NATURAL ORDER DESCENDING)
+    list(GET _llvm_roots 0 _libcxx_root)
+endif()
+set(D3_LIBCXX_ROOT "${_libcxx_root}" CACHE PATH "LLVM installation providing a static libc++")
+# Homebrew keeps the archives in lib/c++/, Debian and Ubuntu in lib/.
+set(D3_LIBCXX_LIB "")
+foreach(_dir "${D3_LIBCXX_ROOT}/lib/c++" "${D3_LIBCXX_ROOT}/lib")
+    if(NOT D3_LIBCXX_LIB AND EXISTS "${_dir}/libc++.a")
+        set(D3_LIBCXX_LIB "${_dir}")
+    endif()
+endforeach()
+if(NOT D3_LIBCXX_LIB)
+    message(FATAL_ERROR "No static libc++ in ${D3_LIBCXX_ROOT}. Install LLVM's libc++ (macOS: brew install llvm; "
+        "Ubuntu: apt install libc++-18-dev libc++abi-18-dev) or set D3_LIBCXX_ROOT.")
 endif()
 add_compile_options(
     "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-nostdinc++>"
@@ -42,6 +62,14 @@ file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/audio.cpp
     src/gfx/*.mm)
+# The renderer: Metal on macOS. Elsewhere there is none yet, and a stand-in with the same
+# entry points leaves the do-nothing driver to run alone (src/gfx/headless/).
+list(FILTER D3_PLATFORM_SOURCES EXCLUDE REGEX "/src/gfx/(metal|headless)/")
+if(APPLE)
+    list(APPEND D3_PLATFORM_SOURCES src/gfx/metal/nvn_metal.mm)
+else()
+    list(APPEND D3_PLATFORM_SOURCES src/gfx/headless/nvn_headless.cpp)
+endif()
 # Default entry points of the do-nothing graphics driver, from the decomp's NVN header.
 set(D3_NVN_NULL "${CMAKE_BINARY_DIR}/generated/nvn_null_defaults.c")
 # NSDiablo3Decomp's bootstrap writes the entry-point names to this file instead of the header.
@@ -169,8 +197,16 @@ target_compile_options(d3_sound PRIVATE -fvisibility=hidden -w)
 set_source_files_properties(${D3_SOUND_VORBIS} PROPERTIES COMPILE_OPTIONS "-std=gnu89;-funsigned-char;-ffast-math")   # as in cmake/DecompSources.cmake
 target_include_directories(d3_sound PRIVATE "${_d3_ogg}/libogg/include" "${_d3_ogg}/libvorbis/include" "${_d3_ogg}/libvorbis/lib")
 set(D3_SOUND_OBJECT "${CMAKE_BINARY_DIR}/generated/sound.o")
+# Apple's ld -r makes the hidden symbols local by itself; GNU ld keeps them global (but
+# hidden), where they would collide with the game's own Vorbis, so objcopy localises them.
+set(_d3_sound_localize)
+if(NOT APPLE)
+    find_program(D3_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
+    set(_d3_sound_localize COMMAND "${D3_OBJCOPY}" --localize-hidden "${D3_SOUND_OBJECT}")
+endif()
 add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
     COMMAND "${CMAKE_C_COMPILER}" -r -nostdlib -o "${D3_SOUND_OBJECT}" $<TARGET_OBJECTS:d3_sound>
+    ${_d3_sound_localize}
     DEPENDS d3_sound $<TARGET_OBJECTS:d3_sound>
     COMMAND_EXPAND_LISTS
     COMMENT "Joining the sound code and its Vorbis decoder")
@@ -181,6 +217,12 @@ set_source_files_properties("${D3_SOUND_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE
 # defined when one is present; d3_check then still reports what is missing.
 add_executable(d3_check src/host/main.cpp)
 target_compile_definitions(d3_check PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}")
+if(NOT APPLE)
+    # Compiled against the private libc++'s headers (above), so link that library too;
+    # on macOS the system's C++ library is libc++ already.
+    target_link_options(d3_check PRIVATE -nostdlib++)
+    target_link_libraries(d3_check PRIVATE "${D3_LIBCXX_LIB}/libc++.a" "${D3_LIBCXX_LIB}/libc++abi.a" pthread)
+endif()
 if(TARGET d3_extracted)
     # The platform layer is linked first so that its start-up code (the crash
     # reporter) runs before the game's static initialisers.
@@ -190,9 +232,18 @@ if(TARGET d3_extracted)
     target_compile_definitions(d3 PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_WITH_GAME)
     # Link the private C++ library and export nothing but main, so that no C++ symbol
     # of this program is shared with the system's libraries (see D3_LIBCXX_ROOT above).
-    target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
-    target_link_libraries(d3 PRIVATE "${D3_LIBCXX_ROOT}/lib/c++/libc++.a" "${D3_LIBCXX_ROOT}/lib/c++/libc++abi.a")
-    target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
-        "-framework ImageIO" "-framework CoreGraphics" "-framework MetalFX")
+    target_link_libraries(d3 PRIVATE "${D3_LIBCXX_LIB}/libc++.a" "${D3_LIBCXX_LIB}/libc++abi.a")
+    if(APPLE)
+        target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
+        target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
+            "-framework ImageIO" "-framework CoreGraphics" "-framework MetalFX")
+    else()
+        # An ELF program exports nothing unless asked; keep libc++'s symbols out of the
+        # dynamic table so the system's libraries never bind to them.
+        target_link_options(d3 PRIVATE -nostdlib++ "-Wl,--exclude-libs,ALL"
+            "-Wl,--version-script=${PROJECT_SOURCE_DIR}/cmake/linux_exports.map")
+        set_property(TARGET d3 APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/linux_exports.map")
+        target_link_libraries(d3 PRIVATE SDL2::SDL2 pthread dl m)
+    endif()
     set_target_properties(d3_decomp PROPERTIES EXCLUDE_FROM_ALL OFF)
 endif()
