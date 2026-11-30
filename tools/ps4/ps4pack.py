@@ -1,0 +1,512 @@
+#!/usr/bin/env python3
+"""ps4pack.py: an optional PS4 pack for the Loose Files mod, built from your own copy of the
+PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242).
+
+Three parts, each on its own or together:
+
+  --textures  the PS4's larger copies of 14,000-odd textures (most are twice the Switch's
+              width and height), converted to the Switch's layout. About 2.7 GB.
+  --video     the cutscenes' 1080p picture where the Switch's is smaller (720p or
+              1280x544): 62 films, about 4.4 GB for one language.
+  --sound     the cutscenes' 5.1 sound where the Switch's is stereo: 4 films (Act I's
+              second interstitial and Acts II to IV's first). The other films' sound is
+              encoded the same on both.
+
+Only films a chosen part makes better are written. A film is the PS4's as it is when
+nothing else about it differs; otherwise the parts not chosen stay the Switch's and the
+film is remuxed with ffmpeg (needed only then: those 4 films with --video or --sound
+alone, and Acts II to IV's first interstitials, where the Switch's add two sound tracks
+at the end that no hero hears). The PS4 has no films for the Necromancer or the Diablo 1
+event; those stay the Switch's. Sound effects and music are not in the pack: the PS4's
+sound effects are ATRAC9 at about half the Switch's bit rate, and its music files are the
+Switch's.
+
+Everything written is listed in ps4pack.txt in the output folder. A later run writes the
+parts it is given and deletes the files of parts left out this time; --remove deletes all
+of them. A file already in the folder that the pack did not write (a ported 1.0 arena's,
+say) is left alone and reported.
+
+    python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4/update --textures --video --sound
+
+How the PS4's textures are stored: each one has the same definition as the Switch's (version
+66, the same formats and frames), but its image is the bare mip chain, largest first, with
+no NVN package. Each level is in 8x8-block tiles, the blocks inside a tile in Morton (Z)
+order and the tiles in row order, and each level is padded to a whole number of tiles. The
+Switch's copy usually drops the top level (dwMipMapLevelMin 1); the pack keeps the Switch's
+definition, sets the PS4's size and levels and writes them as an NVN package
+(tools/port10/texture.py). Before a texture is used, its 64-pixel level is compared with the
+Switch's: the ones whose picture differs (baked lighting masks, mostly) are left out.
+"""
+import argparse
+import functools
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, os.path.join(REPO, 'tools', 'port10'))
+import texture as T  # noqa: E402
+from cpk import CPK  # noqa: E402
+
+ARCHIVES = ['Act1', 'Act2', 'Act3', 'Act4', 'Act5', 'ClientCommon', 'Common', 'CoreCommon', 'ServerCommon']
+B = 0x10                      # the file header before the definition
+BLOCK = {9: 8, 10: 8, 11: 16, 12: 16}   # DXT1 (two numbers), DXT3, DXT5: bytes per 4x4 block
+MANIFEST = 'ps4pack.txt'
+MAX_DIFF = 8.0                # mean colour difference (0-255) above which a picture "differs"
+
+
+# --- archives ---------------------------------------------------------------------------
+
+class Archives:
+    """Opened CPKs, and which archive holds each name (the Switch's patches over its base)."""
+
+    def __init__(self):
+        self.open = {}
+
+    def cpk(self, path):
+        if path not in self.open:
+            c = CPK(path)
+            c.index = {n.lower(): i for i, n in enumerate(c.names)}
+            self.open[path] = c
+        return self.open[path]
+
+    def read(self, path, name):
+        return self.cpk(path).find(name)
+
+    def head(self, path, name, size=0x80):
+        c = self.cpk(path)
+        _, sz, _, li = c.info(c.index[name.lower()])
+        return c.read_at(c.loc.get(li * c.lb, c.lb), min(sz, size))
+
+    def size(self, path, name):
+        c = self.cpk(path)
+        return c.info(c.index[name.lower()])[1]
+
+
+def switch_files(arc, romfs, prefix, archives):
+    """{lower name: (archive path, name)} for names under prefix, a patch's copy winning."""
+    out = {}
+    for a in archives:
+        p = os.path.join(romfs, 'CPKs', a + '.cpk')
+        if os.path.exists(p):
+            for n in arc.cpk(p).names:
+                if n.lower().startswith(prefix):
+                    out[n.lower()] = (p, n)
+    upd = os.path.join(romfs, 'Update', 'CPKs')
+    if os.path.isdir(upd):
+        def version(f):
+            return [int(x) if x.isdigit() else x for x in f[5:-4].replace('_', ' ').replace('a', ' a').split()]
+        for f in sorted((f for f in os.listdir(upd) if f.startswith('Patch') and f.endswith('.cpk')), key=version):
+            for n in arc.cpk(os.path.join(upd, f)).names:
+                if n.lower().startswith(prefix):
+                    out[n.lower()] = (os.path.join(upd, f), n)
+    return out
+
+
+# --- textures ---------------------------------------------------------------------------
+
+def _morton(i):
+    x = y = 0
+    for b in range(3):
+        x |= ((i >> (2 * b)) & 1) << b
+        y |= ((i >> (2 * b + 1)) & 1) << b
+    return x, y
+
+
+MORTON = [_morton(i) for i in range(64)]
+
+
+def untile(data, bw, bh, bb):
+    """One PS4 level (8x8-block tiles, Morton inside) -> blocks in row order."""
+    tw, th = (bw + 7) // 8, (bh + 7) // 8
+    src = np.frombuffer(data, np.uint8)[:tw * th * 64 * bb].reshape(th, tw, 64, bb)
+    out = np.empty((th * 8, tw * 8, bb), np.uint8)
+    for i, (x, y) in enumerate(MORTON):
+        out[y::8, x::8] = src[:, :, i]
+    return out[:bh, :bw].tobytes()
+
+
+@functools.lru_cache(None)
+def _swizzle_map(row_bytes, rows):
+    """For each 16 bytes of a Switch block-linear level, which 16 of the plain rows (or -1)."""
+    bh = T._block_height(rows)
+    ta = T._align(row_bytes, 64) // 64
+    bk = 512 * bh
+    size = T._align(row_bytes, 64) * T._align(rows, 8 * bh)
+    idx = np.full(size // 16, -1, np.int64)
+    ys, xs = np.meshgrid(np.arange(rows), np.arange(0, row_bytes, 16), indexing='ij')
+    tr = ys // 8
+    at = ((tr // bh) * ta * bk + (tr % bh) * 512 + (xs // 64) * bk + ((xs % 64) // 32) * 256
+          + ((ys % 8) // 2) * 64 + ((xs % 32) // 16) * 32 + (ys % 2) * 16)
+    idx[at.ravel() // 16] = (ys * row_bytes + xs).ravel() // 16
+    return idx, size
+
+
+def swizzle(plain, row_bytes, rows, _slow=T.swizzle):
+    """texture.swizzle, with numpy (the same bytes; rows of 8 bytes go the slow way)."""
+    if row_bytes % 16:
+        return _slow(plain, row_bytes, rows)
+    idx, size = _swizzle_map(row_bytes, rows)
+    src = np.frombuffer(plain, np.uint8).reshape(-1, 16)
+    out = np.zeros((size // 16, 16), np.uint8)
+    used = idx >= 0
+    out[used] = src[idx[used]]
+    return out.tobytes()
+
+
+def deswizzle(data, row_bytes, rows):
+    idx, size = _swizzle_map(row_bytes, rows) if row_bytes % 16 == 0 else (None, 0)
+    if idx is None:  # 8-byte rows: a 4-pixel-wide DXT1 level, too small to compare
+        return None
+    src = np.frombuffer(data, np.uint8)[:size].reshape(-1, 16)
+    out = np.zeros((row_bytes * rows // 16, 16), np.uint8)
+    used = idx >= 0
+    out[idx[used]] = src[used]
+    return out.tobytes()
+
+
+def colours(blocks, bw, bh, bb):
+    """The colour part of DXT blocks -> (bh*4, bw*4, 3) float pixels."""
+    a = np.frombuffer(blocks, np.uint8)[:bw * bh * bb].reshape(bh, bw, bb).astype(np.uint32)
+    o = bb - 8
+    c0 = a[..., o] | (a[..., o + 1] << 8)
+    c1 = a[..., o + 2] | (a[..., o + 3] << 8)
+    sel = a[..., o + 4] | (a[..., o + 5] << 8) | (a[..., o + 6] << 16) | (a[..., o + 7] << 24)
+
+    def rgb(c):
+        return np.stack([((c >> 11) & 31) * 255 / 31, ((c >> 5) & 63) * 255 / 63, (c & 31) * 255 / 31], -1)
+    p0, p1 = rgb(c0), rgb(c1)
+    pal = np.stack([p0, p1, (2 * p0 + p1) / 3, (p0 + 2 * p1) / 3], 2)
+    out = np.empty((bh, 4, bw, 4, 3))
+    for y in range(4):
+        for x in range(4):
+            s = (sel >> (2 * (y * 4 + x))) & 3
+            out[:, y, :, x] = np.take_along_axis(pal, s[..., None, None].repeat(3, -1), 2)[:, :, 0]
+    return out.reshape(bh * 4, bw * 4, 3)
+
+
+def ps4_levels(d):
+    """The PS4 texture's levels as [(width, height, plain blocks)], or None."""
+    fmt, w, h, _, _, _, lo, hi = struct.unpack_from('<8I', d, B + 0x10)
+    off, size = struct.unpack_from('<2I', d, B + 0x30)
+    payload = d[B + off:B + off + size]
+    bb = BLOCK[fmt]
+    at, levels = 0, []
+    for i in range(hi - lo + 1):
+        lw, lh = max(w >> i, 1), max(h >> i, 1)
+        bw, bh = (lw + 3) // 4, (lh + 3) // 4
+        n = ((bw + 7) // 8) * ((bh + 7) // 8) * 64 * bb
+        if at + n > len(payload):
+            return None
+        levels.append((lw, lh, untile(payload[at:at + n], bw, bh, bb)))
+        at += n
+    return levels if at == len(payload) else None
+
+
+def switch_level(d, width):
+    """The Switch texture's level of that width as (width, height, plain blocks), or None."""
+    off, size = struct.unpack_from('<2I', d, B + 0x30)
+    pkg = d[B + off:B + off + size]
+    if pkg[:4] != b'DFvN':
+        return None
+    hdr = pkg[0x34:]
+    _, _, w, h, _, _, _, n, _ = struct.unpack_from('<QIIIIIIII', hdr)
+    offsets = struct.unpack_from('<17I', hdr, 0x28)[:n]
+    data_at = struct.unpack_from('<Q', pkg, 0x34 + 0x78 + 0x10)[0] + 0x34 + 0x78
+    bb = BLOCK[struct.unpack_from('<I', d, B + 0x10)[0]]
+    for i in range(n):
+        lw, lh = max(w >> i, 1), max(h >> i, 1)
+        if lw == width:
+            plain = deswizzle(pkg[data_at + offsets[i]:], (lw + 3) // 4 * bb, (lh + 3) // 4)
+            return None if plain is None else (lw, lh, plain)
+    return None
+
+
+def convert_texture(p, n):
+    """PS4 and Switch texture files -> (the Switch's at the PS4's size, note) or (None, why)."""
+    fmt, w, h, faces = struct.unpack_from('<4I', p, B + 0x10)
+    if fmt not in BLOCK:
+        return None, 'format %d not converted' % fmt
+    if faces != 1:
+        return None, 'cube map not converted'
+    if struct.unpack_from('<I', n, B + 0x10)[0] != fmt:
+        return None, 'the Switch has another format'
+    if struct.unpack_from('<I', p, B + 0x210)[0] != struct.unpack_from('<I', n, B + 0x210)[0]:
+        return None, 'a different number of frames'
+    levels = ps4_levels(p)
+    if levels is None:
+        return None, 'image size not as expected'
+    levels = [lv for lv in levels if lv[0] >= 4 and lv[1] >= 4]  # 2.7.7 stops at 4x4
+    nw, nh = struct.unpack_from('<2I', n, B + 0x14)
+    cw = min(nw, 64)
+    ref = switch_level(n, cw)
+    mine = next((lv for lv in levels if lv[0] == cw), None)
+    if ref is None or mine is None or ref[1] != mine[1]:
+        return None, 'no level to compare'
+    bb = BLOCK[fmt]
+    shape = (max(cw // 4, 1), max(ref[1] // 4, 1), bb)
+    diff = float(np.abs(colours(ref[2], *shape) - colours(mine[2], *shape)).mean())
+    if diff > MAX_DIFF:
+        return None, 'picture differs (%.1f)' % diff
+    off, size = struct.unpack_from('<2I', n, B + 0x30)
+    if B + off + size != len(n):
+        return None, 'image not last in the file'
+    T.swizzle = swizzle
+    pkg = T.package(fmt, w, h, [lv[2] for lv in levels])
+    d = bytearray(n[:B + off]) + pkg
+    struct.pack_into('<8I', d, B + 0x10, fmt, w, h, 1, 1, 0, 0, len(levels) - 1)
+    struct.pack_into('<2I', d, B + 0x30, off, len(pkg))
+    return bytes(d), '%dx%d -> %dx%d' % (nw, nh, w, h)
+
+
+def build_textures(arc, ps4, romfs, out, write, log):
+    nx = switch_files(arc, romfs, 'textures\\', ARCHIVES)
+    seen = set()
+    done = skipped = 0
+    reasons = {}
+    for a in ARCHIVES:
+        pp = os.path.join(ps4, 'CPKs', a + '.cpk')
+        if not os.path.exists(pp):
+            continue
+        for name in arc.cpk(pp).names:
+            k = name.lower()
+            if not k.startswith('textures\\') or k in seen or k not in nx:
+                continue
+            seen.add(k)
+            ph = arc.head(pp, name)
+            nh = arc.head(*nx[k])
+            pw, phh = struct.unpack_from('<2I', ph, B + 0x14)
+            nw, nhh = struct.unpack_from('<2I', nh, B + 0x14)
+            if pw < nw or phh < nhh or (pw, phh) == (nw, nhh):
+                continue
+            sno = struct.unpack_from('<i', nh, B)[0]
+            if struct.unpack_from('<i', ph, B)[0] != sno:
+                why = 'a different SNO'
+                d = None
+            else:
+                d, why = convert_texture(arc.read(pp, name), arc.read(*nx[k]))
+            log.write('%s %d %s\n' % (name, sno, why))
+            if d is None:
+                skipped += 1
+                key = why.split(' (')[0]
+                reasons[key] = reasons.get(key, 0) + 1
+                continue
+            if write('Textures/%d.tex' % sno, d):
+                done += 1
+            if (done + skipped) % 1000 == 0:
+                print('  textures: %d' % (done + skipped), flush=True)
+    print('textures: %d written, %d left out (%s)' % (
+        done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
+
+
+# --- cutscenes --------------------------------------------------------------------------
+
+def ogg_streams(data):
+    """[(serial, kind)] of an Ogg file's streams in order; kind is theora, vorbis or other."""
+    out, i = [], 0
+    while True:
+        i = data.find(b'OggS', i)
+        if i < 0 or i + 27 > len(data):
+            return out
+        flags, serial, nseg = data[i + 5], int.from_bytes(data[i + 14:i + 18], 'little'), data[i + 26]
+        if not flags & 2:
+            return out
+        body = data[i + 27 + nseg:i + 27 + nseg + 8]
+        out.append((serial, 'theora' if body[1:7] == b'theora' else 'vorbis' if body[1:7] == b'vorbis' else 'other'))
+        i += 27 + nseg + sum(data[i + 27:i + 27 + nseg])
+
+
+def picture_size(data):
+    """The Theora picture's (width, height)."""
+    i = data.find(b'\x80theora')
+    return struct.unpack_from('>I', data, i + 14)[0] >> 8, struct.unpack_from('>I', data, i + 17)[0] >> 8
+
+
+def sound_format(data):
+    """The first Vorbis track's (channels, nominal bit rate)."""
+    i = data.find(b'\x01vorbis')
+    return data[i + 11], struct.unpack_from('<i', data, i + 20)[0]
+
+
+def remux(picture_from, tracks, dst):
+    """An Ogg film from the picture of one file and sound tracks taken in order from
+    [(file, track number)]."""
+    files = [picture_from] + sorted({f for f, _ in tracks} - {picture_from})
+    cmd = ['ffmpeg', '-v', 'error', '-y']
+    for f in files:
+        cmd += ['-i', f]
+    cmd += ['-map', '0:v:0']
+    for f, n in tracks:
+        cmd += ['-map', '%d:a:%d' % (files.index(f), n)]
+    subprocess.run(cmd + ['-c', 'copy', '-f', 'ogg', dst], check=True)
+
+
+def build_cutscenes(arc, ps4, romfs, out, write, log, locale, video, sound):
+    prefix = 'data_d3\\locale\\%s\\cutscenes\\' % locale.lower()
+    nx = switch_files(arc, romfs, prefix, [f[:-4] for f in sorted(os.listdir(os.path.join(romfs, 'CPKs')))
+                                           if f.lower().startswith(locale.lower() + '_') and 'cutscene' in f.lower()])
+    ps = {}
+    for f in sorted(os.listdir(os.path.join(ps4, 'CPKs'))):
+        if f.lower().startswith(locale.lower() + '_') and 'cutscene' in f.lower():
+            p = os.path.join(ps4, 'CPKs', f)
+            for n in arc.cpk(p).names:
+                if n.lower().startswith(prefix):
+                    ps[n.lower()] = (p, n)
+    if not ps:
+        print('cutscenes: the PS4 folder has none for %s' % locale)
+        return
+    what = 'picture and sound' if video and sound else 'picture' if video else 'sound'
+    done = same = skipped = 0
+    with tempfile.TemporaryDirectory() as tmp:
+        for k in sorted(ps):
+            if k not in nx:
+                continue
+            name = nx[k][1]
+            rel = name.replace('\\', '/')
+            pd = arc.read(*ps[k])
+            nd = arc.read(*nx[k])
+            pk = [s[1] for s in ogg_streams(pd) if s[1] != 'other']
+            nk = [s[1] for s in ogg_streams(nd) if s[1] != 'other']
+            # The game picks a film's sound track by its place among the Vorbis streams
+            # (one per class and sex in the interstitials). The PS4's line up with the
+            # Switch's, which adds two at the end of three films (Act II to IV's first;
+            # no hero hears those, as the Crusader and Necromancer have their own films):
+            # those are kept from the Switch's.
+            pv, nv = pk.count('vorbis'), nk.count('vorbis')
+            if pk.count('theora') != 1 or nk.count('theora') != 1 or pv == 0 or pv > nv:
+                log.write('%s left out: streams %s / %s\n' % (name, pk, nk))
+                skipped += 1
+                continue
+            (pw, ph), (nw, nh) = picture_size(pd), picture_size(nd)
+            (pc, pb), (nc, nb) = sound_format(pd), sound_format(nd)
+            better_picture, worse_picture = pw * ph > nw * nh, pw * ph < nw * nh
+            better_sound, worse_sound = (pc, pb) > (nc, nb), (pc, pb) < (nc, nb)
+            note = '%dx%d %d ch %d kbit/s -> %dx%d %d ch %d kbit/s' % (nw, nh, nc, nb // 1000, pw, ph, pc, pb // 1000)
+            if not ((video and better_picture) or (sound and better_sound)):
+                log.write('%s not better for %s (%s)\n' % (name, what, note))
+                same += 1
+                continue
+            # Each part is the PS4's when it was asked for and is better, or when it is the
+            # same on both; otherwise it stays the Switch's.
+            ps4_picture = (video and better_picture) or not (better_picture or worse_picture)
+            ps4_sound = (sound and better_sound) or not (better_sound or worse_sound)
+            if ps4_picture and ps4_sound and pv == nv:
+                data = pd
+            else:
+                if not shutil.which('ffmpeg'):
+                    sys.exit('%s: mixing the two versions\' films needs ffmpeg' % name)
+                a, b, c = (os.path.join(tmp, x) for x in ('ps4.ogv', 'nx.ogv', 'out.ogv'))
+                open(a, 'wb').write(pd)
+                open(b, 'wb').write(nd)
+                tracks = [(a if ps4_sound else b, i) for i in range(pv)] + [(b, i) for i in range(pv, nv)]
+                remux(a if ps4_picture else b, tracks, c)
+                data = open(c, 'rb').read()
+                kept = [x for x, y in (('picture', ps4_picture), ('sound', ps4_sound)) if not y]
+                if nv > pv:
+                    kept.append('last %d tracks' % (nv - pv))
+                note += ' (the Switch\'s %s)' % ', '.join(kept)
+            log.write('%s %s\n' % (name, note))
+            if write(rel, data):
+                done += 1
+    print('cutscenes (%s, %s): %d written, %d no better, %d left out; %d of the Switch\'s have no PS4 copy' % (
+        locale, what, done, same, skipped, len(set(nx) - set(ps))))
+
+
+# --- output -----------------------------------------------------------------------------
+
+def read_manifest(out):
+    path = os.path.join(out, MANIFEST)
+    if not os.path.exists(path):
+        return []
+    return [line.rstrip('\n') for line in open(path) if line.strip() and not line.startswith('#')]
+
+
+def delete(out, files):
+    """Deletes those of the pack's files that are there, then the folders they leave empty."""
+    gone = 0
+    for rel in files:
+        path = os.path.join(out, rel)
+        if os.path.isfile(path):
+            os.remove(path)
+            gone += 1
+    for rel in sorted({os.path.dirname(r) for r in files}, key=len, reverse=True):
+        while rel and os.path.isdir(os.path.join(out, rel)) and not os.listdir(os.path.join(out, rel)):
+            os.rmdir(os.path.join(out, rel))
+            rel = os.path.dirname(rel)
+    return gone
+
+
+def remove(out):
+    gone = delete(out, read_manifest(out))
+    for extra in (MANIFEST, 'ps4pack_log.txt'):
+        if os.path.exists(os.path.join(out, extra)):
+            os.remove(os.path.join(out, extra))
+    print('removed %d files the pack wrote from %s' % (gone, out))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    ap.add_argument('--ps4', help='the PS4 game folder holding CPKs/ (the update\'s, or the base game\'s)')
+    ap.add_argument('--game', default=os.path.join(REPO, 'game', '2.7.7'), help='your 2.7.7 dump (default game/2.7.7)')
+    ap.add_argument('--out', default=os.path.join(REPO, 'save', '2.7.7', 'loose'),
+                    help='the Loose Files folder (default save/2.7.7/loose; D3_SNO_DIR if you set one)')
+    ap.add_argument('--textures', action='store_true', help='the larger textures')
+    ap.add_argument('--video', action='store_true', help='the cutscenes\' 1080p picture')
+    ap.add_argument('--sound', action='store_true', help='the cutscenes\' 5.1 sound')
+    ap.add_argument('--locale', default='enUS', help='the cutscenes\' language (enUS, esMX or frFR; default enUS)')
+    ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
+    a = ap.parse_args()
+    out = os.path.abspath(a.out)
+    if a.remove:
+        remove(out)
+        return
+    if not (a.textures or a.video or a.sound):
+        ap.error('choose at least one of --textures, --video, --sound')
+    if not a.ps4 or not os.path.isdir(os.path.join(a.ps4, 'CPKs')):
+        ap.error('--ps4 must name a folder holding CPKs/')
+    romfs = os.path.join(a.game, 'romfs')
+    if not os.path.isdir(os.path.join(romfs, 'CPKs')):
+        ap.error('%s has no romfs/CPKs' % a.game)
+    os.makedirs(out, exist_ok=True)
+    mine = set(read_manifest(out))
+    written = set()
+    kept = []
+
+    def write(rel, data):
+        path = os.path.join(out, rel)
+        if os.path.exists(path) and rel not in mine:
+            kept.append(rel)
+            return False
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.part', 'wb') as f:
+            f.write(data)
+        os.replace(path + '.part', path)
+        written.add(rel)
+        return True
+
+    t0 = time.time()
+    arc = Archives()
+    with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
+        if a.textures:
+            build_textures(arc, a.ps4, romfs, out, write, log)
+        if a.video or a.sound:
+            build_cutscenes(arc, a.ps4, romfs, out, write, log, a.locale, a.video, a.sound)
+    # Files from an earlier run that this one did not write (a part left out this time).
+    delete(out, sorted(mine - written))
+    with open(os.path.join(out, MANIFEST), 'w') as f:
+        f.write('# Written by tools/ps4/ps4pack.py; --remove deletes these.\n')
+        f.writelines(rel + '\n' for rel in sorted(written))
+    if kept:
+        print('%d files already in %s were not the pack\'s and were left alone (first: %s)' % (len(kept), out, kept[0]))
+    print('done in %.0f s: %d files in %s' % (time.time() - t0, len(written), out))
+
+
+if __name__ == '__main__':
+    main()

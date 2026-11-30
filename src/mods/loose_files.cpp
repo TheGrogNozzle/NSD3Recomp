@@ -167,6 +167,49 @@ extern "C" const char * d3_loose_sound_path(const char * szPath)
     return szOut;
 }
 
+// A file the game opens by path through its own file code, not by SNO (a cutscene,
+// Data_D3\Locale\enUS\Cutscenes\<name>.ogv, which the PS4 pack replaces: tools/ps4): the
+// folder's copy as a "d3loose:" path, or null when it has none. Cutscene.cpp's AsyncReader
+// is patched to ask before it opens one.
+extern "C" LPCSTR D3ModLooseFile(LPCSTR szPath)
+{
+    const std::string & sFolder = sLooseFolder();
+    if (sFolder.empty() || !szPath || !*szPath)
+    {
+        return nullptr;
+    }
+    std::string sFile(szPath);
+    size_t uColon = sFile.find(':');
+    if (uColon != std::string::npos)
+    {
+        sFile.erase(0, uColon + 1);
+    }
+    for (char & c : sFile)
+    {
+        if (c == '\\')
+        {
+            c = '/';
+        }
+    }
+    while (!sFile.empty() && sFile[0] == '/')
+    {
+        sFile.erase(0, 1);
+    }
+    struct stat st;
+    if (sFile.empty() || stat((sFolder + "/" + sFile).c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+    {
+        return nullptr;
+    }
+    static thread_local char szOut[1200];
+    snprintf(szOut, sizeof szOut, "d3loose:/%s", sFile.c_str());
+    static const char * szLog = getenv("D3_LOOSE_LOG");
+    if (szLog && *szLog)
+    {
+        fprintf(stderr, "loose: %s\n", sFile.c_str());
+    }
+    return szOut;
+}
+
 // What is known of each <Group>/<sno><ext>: whether it is in the folder, and whether the
 // prefetcher has had it loaded. Asked from several threads and often.
 struct LooseState

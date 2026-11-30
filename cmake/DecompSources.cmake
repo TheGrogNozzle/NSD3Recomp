@@ -468,6 +468,13 @@ if(D3_MOD_LOOSE_FILES)
                   "    { BOOL D3ModSnoLoadLoose(int32, uint32)$<SEMICOLON> if (D3ModSnoLoadLoose(snoname.snoGroup, snoname.snoHandle)) return$<SEMICOLON> } sQueueAndStartAsyncRead(ptSNOElement, ePriority)$<SEMICOLON>"
         --replace "    return PREFETCH_UNLOADED$<SEMICOLON>"
                   "    { BOOL D3ModSnoIsLoose(int32, uint32)$<SEMICOLON> if (D3ModSnoIsLoose(ptSNOElement->tEntry.snoGroup, ptSNOElement->tEntry.uGuid)) return PREFETCH_LOADED$<SEMICOLON> } return PREFETCH_UNLOADED$<SEMICOLON>")
+    # Cutscenes are opened by path, not by SNO; a copy in the folder (the PS4 pack's 1080p
+    # films, tools/ps4) is opened instead of the archives'.
+    d3_patch_source("X/Client/Cutscene.cpp"
+        --replace "BOOL AsyncReader::Initialize(LPCSTR szFilePath)"
+                  "extern \"C\" LPCSTR D3ModLooseFile(LPCSTR)$<SEMICOLON> BOOL AsyncReader::Initialize(LPCSTR szFilePath)"
+        --replace "    if (FileIO::FileExists(szFilePath, 1))"
+                  "    if (LPCSTR szLoose = D3ModLooseFile(szFilePath)) szFilePath = szLoose$<SEMICOLON> if (FileIO::FileExists(szFilePath, 1))")
     # The brawler in town (PVP_Dueling_NPC) sends heroes to PVP_Duel_Small through the
     # scripts' PlayerWarpToWorld; the mod may send them to one of the folder's arenas instead.
     d3_patch_source("X/Server/LuaScript/ScriptUtil.cpp"

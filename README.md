@@ -132,7 +132,7 @@ decompiled game source also stays in its own repository and is referenced by pat
 | `src/shader/` | Switch GPU instruction table used by the shader translator |
 | `cmake/` | Build helpers, including how the decomp is located and how mods patch it |
 | `config/` | Data symbols to extract from the dump; the list of mods |
-| `tools/` | Shader translator, mods page, data extraction, progress meters, the 1.0 arena porter (`port10/`), the showcase capture scripts (`showcase/`) |
+| `tools/` | Shader translator, mods page, data extraction, progress meters, the 1.0 arena porter (`port10/`), the PS4 pack (`ps4/`), the showcase capture scripts (`showcase/`) |
 | `docs/` | [Roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [shaders](docs/SHADERS.md) |
 | `game/` | **Ignored by git.** Your game dump |
 | `save/`, `cache/` | **Ignored by git.** Save files; captured and translated shaders |
@@ -625,7 +625,9 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   folder's `index.txt` names it (`<group> <SNO> <name>` per line). With the mod on,
   `D3_LOAD_WORLD=<world name>` starts the game in a world, and `D3_DUMP_TYPES=<file>`
   writes the game's type descriptors as JSON and quits (for `tools/port10`);
-  `D3_LOOSE_LOG=1` prints each file the game opens from the folder.
+  `D3_LOOSE_LOG=1` prints each file the game opens from the folder. Cutscenes are found
+  by their path in the archives (`Data_D3/Locale/enUS/Cutscenes/<name>.ogv`), as the PS4
+  pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
 
 ### 1.0 arenas
@@ -788,6 +790,55 @@ What carries over and what does not:
   arena's corners. Nek sends heroes into each of the 16 without trouble. The converted
   actors load (caOut's waypoint bases load their model near the start), but none has
   been seen on screen yet; Map2's walls stand in one far tile (x05_y07).
+
+### PS4 pack
+
+The PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242) ships larger copies of
+many textures and sharper cutscenes. `tools/ps4/ps4pack.py` takes them from your own copy of
+it and writes them where the Loose Files mod reads them, so a build with
+`-DD3_MOD_LOOSE_FILES=1` uses them in place of the Switch's. Choose any of the three parts:
+
+| Part | What | Size |
+|---|---|---|
+| `--textures` | The 14,318 textures the PS4 has larger, most at twice the width and height (1024x1024 where the Switch has 512x512) | 2.7 GB |
+| `--video` | The cutscenes' picture at 1920x1080, in the 62 films where the Switch's is 1280x720 or 1280x544 | 4.4 GB (one language) |
+| `--sound` | The cutscenes' 5.1 sound, in the 4 films where the Switch's is stereo | 0.1 GB |
+
+```bash
+python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4/update --textures --video --sound
+```
+
+`--ps4` is the folder holding the PS4 game's `CPKs/` (its update's or its base game's; their
+archives are the same). The pack goes to `save/2.7.7/loose`, the Loose Files mod's folder;
+`--out` names another (the one in `D3_SNO_DIR`, if you set it). `--locale` picks the
+cutscenes' language (`enUS`, `esMX` or `frFR`). Run it again with other parts to change
+your choice: the files of parts left out are deleted. `--remove` deletes everything the
+pack wrote. It lists its files in `ps4pack.txt` in that folder and never touches the
+others (the 1.0 arenas', say). Taking one part of a film without the other needs
+`ffmpeg`; nothing else does. Nothing from either game goes into this repository.
+
+What the PS4 data holds, and what the pack leaves out:
+
+- Textures: the PS4's have the same definitions as the Switch's, with a bare mip chain in
+  place of the Switch's NVN package, each level in 8x8-block tiles (Morton order inside).
+  The pack keeps the Switch's definition and writes the PS4's levels as an NVN package. The
+  Switch's usually have one level fewer and match the PS4's below it (a mean colour
+  difference of about 1/255). Each texture's 64-pixel level is compared with the Switch's
+  first, and the 203 that differ are left out (baked lighting masks, mostly), with cube
+  maps, uncompressed textures and those whose format or frames differ (302 in all).
+  Another 11,000 are the same size on both.
+- Cutscenes: both use Theora video with Vorbis sound. The PS4 has none for the
+  Necromancer or the Diablo 1 event. Acts II to IV's first interstitials have two more
+  sound tracks on the Switch, which no hero hears; the pack keeps them.
+- Not in the pack: models (the same polygon counts in a sample of 146), sound effects (the
+  PS4's are ATRAC9 at about half the Switch's bit rate), music (the same files), and the
+  PS4's Spanish and French text and voices.
+
+Seen in the game (macOS, 2560x1440): the larger textures load and draw (wood, plants and
+ground are sharper; the difference is clearest close up with the free camera), the HUD and
+the controller-button pictures are unchanged, and the Act I cinematic plays at 1080p from
+the pack. Not checked: frame rate and memory with the larger textures, the Windows build,
+and the sound of the remuxed films (they decode cleanly and one plays in the game).
 
 ## Measuring progress
 
