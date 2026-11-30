@@ -96,6 +96,17 @@
     "pattern": "^1$"
   },
   {
+    "id": "D3_MOD_CONTROLLER_ICONS",
+    "title": "Controller buttons",
+    "group": "Display",
+    "description": "Which controller the game's button prompts show, and which button confirms. Xbox shows A, B, X, Y, LB, RB, LT, RT, View and Menu; PlayStation shows cross, circle, square, triangle, L1, R1, L2, R2, the touch pad and Options. On both, the bottom button confirms and the right one goes back, as on those consoles; the Switch layout confirms with the right button. Auto picks by the first controller attached when the game starts (Xbox for most PC controllers), and the Switch's with none. The pictures are drawn by the mod, not taken from those consoles' versions. Starting the game with D3_CONTROLLER_SCHEME=xbox, playstation, switch or auto overrides it, as does a controller.txt in the save folder holding one of those words. The Options screen's drawing of the whole controller stays the Switch's.",
+    "type": "choice",
+    "choices": ["Auto", "Xbox", "PlayStation", "Switch"],
+    "labels": ["Auto (by the controller)", "Xbox", "PlayStation", "Switch"],
+    "default": "Auto",
+    "pattern": "^(Auto|Xbox|PlayStation|Switch)$"
+  },
+  {
     "id": "D3_MOD_RUN_SPEED",
     "title": "Faster heroes",
     "group": "Gameplay",

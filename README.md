@@ -476,6 +476,18 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   toward the pointer (it tilts the left stick) and holding the right button holds A,
   the primary skill, which also talks, opens and picks up. Other skills stay on the
   keyboard or controller. `src/mods/mouse.cpp`; turn it off with `-DD3_MOD_MOUSE=`.
+- `-DD3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch>` (Auto by default): which
+  controller the button prompts show and which button confirms. Xbox shows A, B, X, Y,
+  LB, RB, LT, RT, View and Menu; PlayStation shows cross, circle, square, triangle, L1,
+  R1, L2, R2, the touch pad and Options. On both the bottom button confirms and the right
+  one goes back; the Switch layout confirms with the right button. Auto picks by the
+  first controller attached when the game starts, and the Switch's with none.
+  `D3_CONTROLLER_SCHEME=xbox|playstation|switch|auto`, or `controller.txt` in the save
+  folder holding one of those words, overrides the build's choice. The Switch's data has
+  only Switch button pictures, so `src/mods/controller_icons.cpp` draws the others and
+  paints them over the Switch's as the game loads them; the world prompts over people and
+  things change too. The Options screen's drawing of the whole controller stays the
+  Switch's. Empty (`-DD3_MOD_CONTROLLER_ICONS=`) keeps the Switch's buttons and layout.
 - `-DD3_MOD_VENDOR=1`: Deckard Cain stands in New Tristram again, just up and to the
   left of the waypoint, in the story and in adventure mode, and trades. He sells custom
   legendary gems at their highest rank for 1,000,000 gold each. Each one is a copy of a

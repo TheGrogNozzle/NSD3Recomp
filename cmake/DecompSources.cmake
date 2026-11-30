@@ -259,6 +259,32 @@ if(D3_MOD_EXIT_GAME)
                   "    D3ModRequestExit()$<SEMICOLON>")
 endif()
 
+# D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (Auto unless set empty) picks the
+# controller scheme and shows Xbox or PlayStation buttons in the game's prompts for those.
+# Auto follows the first pad attached at start; D3_CONTROLLER_SCHEME or controller.txt in
+# the save folder (switch, xbox, playstation, auto) overrides it when the game starts. The
+# Xbox and PlayStation schemes confirm with the bottom button (src/host/window.cpp). The
+# game's sheet of button pictures has only the Switch's; as it loads,
+# src/mods/controller_icons.cpp paints the buttons over them: the texture loader says which
+# texture is loading, and the GPU copy hands the mod the texels before they are flushed.
+# Empty leaves the Switch's buttons and layout, as without the mod.
+set(D3_MOD_CONTROLLER_ICONS "Auto" CACHE STRING "Mod: controller buttons (Auto, Xbox, PlayStation or Switch); empty for the Switch's only")
+if(D3_MOD_CONTROLLER_ICONS)
+    if(NOT D3_MOD_CONTROLLER_ICONS MATCHES "^(Auto|Xbox|PlayStation|Switch)$")
+        message(FATAL_ERROR "D3_MOD_CONTROLLER_ICONS must be Auto, Xbox, PlayStation or Switch")
+    endif()
+    string(TOLOWER "${D3_MOD_CONTROLLER_ICONS}" _scheme)
+    message(STATUS "Mod: controller buttons ${D3_MOD_CONTROLLER_ICONS}")
+    d3_patch_source("X/Client/Definitions/TextureDefinition.cpp"
+        --replace "    gptGFXAPI->LoadAllMipLevels(ptSNOElement, ptSNOData, dwSNODataDeltaOffset, pdefTexture->tTexData.htex, pdefTexture->serTex[0][0])$<SEMICOLON>"
+                  "    void D3ModIconsBegin(const TextureDefinition *)$<SEMICOLON> D3ModIconsBegin(pdefTexture)$<SEMICOLON> gptGFXAPI->LoadAllMipLevels(ptSNOElement, ptSNOData, dwSNODataDeltaOffset, pdefTexture->tTexData.htex, pdefTexture->serTex[0][0])$<SEMICOLON> D3ModIconsBegin(NULL)$<SEMICOLON>")
+    d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
+        --replace "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON>"
+                  "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON> { void D3ModIconsData(void *, uint32)$<SEMICOLON> D3ModIconsData(pInfo->tMemory.ptMemory, ptTexHeader->dataSize)$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp" PROPERTIES COMPILE_DEFINITIONS "D3_CONTROLLER_SCHEME_DEFAULT=\"${_scheme}\"")
+endif()
+
 # D3_MOD_CHEATS=1 adds testing cheats: F1 raises the hero to the level cap, F2 adds 100
 # paragon levels, and the Mods page can do either or give any item while the game runs
 # (src/mods/cheats.cpp). The server's update calls it once per update, right after the

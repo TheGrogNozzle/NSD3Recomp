@@ -19,6 +19,7 @@
 
 #include <SDL.h>
 
+#include <ctype.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -150,9 +151,22 @@ const KeyButton kKeys[] = {
 };
 
 struct PadButton { SDL_GameControllerButton from; int button; };
-const PadButton kPad[] = {
+// The face buttons, by where they sit (SDL is told to name them by position, Xbox style:
+// A bottom, B right, X left, Y top). The Switch scheme presses the button in the same spot on
+// a Switch pad: A (confirm) on the right, B on the bottom. The Xbox and PlayStation schemes
+// swap the bottom and right ones, so the bottom button confirms; left and top stay the
+// Switch's Y and X, so the skill buttons keep their places (d3_controller_scheme).
+const PadButton kFaceSwitch[] = {
     {SDL_CONTROLLER_BUTTON_B, D3_PAD_A}, {SDL_CONTROLLER_BUTTON_A, D3_PAD_B},
     {SDL_CONTROLLER_BUTTON_Y, D3_PAD_X}, {SDL_CONTROLLER_BUTTON_X, D3_PAD_Y},
+};
+const PadButton kFaceBottomConfirms[] = {
+    {SDL_CONTROLLER_BUTTON_A, D3_PAD_A}, {SDL_CONTROLLER_BUTTON_B, D3_PAD_B},
+    {SDL_CONTROLLER_BUTTON_Y, D3_PAD_X}, {SDL_CONTROLLER_BUTTON_X, D3_PAD_Y},
+};
+int g_scheme = D3_SCHEME_SWITCH;
+const char * g_schemeDefault = "switch";  // d3_controller_scheme_default
+const PadButton kPad[] = {
     {SDL_CONTROLLER_BUTTON_LEFTSTICK, D3_PAD_STICK_L}, {SDL_CONTROLLER_BUTTON_RIGHTSTICK, D3_PAD_STICK_R},
     {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, D3_PAD_L}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, D3_PAD_R},
     {SDL_CONTROLLER_BUTTON_START, D3_PAD_PLUS}, {SDL_CONTROLLER_BUTTON_BACK, D3_PAD_MINUS},
@@ -297,6 +311,13 @@ void OpenControllers()
 // A controller's buttons and sticks, added to what s already holds.
 void AddController(SDL_GameController * c, d3_pad_state & s)
 {
+    for (const PadButton & b : g_scheme == D3_SCHEME_SWITCH ? kFaceSwitch : kFaceBottomConfirms)
+    {
+        if (SDL_GameControllerGetButton(c, b.from))
+        {
+            s.buttons |= 1ull << b.button;
+        }
+    }
     for (const PadButton & b : kPad)
     {
         if (SDL_GameControllerGetButton(c, b.from))
@@ -406,6 +427,69 @@ std::string WindowFile()
     return std::string(d3_save_dir()) + "/window.txt";
 }
 
+// The controller scheme: D3_CONTROLLER_SCHEME, else the first word of controller.txt in the
+// save folder, else the build's (the Controller Icons mod's setting; the Switch's without
+// it). "auto" is the kind of the first controller attached when the game starts (Switch,
+// PlayStation, or Xbox for anything else), or the Switch's with none.
+int PickScheme()
+{
+    char word[32];
+    snprintf(word, sizeof word, "%s", g_schemeDefault);
+    if (const char * env = getenv("D3_CONTROLLER_SCHEME"))
+    {
+        snprintf(word, sizeof word, "%s", env);
+    }
+    else if (FILE * f = fopen((std::string(d3_save_dir()) + "/controller.txt").c_str(), "rb"))
+    {
+        char file[32];
+        if (fscanf(f, "%31s", file) == 1)
+        {
+            snprintf(word, sizeof word, "%s", file);
+        }
+        fclose(f);
+    }
+    for (char * c = word; *c; c++)
+    {
+        *c = (char)tolower((unsigned char)*c);
+    }
+    if (strcmp(word, "switch") == 0)
+    {
+        return D3_SCHEME_SWITCH;
+    }
+    if (strcmp(word, "xbox") == 0)
+    {
+        return D3_SCHEME_XBOX;
+    }
+    if (strcmp(word, "playstation") == 0 || strcmp(word, "ps") == 0 || strcmp(word, "ps4") == 0)
+    {
+        return D3_SCHEME_PLAYSTATION;
+    }
+    if (strcmp(word, "auto") != 0)
+    {
+        fprintf(stderr, "controller: unknown scheme '%s' (switch, xbox, playstation, auto); auto\n", word);
+    }
+    if (!g_controller)
+    {
+        return D3_SCHEME_SWITCH;
+    }
+    switch (SDL_GameControllerGetType(g_controller))
+    {
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO:
+#if SDL_VERSION_ATLEAST(2, 24, 0)
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+#endif
+        return D3_SCHEME_SWITCH;
+    case SDL_CONTROLLER_TYPE_PS3:
+    case SDL_CONTROLLER_TYPE_PS4:
+    case SDL_CONTROLLER_TYPE_PS5:
+        return D3_SCHEME_PLAYSTATION;
+    default:
+        return D3_SCHEME_XBOX;
+    }
+}
+
 // Full screen unless D3_WINDOWED is set, or window.txt says "windowed".
 bool StartFullScreen()
 {
@@ -459,6 +543,8 @@ void d3_window_create(void)
     {
         return;
     }
+    // Nintendo pads' buttons named by position like every other pad's, not by their labels.
+    SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
@@ -479,6 +565,12 @@ void d3_window_create(void)
     }
 #endif
     OpenControllers();
+    g_scheme = PickScheme();
+    {
+        static const char * const kNames[] = {"Switch", "Xbox", "PlayStation"};
+        fprintf(stderr, "controller: %s buttons (%s)\n", kNames[g_scheme],
+                g_controller ? SDL_GameControllerName(g_controller) : "no controller");
+    }
     if (getenv("D3_INPUT_TRACE"))
     {
         fprintf(stderr, "input: window %s, controller %s\n", g_window ? "open" : "not open",
@@ -677,4 +769,14 @@ void d3_input_read(struct d3_pad_state * out)
         out->leftX = out->leftY = out->rightX = out->rightY = 0;
     }
     pthread_mutex_unlock(&g_lock);
+}
+
+int d3_controller_scheme(void)
+{
+    return g_scheme;
+}
+
+void d3_controller_scheme_default(const char * scheme)
+{
+    g_schemeDefault = scheme;
 }

@@ -20,6 +20,16 @@ enum {
     D3_PAD_ZL, D3_PAD_ZR, D3_PAD_PLUS, D3_PAD_MINUS, D3_PAD_LEFT, D3_PAD_UP, D3_PAD_RIGHT, D3_PAD_DOWN
 };
 
+// The controller scheme, chosen when the window opens (D3_CONTROLLER_SCHEME, controller.txt
+// in the save folder, or the first controller's kind): which face button confirms, and
+// which buttons the game's prompts show (src/mods/controller_icons.cpp). Any thread.
+enum { D3_SCHEME_SWITCH = 0, D3_SCHEME_XBOX = 1, D3_SCHEME_PLAYSTATION = 2 };
+int d3_controller_scheme(void);
+// The scheme when neither D3_CONTROLLER_SCHEME nor controller.txt names one ("switch",
+// "xbox", "playstation" or "auto"); the Controller Icons mod sets it before the window
+// opens. The string must last.
+void d3_controller_scheme_default(const char * scheme);
+
 // Opens the window. Does nothing when D3_HEADLESS is set or no display is available.
 void d3_window_create(void);
 
