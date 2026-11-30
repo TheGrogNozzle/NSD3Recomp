@@ -53,8 +53,9 @@ does not work. Seen working, in play and in scripted runs on 2026-11-23:
 
 Not verified yet, or not working:
 
-- Every act played through to the end, each act's bosses, Greater Rifts, and the
-  Necromancer and other DLC content have not been checked one by one. Please open
+- Every act played through to the end, each act's bosses, Greater Rifts outside the
+  Challenge Rifts (which the Challenge mod runs offline), and the Necromancer and other
+  DLC content have not been checked one by one. Please open
   an issue if something breaks.
 - Hero names come from `D3_HERO_NAME` (or "Hero"): there is no on-screen keyboard.
 - The first run draws nothing until shaders are translated (see Setup).
@@ -82,6 +83,33 @@ Captured on an Apple silicon Mac, drawn at 2560x1440 with the camera pulled back
 | ![The stash holding the Signet Ring of the Blizzard](docs/images/stash-ring.jpg) | ![The death screen inside a rift](docs/images/died-in-rift.jpg) |
 | The stash, with the Signet Ring of the Blizzard | Dying in a rift |
 
+### Showcase
+
+What the [mods](#mods) add, captured at 2560x1440 with the scripts in
+[`tools/showcase`](tools/showcase/README.md).
+
+![PvP, a Challenge Rift, the chase camera and the Darkening of Tristram look](docs/images/showcase-headline.jpg)
+
+PvP in a 1.0 arena, an offline Challenge Rift, the chase camera, and the Darkening of
+Tristram's Diablo 1 look in Caldeum.
+
+| | |
+|---|---|
+| ![Season 22 offline: the main menu, Season Journey, seasonal hero creation and rewards](docs/images/showcase-offline-seasons.jpg) | ![Offline Challenge Rifts: choosing one, its start and two fights](docs/images/showcase-challenge-rifts.jpg) |
+| Seasons offline: the Season Journey, seasonal heroes and rewards ([Season](#mods)) | Challenge Rifts offline, with the original runner's time to beat ([Challenge](#mods)) |
+| ![Team deathmatch and free-for-all in a 1.0 PvP arena](docs/images/showcase-pvp.jpg) | ![Twelve 1.0 PvP arenas running in 2.7.7](docs/images/showcase-pvp-arenas.jpg) |
+| 1.0's team deathmatch and free-for-all ([PvP](#mods)) | 1.0's PvP arenas, ported into 2.7.7 ([1.0 arenas](#10-arenas)) |
+| ![Untextured test arenas from the 1.0 files](docs/images/showcase-unfinished-arenas.jpg) | ![The chase camera in Westmarch and Caldeum](docs/images/showcase-chase-camera.jpg) |
+| Arenas that were still grey boxes in 1.0 | The chase camera (F4) |
+| ![Normal and retro looks side by side in Caldeum and Bastion's Keep](docs/images/showcase-darkening-anywhere.jpg) | ![The picture filters: colour looks, scanlines, pixel art and more](docs/images/showcase-picture-filters.jpg) |
+| The Darkening of Tristram look anywhere: normal, then `retro` ([Filters](#mods)) | Picture filters, switched while the game runs |
+| ![Pages of Fate, Malthael's test arena, the rift hub and Development Hell](docs/images/showcase-secret-areas.jpg) | ![Whole worlds orbited by the free camera: the Hidden Camp, Bastion's Keep, the goblin realm and more](docs/images/showcase-towns-and-worlds.jpg) |
+| Hidden and unused areas: Pages of Fate, Malthael's test arena, the rift hub, Development Hell | Whole worlds from the free camera, every scene loaded |
+
+<img src="docs/images/showcase-act1-map.jpg" alt="A map of the whole of Act 1, taken from above with every scene loaded" width="600">
+
+All of Act 1 in one top-down map (the free camera's map, `D3_MAP_SIZE=world`).
+
 ## What is and is not in this repository
 
 In: the build system, the platform layer that replaces the Switch SDK (system
@@ -104,7 +132,7 @@ decompiled game source also stays in its own repository and is referenced by pat
 | `src/shader/` | Switch GPU instruction table used by the shader translator |
 | `cmake/` | Build helpers, including how the decomp is located and how mods patch it |
 | `config/` | Data symbols to extract from the dump; the list of mods |
-| `tools/` | Shader translator, mods page, data extraction, progress meters, the 1.0 arena porter (`port10/`) |
+| `tools/` | Shader translator, mods page, data extraction, progress meters, the 1.0 arena porter (`port10/`), the showcase capture scripts (`showcase/`) |
 | `docs/` | [Roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [shaders](docs/SHADERS.md) |
 | `game/` | **Ignored by git.** Your game dump |
 | `save/`, `cache/` | **Ignored by git.** Save files; captured and translated shaders |
@@ -209,7 +237,7 @@ answer to the game's name prompt), `D3_GAME_DIR`, `D3_SAVE_DIR` and
 `D3_NVN_TRACE=frames` or `all`,
 `D3_INPUT_TRACE=1`, `D3_INPUT_SCRIPT="5:A 8:PLUS"` (press buttons at given seconds;
 `LSUP` and the like push the left stick, `RSUP` and the like the right one;
-`F1`-`F3` and `F5`-`F9` press those hotkeys once),
+`F1`-`F9` press those hotkeys once),
 `D3_MOUSE_SCRIPT="40:left:0.5,0.4 45:move:0.3,0.3 50:right:0.6,0.5@2"` (with the Mouse
 mod: click or move at a fraction of the window at given seconds, `@` holds that long;
 the real pointer is ignored), `D3_MOUSE_TRACE=1` (what each click hit),
@@ -524,8 +552,15 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   sideways, the right stick (IJKL) turns, R or ZR (2, 4) rises, L or ZL (1, 3) sinks, and
   holding A (Space) goes four times as fast. F9 again gives the controller back and
   returns to the normal camera. The hero stays where they are, and only what the game
-  has loaded around them is drawn, so far away there is nothing to see. It is the game's
-  static camera view, moved every frame.
+  has loaded around them is drawn, so far away there is nothing to see, unless the Cheats
+  tab's "Keep the whole map running" game rule (`KEEP_ALL_SCENES_ACTIVE`) is on: then
+  every scene of the world is loaded (a big world takes up to a minute) and the camera
+  can see all of it. It is the game's static camera view, moved every frame.
+  `D3_FREECAM_CENTER=<distance>,<degrees down>[,<yaw>[,<degrees a second>]]` starts it
+  looking at the middle of the world (a negative distance is times the world's width),
+  circling it with a speed, for flybys; `D3_FREECAM_NOFOG=1` turns the fog off, and
+  `D3_FULLBRIGHT=1` lights the whole world from above, as dungeons draw black away from
+  the hero.
   The free camera is also a photo mode. X (E) hides the HUD, Plus (Tab) pauses the game,
   up and down on the d-pad (arrow keys) zoom by narrowing or widening the field of view,
   left or right switches a grayscale filter, and holding B (Escape) slows the camera for
@@ -540,8 +575,11 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   photo's size, `D3_MAP_SIZE` (360) and `D3_MAP_TILE` (60) the map's width and the width of
   one tile in world units (the hero is about 2 tall), `D3_MAP_HEIGHT` (120) how far above
   the hero the map camera sits, and `D3_MAP_GAMMA` (55, in percent; 100 for none) how much
-  the map is brightened. A whole town fits in about `D3_MAP_SIZE=700`. Only what the game
-  has loaded is in a map, which in towns is all of it.
+  the map is brightened. A whole town fits in about `D3_MAP_SIZE=700`, and
+  `D3_MAP_SIZE=world` maps every scene of the world (`<width>x<height>` gives another
+  shape). Only what the game has loaded is in a map, which in towns is all of it; with the
+  whole map running it is the whole world. `D3_PHOTO_MAX` (16384) caps the picture's
+  longer side.
   `src/mods/dev.cpp`, `src/mods/designer_menu.inc`; turn it off with `-DD3_MOD_DEV_TOOLS=`.
 - Test items: with the cheats on, the Cheats tab's item picker also lists the items
   Blizzard marked test-only or art-test (`ThorTest_Mojo`, `Sword_1H_PvP_70`,
@@ -658,7 +696,8 @@ code under Unicorn; 2.7.7's from the build), 2.7.7's file list and a few 2.7.7 f
 as templates into `build/port10/`. `port` converts an arena and every scene, model,
 collision mesh, marker set, texture, material, light, particle effect, weather and
 scenery actor it uses that 2.7.7 lacks, field by field from the two type tables, and builds a world for it from
-2.7.7's dueling arena. `list` shows the 16 arenas;
+2.7.7's dueling arena. `list` shows the 19 arenas (16 from the discs, 3 from the patches)
+and the four other worlds;
 `selftest` converts a marker set both versions ship and compares it with 2.7.7's copy.
 
 What carries over and what does not:
