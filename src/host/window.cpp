@@ -10,6 +10,9 @@
 // Up to four players: the keyboard and the first game controller are player 1, and each
 // further controller is the next player, for local co-op and local PvP. A controller keeps
 // its player until it is unplugged; a new one takes the first free player.
+// Full screen: the window opens full screen (macOS's own, in a Space of its own) unless
+// D3_WINDOWED=1 is set or it was left windowed last time. Cmd+F or F11 switches between
+// full screen and a window; the choice is kept in <save folder>/window.txt.
 // D3_EXTRA_PADS=<n> also shows players 2 to n+1 as connected controllers that press nothing,
 // so a game with more local heroes (D3_PLAYERS) can be tried with one controller.
 #include "window.h"
@@ -23,7 +26,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <string>
 #include <vector>
+
+extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 
 namespace {
 
@@ -393,6 +399,50 @@ void Sample()
 
 }  // namespace
 
+namespace {
+
+std::string WindowFile()
+{
+    return std::string(d3_save_dir()) + "/window.txt";
+}
+
+// Full screen unless D3_WINDOWED is set, or window.txt says "windowed".
+bool StartFullScreen()
+{
+    if (const char * env = getenv("D3_WINDOWED"))
+    {
+        return atoi(env) == 0;
+    }
+    bool full = true;
+    if (FILE * f = fopen(WindowFile().c_str(), "rb"))
+    {
+        char word[32] = {};
+        if (fscanf(f, "%31s", word) == 1)
+        {
+            full = strcmp(word, "windowed") != 0;
+        }
+        fclose(f);
+    }
+    return full;
+}
+
+void ToggleFullScreen()
+{
+    const bool full = (SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN_DESKTOP) == 0;
+    if (SDL_SetWindowFullscreen(g_window, full ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) != 0)
+    {
+        fprintf(stderr, "full screen: %s\n", SDL_GetError());
+        return;
+    }
+    if (FILE * f = fopen(WindowFile().c_str(), "wb"))
+    {
+        fprintf(f, "%s\n", full ? "fullscreen" : "windowed");
+        fclose(f);
+    }
+}
+
+}  // namespace
+
 void d3_window_create(void)
 {
     if (g_started || getenv("D3_HEADLESS"))
@@ -406,7 +456,8 @@ void d3_window_create(void)
     }
     g_started = true;
     g_window = SDL_CreateWindow("Diablo III", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
-                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_METAL);
+                                SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_METAL |
+                                    (StartFullScreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!g_window)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
@@ -443,6 +494,13 @@ int d3_window_pump(void)
             g_quit = true;
             break;
         case SDL_KEYDOWN:
+            if (!e.key.repeat && g_window &&
+                (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
+                 (e.key.keysym.scancode == SDL_SCANCODE_F && (e.key.keysym.mod & KMOD_GUI))))
+            {
+                ToggleFullScreen();
+                break;
+            }
             if (!e.key.repeat)
             {
                 int key = e.key.keysym.scancode == SDL_SCANCODE_F1   ? D3_HOTKEY_LEVEL_MAX

@@ -638,8 +638,10 @@ endif()
 #   AutoPickup     walking over a legendary or set item picks it up;
 #   NoAchievementPopups  achievements are still earned (and their rewards given), but the
 #                  banner the game shows for each is not, so a new game or world starts
-#                  without a row of them.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups; comma-separated); empty for off")
+#                  without a row of them;
+#   NoAutosaveNotice  the start-up notice about autosaving is not shown; the game goes on
+#                  as soon as the loading it covered is done, instead of after 10 seconds.
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice; comma-separated); empty for off")
 if(D3_MOD_QOL)
     set(_ui "X/Client/UserInterface/Console")
     set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
@@ -712,6 +714,18 @@ if(D3_MOD_QOL)
             d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
                 --replace "                        if (!(ptDef->m_flags & 0x500))"
                           "                        if (false && !(ptDef->m_flags & 0x500))")
+        elseif(_option STREQUAL "NoAutosaveNotice")
+            # The last start-up screen drops its 600-tick (10-second) minimum: it closes as
+            # soon as the priority loading it covers is done (about half a second). Its
+            # window must still open, as its update is what moves the start-up on, but its
+            # contents (the text and the spinning save icon) are hidden.
+            d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
+                --replace "    tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
+                          "    UI_GetWindowFromID(UIIDCreate(\"Root.NormalLayer.Console_AutosaveWarning.LayoutRoot\")).SetActive(FALSE)$<SEMICOLON>"
+                --replace "    ::Console::UISaveIcon::ForceDraw(&vecIconCenter)$<SEMICOLON>"
+                          "    (void)vecIconCenter$<SEMICOLON>"
+                --replace "    if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&"
+                          "    if (sgtStartupFlowData.eStartupFlowScreen == AUTOSAVEWARNING_SCREEN) { dwDelay = 0$<SEMICOLON> } if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&")
         elseif(_option STREQUAL "AnySlot")
             # Armour and jewellery in any armour or jewellery slot (not the hands).
             d3_patch_source("X/Common/ActorInventory.cpp"
@@ -739,7 +753,7 @@ if(D3_MOD_QOL)
                 --replace "        if (ItemIsAutoPickup(tACDItem))"
                         "        if (ItemIsAutoPickup(tACDItem) || ItemIsLegendary(tACDItem.hGB.gbid) || ItemIsSetItem(tACDItem.hGB.gbid))")
         else()
-            message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup)")
+            message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice)")
         endif()
     endforeach()
     message(STATUS "Mod: quality of life ${D3_MOD_QOL}")

@@ -227,6 +227,10 @@ controller is the next player, for local co-op (the game's own drop-in) and loca
 
 The same table is on the Mods page (`Mods.command`).
 
+The game opens full screen (macOS full screen, in a Space of its own). `F11` or `Cmd+F`
+switches between full screen and a window, and the choice is kept for next time in
+`window.txt` in the save folder. `D3_WINDOWED=1` always starts in a window.
+
 ## Useful switches
 
 Environment variables: `D3_HEADLESS=1` (no window), `D3_LANGUAGE=fr` (a Switch
@@ -379,7 +383,7 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   unavailable. Challenge Rifts open once a hero on the account has cleared a solo
   Greater Rift; the `rifts 70` cheat below does that. `src/mods/challenge.cpp`; turn it
   off with `-DD3_MOD_CHALLENGE=`.
-- `-DD3_MOD_QOL=InstantPortal,InstantIdentify,InstantCraft`: quality-of-life changes for
+- `-DD3_MOD_QOL=InstantPortal,InstantIdentify,InstantCraft,NoAutosaveNotice`: quality-of-life changes for
   offline play, comma-separated:
   - `InstantPortal`: Town Portal skips its 3-second channel.
   - `InstantIdentify`: identifying an item, and reading the Book of Cain, take no time.
@@ -399,6 +403,8 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   - `NoAchievementPopups`: the banner the game shows for each achievement earned is not
     shown, so a new game or world starts without a row of them. Achievements are still
     earned and their rewards given.
+  - `NoAutosaveNotice`: the start-up screen about autosaving is skipped; the title
+    screen comes up as soon as the game's first loading is done, about a second in.
 - `-DD3_MOD_ANCIENTS=NoPrimals`: how legendary and set items roll ancient, for drops,
   Kadala, crafting and the Cube. `NoPrimals` keeps ancients but no primal ancients;
   `None` turns ancients off; `Ancient` or `Primal` makes every level-70 legendary and

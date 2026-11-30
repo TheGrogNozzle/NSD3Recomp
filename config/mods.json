@@ -108,10 +108,10 @@
     "id": "D3_MOD_QOL",
     "title": "Quality of life",
     "group": "Gameplay",
-    "description": "Small changes for playing alone offline. Instant portal and identify skip the Town Portal channel, the wait when identifying an item and the Book of Cain's reading. Instant crafting skips the blacksmith's, the Mystic's and Kanai's Cube's waits. A free Cube still needs the materials to start a recipe but keeps them, and its gold; the item a recipe changes is still used up. Gem upgrades always succeed at the Urshi, or one upgrade takes a gem to rank 150. Any socket takes any gem, legendary gems included (a normal gem gives no bonus where the game has none for it). Any slot puts armour and jewellery in any armour or jewellery slot, so a ring can go on the head; weapons and off-hands stay in the hands. Unique-equipped legendaries, such as some rings, can be worn twice. Auto-pickup picks up legendary and set items when the hero walks over them, like gold. No achievement popups keeps the banner the game shows for each achievement off the screen (they are still earned), so a new game starts without a row of them.",
+    "description": "Small changes for playing alone offline. Instant portal and identify skip the Town Portal channel, the wait when identifying an item and the Book of Cain's reading. Instant crafting skips the blacksmith's, the Mystic's and Kanai's Cube's waits. A free Cube still needs the materials to start a recipe but keeps them, and its gold; the item a recipe changes is still used up. Gem upgrades always succeed at the Urshi, or one upgrade takes a gem to rank 150. Any socket takes any gem, legendary gems included (a normal gem gives no bonus where the game has none for it). Any slot puts armour and jewellery in any armour or jewellery slot, so a ring can go on the head; weapons and off-hands stay in the hands. Unique-equipped legendaries, such as some rings, can be worn twice. Auto-pickup picks up legendary and set items when the hero walks over them, like gold. No achievement popups keeps the banner the game shows for each achievement off the screen (they are still earned), so a new game starts without a row of them. No autosave notice skips the start-up screen about autosaving; the game goes on as soon as its loading is done.",
     "type": "multi",
-    "default": "InstantPortal,InstantIdentify,InstantCraft",
-    "pattern": "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups)(,(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups))*$",
+    "default": "InstantPortal,InstantIdentify,InstantCraft,NoAutosaveNotice",
+    "pattern": "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice)(,(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice))*$",
     "choices": [
       "InstantPortal",
       "InstantIdentify",
@@ -123,7 +123,8 @@
       "AnySlot",
       "NoUniqueEquip",
       "AutoPickup",
-      "NoAchievementPopups"
+      "NoAchievementPopups",
+      "NoAutosaveNotice"
     ],
     "labels": [
       "Instant Town Portal",
@@ -136,7 +137,8 @@
       "Armour and jewellery in any slot",
       "Wear two of a unique-equipped legendary",
       "Auto-pickup legendary and set items",
-      "No achievement popups"
+      "No achievement popups",
+      "No autosave notice at start"
     ]
   },
   {
