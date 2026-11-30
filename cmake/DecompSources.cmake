@@ -13,6 +13,12 @@ set(_contrib "${_src}/Contrib/Contrib")
 
 file(GLOB_RECURSE D3_GAME_SOURCES CONFIGURE_DEPENDS "${_src}/X/*.cpp" "${_src}/X/*.cc")
 file(GLOB_RECURSE D3_MIDDLEWARE_SOURCES CONFIGURE_DEPENDS "${_src}/*.cpp" "${_src}/*.cc" "${_src}/*.c")
+if(WIN32)
+    # curl is configured for the Switch's libc and network headers, which clash with
+    # Windows' own. The port plays offline, so on Windows curl is left out and the few
+    # functions the online code calls are stand-ins (src/replace/curl_offline.c).
+    list(FILTER D3_MIDDLEWARE_SOURCES EXCLUDE REGEX "/Externals/curl/")
+endif()
 list(FILTER D3_MIDDLEWARE_SOURCES EXCLUDE REGEX "/src/X/")
 # Fragments that aes.c and sha256.c #include; not compile units.
 list(FILTER D3_MIDDLEWARE_SOURCES EXCLUDE REGEX "/external/libtomcrypt/src/(ciphers/aes/aes_tab|hashes/sha2/sha224)\\.c$")
@@ -20,6 +26,10 @@ list(FILTER D3_MIDDLEWARE_SOURCES EXCLUDE REGEX "/external/libtomcrypt/src/(ciph
 add_library(d3_decomp_flags INTERFACE)
 target_include_directories(d3_decomp_flags INTERFACE "${PROJECT_SOURCE_DIR}/src/compat" "${_src}"
     "${_contrib}/OggVorbis/libogg/include")
+if(WIN32)
+    # POSIX headers MinGW lacks (src/compat/win32/).
+    target_include_directories(d3_decomp_flags INTERFACE "${PROJECT_SOURCE_DIR}/src/compat/win32")
+endif()
 # _FORTIFY_SOURCE=0: macOS otherwise turns memcpy and friends into macros, and
 # middleware uses those names in declarations.
 target_compile_definitions(d3_decomp_flags INTERFACE NDEBUG NON_MATCHING _FORTIFY_SOURCE=0)

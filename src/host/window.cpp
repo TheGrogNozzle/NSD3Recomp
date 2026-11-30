@@ -443,10 +443,12 @@ void ToggleFullScreen()
 
 }  // namespace
 
-// The window carries a Metal view on macOS. Elsewhere there is no renderer yet
-// (src/gfx/headless/), so the window is plain: it gives input and a place to draw later.
-#ifdef __APPLE__
+// The window carries a Metal view on macOS and a Vulkan surface where the Vulkan renderer
+// is built (src/gfx/vulkan/); otherwise it is plain (src/gfx/headless/).
+#if defined(__APPLE__)
 #define D3_WINDOW_RENDERER SDL_WINDOW_METAL
+#elif defined(D3_VULKAN)
+#define D3_WINDOW_RENDERER SDL_WINDOW_VULKAN    // src/gfx/vulkan/
 #else
 #define D3_WINDOW_RENDERER 0
 #endif
@@ -482,6 +484,11 @@ void d3_window_create(void)
         fprintf(stderr, "input: window %s, controller %s\n", g_window ? "open" : "not open",
                 g_controller ? SDL_GameControllerName(g_controller) : "none (keyboard only)");
     }
+}
+
+void * d3_window_sdl(void)
+{
+    return g_window;
 }
 
 void * d3_window_metal_layer(void)

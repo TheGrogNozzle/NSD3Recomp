@@ -238,8 +238,12 @@ def main():
                 nm = subprocess.run(["nm", "-g", "-U", "-j"] + objs[i:i + 200], capture_output=True, text=True).stdout
                 defined.update(l[1:] if l.startswith("_") else l for l in nm.splitlines())
             else:
-                # ELF names are the C names as they are (GNU nm and llvm-nm both take these).
-                nm = subprocess.run(["nm", "-g", "--defined-only", "--format=just-symbols"] + objs[i:i + 200],
+                # ELF and Windows (COFF) names are the C names as they are (GNU nm and llvm-nm
+                # both take these). The objects go in a response file: 200 full paths are
+                # longer than a Windows command line may be.
+                rsp = Path(a.out).with_suffix(".nm.rsp")
+                rsp.write_text("\n".join('"' + o.replace("\\", "/") + '"' for o in objs[i:i + 200]) + "\n")
+                nm = subprocess.run(["nm", "-g", "--defined-only", "--format=just-symbols", "@" + str(rsp)],
                                     capture_output=True, text=True).stdout
                 defined.update(l for l in nm.splitlines() if l and not l.endswith(":"))
         skipped = [w for w in wanted if w in defined]

@@ -4,6 +4,7 @@
     python3 tools/shader_translate.py FILE.glslc              # print one translation
     python3 tools/shader_translate.py --all FOLDER OUTFOLDER   # translate every .glslc
     python3 tools/shader_translate.py --cache FOLDER           # fill the run-time cache
+    python3 tools/shader_translate.py --cache FOLDER --glsl    # the same for Vulkan: .glsl -> .spv
 
 The run-time cache: the Metal driver looks for <hash>.metal in the cache folder for
 each shader the game creates, and writes <hash>.code when it is missing. --cache
@@ -54,12 +55,90 @@ ROUND = {"floor": "floor", "ceil": "ceil", "trunc": "trunc", "round": "rint"}
 IGNORED = {"nop", "depbar"}
 
 
-def flit(x):
+class Metal:
+    """Spelling of the output language: Metal shading language (the macOS renderer)."""
+    name, ext = "metal", ".metal"
+    vec, ivec, uvec = "float", "int", "uint"            # float2, int2, uint4 ...
+    rsqrt, rint = "rsqrt", "rint"
+    discard = "discard_fragment();"
+
+    @staticmethod
+    def as_float(e):
+        return f"as_type<float>({e})"
+
+    @staticmethod
+    def as_uint(e):
+        return f"as_type<uint>({e})"
+
+    @staticmethod
+    def saturate(e):
+        return f"saturate({e})"
+
+    @staticmethod
+    def sample(b, kind, coord, lod):
+        return f"t{b}.sample(s{b}, {coord}" + (", level(0)" if lod else "") + ")"
+
+    @staticmethod
+    def gather(b, coord, comp):
+        return f"t{b}.gather(s{b}, {coord}, int2(0), component::{'xyzw'[comp]})"
+
+    @staticmethod
+    def fetch(b, x, y):
+        return f"t{b}.read(uint2({x}, {y}), 0)"
+
+    @staticmethod
+    def size(b, lod):
+        return f"t{b}.get_width({lod})", f"t{b}.get_height({lod})", f"t{b}.get_num_mip_levels()"
+
+
+class Glsl(Metal):
+    """GLSL 4.50 for Vulkan (the renderer on Windows and Linux), compiled to SPIR-V by
+    glslangValidator. Same statements; different spelling and interface."""
+    name, ext = "glsl", ".glsl"
+    vec, ivec, uvec = "vec", "ivec", "uvec"
+    rsqrt, rint = "inversesqrt", "roundEven"
+    discard = "discard;"
+
+    @staticmethod
+    def as_float(e):
+        return f"uintBitsToFloat({e})"
+
+    @staticmethod
+    def as_uint(e):
+        return f"floatBitsToUint({e})"
+
+    @staticmethod
+    def saturate(e):
+        return f"clamp({e}, 0.0f, 1.0f)"
+
+    @staticmethod
+    def sample(b, kind, coord, lod):
+        return f"textureLod(t{b}, {coord}, 0.0f)" if lod else f"texture(t{b}, {coord})"
+
+    @staticmethod
+    def gather(b, coord, comp):
+        return f"textureGather(t{b}, {coord}, {comp})"
+
+    @staticmethod
+    def fetch(b, x, y):
+        return f"texelFetch(t{b}, ivec2(uvec2({x}, {y})), 0)"
+
+    @staticmethod
+    def size(b, lod):
+        return (f"textureSize(t{b}, int({lod})).x", f"textureSize(t{b}, int({lod})).y", f"textureQueryLevels(t{b})")
+
+
+def vtype(d, base, n):
+    """float2 / vec2, int2 / ivec2, uint4 / uvec4 in dialect d."""
+    return {"float": d.vec, "int": d.ivec, "uint": d.uvec}[base] + str(n)
+
+
+def flit(x, d=Metal):
     if x != x:
-        return "as_type<float>(0x7fc00000u)"
+        return d.as_float("0x7fc00000u")
     if x in (float("inf"), float("-inf")):
-        return ("-" if x < 0 else "") + "INFINITY"
-    return f"as_type<float>(0x{struct.unpack('<I', struct.pack('<f', x))[0]:08x}u)"
+        return ("-" if x < 0 else "") + d.as_float("0x7f800000u")
+    return d.as_float(f"0x{struct.unpack('<I', struct.pack('<f', x))[0]:08x}u")
 
 
 class CodeOnly:
@@ -79,8 +158,10 @@ INTEGER_USERS = {"i2f", "i2i", "iadd", "iadd3", "shl", "shr", "xmad", "lop", "lo
 
 
 class Translator:
-    def __init__(self, sh):
+    def __init__(self, sh, dialect=Metal):
         self.sh = sh
+        self.d = dialect
+        self.glsl = dialect is Glsl
         self.fragment = sh.stage == 1
         self.integer_inputs = set()
         self.regs, self.preds = set(), set()
@@ -150,13 +231,13 @@ class Translator:
     def f(self, op):
         t, mods = op
         if t[0] == "reg":
-            e = "0.0f" if t[2] == 255 else f"as_type<float>({self.reg(t[2])})"
+            e = "0.0f" if t[2] == 255 else self.d.as_float(self.reg(t[2]))
         elif t[0] == "float":
-            e = flit(t[1])
+            e = flit(t[1], self.d)
         elif t[0] == "imm":
-            e = f"as_type<float>(0x{t[1] & 0xffffffff:08x}u)"
+            e = self.d.as_float(f"0x{t[1] & 0xffffffff:08x}u")
         elif t[0] == "mem" and t[1] == "c":
-            e = f"as_type<float>({self.cbuf(t)})"
+            e = self.d.as_float(self.cbuf(t))
         else:
             raise KeyError(f"operand {t[0]}")
         if "abs" in mods:
@@ -175,8 +256,8 @@ class Translator:
 
     def set_f(self, dst, expr, flags=()):
         if "sat" in flags:
-            expr = f"saturate({expr})"
-        return self.set_u(dst, f"as_type<uint>({expr})")
+            expr = self.d.saturate(expr)
+        return self.set_u(dst, self.d.as_uint(expr))
 
     def set_p(self, dst, expr):
         n = dst[0][2]
@@ -192,19 +273,20 @@ class Translator:
         comp = "xyzw"[off % 16 // 4]
         if off == 0x2fc and not self.fragment:      # the vertex's number, as an integer
             self.vertex_id = True
-            return "as_type<float>(vid)"
+            return self.d.as_float("uint(gl_VertexIndex)" if self.glsl else "vid")
         if off == 0x2f8 and not self.fragment:
             self.instance_id = True
-            return "as_type<float>(iid)"
+            return self.d.as_float("uint(gl_InstanceIndex)" if self.glsl else "iid")
         if 0x70 <= off < 0x80:
             self.reads_position = True
-            return f"in.position.{comp}"
+            return f"gl_FragCoord.{comp}" if self.glsl else f"in.position.{comp}"
         if 0x80 <= off < 0x280:
             loc = (off - 0x80) // 16
             self.inputs.add(loc)
+            name = (f"va{loc}" if self.fragment else f"ia{loc}") if self.glsl else f"in.a{loc}"
             if loc in self.integer_inputs:
-                return f"as_type<float>(in.a{loc}.{comp})"     # keep the integer's bits
-            return f"in.a{loc}.{comp}"
+                return self.d.as_float(f"{name}.{comp}")     # keep the integer's bits
+            return f"{name}.{comp}"
         raise KeyError(f"attribute offset {off:#x}")
 
     def find_integer_inputs(self, ins):
@@ -237,11 +319,11 @@ class Translator:
         comp = "xyzw"[off % 16 // 4]
         if 0x70 <= off < 0x80:
             self.writes_position = True
-            return f"out.position.{comp}"
+            return f"gl_Position.{comp}" if self.glsl else f"out.position.{comp}"
         if 0x80 <= off < 0x280:
             loc = (off - 0x80) // 16
             self.outputs.add(loc)
-            return f"out.a{loc}.{comp}"
+            return f"va{loc}.{comp}" if self.glsl else f"out.a{loc}.{comp}"
         raise KeyError(f"attribute offset {off:#x}")
 
     def texture(self, handle, kind):
@@ -276,7 +358,8 @@ class Translator:
             return self.set_f(o[0], f"{self.p(o[3])} ? min({a}, {b}) : max({a}, {b})")
         if op == "mufu":
             fn = next(x for x in fl if x in MUFU)
-            return self.set_f(o[0], MUFU[fn].format(a=self.f(o[1])), fl)
+            expr = MUFU[fn].format(a=self.f(o[1])).replace("rsqrt(", self.d.rsqrt + "(", 1)
+            return self.set_f(o[0], expr, fl)
         if op == "rro":             # range reduction before sin/cos/exp2: the host functions need none
             return self.set_f(o[0], self.f(o[1]))
         if op == "mov":
@@ -289,11 +372,12 @@ class Translator:
             src = f"int({self.u(o[1])})" if "s32" in fl else self.u(o[1])
             return self.set_f(o[0], f"float({src})")
         if op == "f2i":
-            rnd = next((ROUND[x] for x in fl if x in ROUND), "rint")
+            rnd = next((ROUND[x] for x in fl if x in ROUND), "rint").replace("rint", self.d.rint)
             val = f"{rnd}({self.f(o[1])})"
             return self.set_u(o[0], f"uint(int({val}))" if "s32" in fl else f"uint({val})")
         if op == "f2f":
             rnd = next((ROUND[x] for x in fl if x in ROUND), None)
+            rnd = rnd.replace("rint", self.d.rint) if rnd else rnd
             a = self.f(o[1])
             return self.set_f(o[0], f"{rnd}({a})" if rnd else a, fl)
         if op == "i2i":
@@ -361,7 +445,7 @@ class Translator:
             mask = f"((1u << {length}) - 1u)"
             return self.set_u(o[0], f"({self.u(o[3])} & ~({mask} << {pos})) | (({self.u(o[1])} & {mask}) << {pos})")
         if op == "kil":
-            return "discard_fragment();"
+            return self.d.discard
         return None
 
     def compare(self, op, fl, o):
@@ -454,7 +538,7 @@ class Translator:
         if "pass" in fl and not position:
             # Asked for without perspective correction; Metal hands over the corrected value.
             self.reads_position = True
-            value = f"({value} * in.position.w)"
+            value = f"({value} * {'gl_FragCoord' if self.glsl else 'in.position'}.w)"
         elif "pass" not in fl and position:
             return None
         if any(x in ("constant", "sc") for x in fl):
@@ -468,17 +552,19 @@ class Translator:
             return None
         b = self.texture(handle, "2d")
         nxt = lambda n: (("reg", "r", n), set())
-        uv = f"float2({self.f(nxt(coord))}, {self.f(nxt(coord + 1))})"
+        v2, v4 = vtype(self.d, "float", 2), vtype(self.d, "float", 4)
+        uv = f"{v2}({self.f(nxt(coord))}, {self.f(nxt(coord + 1))})"
         if "aoffi" in fl:
             # A texel offset packed four bits a side into the next operand.
             a = self.u(aux)
             ox, oy = f"float(int({a} << 28) >> 28)", f"float(int({a} << 24) >> 28)"
-            uv = f"({uv} + float2({ox}, {oy}) / float2(t{b}.get_width(), t{b}.get_height()))"
-        lod = ", level(0)" if "lz" in fl or not self.fragment else ""
-        out, n = [f"float4 t = t{b}.sample(s{b}, {uv}{lod});"], dst
+            w, h, _ = self.d.size(b, "0u")
+            uv = f"({uv} + {v2}({ox}, {oy}) / {v2}(float({w}), float({h})))"
+        lod = "lz" in fl or not self.fragment
+        out, n = [f"{v4} t = {self.d.sample(b, '2d', uv, lod)};"], dst
         for bit in range(4):
             if mask & (1 << bit):
-                out.append(self.set_u(nxt(n), f"as_type<uint>(t.{'xyzw'[bit]})"))
+                out.append(self.set_u(nxt(n), self.d.as_uint(f"t.{'xyzw'[bit]}")))
                 n += 1
         return "{ " + " ".join(out) + " }"
 
@@ -488,7 +574,8 @@ class Translator:
             return None
         dst, lod, handle, mask = o[0][0][2], self.u(o[1]), o[2][0][1], o[3][0][1]
         b = self.texture(handle, "2d")
-        vals = [f"t{b}.get_width({lod})", f"t{b}.get_height({lod})", "1u", f"t{b}.get_num_mip_levels()"]
+        w, h, levels = self.d.size(b, lod)
+        vals = [w, h, "1u", levels]
         out, n = [], dst
         for bit in range(4):
             if mask & (1 << bit):
@@ -504,12 +591,12 @@ class Translator:
             if comp is None or any(x not in ("r", "g", "b", "a", "nodep") for x in fl):
                 return None
             b = self.texture(handle, "2d")
-            call = f"t{b}.gather(s{b}, float2({self.f(c0)}, {self.f(c1)}), int2(0), component::{'xyzw'['rgba'.index(comp)]})"
+            call = self.d.gather(b, f"{vtype(self.d, 'float', 2)}({self.f(c0)}, {self.f(c1)})", "rgba".index(comp))
             slots = [dst0[0][2], dst0[0][2] + 1, dst1[0][2], dst1[0][2] + 1]
-            out = [f"float4 t = {call};"]
+            out = [f"{vtype(self.d, 'float', 4)} t = {call};"]
             for i in range(4):
                 if (i < 2 and dst0[0][2] != 255) or (i >= 2 and dst1[0][2] != 255):
-                    out.append(self.set_u((("reg", "r", slots[i]), set()), f"as_type<uint>(t.{'xyzw'[i]})"))
+                    out.append(self.set_u((("reg", "r", slots[i]), set()), self.d.as_uint(f"t.{'xyzw'[i]}")))
             return "{ " + " ".join(out) + " }"
         mask = next((x for x in fl if set(x) <= set("rgba") and x), None)
         if mask is None:
@@ -518,23 +605,23 @@ class Translator:
             if "t2d" not in fl or "lz" not in fl:
                 return None
             b = self.texture(handle, "2d")
-            call = f"t{b}.read(uint2({self.u(c0)}, {self.u(c1)}), 0)"
+            call = self.d.fetch(b, self.u(c0), self.u(c1))
         elif "t3d" in fl or "tcube" in fl:
             b = self.texture(handle, "3d" if "t3d" in fl else "cube")
             x = self.f(c0)
             y = self.f((("reg", "r", c0[0][2] + 1), set()))
-            call = f"t{b}.sample(s{b}, float3({x}, {y}, {self.f(c1)}){self.level()})"
+            call = self.d.sample(b, "3d", f"{vtype(self.d, 'float', 3)}({x}, {y}, {self.f(c1)})", not self.fragment)
         elif "t2d" in fl:
             b = self.texture(handle, "2d")
-            call = f"t{b}.sample(s{b}, float2({self.f(c0)}, {self.f(c1)}){self.level()})"
+            call = self.d.sample(b, "2d", f"{vtype(self.d, 'float', 2)}({self.f(c0)}, {self.f(c1)})", not self.fragment)
         else:
             return None
         # Selected components go, in order, to dst0, dst0+1, dst1, dst1+1.
         slots = [dst0[0][2], dst0[0][2] + 1, dst1[0][2], dst1[0][2] + 1]
-        out = [f"float4 t = {call};"]
+        out = [f"{vtype(self.d, 'float', 4)} t = {call};"]
         for i, comp in enumerate(mask):
             if slots[i] < 255 and not (i >= 2 and dst1[0][2] == 255) and not (i < 2 and dst0[0][2] == 255):
-                out.append(self.set_u((("reg", "r", slots[i]), set()), f"as_type<uint>(t.{'xyzw'['rgba'.index(comp)]})"))
+                out.append(self.set_u((("reg", "r", slots[i]), set()), self.d.as_uint(f"t.{'xyzw'['rgba'.index(comp)]}")))
         return "{ " + " ".join(out) + " }"
 
     def level(self):
@@ -607,7 +694,85 @@ class Translator:
             body.append(lines)
         return self.assemble(body, backward)
 
+    def blocks(self, body, backward, returns):
+        """The numbered blocks of the shader body, as lines inside main()."""
+        code = []
+        single = len(body) <= 1
+        for k, lines in enumerate(body):
+            text = [l.replace("@RETURN@", returns) for l in lines]
+            if single:
+                code += ["    " + l for l in text]
+            elif backward:
+                code.append(f"        case {k}u:")
+                code += ["            " + l for l in text]
+                code.append(f"            jump = {k + 1}u; continue;")
+            else:
+                code.append(f"    if (jump <= {k}u) {{")
+                code += ["        " + l for l in text]
+                code.append("    }")
+        if single:
+            return code
+        if backward:
+            return (["    uint jump = 0u;", "    for (int guard = 0; guard < 65536; guard++) {", "        switch (jump) {"]
+                    + code + [f"        default: {returns}", "        }", "    }"])
+        return ["    uint jump = 0u;"] + code
+
+    def assemble_glsl(self, body, backward):
+        """GLSL 4.50 for Vulkan. Interface (what src/gfx/vulkan expects), all in set 0, with
+        S = 0 for the vertex stage and 1 for the fragment stage (the two stages bind
+        different buffers and textures under the same numbers):
+          constant block c[N]        binding S*24 + N, a storage buffer of uint
+          texture binding B          binding 48 + S*16 + B, a combined image sampler
+          vertex input location L    ia<L> (uvec4 when the shader reads it as integers)
+          vertex -> fragment value   location L, va<L>
+          colour output              location 0
+        The first line lists the same in a form the driver reads without parsing SPIR-V:
+          // d3: stage=v inputs=0f,1i cbufs=1,3 textures=0:2d"""
+        sh = self.sh
+        depth_only = self.fragment and struct.unpack_from("<I", sh.code, 0x30 + 0x48)[0] == 0
+        if self.fragment and depth_only:
+            returns = f"{{ gl_FragDepth = uintBitsToFloat({self.reg(1)}); return; }}"
+        elif self.fragment:
+            c = ", ".join(f"uintBitsToFloat({self.reg(i)})" for i in range(4))
+            returns = f"{{ d3_color = vec4({c}); return; }}"
+        else:
+            returns = "return;"
+        code = self.blocks(body, backward, returns)
+        s = 1 if self.fragment else 0
+        meta = ("// d3: stage=" + "vf"[s]
+                + " inputs=" + ",".join(f"{l}{'i' if l in self.integer_inputs else 'f'}" for l in sorted(self.inputs))
+                + " cbufs=" + ",".join(str(i) for i in sorted(self.cbufs))
+                + " textures=" + ",".join(f"{b}:{k}" for b, k in sorted(self.textures.items())))
+        L = ["#version 450", meta, ""]
+        for i in sorted(self.cbufs):
+            L += [f"layout(std430, set = 0, binding = {s * 24 + i}) readonly buffer CB{i} {{ uint d[]; }} cb{i};",
+                  f"#define c{i} cb{i}.d"]
+        kinds = {"2d": "sampler2D", "3d": "sampler3D", "cube": "samplerCube"}
+        for b, kind in sorted(self.textures.items()):
+            L.append(f"layout(set = 0, binding = {48 + s * 16 + b}) uniform {kinds[kind]} t{b};")
+        if self.fragment:
+            L += [f"layout(location = {l}) in vec4 va{l};" for l in sorted(self.inputs)]
+            if not depth_only:
+                L.append("layout(location = 0) out vec4 d3_color;")
+        else:
+            L += [f"layout(location = {l}) in {'uvec4' if l in self.integer_inputs else 'vec4'} ia{l};"
+                  for l in sorted(self.inputs)]
+            L += [f"layout(location = {l}) out vec4 va{l};" for l in sorted(self.outputs)]
+        L += ["", "void main()", "{"]
+        if not self.fragment:
+            L.append("    gl_Position = vec4(0.0f);")
+            L += [f"    va{l} = vec4(0.0f);" for l in sorted(self.outputs)]
+        if self.regs:
+            L.append("    uint " + ", ".join(f"r{n} = 0u" for n in sorted(self.regs)) + ";")
+        if self.preds:
+            L.append("    bool " + ", ".join(f"p{n} = false" for n in sorted(self.preds)) + ";")
+        L += code
+        L += ["    " + returns, "}", ""]
+        return "\n".join(L)
+
     def assemble(self, body, backward):
+        if self.glsl:
+            return self.assemble_glsl(body, backward)
         sh, L = self.sh, []
         if self.fragment:
             depth_only = struct.unpack_from("<I", sh.code, 0x30 + 0x48)[0] == 0
@@ -676,18 +841,40 @@ def translate(blob):
     return t.translate(), t.unhandled
 
 
-def fill_cache(folder):
+def find_glslang():
+    """glslangValidator (or glslang, as recent releases call it): D3_GLSLANG, else PATH."""
+    import os
+    import shutil
+    for name in (os.environ.get("D3_GLSLANG"), "glslangValidator", "glslang"):
+        if name and shutil.which(name):
+            return shutil.which(name)
+    sys.exit("glslangValidator not found: put it on PATH or set D3_GLSLANG (it comes with the Vulkan SDK "
+             "and with the releases at github.com/KhronosGroup/glslang)")
+
+
+def fill_cache(folder, dialect=Metal):
+    """Translate every <hash>.code in the cache that has no translation yet. Metal writes
+    <hash>.metal; GLSL writes <hash>.glsl and compiles it to <hash>.spv for Vulkan."""
+    import subprocess
     folder = Path(folder)
+    glslang = find_glslang() if dialect is Glsl else None
     done = failed = 0
+    final = ".spv" if dialect is Glsl else dialect.ext
     for f in sorted(folder.glob("*.code")):
-        out = f.with_suffix(".metal")
-        if out.exists():
+        out = f.with_suffix(dialect.ext)
+        if f.with_suffix(final).exists():
             continue
         try:
-            t = Translator(CodeOnly(f.read_bytes()))
+            t = Translator(CodeOnly(f.read_bytes()), dialect)
             text, unhandled = t.translate(), t.unhandled
         except Exception as e:                      # one bad shader must not stop the rest
             text, unhandled = "", [f"translator error: {e}"]
+        if not unhandled and glslang:
+            out.write_text(text)
+            r = subprocess.run([glslang, "-V", "--quiet", "-S", "frag" if t.fragment else "vert", str(out),
+                                "-o", str(f.with_suffix(".spv"))], capture_output=True, text=True)
+            if r.returncode:
+                unhandled = ["glslang: " + (r.stdout + r.stderr).strip()]
         if unhandled:
             f.with_suffix(".failed").write_text("\n".join(sorted(set(unhandled))) + "\n")
             failed += 1
@@ -695,7 +882,7 @@ def fill_cache(folder):
             out.write_text(text)
             f.with_suffix(".failed").unlink(missing_ok=True)    # it failed with an older translator
             done += 1
-    print(f"{done} shaders translated, {failed} could not be; cache now holds {len(list(folder.glob('*.metal')))}")
+    print(f"{done} shaders translated, {failed} could not be; cache now holds {len(list(folder.glob('*' + final)))}")
 
 
 def main():
@@ -706,6 +893,8 @@ def main():
             print("// NOT TRANSLATED:", u)
     elif len(sys.argv) == 3 and sys.argv[1] == "--cache":
         fill_cache(sys.argv[2])
+    elif len(sys.argv) == 4 and sys.argv[1] == "--cache" and sys.argv[3] == "--glsl":
+        fill_cache(sys.argv[2], Glsl)
     elif len(sys.argv) == 4 and sys.argv[1] == "--all":
         import collections
         out = Path(sys.argv[3])

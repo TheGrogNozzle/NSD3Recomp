@@ -20,6 +20,13 @@
 #include <string>
 #include <vector>
 
+
+// Windows opens files as text unless told otherwise, which would turn the game's binary
+// data into something else; elsewhere there is no such mode.
+#ifndef O_BINARY
+#define O_BINARY 0
+#endif
+
 namespace {
 
 // Result values the game tests for: module 2 is the file system.
@@ -79,15 +86,20 @@ void MakeDirs(const std::string & path)
 // "data:/a/b" -> "<folder of data>/a/b". False if the mount name is unknown.
 bool Resolve(const char * path, std::string * out)
 {
+    static const bool trace = getenv("D3_FS_TRACE") != nullptr;
     const char * colon = strchr(path, ':');
     if (!colon)
     {
+        if (trace)
+            fprintf(stderr, "fs: %s  (no mount name)\n", path);
         return false;
     }
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = Mounts().find(std::string(path, colon - path));
     if (it == Mounts().end())
     {
+        if (trace)
+            fprintf(stderr, "fs: %s  (not mounted)\n", path);
         return false;
     }
     const char * rest = colon + 1;
@@ -215,7 +227,7 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     {
         return NotMounted();
     }
-    int fd = open(host.c_str(), (mode & 2) ? O_RDWR : O_RDONLY);
+    int fd = open(host.c_str(), ((mode & 2) ? O_RDWR : O_RDONLY) | O_BINARY);
     // D3_FS_TRACE=1 lists every file the game opens, and which ones were not there.
     static const bool trace = getenv("D3_FS_TRACE") != nullptr;
     if (trace)
@@ -293,7 +305,7 @@ Result CreateFile(const char * path, long size)
     {
         return NotMounted();
     }
-    int fd = open(host.c_str(), O_RDWR | O_CREAT | O_EXCL, 0644);
+    int fd = open(host.c_str(), O_RDWR | O_CREAT | O_EXCL | O_BINARY, 0644);
     if (fd < 0)
     {
         return FromErrno();
@@ -399,6 +411,10 @@ Result OpenDirectory(DirectoryHandle * out, const char * path, int mode)
         return NotMounted();
     }
     DIR * dir = opendir(host.c_str());
+    if (getenv("D3_FS_TRACE"))
+    {
+        fprintf(stderr, "fs: folder %s -> %s%s\n", path, host.c_str(), dir ? "" : "  (not found)");
+    }
     if (!dir)
     {
         return FromErrno();

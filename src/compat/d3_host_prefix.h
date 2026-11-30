@@ -33,3 +33,16 @@ typedef unsigned long uint64_t;
 #undef ntohs
 #undef ntohl
 #endif
+
+// Windows (MinGW): names the source takes from the Switch's newlib or from glibc.
+#ifdef _WIN32
+#include <wchar.h>
+typedef mbstate_t __mbstate_t;   // blz/char_traits.h
+#include "win32/d3_posix.h"      // gmtime_r, timegm, ...
+// C11 aligned_alloc: the game defines it (MainNX64.cpp) and calls it from C++11 code
+// (NX64NVNCore.cpp), where MinGW's headers do not declare it.
+#ifdef __cplusplus
+extern "C"
+#endif
+void * aligned_alloc(size_t alignment, size_t size);
+#endif

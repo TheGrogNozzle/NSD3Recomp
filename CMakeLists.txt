@@ -8,6 +8,23 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Windows is LLP64 (`long` is 32 bits); the game is written for LP64 (64 bits, as on the
+# Switch, macOS and Linux). Every file is compiled through tools/lp64_launcher.py, which
+# turns the project's own `long` into `long long` and leaves system headers alone.
+if(WIN32)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(CMAKE_C_COMPILER_LAUNCHER "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/lp64_launcher.py")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/lp64_launcher.py")
+    # MinGW lays out bit-fields of mixed types the Microsoft way; the game's structures
+    # (ActorCommonData and others, checked by the decomp's layout asserts) need the
+    # GCC/Switch layout. Windows' own structures use bit-fields of one type, which come
+    # out the same either way.
+    add_compile_options(-mno-ms-bitfields)
+    # A rewritten (64-bit) long going into a Windows structure's own 32-bit long, such
+    # as timespec.tv_nsec, is narrowing to C++; the values fit.
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-c++11-narrowing>)
+endif()
+
 # A private copy of the C++ standard library.
 #
 # The game defines the global operator new and delete on its own heap, as it does on
@@ -16,16 +33,20 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # allocating from the game's heap, or memory allocated on one side is freed on the
 # other. So this program gets its own static C++ library, built against the same
 # headers, and shares no C++ symbols with the system. It comes from an LLVM
-# installation (on macOS: `brew install llvm`).
-# It comes from an LLVM installation (on macOS: `brew install llvm`; on Ubuntu:
+# installation (on macOS: `brew install llvm`; on Ubuntu:
 # `apt install libc++-18-dev libc++abi-18-dev`, root /usr/lib/llvm-18).
-if(APPLE)
+# On Windows the llvm-mingw toolchain's own libc++ is used, linked statically (-static
+# below): a Windows program's symbols are never shared with the system's DLLs.
+if(WIN32)
+    set(D3_LIBCXX_LIB "")
+elseif(APPLE)
     set(_libcxx_root "/opt/homebrew/opt/llvm")
 else()
     file(GLOB _llvm_roots "/usr/lib/llvm-*")
     list(SORT _llvm_roots COMPARE NATURAL ORDER DESCENDING)
     list(GET _llvm_roots 0 _libcxx_root)
 endif()
+if(NOT WIN32)
 set(D3_LIBCXX_ROOT "${_libcxx_root}" CACHE PATH "LLVM installation providing a static libc++")
 # Homebrew keeps the archives in lib/c++/, Debian and Ubuntu in lib/.
 set(D3_LIBCXX_LIB "")
@@ -41,6 +62,7 @@ endif()
 add_compile_options(
     "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-nostdinc++>"
     "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-isystem ${D3_LIBCXX_ROOT}/include/c++/v1>")
+endif()
 
 include(cmake/Decomp.cmake)
 # This branch builds game version 2.7.7 (the decomp's dev branch); the 2.6.2 branches of
@@ -62,12 +84,22 @@ file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/audio.cpp
     src/gfx/*.mm)
-# The renderer: Metal on macOS. Elsewhere there is none yet, and a stand-in with the same
-# entry points leaves the do-nothing driver to run alone (src/gfx/headless/).
-list(FILTER D3_PLATFORM_SOURCES EXCLUDE REGEX "/src/gfx/(metal|headless)/")
+# The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the
+# Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
+# the same entry points leaves the do-nothing driver to run alone (src/gfx/headless/).
+list(FILTER D3_PLATFORM_SOURCES EXCLUDE REGEX "/src/gfx/(metal|headless|vulkan)/")
+if(NOT APPLE)
+    file(GLOB _vk_headers "${PROJECT_SOURCE_DIR}/build/win-tools/vulkan-headers/*/include")
+    find_path(D3_VULKAN_INCLUDE vulkan/vulkan.h HINTS ${_vk_headers}
+        DOC "Folder holding vulkan/vulkan.h (Vulkan-Headers, the Vulkan SDK, or libvulkan-dev)")
+endif()
 if(APPLE)
     list(APPEND D3_PLATFORM_SOURCES src/gfx/metal/nvn_metal.mm)
+elseif(D3_VULKAN_INCLUDE)
+    message(STATUS "Renderer: Vulkan (headers in ${D3_VULKAN_INCLUDE})")
+    list(APPEND D3_PLATFORM_SOURCES src/gfx/vulkan/nvn_vulkan.cpp)
 else()
+    message(STATUS "Renderer: none (no Vulkan headers found; set D3_VULKAN_INCLUDE)")
     list(APPEND D3_PLATFORM_SOURCES src/gfx/headless/nvn_headless.cpp)
 endif()
 # Default entry points of the do-nothing graphics driver, from the decomp's NVN header.
@@ -83,9 +115,18 @@ add_custom_command(OUTPUT "${D3_NVN_NULL}"
             "${D3_DECOMP_ROOT}/src/NintendoSDK/Include/nvn/nvn_Cpp.h" ${_nvn_entries}
     COMMENT "Generating the do-nothing graphics driver's entry points")
 add_library(d3_platform OBJECT ${D3_PLATFORM_SOURCES} "${D3_NVN_NULL}")
+if(WIN32)
+    # POSIX names MinGW lacks (pread, gmtime_r, ...), for this repository's own code.
+    target_compile_options(d3_platform PRIVATE -include "${PROJECT_SOURCE_DIR}/src/compat/win32/d3_posix.h")
+    target_include_directories(d3_platform PRIVATE src/compat/win32)
+endif()
 # Window and input. SDL2 must be installed (on macOS: Homebrew's sdl2).
 find_package(SDL2 REQUIRED)
 target_include_directories(d3_platform PRIVATE src)
+if(NOT APPLE AND D3_VULKAN_INCLUDE)
+    target_include_directories(d3_platform PRIVATE "${D3_VULKAN_INCLUDE}")
+    target_compile_definitions(d3_platform PRIVATE D3_VULKAN)
+endif()
 target_link_libraries(d3_platform PRIVATE SDL2::SDL2)
 set_source_files_properties(src/gfx/metal/nvn_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 # Where saves go until milestone 7 settles it. Ignored by git.
@@ -197,13 +238,31 @@ target_compile_options(d3_sound PRIVATE -fvisibility=hidden -w)
 set_source_files_properties(${D3_SOUND_VORBIS} PROPERTIES COMPILE_OPTIONS "-std=gnu89;-funsigned-char;-ffast-math")   # as in cmake/DecompSources.cmake
 target_include_directories(d3_sound PRIVATE "${_d3_ogg}/libogg/include" "${_d3_ogg}/libvorbis/include" "${_d3_ogg}/libvorbis/lib")
 set(D3_SOUND_OBJECT "${CMAKE_BINARY_DIR}/generated/sound.o")
-# Apple's ld -r makes the hidden symbols local by itself; GNU ld keeps them global (but
-# hidden), where they would collide with the game's own Vorbis, so objcopy localises them.
+# Apple's ld -r makes the hidden symbols local by itself. GNU ld keeps them global (but
+# hidden), and Windows objects have no hidden symbols at all; either way they would
+# collide with the game's own Vorbis. So objcopy makes everything local except the
+# FMOD functions and the d3_ hooks the rest of the program calls.
 set(_d3_sound_localize)
 if(NOT APPLE)
-    find_program(D3_OBJCOPY NAMES llvm-objcopy objcopy REQUIRED)
-    set(_d3_sound_localize COMMAND "${D3_OBJCOPY}" --localize-hidden "${D3_SOUND_OBJECT}")
+    get_filename_component(_cc_dir "${CMAKE_C_COMPILER}" DIRECTORY)
+    find_program(D3_OBJCOPY NAMES llvm-objcopy objcopy HINTS "${_cc_dir}" REQUIRED)
+    set(_d3_sound_localize COMMAND "${D3_OBJCOPY}" --wildcard "--keep-global-symbol=FMOD_*"
+        "--keep-global-symbol=d3_*" "${D3_SOUND_OBJECT}")
 endif()
+if(WIN32)
+    # Windows' linker cannot join objects (-r). The sound objects' own symbols are renamed
+    # instead (tools/sound_archive.py) and linked from an archive.
+    find_program(D3_NM NAMES llvm-nm nm HINTS "${_cc_dir}" REQUIRED)
+    set(D3_SOUND_ARCHIVE "${CMAKE_BINARY_DIR}/generated/sound.a")
+    add_custom_command(OUTPUT "${D3_SOUND_ARCHIVE}"
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/sound_archive.py" --objcopy "${D3_OBJCOPY}"
+            --nm "${D3_NM}" --ar "${CMAKE_AR}" --out "${D3_SOUND_ARCHIVE}" $<TARGET_OBJECTS:d3_sound>
+        DEPENDS d3_sound $<TARGET_OBJECTS:d3_sound> tools/sound_archive.py
+        COMMAND_EXPAND_LISTS
+        COMMENT "Archiving the sound code with its Vorbis decoder kept private")
+    add_custom_target(d3_sound_archive DEPENDS "${D3_SOUND_ARCHIVE}")
+    set(D3_SOUND_OBJECT "")
+else()
 add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
     COMMAND "${CMAKE_C_COMPILER}" -r -nostdlib -o "${D3_SOUND_OBJECT}" $<TARGET_OBJECTS:d3_sound>
     ${_d3_sound_localize}
@@ -211,13 +270,16 @@ add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
     COMMAND_EXPAND_LISTS
     COMMENT "Joining the sound code and its Vorbis decoder")
 set_source_files_properties("${D3_SOUND_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+endif()
 
 # The program: host entry point + game + middleware + platform layer + gap-fillers
 # + data extracted from the dump. Without a dump it cannot link, so it is only
 # defined when one is present; d3_check then still reports what is missing.
 add_executable(d3_check src/host/main.cpp)
 target_compile_definitions(d3_check PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}")
-if(NOT APPLE)
+if(WIN32)
+    target_link_options(d3_check PRIVATE -static)
+elseif(NOT APPLE)
     # Compiled against the private libc++'s headers (above), so link that library too;
     # on macOS the system's C++ library is libc++ already.
     target_link_options(d3_check PRIVATE -nostdlib++)
@@ -232,8 +294,19 @@ if(TARGET d3_extracted)
     target_compile_definitions(d3 PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_WITH_GAME)
     # Link the private C++ library and export nothing but main, so that no C++ symbol
     # of this program is shared with the system's libraries (see D3_LIBCXX_ROOT above).
-    target_link_libraries(d3 PRIVATE "${D3_LIBCXX_LIB}/libc++.a" "${D3_LIBCXX_LIB}/libc++abi.a")
-    if(APPLE)
+    if(NOT WIN32)
+        target_link_libraries(d3 PRIVATE "${D3_LIBCXX_LIB}/libc++.a" "${D3_LIBCXX_LIB}/libc++abi.a")
+    endif()
+    if(WIN32)
+        # libc++, libunwind and winpthreads linked in, so the .exe needs only SDL2.dll
+        # beside it. A Windows program exports nothing unless asked.
+        target_link_options(d3 PRIVATE -static)
+        add_dependencies(d3 d3_sound_archive)
+        target_link_libraries(d3 PRIVATE "${D3_SOUND_ARCHIVE}" SDL2::SDL2 pthread ws2_32 bcrypt)
+        target_link_options(d3 PRIVATE -Wl,--error-limit=0)
+        add_custom_command(TARGET d3 POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:d3>)
+    elseif(APPLE)
         target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
         target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
             "-framework ImageIO" "-framework CoreGraphics" "-framework MetalFX")

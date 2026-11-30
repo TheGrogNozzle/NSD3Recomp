@@ -6,7 +6,9 @@
 #include "nn/nn_types.h"
 
 #include <pthread.h>
-#ifndef __APPLE__
+#if defined(_WIN32)
+#include <windows.h>
+#elif !defined(__APPLE__)
 #include <sys/syscall.h>
 #endif
 
@@ -14,11 +16,18 @@
 #include <string.h>
 
 
+#ifdef _WIN32
+// Set during static initialisation, which runs on the main thread.
+static const DWORD g_mainThreadId = GetCurrentThreadId();
+#endif
+
 // Whether the caller is the process's first thread (window and input live there).
 static bool d3_is_main_thread()
 {
-#ifdef __APPLE__
+#if defined(__APPLE__)
     return pthread_main_np() != 0;
+#elif defined(_WIN32)
+    return GetCurrentThreadId() == g_mainThreadId;
 #else
     return syscall(SYS_gettid) == getpid();
 #endif

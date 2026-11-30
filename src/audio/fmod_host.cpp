@@ -19,6 +19,7 @@
 // D3_SOUND_STATS=1 prints what kinds of sound the game asked for.
 // D3_SOUND_DUMP=<directory> writes the first few decoded bank samples there as WAV.
 // D3_NO_SOUND=1 makes start-up report "no sound device", which the game accepts.
+#include <stdint.h>
 #include "Contrib/Contrib/fmodstudiosrc11005/lowlevel_api/src/fmod.h"
 
 #include "Contrib/Contrib/OggVorbis/libogg/include/ogg/ogg.h"

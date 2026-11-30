@@ -1,5 +1,54 @@
 // Prints what happened and the call stack when the program crashes. Installed
 // before the game's static initialisers run, so crashes there are reported too.
+#ifdef _WIN32
+// Windows: an unhandled-exception filter. It prints the exception, the faulting address
+// and the return addresses on the stack as offsets into d3.exe, which
+// `llvm-symbolizer --obj=d3.exe` (or addr2line) turns into functions and lines.
+#include <windows.h>
+#include <stdio.h>
+
+static const char * ExceptionName(DWORD code)
+{
+    switch (code)
+    {
+    case EXCEPTION_ACCESS_VIOLATION: return "invalid memory access";
+    case EXCEPTION_ILLEGAL_INSTRUCTION: return "illegal instruction";
+    case EXCEPTION_BREAKPOINT: return "trap (a failed check in the game)";
+    case EXCEPTION_STACK_OVERFLOW: return "stack overflow";
+    case EXCEPTION_INT_DIVIDE_BY_ZERO: return "integer division by zero";
+    default: return "exception";
+    }
+}
+
+static LONG WINAPI OnCrash(EXCEPTION_POINTERS * info)
+{
+    HMODULE exe = GetModuleHandleW(NULL);
+    void * frames[48];
+    USHORT count = RtlCaptureStackBackTrace(0, 48, frames, NULL);
+    fprintf(stderr, "\nCrash: %s (0x%08lx) at %p (d3.exe+0x%llx)\nCall stack (offsets into d3.exe):\n",
+            ExceptionName(info->ExceptionRecord->ExceptionCode), (unsigned long)info->ExceptionRecord->ExceptionCode,
+            info->ExceptionRecord->ExceptionAddress,
+            (unsigned long long)((char *)info->ExceptionRecord->ExceptionAddress - (char *)exe));
+    for (USHORT i = 0; i < count; i++)
+    {
+        HMODULE module = NULL;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR)frames[i], &module);
+        if (module == exe)
+            fprintf(stderr, "  d3.exe+0x%llx\n", (unsigned long long)((char *)frames[i] - (char *)exe));
+        else
+            fprintf(stderr, "  %p\n", frames[i]);
+    }
+    fflush(stderr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+__attribute__((constructor(101))) static void InstallCrashHandler(void)
+{
+    SetUnhandledExceptionFilter(OnCrash);
+}
+
+#else
 #include <execinfo.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -71,3 +120,4 @@ __attribute__((constructor(101))) static void InstallCrashHandler(void)
     sigaction(SIGTRAP, &action, NULL);
     sigaction(SIGABRT, &action, NULL);
 }
+#endif

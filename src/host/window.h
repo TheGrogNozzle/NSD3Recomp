@@ -25,6 +25,8 @@ void d3_window_create(void);
 
 // The window's Metal layer (a CAMetalLayer), or null when there is no window.
 void * d3_window_metal_layer(void);
+// The SDL_Window itself (for the Vulkan renderer's surface), or null when there is none.
+void * d3_window_sdl(void);
 
 // Handles pending window and input events. Call once per frame on the main thread.
 // Returns nonzero once the user has asked to quit (closed the window).
