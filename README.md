@@ -491,6 +491,15 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   `D3_PVP_TOKENS=<n>` gives the hero n tokens, `D3_PVP_WARP=1` takes the hero to Griffyth
   and `D3_PVP_TRADE=<n>` talks to him n times. `src/mods/pvp.cpp`; turn it off with
   `-DD3_MOD_PVP=`.
+- `-DD3_MOD_EXCLUSIVES=1`: the two Reaper of Souls extras that were PlayStation's alone,
+  which the Switch's files still hold. The Last of Us rift: the Nephalem Rift tables list
+  a population of the infected (Stalkers, Clickers and Bloaters, with their spore clouds
+  and weather) on many tilesets, marked PlayStation only, and the game skips it; with the
+  mod it is rolled at its own weight, as on PlayStation (4 of 151 floors in a test).
+  Greater Rifts never had it. Guise of the Colossi: the transmog plan
+  `X1_PromoTransmogPlan_03` (Shadow of the Colossus's six pieces) is in the item table but
+  no Switch reward gives it; the mod unlocks its appearances when a hero joins a game.
+  `src/mods/exclusives.cpp`; turn it off with `-DD3_MOD_EXCLUSIVES=`.
 - `-DD3_MOD_CORRUPT=1`: Kanai's Cube gains a last page, Corrupt Legendary: 1 legendary
   item, 25 Death's Breath, 5 Forgotten Souls and 1 Corrupted Angel Flesh. The item gains
   a hidden affix holding one boss skill, picked at random from 27 (Diablo, Belial,

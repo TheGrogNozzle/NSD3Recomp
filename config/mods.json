@@ -371,6 +371,15 @@
     "pattern": "^1$"
   },
   {
+    "id": "D3_MOD_EXCLUSIVES",
+    "title": "PlayStation exclusives",
+    "group": "Extras",
+    "description": "Turns on the two Reaper of Souls extras that were PlayStation's alone; the Switch's files still hold both. The Last of Us rift: Nephalem Rift floors can roll the infected (Stalkers, Clickers and Bloaters, with their spore clouds) on many tilesets, at the same odds as on PlayStation. Greater Rifts never had them. Guise of the Colossi: the six-piece Shadow of the Colossus transmog set is unlocked when a hero joins a game.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_CORRUPT",
     "title": "Corrupted legendaries",
     "group": "Extras",

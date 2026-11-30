@@ -464,6 +464,23 @@ if(D3_MOD_VENDOR)
     endif()
 endif()
 
+# D3_MOD_EXCLUSIVES=1 turns on the two PlayStation-only Reaper of Souls extras the Switch
+# data still holds (src/mods/exclusives.cpp): the Last of Us rift population joins the
+# Nephalem Rift roll, and Guise of the Colossi is unlocked for transmog.
+set(D3_MOD_EXCLUSIVES "" CACHE STRING "Mod: PlayStation exclusives (the Last of Us rift, Guise of the Colossi); 1 to turn on, empty for off")
+if(D3_MOD_EXCLUSIVES)
+    message(STATUS "Mod: PlayStation exclusives")
+    d3_patch_source("X/Server/Definitions/DungeonFinderDefinition.cpp"
+        --replace "    BOOL bExcludePlaystationPopulations = TRUE$<SEMICOLON>"
+                  "    BOOL bExcludePlaystationPopulations = FALSE$<SEMICOLON>"
+        --replace "if (tWeightedPopulation.bPlaystationOnly != FALSE || tWeightedPopulation.bExcludeFromTieredRift != FALSE)"
+                  "if (tWeightedPopulation.bExcludeFromTieredRift != FALSE)")
+    d3_patch_source("X/Server/SHero.cpp"
+        --replace "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON>"
+                  "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
+endif()
+
 # D3_MOD_PVP=1 stands in for the arena script 2.7.7 no longer ships (src/mods/pvp.cpp): the
 # announcer's callouts and the rewards of a PvP game type's match, and Griffyth the
 # Warmaster in New Tristram's inn, who trades 100 arena tokens for his treasure class.
