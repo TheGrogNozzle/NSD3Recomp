@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 """A small local page for choosing mods, building, and starting the game.
 
-    python3 tools/mods.py            (or double-click Mods.command)
+    python3 tools/mods.py            (or double-click Mods.command on macOS, Mods.bat on Windows)
 
 It serves one page on this computer only (127.0.0.1) and opens it in the browser.
 The mods are listed in config/mods.json; each is a CMake option of this project
 (see cmake/DecompSources.cmake). Ticking a box and pressing Build runs the same two
 commands you would type: `cmake -B <build directory> -D<option>=<value> ...` (or
-`cmake --preset macos ...` for a build directory not configured yet) and
+`cmake --preset <macos|windows|linux> ...` for a build directory not configured yet) and
 `cmake --build <build directory>`. The page stops this program when it is closed.
 
 The page builds one of two game versions:
 
-  2.7.7  this checkout (the dev branch), in build/macos, or build/macos-277 when
-         build/macos was configured for something else.
-  2.6.2  the 2.6.2 branch of this repository and of the decomp. The first build sets
-         them up as git worktrees under build/2.6.2/ and generates the decomp's game
-         data there from your 2.6.2 dump in game/; later builds reuse them. It offers
-         the mods that branch has, which are fewer.
+  2.7.7  this checkout (the dev branch), for the computer the page runs on: in
+         build/macos (or build/macos-277 when build/macos was configured for something
+         else), build/windows or build/linux. On Windows the toolchain in
+         build/win-tools/ is used when present (see the README), and the game's new
+         shaders are translated to SPIR-V after each build and before each start.
+  2.6.2  the 2.6.2 branch of this repository and of the decomp (macOS only). The first
+         build sets them up as git worktrees under build/2.6.2/ and generates the decomp's
+         game data there from your 2.6.2 dump in game/; later builds reuse them. It
+         offers the mods that branch has, which are fewer.
 
 --version picks the one selected at start (2.7.7 by default).
 
@@ -46,7 +49,14 @@ OLD = ROOT / "build" / "2.6.2"          # the 2.6.2 worktrees
 OLD_SOURCE = OLD / "NSD3Recomp"
 OLD_DECOMP = OLD / "NSDiablo3Decomp"
 OLD_GAME = ROOT / "game"                 # the 2.6.2 dump (2.7.7's is game/2.7.7)
-VERSIONS = {"2.7.7": "Diablo III 2.7.7", "2.6.2": "Diablo III 2.6.2 (older, fewer mods)"}
+# The computer this runs on, which decides the build directory, preset and renderer.
+HOST = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
+HOST_NAME = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}[HOST]
+VERSIONS = {"2.7.7": f"Diablo III 2.7.7 ({HOST_NAME})", "2.6.2": "Diablo III 2.6.2 (macOS, older, fewer mods)"}
+# Versions this computer can build: the 2.6.2 branch has only the macOS renderer.
+AVAILABLE = {"2.7.7"} | ({"2.6.2"} if HOST == "macos" else set())
+EXE = "d3.exe" if HOST == "windows" else "d3"
+WIN_TOOLS = ROOT / "build" / "win-tools"
 TOKEN = secrets.token_urlsafe(16)
 
 lock = threading.Lock()
@@ -72,6 +82,8 @@ def is_277(build_dir):
 def build_dir_for(version):
     if version == "2.6.2":
         return OLD_SOURCE / "build" / "macos"
+    if HOST != "macos":
+        return ROOT / "build" / HOST
     candidates = [ROOT / "build" / "macos", ROOT / "build" / "macos-277"]
     for d in candidates:
         if is_277(d):
@@ -110,16 +122,18 @@ def versions():
     result = []
     for vid, label in VERSIONS.items():
         d = build_dir_for(vid)
-        if vid == "2.6.2" and not OLD_SOURCE.exists():
+        if vid not in AVAILABLE:
+            note = f"Builds on macOS only, not on {HOST_NAME}."
+        elif vid == "2.6.2" and not OLD_SOURCE.exists():
             note = "The first build sets up the 2.6.2 branches in build/2.6.2."
         else:
             note = f"Builds in {d.relative_to(ROOT)}."
-        result.append({"id": vid, "label": label, "note": note})
+        result.append({"id": vid, "label": label, "note": note, "available": vid in AVAILABLE})
     return result
 
 
 def game_path():
-    return current_build() / "d3"
+    return current_build() / EXE
 
 
 def save_dir():
@@ -377,11 +391,29 @@ def say(line):
         state["log"].append(line.rstrip("\n"))
 
 
+def tool_env():
+    """The environment for builds. On Windows, the toolchain downloaded into
+    build/win-tools (llvm-mingw, CMake and Ninja, glslang, SDL2) goes first on PATH,
+    as build/win-tools/env.ps1 does; a toolchain already on PATH works too."""
+    env = dict(os.environ)
+    if HOST == "windows" and WIN_TOOLS.is_dir():
+        paths = [*sorted((WIN_TOOLS / "llvm-mingw").glob("*/bin")), WIN_TOOLS / "venv" / "Scripts", WIN_TOOLS / "glslang" / "bin"]
+        env["PATH"] = os.pathsep.join([str(x) for x in paths if x.is_dir()] + [env.get("PATH", "")])
+        sdl = sorted((WIN_TOOLS / "sdl2").glob("*/cmake"))
+        if sdl and "SDL2_DIR" not in env:
+            env["SDL2_DIR"] = str(sdl[-1])
+    return env
+
+
 def run(command, cwd=ROOT):
     """Run a command, copying its output to the page; True when it succeeded."""
     say("$ " + " ".join(str(c) for c in command))
-    p = subprocess.Popen([str(c) for c in command], cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         text=True, errors="replace")
+    env = tool_env()
+    command = [str(c) for c in command]
+    # Windows looks programs up on this program's own PATH, not the one handed over.
+    command[0] = shutil.which(command[0], path=env.get("PATH")) or command[0]
+    p = subprocess.Popen(command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, errors="replace", env=env)
     for line in p.stdout:
         say(line)
     if p.wait() != 0:
@@ -449,8 +481,8 @@ def build(version, values):
         elif cache_text(build_dir):
             # An existing build directory keeps its own settings (decomp, game files).
             configure = ["cmake", "-B", build_dir]
-        elif build_dir.name == "macos":
-            configure = ["cmake", "--preset", "macos"]
+        elif build_dir.name in ("macos", "windows", "linux"):
+            configure = ["cmake", "--preset", build_dir.name]
         else:
             configure = ["cmake", "-B", build_dir, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebInfo"]
         args = [f"-D{k}={v}" for k, v in values.items()]
@@ -460,6 +492,7 @@ def build(version, values):
                     state["result"] = "failed"
                 return
         say("Build finished.")
+        translate_shaders()
         shaders = ROOT / "cache" / "shaders"
         if version == "2.6.2" and not any(shaders.glob("*.metal")):
             say("2.6.2 draws nothing until its shaders are translated: start the game for half a minute, "
@@ -473,6 +506,25 @@ def build(version, values):
     finally:
         with lock:
             state["building"] = False
+
+
+def shader_cache():
+    found = cache_value(current_build(), "D3_SHADER_CACHE")
+    return pathlib.Path(found) if found else ROOT / "cache" / "shaders-2.7.7"
+
+
+def translate_shaders():
+    """On Windows and Linux (Vulkan), translate the shaders the game has met since the last
+    time: the game writes <hash>.code into the cache for each one it has no translation of,
+    and draws them from the next start. Quick when there is nothing new."""
+    if HOST == "macos" or current_version() != "2.7.7":
+        return True
+    cache = shader_cache()
+    new = [c for c in cache.glob("*.code") if not c.with_suffix(".spv").exists() and not c.with_suffix(".failed").exists()]
+    if not new:
+        return True
+    say(f"Translating {len(new)} new shaders for Vulkan.")
+    return run([sys.executable, ROOT / "tools" / "shader_translate.py", "--cache", cache, "--glsl"])
 
 
 def game_running():
@@ -1224,14 +1276,14 @@ $("secrets").addEventListener("click", async e => {
 async function poll() {
   let s;
   try { s = await (await fetch(`/state?t=${T}&from=${shown}`)).json(); }
-  catch (e) { $("status").textContent = "The helper program has stopped. Run Mods.command again."; $("status").className = "bad"; return; }
+  catch (e) { $("status").textContent = "The helper program has stopped. Run Mods.command (Mods.bat on Windows) again."; $("status").className = "bad"; return; }
   built = s.values;
   if (!drawn || s.build !== drawnBuild) {
     mods = s.mods;
     drawMods(s.values);
     if (drawn) { items = null; cheatsShown = false; themesDrawn = false; arm = null; armShown = false; armCls = null; }  // another build has its own save folder
     drawn = true; drawnBuild = s.build;
-    $("version").innerHTML = s.builds.map(b => `<option value="${esc(b.id)}"${b.id === s.build ? " selected" : ""}>${esc(b.label)}</option>`).join("");
+    $("version").innerHTML = s.builds.map(b => `<option value="${esc(b.id)}"${b.id === s.build ? " selected" : ""}${b.available === false ? " disabled" : ""}>${esc(b.label)}</option>`).join("");
     $("versionbox").hidden = s.builds.length < 2;
   }
   const chosen = s.builds.find(b => b.id === s.build);
@@ -1438,6 +1490,8 @@ class Handler(BaseHTTPRequestHandler):
                 chosen = ""
             if chosen not in VERSIONS:
                 return self.send({"error": "unknown game version"}, code=400)
+            if chosen not in AVAILABLE:
+                return self.send({"error": f"{VERSIONS[chosen]} builds on macOS only."})
             if game_running():
                 return self.send({"error": "Close the game before switching versions."})
             with lock:
@@ -1479,6 +1533,7 @@ class Handler(BaseHTTPRequestHandler):
             if world and world not in ARENAS and world not in SECRET_NAMES:
                 return self.send({"error": "unknown world"}, code=400)
             if not game_running():
+                translate_shaders()
                 # The game's output, including the crash handler's call stack, goes to
                 # game.log in the build directory; the run before is kept as game.prev.log.
                 log = current_build() / "game.log"
@@ -1488,8 +1543,10 @@ class Handler(BaseHTTPRequestHandler):
                     env = dict(os.environ)
                     if world:
                         env["D3_LOAD_WORLD"] = world  # src/mods/dev.cpp
+                    detach = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if HOST == "windows"
+                              else {"start_new_session": True})
                     game = subprocess.Popen([str(game_path())], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
-                                            start_new_session=True, env=env)
+                                            env=env, **detach)
             return self.send({"ok": True})
         return self.send({"error": "unknown"}, code=404)
 
