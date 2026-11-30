@@ -18,8 +18,10 @@
 //                          up in the Ruins of Sescheron)
 //       brawl              go where the brawler in New Tristram sends heroes: the dueling
 //                          world, or with the Loose Files mod one of the 1.0 arenas
-//       spawn <actor> [normal|champion|rare|boss]
-//                          add a monster near the hero by its actor's SNO name, e.g.
+//       spawn <actor> [normal|champion|rare|boss [<dx> <dy> [calm]]]
+//                          add a monster (or any actor) near the hero, or <dx>, <dy> along
+//                          the world's x and y from it (calm: one that leaves the hero
+//                          alone and stays put, for pictures), by its actor's SNO name, e.g.
 //                          "spawn X1_LR_Boss_MorluSpellcaster_Ice boss": Rime, the ice
 //                          Morlu rift guardian the BlizzCon 2017 rift's encounter names
 //       fight <actor> <actor> [distance [at <x> <y>]]
@@ -27,6 +29,10 @@
 //                          (40 apart unless given), that fight each other and ignore
 //                          heroes, e.g. "fight Uber_TerrorDiablo x1_LR_Boss_Butcher 30 at
 //                          150 150" (the story bosses wait for their encounter scripts)
+//       goto [every <seconds>]
+//                          put the hero next to the nearest living monster it has not
+//                          been sent to yet, once or every so many seconds (a tour of a
+//                          level's monsters, for pictures)
 //       armory <1-5> [equip]
 //                          fill that armory slot from the page's loadout (armory.inc)
 //       armory list        list the hero's armory again
@@ -49,6 +55,8 @@
 #include "X/Common/ActorInventory.h"
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/WorldPlace.h"
+#include "X/Sigma/MemoryPools.h"
+#include "X/Common/Actors/ActorCollision.h"
 #include "X/Common/Attributes/FastAttribute.h"
 #include "X/Common/Definitions/SkillKitDefinition.h"
 #include "X/Common/Definitions/StringListDefinition.h"
@@ -69,6 +77,7 @@
 #include <mutex>
 #include <string>
 #include <vector>
+#include <set>
 
 AIStateType AIStateGetCurrState(ActorID idActor);  // X/Server/AI/AIStates.cpp
 int32 BrainAPIGetNumEnemyTargets(ActorID idActor);  // X/Server/AI/BrainComponents.cpp
@@ -80,6 +89,10 @@ BOOL ExperienceGrantDirectly(ActorCommonData & tACDPlayer, const uint64 nExpGran
 ActorID GBAddWithEncounterAddStruct(ActorAddStruct & tActorAdd, EncounterAddStruct & tEncounterAdd);   // X/Server/Actors/Actors.cpp
 BOOL SPlayerFindGoodSpawnLocation(const WorldPlace & placeStart, WorldPlace & placeResult, float flSearchRadius);  // X/Server/SPlayer.cpp
 BOOL ScenesCommonNavMeshNodeFromPlace(const WorldPlace & tPlace, NavMeshHandle * ptNavMeshHandle, const BOOL fCanActivateScenes, const BOOL fProcessInactive);  // X/Common/SceneCommon.cpp
+
+// goto (below).
+void ACDsIntersectSphere(const WorldPlace & tPlace, const WorldDistance wdRadius, const ACDID idACDIgnore, XPooledDataIDList & listACDs, uint32 dwSphereTreeFlags);  // X/Common/Actors/ActorCollision.cpp
+BOOL ACDWarpToACD(ActorCommonData & tACDToWarp, const ActorCommonData & tACDTarget, const PlayerWarpReason eReason, float flMinWarpRadius);  // X/Server/AI/ActorAI.cpp
 
 // The armory (armory.inc).
 void SPlayerLoadout_Equip(Player & tPlayer, int32 nLoadoutIndex);                                  // X/Server/SPlayer.cpp
@@ -358,6 +371,10 @@ void GiveItem(ACDID idACDPlayer, const char * szName, int nCount)
 
 // A monster near the hero, by actor name, as the world boss mod adds its bosses: on
 // <eTeam> (TEAM_MONSTER_0 unless given), <flDX> along the world's x from the hero.
+ACDID gidLastSpawn = ACDID_INVALID;
+Vector3D gwpLastSpawn;  // under gFocusLock (below)
+bool gbLastSpawn;
+
 ACDID Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity, Team eTeam = (Team)10,
             float flDX = 15.0f, const Vector3D * pwpAt = NULL)
 {
@@ -413,7 +430,9 @@ ACDID Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity,
         sMonster = SNOToString(ACTOR_SNO, tName.snoHandle);
     }
     Say(std::string("spawned ") + sMonster.str() + " (" + SNOToString(ACTOR_SNO, tName.snoHandle).str() + ")");
-    return ACDFindByActor(idActor);
+    const ACDID idACD = ACDFindByActor(idActor);
+    gidLastSpawn = idACD;
+    return idACD;
 }
 
 // The last fight's two monsters, whose health the log shows every second.
@@ -428,6 +447,12 @@ bool gHaveFocus = false;
 void TraceFight()
 {
     static uint32 n = 0;
+    if (ActorCommonData * ptSpawn = gidLastSpawn != ACDID_INVALID ? ACDTryToGet(gidLastSpawn) : NULL)
+    {
+        std::lock_guard<std::mutex> lock(gFocusLock);
+        gwpLastSpawn = ptSpawn->GetPlace().wp;
+        gbLastSpawn = true;
+    }
     if (gFightA == ACDID_INVALID)
     {
         return;
@@ -521,6 +546,44 @@ void Fight(ActorCommonData & tHero, const char * szA, const char * szB, float fl
 
 #include "armory.inc"
 
+// goto: put the hero next to the nearest living monster within 600 yards that it has not
+// been sent to yet (so a repeated goto tours a level's monsters); false when there is none.
+std::set<ACDID> gVisited;
+unsigned gGotoEvery;  // updates between gotos, 0 for none
+bool Goto(ActorCommonData & tHero)
+{
+    XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
+    ACDsIntersectSphere(tHero.GetPlace(), 600.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_NO_ITEMS);
+    const Vector3D wpHero = tHero.GetPlace().wp;
+    ActorCommonData * ptBest = NULL;
+    float flBest = 0.0f;
+    for (POS pos = listACDs.GetHeadPosition(); pos;)
+    {
+        ActorCommonData * pt = ACDTryToGet((ACDID)listACDs.GetNext(pos));
+        if (!pt || !pt->IsMonster() || !pt->IsAlive() || !pt->IsMonsterTeam() || gVisited.count(pt->id))
+        {
+            continue;
+        }
+        const Vector3D wp = pt->GetPlace().wp;
+        const float fl = (wp.x - wpHero.x) * (wp.x - wpHero.x) + (wp.y - wpHero.y) * (wp.y - wpHero.y);
+        if (!ptBest || fl < flBest)
+        {
+            ptBest = pt;
+            flBest = fl;
+        }
+    }
+    if (!ptBest)
+    {
+        Say("goto: no monster left nearby");
+        return false;
+    }
+    gVisited.insert(ptBest->id);
+    ACDWarpToACD(tHero, *ptBest, (PlayerWarpReason)10, 0.0f);
+    CRefString sMonster = SNOToString(ACTOR_SNO, ptBest->GetActorSNO());
+    Say(std::string("goto: next to ") + sMonster.str());
+    return true;
+}
+
 void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonData & tACD)
 {
     char szRarity[16] = {};
@@ -540,6 +603,15 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
         // reason the scripts' three-argument call passes.
         PlayerWarpToWorld(idACDPlayer, "PVP_Duel_Small", "DuelWorld_Entrance", 0.0f, (PlayerWarpReason)10);
         Say("sent to the dueling world");
+    }
+    else if (strcmp(szLine, "goto") == 0)
+    {
+        Goto(tACD);
+    }
+    else if (sscanf(szLine, "goto every %d", &nValue) == 1 && nValue > 0)
+    {
+        gGotoEvery = (unsigned)nValue * 60;
+        Goto(tACD);
     }
     else if (strcmp(szLine, "armory list") == 0)
     {
@@ -581,7 +653,20 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     }
     else if (sscanf(szLine, "spawn %127s %15s", szName, szRarity) >= 1)
     {
-        Spawn(tACD, szName, szRarity);
+        float flDX = 0.0f, flDY = 0.0f;
+        char szCalm[8] = "";
+        if (sscanf(szLine, "spawn %*s %*s %f %f %7s", &flDX, &flDY, szCalm) >= 2)
+        {
+            Vector3D wpAt = tACD.GetPlace().wp;
+            wpAt.x += flDX;
+            wpAt.y += flDY;
+            // calm: on team 15, which leaves heroes and its own members alone (see Fight).
+            Spawn(tACD, szName, szRarity, strcmp(szCalm, "calm") == 0 ? (Team)15 : (Team)10, 0.0f, &wpAt);
+        }
+        else
+        {
+            Spawn(tACD, szName, szRarity);
+        }
     }
     else if (sscanf(szLine, "item %127s %d", szName, &nValue) >= 1)
     {
@@ -737,6 +822,21 @@ std::vector<std::string> gQueue;  // from the designer menu (src/mods/designer_m
 
 }  // namespace
 
+// Where the last spawned actor is now, for the Dev Tools' free camera (D3_FREECAM_AT=spawn,
+// dev.cpp), as the last server update saw it; false when there was none. Any thread.
+bool D3ModLastSpawn(float * pflXYZ)
+{
+    std::lock_guard<std::mutex> lock(gFocusLock);
+    if (!gbLastSpawn)
+    {
+        return false;
+    }
+    pflXYZ[0] = gwpLastSpawn.x;
+    pflXYZ[1] = gwpLastSpawn.y;
+    pflXYZ[2] = gwpLastSpawn.z;
+    return true;
+}
+
 // Where the current fight is (see TraceFight); false when there is none. Any thread.
 bool D3ModFightFocus(float * pflXYZ)
 {
@@ -797,6 +897,11 @@ void D3ModCheatsUpdate()
     d3_input_in_game();
     TraceFight();
     HeroNoDamage(*ptACD);
+    static unsigned s_nGotoUpdates;
+    if (gGotoEvery && ++s_nGotoUpdates % gGotoEvery == 0 && !Goto(*ptACD))
+    {
+        gGotoEvery = 0;
+    }
 
     static ACDID idListedHero = ACDID_INVALID;
     if (idListedHero != ptACD->id)

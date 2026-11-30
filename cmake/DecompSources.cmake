@@ -330,6 +330,12 @@ if(D3_MOD_LOAD_WORLD OR D3_MOD_BLIZZCON OR D3_MOD_DEV_TOOLS OR D3_MOD_LOOSE_FILE
     d3_patch_source("X/Common/SNO/SNOTOC.cpp"
         --replace "    return Read(sPrepareSNOFilesFromTOC, sAppendEntryToSNOFiles, NULL) != FALSE$<SEMICOLON>"
                   "    BOOL bRead = Read(sPrepareSNOFilesFromTOC, sAppendEntryToSNOFiles, NULL) != FALSE$<SEMICOLON> { void D3ModSceneRegister()$<SEMICOLON> D3ModSceneRegister()$<SEMICOLON> } return bRead$<SEMICOLON>")
+    # D3_POPULATION (dev.cpp): a level area takes the spawn population of that name, if it has
+    # one, before the weighted pick, which skips weight-0 populations such as the rifts'
+    # SPECIAL_Team3.
+    d3_patch_source("X/Server/System/LevelArea.cpp"
+        --replace "        if (ptLevelArea->nPopulationIndex == -1)"
+                  "        { bool D3ModPopulationWanted(const char *)$<SEMICOLON> for (int32 i = 0$<SEMICOLON> i < ptLevelAreaDef->ptServerData->nSpawnPopulationCount$<SEMICOLON> i++) if (D3ModPopulationWanted(ptLevelAreaDef->ptServerData->arSpawnPopulations[i].szName)) ptLevelArea->nPopulationIndex = i$<SEMICOLON> } if (ptLevelArea->nPopulationIndex == -1)")
     # D3_SCENE_SWAP (src/mods/dev.cpp): every scene the server adds is first offered to the mod.
     d3_patch_source("X/Server/SScene.cpp"
         --replace "SSceneID SSceneAdd(const SNO snoScene,"

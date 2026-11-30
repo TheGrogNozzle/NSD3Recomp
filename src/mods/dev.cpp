@@ -52,6 +52,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #ifndef D3_MOD_LOAD_WORLD
 #define D3_MOD_LOAD_WORLD ""
@@ -198,6 +199,26 @@ int D3ModSubSceneOverride()
     return nIndex < 0 ? -1 : nIndex;
 }
 
+// D3_POPULATION=<name>: a level area that has a spawn population of that name takes it, before
+// the game's weighted pick, which never takes one of weight 0, such as the rifts' SPECIAL_Team3
+// (the Reaper of Souls team's ghosts). LevelArea.cpp asks this about each of an area's
+// populations as it picks one.
+bool D3ModPopulationWanted(const char * szName)
+{
+    static const char * s_szWanted = getenv("D3_POPULATION");
+    if (!s_szWanted || !*s_szWanted || strcasecmp(szName, s_szWanted) != 0)
+    {
+        return false;
+    }
+    static bool s_bSaid;
+    if (!s_bSaid)
+    {
+        s_bSaid = true;
+        fprintf(stderr, "dev: population %s\n", szName);
+    }
+    return true;
+}
+
 // D3_SCENE_SWAP=<old>:<new> (scene SNO numbers; <old> may be *) puts scene <new> wherever a
 // world places <old>, so a scene no world uses can be seen in a test world. The server's
 // SSceneAdd (X/Server/SScene.cpp) asks this for every scene it adds.
@@ -298,6 +319,12 @@ enum { D3MOD_RENDERLAYER_UI = 10, D3MOD_RENDERLAYER_UI_OVERLAY = 19 };  // X/Cli
 
 // Where the Cheats mod's fight is (cheats.cpp); this stand-in answers when that mod is off.
 __attribute__((weak)) bool D3ModFightFocus(float *)
+{
+    return false;
+}
+
+// Where the Cheats mod's last spawn went (cheats.cpp), likewise.
+__attribute__((weak)) bool D3ModLastSpawn(float *)
 {
     return false;
 }
@@ -782,6 +809,25 @@ void sFreeCameraCentre()
         wpMax = wpWalkMax;
     }
     Vector3D wpCentre((wpMin.x + wpMax.x) * 0.5f, (wpMin.y + wpMax.y) * 0.5f, flFloorZ);
+    // D3_FREECAM_AT=<dx>,<dy>: the hero, moved that far along the world's x and y, instead (for
+    // what the Cheats mod's spawn put near the hero).
+    if (const char * szAt = getenv("D3_FREECAM_AT"))
+    {
+        float flAtX = 0.0f, flAtY = 0.0f, aflSpawn[3];
+        if (strncmp(szAt, "spawn", 5) == 0 && D3ModLastSpawn(aflSpawn))
+        {
+            // spawn[,<height>]: the Cheats mod's last spawn, looking at that height above it.
+            sscanf(szAt + 5, ",%f", &flAtX);
+            wpCentre = Vector3D(aflSpawn[0], aflSpawn[1], aflSpawn[2] + flAtX);
+            szWhat = "last spawn";
+        }
+        else
+        {
+            sscanf(szAt, "%f,%f", &flAtX, &flAtY);
+            wpCentre = Vector3D(tHero.wp.x + flAtX, tHero.wp.y + flAtY, tHero.wp.z);
+            szWhat = "hero";
+        }
+    }
     if (flDist < 0.0f)
     {
         flDist = -flDist * fmaxf(wpMax.x - wpMin.x, wpMax.y - wpMin.y);
