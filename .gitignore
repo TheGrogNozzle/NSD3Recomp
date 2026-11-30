@@ -1,5 +1,5 @@
 # Game content is never committed. Each person supplies their own dump here.
-/game/
+/game
 
 # Save data written by the port
 /save/
