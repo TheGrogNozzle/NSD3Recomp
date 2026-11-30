@@ -239,6 +239,26 @@ if(D3_MOD_SEASON)
                   "                false)")
 endif()
 
+# D3_MOD_EXIT_GAME (on unless set OFF) adds Exit Game to the bottom of the main menu, so
+# the game can be left from full screen. The Switch build has an unused entry for this,
+# "Quit Demo" for store demo units, already with an "Are you sure you want to quit?" box:
+# the patch shows it on the main menu, labels it with the PC's "Exit Game" text, and makes
+# OK send the exit request that closing the window sends (src/nn/oe/oe.cpp), so the hero
+# is saved before the game ends.
+option(D3_MOD_EXIT_GAME "Mod: an Exit Game entry on the main menu" ON)
+if(D3_MOD_EXIT_GAME)
+    message(STATUS "Mod: Exit Game on the main menu")
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
+        --replace "        return nItem == OPTION_CONTINUE$<SEMICOLON>"
+                  "        return nItem == OPTION_CONTINUE$<SEMICOLON> } if (nItem == OPTION_QUIT_DEMO) { return eMenuLevel == MenuLevel::MAIN$<SEMICOLON>"
+        --replace "case OPTION_QUIT_DEMO: return StringListFetch(\"ConsoleDemo:QuitDemo\")$<SEMICOLON>"
+                  "case OPTION_QUIT_DEMO: return StringListFetch(\"H2OLayout:ExitGame\")$<SEMICOLON>"
+        --replace "void sOnQuitDemoWarningAccepted(int32 nControllerIndex, const UIID &)"
+                  "extern \"C\" void D3ModRequestExit()$<SEMICOLON> void sOnQuitDemoWarningAccepted(int32 nControllerIndex, const UIID &)"
+        --replace "    ::Console::Screens::OpenToScreen(29, FALSE, nControllerIndex, FALSE)$<SEMICOLON>"
+                  "    D3ModRequestExit()$<SEMICOLON>")
+endif()
+
 # D3_MOD_CHEATS=1 adds testing cheats: F1 raises the hero to the level cap, F2 adds 100
 # paragon levels, and the Mods page can do either or give any item while the game runs
 # (src/mods/cheats.cpp). The server's update calls it once per update, right after the

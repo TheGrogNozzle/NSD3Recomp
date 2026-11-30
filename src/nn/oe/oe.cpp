@@ -76,6 +76,14 @@ bool operator==(const LanguageCode & left, const Language & right)
 
 }}  // namespace nn::settings
 
+// The main menu's Exit Game entry (D3_MOD_EXIT_GAME, DecompSources.cmake) asks to leave
+// the same way closing the window does: the game is sent the exit request below.
+static volatile bool g_exitWanted;
+extern "C" void D3ModRequestExit()
+{
+    g_exitWanted = true;
+}
+
 namespace nn { namespace oe {
 
 enum OperationMode { OperationMode_Handheld = 0, OperationMode_Console = 1 };
@@ -125,7 +133,8 @@ settings::LanguageCode GetDesiredLanguage()
 
 // The game asks for system messages once per frame from its main loop, which makes
 // this the place where the host's window and input are serviced. The only message
-// delivered so far is the exit request, sent once when the window is closed.
+// delivered so far is the exit request, sent once when the window is closed or the main
+// menu's Exit Game is chosen.
 bool TryPopNotificationMessage(unsigned int * message)
 {
     static bool exitSent;
@@ -133,7 +142,7 @@ bool TryPopNotificationMessage(unsigned int * message)
     {
         return false;
     }
-    int quit = d3_window_pump();
+    int quit = d3_window_pump() || g_exitWanted;
     d3_hid_poll();
     if (quit && !exitSent)
     {

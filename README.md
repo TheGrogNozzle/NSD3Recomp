@@ -231,6 +231,12 @@ The game opens full screen (macOS full screen, in a Space of its own). `F11` or 
 switches between full screen and a window, and the choice is kept for next time in
 `window.txt` in the save folder. `D3_WINDOWED=1` always starts in a window.
 
+To quit, pick **Exit Game** at the bottom of the main menu (from a game, the pause
+menu's Quit goes back to the main menu first). The game asks to confirm, saves the
+hero and closes. The Switch build has no such entry; this is its unused "Quit Demo"
+entry for store demo units, turned on by `D3_MOD_EXIT_GAME` (on unless you build
+with `-DD3_MOD_EXIT_GAME=OFF`). Closing the window does the same.
+
 ## Useful switches
 
 Environment variables: `D3_HEADLESS=1` (no window), `D3_LANGUAGE=fr` (a Switch
