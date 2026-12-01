@@ -75,6 +75,9 @@ D3_VK_INSTANCE(D3_VK_DECLARE)
 D3_VK_DEVICE(D3_VK_DECLARE)
 static PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
 
+// src/host/window.cpp: where the picture goes in the window, its shape kept.
+extern "C" void d3_fit_picture(int pictureWidth, int pictureHeight, int width, int height, int * x, int * y, int * w, int * h);
+
 namespace {
 
 // ---- statistics (D3_VULKAN_STATS=1) ----
@@ -2191,11 +2194,20 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             VkCommandBuffer cb = FrameCmd();
             VkImage target = g_swapImages[imageIndex];
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            // As large as fits with the picture's shape kept, on black (d3_fit_picture,
+            // src/host/window.cpp, which maps the mouse the same way).
+            VkClearColorValue black = {};
+            VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            vkCmdClearColorImage(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+            int fx, fy, fw, fh;
+            d3_fit_picture(source->width, source->height, static_cast<int>(g_swapExtent.width), static_cast<int>(g_swapExtent.height),
+                           &fx, &fy, &fw, &fh);
             VkImageBlit blit = {};
             blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             blit.srcOffsets[1] = {source->width, source->height, 1};
             blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            blit.dstOffsets[1] = {static_cast<int32_t>(g_swapExtent.width), static_cast<int32_t>(g_swapExtent.height), 1};
+            blit.dstOffsets[0] = {fx, fy, 0};
+            blit.dstOffsets[1] = {fx + fw, fy + fh, 1};
             vkCmdBlitImage(cb, source->image, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                            VK_FILTER_LINEAR);
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);

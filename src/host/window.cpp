@@ -32,6 +32,32 @@
 
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 
+extern "C" __attribute__((weak)) void d3_present_size(int * width, int * height);  // the renderer's
+
+// Where a picture of one size goes in a window of another: as large as fits with its shape
+// kept, in the middle (letterboxed or pillarboxed). A picture of no size fills the window.
+extern "C" void d3_fit_picture(int pictureWidth, int pictureHeight, int width, int height, int * x, int * y, int * w, int * h)
+{
+    *x = 0;
+    *y = 0;
+    *w = width;
+    *h = height;
+    if (pictureWidth <= 0 || pictureHeight <= 0 || width <= 0 || height <= 0)
+    {
+        return;
+    }
+    if (static_cast<long long>(width) * pictureHeight > static_cast<long long>(height) * pictureWidth)
+    {
+        *w = static_cast<int>((static_cast<long long>(height) * pictureWidth + pictureHeight / 2) / pictureHeight);
+        *x = (width - *w) / 2;
+    }
+    else
+    {
+        *h = static_cast<int>((static_cast<long long>(width) * pictureHeight + pictureWidth / 2) / pictureWidth);
+        *y = (height - *h) / 2;
+    }
+}
+
 namespace {
 
 SDL_Window * g_window;
@@ -69,6 +95,9 @@ void QueueMouseAt(int type, int button, int wheel, float x, float y)
     pthread_mutex_unlock(&g_lock);
 }
 
+// A point in the window as a fraction of the game's picture, which the renderer shows as
+// large as fits with its shape kept (d3_fit_picture): a point on a black bar is held to the
+// picture's edge.
 void QueueMouse(int type, int button, int wheel, int x, int y)
 {
     if (getenv("D3_MOUSE_SCRIPT"))
@@ -80,8 +109,15 @@ void QueueMouse(int type, int button, int wheel, int x, int y)
     {
         SDL_GetWindowSize(g_window, &width, &height);
     }
-    QueueMouseAt(type, button, wheel, width > 0 ? static_cast<float>(x) / width : 0,
-                 height > 0 ? static_cast<float>(y) / height : 0);
+    int pictureWidth = 0, pictureHeight = 0;
+    if (d3_present_size)
+    {
+        d3_present_size(&pictureWidth, &pictureHeight);
+    }
+    int fx, fy, fw, fh;
+    d3_fit_picture(pictureWidth, pictureHeight, width, height, &fx, &fy, &fw, &fh);
+    float u = fw > 0 ? static_cast<float>(x - fx) / fw : 0, v = fh > 0 ? static_cast<float>(y - fy) / fh : 0;
+    QueueMouseAt(type, button, wheel, u < 0 ? 0 : u > 1 ? 1 : u, v < 0 ? 0 : v > 1 ? 1 : v);
 }
 
 // Scripted mouse, for testing without a person: D3_MOUSE_SCRIPT="40:left:0.5,0.4

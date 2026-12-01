@@ -229,7 +229,10 @@ The same table is on the Mods page (`Mods.command`).
 
 The game opens full screen (macOS full screen, in a Space of its own). `F11` or `Cmd+F`
 switches between full screen and a window, and the choice is kept for next time in
-`window.txt` in the save folder. `D3_WINDOWED=1` always starts in a window.
+`window.txt` in the save folder. `D3_WINDOWED=1` always starts in a window, and `0` full
+screen; the Mods page's **Start full screen** box sets it. The picture keeps its shape: on a
+screen or window of another shape (a Mac's 16:10 screen, say) it is shown as large as fits,
+with black bars filling the rest, and the mouse is mapped onto it.
 
 To quit, pick **Exit Game** at the bottom of the main menu (from a game, the pause
 menu's Quit goes back to the main menu first). The game asks to confirm, saves the
@@ -816,6 +819,13 @@ your choice: the files of parts left out are deleted. `--remove` deletes everyth
 pack wrote. It lists its files in `ps4pack.txt` in that folder and never touches the
 others (the 1.0 arenas', say). Taking one part of a film without the other needs
 `ffmpeg`; nothing else does. Nothing from either game goes into this repository.
+
+The mods page has it under Display as "PS4 pack": tick the parts, give the PS4 folder
+(or put your copy in `game/ps4`) and build. The same as CMake options:
+`-DD3_PS4_PACK=Textures,Video,Sound` (any of the three) and `-DD3_PS4_DIR=/path/to/PS4/update`.
+The build then runs the tool into its save folder's `loose/` whenever the choice changes,
+turns the Loose Files mod on, and removes the pack when `D3_PS4_PACK` is set back to empty.
+The tool needs Python's numpy.
 
 What the PS4 data holds, and what the pack leaves out:
 

@@ -135,6 +135,46 @@ set(D3_SAVE_DIR "${PROJECT_SOURCE_DIR}/save/2.7.7" CACHE PATH "Folder for save d
 set(D3_SHADER_CACHE "${PROJECT_SOURCE_DIR}/cache/shaders-2.7.7" CACHE PATH "Folder for translated shaders")
 target_compile_definitions(d3_platform PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_DEFAULT_SAVE_DIR="${D3_SAVE_DIR}"
     D3_DEFAULT_SHADER_CACHE="${D3_SHADER_CACHE}")
+# The PS4 pack (D3_PS4_PACK, cmake/DecompSources.cmake): tools/ps4/ps4pack.py writes the chosen
+# parts to the save folder's loose/ when the choice (or the tool) changes, deleting the files
+# of parts no longer chosen; with none chosen, a pack made before is removed.
+string(MD5 _ps4_key "${D3_PS4_PACK}|${D3_PS4_DIR}|${D3_SAVE_DIR}")
+set(_ps4_stamp "${CMAKE_BINARY_DIR}/ps4pack-${_ps4_key}.stamp")
+file(GLOB _ps4_old_stamps "${CMAKE_BINARY_DIR}/ps4pack-*.stamp")
+list(REMOVE_ITEM _ps4_old_stamps "${_ps4_stamp}")
+if(_ps4_old_stamps)
+    file(REMOVE ${_ps4_old_stamps})
+endif()
+if(D3_PS4_PACK)
+    set(_ps4_dir "${D3_PS4_DIR}")
+    if(NOT _ps4_dir)
+        set(_ps4_dir "${PROJECT_SOURCE_DIR}/game/ps4")
+    endif()
+    if(NOT EXISTS "${_ps4_dir}/CPKs")
+        message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy's folder holding CPKs/ in D3_PS4_DIR (or game/ps4); ${_ps4_dir}/CPKs is not there")
+    endif()
+    set(_ps4_args --ps4 "${_ps4_dir}")
+    string(REPLACE "," ";" _ps4_parts "${D3_PS4_PACK}")
+    foreach(_part IN LISTS _ps4_parts)
+        string(TOLOWER "${_part}" _part)
+        if(NOT _part MATCHES "^(textures|video|sound)$")
+            message(FATAL_ERROR "D3_PS4_PACK: '${_part}' is not Textures, Video or Sound")
+        endif()
+        list(APPEND _ps4_args "--${_part}")
+    endforeach()
+    message(STATUS "Mod: PS4 pack (${D3_PS4_PACK}) from ${_ps4_dir}")
+elseif(EXISTS "${D3_SAVE_DIR}/loose/ps4pack.txt")
+    set(_ps4_args --remove)
+endif()
+if(_ps4_args)
+    add_custom_command(OUTPUT "${_ps4_stamp}"
+        COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/ps4/ps4pack.py" ${_ps4_args} --out "${D3_SAVE_DIR}/loose"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_ps4_stamp}"
+        DEPENDS "${PROJECT_SOURCE_DIR}/tools/ps4/ps4pack.py"
+        COMMENT "PS4 pack: ${_ps4_args}"
+        USES_TERMINAL VERBATIM)
+    add_custom_target(d3_ps4_pack ALL DEPENDS "${_ps4_stamp}")
+endif()
 set_target_properties(d3_platform PROPERTIES CXX_STANDARD 17)
 # D3_MOD_FPS=1 shows a frame-rate counter in the window's corner (src/gfx/metal/nvn_metal.mm);
 # D3_FPS=1 or 0 when starting the game shows or hides it whatever the build says.

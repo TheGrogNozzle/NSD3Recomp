@@ -41,6 +41,9 @@
 #include <sys/stat.h>
 #include <time.h>
 
+// src/host/window.cpp: where the picture goes in the window, its shape kept.
+extern "C" void d3_fit_picture(int pictureWidth, int pictureHeight, int width, int height, int * x, int * y, int * w, int * h);
+
 namespace {
 
 // ---- statistics (D3_METAL_STATS=1) ----
@@ -2240,7 +2243,7 @@ const char * kPresentSource =
     // The frame-rate counter (FpsOverlay below): a line of 3x5-pixel characters drawn
     // over a darkened box in the window's top-left corner. Each glyph is 15 bits, its top
     // row first; the order is "0123456789. FPSGUMC".
-    "struct Overlay { uint count; uint scale; uint code[40]; float sharpen; };\n"
+    "struct Overlay { uint count; uint scale; uint code[40]; float sharpen; uint ox; uint oy; };\n"
     "constant uint kGlyphs[19] = { 31599, 11415, 29671, 29647, 23497, 31183, 31215, 29257, 31727, 31695,\n"
     "                              2, 0, 31140, 31716, 31183, 31087, 23407, 24557, 31015 };\n"
     "fragment float4 present_fragment(V v [[stage_in]], texture2d<float> t [[texture(0)]],\n"
@@ -2257,7 +2260,7 @@ const char * kPresentSource =
     "        c = clamp(c + o.sharpen * (4.0 * c - n - so - e - w) * 0.25, lo, hi);\n"
     "    }\n"
     "    if (o.count > 0) {\n"
-    "        uint2 p = uint2(v.position.xy);\n"
+    "        uint2 p = uint2(v.position.xy) - uint2(o.ox, o.oy);\n"
     "        uint pad = 2 * o.scale;\n"
     "        if (p.x < 2 * pad + o.count * 4 * o.scale && p.y < 2 * pad + 5 * o.scale) {\n"
     "            c *= 0.3;\n"
@@ -2284,6 +2287,7 @@ struct FpsOverlay
     uint32_t scale;
     uint32_t code[40];
     float sharpen;      // the Graphics mod's Sharpen strength; 0 for none
+    uint32_t ox, oy;    // the picture's top-left corner in the drawable (letterboxing)
 };
 
 double NowSeconds()
@@ -2546,7 +2550,8 @@ extern "C" int d3_image_stitch(const char * out, const char * const * tiles, int
 }
 
 // The size of the last image presented: the game's own pixel grid, which the window
-// shows stretched to fit. The Mouse mod maps window positions onto it.
+// shows as large as fits with its shape kept, black bars filling the rest (d3_fit_picture,
+// src/host/window.cpp). The Mouse mod maps window positions onto it.
 int g_presentWidth, g_presentHeight;
 
 void PresentTexture(void * queue, WindowDesc * window, int index)
@@ -2591,21 +2596,27 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         id<CAMetalDrawable> drawable = source ? [g_layer nextDrawable] : nil;
         if (drawable)
         {
-            id<MTLTexture> shown = Upscaled(source, drawable.texture.width, drawable.texture.height);
+            int fx, fy, fw, fh;
+            d3_fit_picture(static_cast<int>(source.width), static_cast<int>(source.height), static_cast<int>(drawable.texture.width),
+                           static_cast<int>(drawable.texture.height), &fx, &fy, &fw, &fh);
+            id<MTLTexture> shown = Upscaled(source, fw, fh);
             MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
             d.colorAttachments[0].texture = drawable.texture;
-            d.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+            d.colorAttachments[0].loadAction = MTLLoadActionClear;
+            d.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
             d.colorAttachments[0].storeAction = MTLStoreActionStore;
             id<MTLRenderCommandEncoder> pass = [Commands() renderCommandEncoderWithDescriptor:d];
+            [pass setViewport:(MTLViewport){static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fw), static_cast<double>(fh), 0.0, 1.0}];
             [pass setRenderPipelineState:g_presentPipeline];
             [pass setFragmentTexture:shown atIndex:0];
             FpsOverlay overlay = {};
             if (FpsShown())
             {
-                FpsUpdate(overlay, lastPresentDone ? presentStart - lastPresentDone : 0, lastGpu,
-                          static_cast<unsigned>(drawable.texture.height));
+                FpsUpdate(overlay, lastPresentDone ? presentStart - lastPresentDone : 0, lastGpu, static_cast<unsigned>(fh));
             }
             overlay.sharpen = D3_MOD_GFX_SHARPEN;
+            overlay.ox = static_cast<uint32_t>(fx);
+            overlay.oy = static_cast<uint32_t>(fy);
             [pass setFragmentBytes:&overlay length:sizeof overlay atIndex:0];
             [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [pass endEncoding];

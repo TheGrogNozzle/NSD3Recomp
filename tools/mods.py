@@ -566,6 +566,8 @@ PAGE = r"""<!doctype html>
   .ctl { flex:none; }
   .pick { margin:6px 0 0 50px; }
   .pick .ctl select { width:100%; max-width:420px; }
+  .pick .ctl { display:block; }
+  .pick .ctl input.path { width:100%; max-width:520px; text-align:left; box-sizing:border-box; }
   .ctl input[type=text] { width:72px; text-align:right; }
   .head label { min-width:90px; }
   input.switch { appearance:none; -webkit-appearance:none; flex:none; width:38px; height:22px; border-radius:11px; background:var(--line); position:relative; cursor:pointer; margin:0; transition:background .15s; }
@@ -595,6 +597,7 @@ PAGE = r"""<!doctype html>
   button.primary { background:var(--accent); border-color:var(--accent); color:var(--onaccent); }
   button:disabled { opacity:.5; cursor:default; }
   .buttons { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:4px; }
+  label.opt { display:flex; align-items:center; gap:8px; margin-top:10px; font-size:13px; color:var(--dim); cursor:pointer; }
   #status { display:block; margin-top:10px; font-size:13.5px; color:var(--dim); }
   #status.ok { color:var(--ok); } #status.bad { color:var(--bad); }
   #pending { color:var(--accent); font-size:13px; font-weight:600; margin-top:8px; }
@@ -814,6 +817,7 @@ PAGE = r"""<!doctype html>
       <button class="primary" id="build">Build</button>
       <button id="play">Start game</button>
     </div>
+    <label class="opt" for="fullscreen"><input type="checkbox" id="fullscreen"> Start full screen</label>
     <span id="status"></span>
     <details id="logbox"><summary>Build output</summary><pre id="log" aria-label="Build output"></pre></details>
   </div>
@@ -821,6 +825,8 @@ PAGE = r"""<!doctype html>
 </div>
 </div><script>
 const T = new URLSearchParams(location.search).get("t");
+// Full screen or a window when the page starts the game (D3_WINDOWED), remembered by the browser.
+const playBody = (extra = {}) => JSON.stringify(Object.assign({fullscreen: document.getElementById("fullscreen").checked}, extra));
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let mods = [], built = {}, shown = 0, drawn = false, drawnBuild = null, wasBuilding = false;
@@ -846,6 +852,8 @@ function control(m, v) {
     return `<span class="ctl"><select data-v="${m.id}" aria-label="${esc(m.title)}">` +
       all.map(c => `<option value="${esc(c)}"${c === v ? " selected" : ""}>${esc(labelOf(m, c))}</option>`).join("") + `</select></span>`;
   }
+  if (m.type === "path")
+    return `<span class="ctl"><input type="text" class="path" data-v="${m.id}" value="${esc(v)}" placeholder="/path/to/folder" aria-label="${esc(m.title)}"></span>`;
   return `<span class="ctl"><input type="text" inputmode="decimal" data-v="${m.id}" value="${esc(v)}" aria-label="${esc(m.title)} value"></span>`;
 }
 function describe(m) {
@@ -862,8 +870,8 @@ function option(m, value) {
     chips = `<div class="chips" data-v="${m.id}">` + m.choices.map(c =>
       `<label class="chip"><input type="checkbox" value="${esc(c)}"${picked.includes(c) ? " checked" : ""}> ${esc(labelOf(m, c))}</label>`).join("") + `</div>`;
   }
-  // A dropdown goes on its own line under the title; a number fits beside it.
-  const ctl = control(m, v), below = m.type === "choice";
+  // A dropdown or a folder goes on its own line under the title; a number fits beside it.
+  const ctl = control(m, v), below = m.type === "choice" || m.type === "path";
   return `<div class="head"><input type="checkbox" class="switch" id="c_${m.id}" data-c="${m.id}"${on ? " checked" : ""}>` +
     `<label for="c_${m.id}">${esc(m.title)}</label>${below ? "" : ctl}</div>${below ? `<div class="pick">${ctl}</div>` : ""}${describe(m)}${chips}`;
 }
@@ -1213,7 +1221,7 @@ $("arenas").addEventListener("click", async e => {
   if (b.id === "arenasetup") r = await (await fetch(`/port10?t=${T}`, {method: "POST", body: JSON.stringify({action: "setup"})})).json();
   else if (b.id === "arenaall") r = await (await fetch(`/port10?t=${T}`, {method: "POST", body: JSON.stringify({action: "portall"})})).json();
   else if (b.dataset.port) r = await (await fetch(`/port10?t=${T}`, {method: "POST", body: JSON.stringify({action: "port", arena: b.dataset.port})})).json();
-  else if (b.dataset.arena) r = await (await fetch(`/play?t=${T}`, {method: "POST", body: JSON.stringify({world: b.dataset.arena})})).json();
+  else if (b.dataset.arena) r = await (await fetch(`/play?t=${T}`, {method: "POST", body: playBody({world: b.dataset.arena})})).json();
   if (r && r.error) $("arenastate").textContent = r.error;
   else if (r && !b.dataset.arena) $("logbox").open = true;
 });
@@ -1268,7 +1276,7 @@ function drawSecrets(s) {
 $("secrets").addEventListener("click", async e => {
   const b = e.target.closest("button[data-world]");
   if (!b) return;
-  const r = await (await fetch(`/play?t=${T}`, {method: "POST", body: JSON.stringify({world: b.dataset.world})})).json();
+  const r = await (await fetch(`/play?t=${T}`, {method: "POST", body: playBody({world: b.dataset.world})})).json();
   $("secretstate").textContent = r.error ? r.error : "Starting…";
 });
 
@@ -1325,9 +1333,11 @@ $("version").addEventListener("change", async e => {
 });
 $("play").addEventListener("click", async e => {
   e.preventDefault();
-  const r = await (await fetch(`/play?t=${T}`, {method: "POST"})).json();
+  const r = await (await fetch(`/play?t=${T}`, {method: "POST", body: playBody()})).json();
   if (r.error) { $("status").textContent = r.error; $("status").className = "bad"; }
 });
+$("fullscreen").checked = localStorage.getItem("d3-fullscreen") === "1";
+$("fullscreen").addEventListener("change", e => localStorage.setItem("d3-fullscreen", e.target.checked ? "1" : "0"));
 poll();
 </script></body></html>
 """
@@ -1527,9 +1537,11 @@ class Handler(BaseHTTPRequestHandler):
             if state["building"] or state.get("porting") or not game_path().exists():
                 return self.send({"error": "Build first."})
             try:
-                world = str(json.loads(body or b"{}").get("world", ""))
+                asked = json.loads(body or b"{}")
+                world = str(asked.get("world", ""))
+                fullscreen = asked.get("fullscreen")
             except (ValueError, AttributeError):
-                world = ""
+                world, fullscreen = "", None
             if world and world not in ARENAS and world not in SECRET_NAMES:
                 return self.send({"error": "unknown world"}, code=400)
             if not game_running():
@@ -1543,6 +1555,8 @@ class Handler(BaseHTTPRequestHandler):
                     env = dict(os.environ)
                     if world:
                         env["D3_LOAD_WORLD"] = world  # src/mods/dev.cpp
+                    if isinstance(fullscreen, bool):
+                        env["D3_WINDOWED"] = "0" if fullscreen else "1"  # src/host/window.cpp
                     detach = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if HOST == "windows"
                               else {"start_new_session": True})
                     game = subprocess.Popen([str(game_path())], cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
