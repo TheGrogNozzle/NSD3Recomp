@@ -16,8 +16,9 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   `-DD3_MOD_LOOSE_FILES=1` for PS4 data and a private `D3_SNO_DIR` for the
   converted runtime pack. The archive hook covers unchanged group layouts
   only. Build the pack in a new private folder with
-  `python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/pack --all-textures --fonts --ui --materials --particles --models --soundbanks --shaders /path/to/programs --types /path/to/types277.json`.
-  Supply the 2.7.7 descriptors from a desktop preview build with Loose Files
+  `python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/pack --all-textures --fonts --strings --ui --materials --particles --models --soundbanks --shaders /path/to/programs --types /path/to/types277.json`.
+  `--strings` is needed for the autosave and other UI text. The step-by-step guide for
+  people is [docs/PS4-ONLY.md](docs/PS4-ONLY.md). Supply the 2.7.7 descriptors from a desktop preview build with Loose Files
   enabled and `D3_DUMP_TYPES` set (the process dumps and quits). Do not use
   `--data`. Translate the resulting GNM programs with `tools/ps4shader`'s
   `ps4shader` executable, copy the authored `.metal` files beside the translated

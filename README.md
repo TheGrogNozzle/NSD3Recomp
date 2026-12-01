@@ -140,6 +140,9 @@ decompiled game source also stays in its own repository and is referenced by pat
 
 ## Getting the game files
 
+No Switch dump? [docs/PS4-ONLY.md](docs/PS4-ONLY.md) builds and runs the game from your own
+PS4 copy alone (experimental).
+
 Nothing from the game is in this repository or the decomp, and nobody can give it to
 you. You make it yourself from a copy you own:
 

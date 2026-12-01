@@ -1,0 +1,208 @@
+# Running from a PS4 copy alone
+
+This guide builds and runs the game from your own copy of the PS4 release (Reaper of Souls -
+Ultimate Evil Edition, `CUSA00242`, base game plus its update to game version 2.7.7), with
+no Switch files at all: no Switch executable, RomFS or debug file. The code is still the
+decomp of the Switch's 2.7.7 program. The PS4's data is converted on your machine so that
+program can read it.
+
+This route is **experimental** (the "desktop v1" profile, `D3_NO_SWITCH`). Use it with a new,
+empty save folder. It never imports Switch, PS4 or earlier NSD3Recomp saves.
+
+If you also have the Switch dump, the main [README](../README.md) setup is the better-tested
+route. Its optional [PS4 pack](../README.md#ps4-pack) adds the PS4's larger textures,
+films and fonts on top of the Switch data.
+
+## Ground rules
+
+- Nothing from the game goes into either repository. Everything below writes into folders
+  you choose; keep them outside the checkouts (or in their ignored `build/`, `game/` and
+  `save/` folders), and never commit, upload or share them.
+- Only the game's archives (`.cpk`) are read. Never open or decrypt the PS4's executable
+  (`eboot.bin`) or its modules (`sce_module`); nothing here needs them. Some archive chunks
+  are coded with the game's own XOR scheme, which the game undoes itself when it runs; the
+  tools read those the same way.
+- This project does not explain how to copy a game off a PS4, and gives out no keys. Use
+  your own copy.
+
+## What you need
+
+- **Your PS4 copy's game folders**: the base game and the update, each holding a `CPKs/`
+  folder (the update also has `Update/CPKs/`). Side by side in one folder works:
+
+  ```
+  /path/to/PS4/
+    base_game/CPKs/...
+    update/CPKs/...   update/Update/CPKs/...
+  ```
+
+  About 34 GB.
+- **Space**: about 30 GB for the converted pack, plus build folders.
+- **A Mac**: the renderer is Metal. Install CMake 3.24+, Ninja, the Xcode command line
+  tools, SDL2 and LLVM (`brew install cmake ninja sdl2 llvm`).
+- **ffmpeg** with its ATRAC9 decoder (`brew install ffmpeg`). The PS4's sound effects are
+  ATRAC9; the pack decodes them to PCM.
+- **Python 3**.
+- **protoc 2.6.0** for the game's protobuf bindings. Either use
+  `bootstrap_game_data.py --build-protoc` (needs a C++ compiler and Make), or build it
+  yourself and pass `--protoc`.
+- **Both checkouts on their `dev` branches**: this repository, with
+  [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) next to it
+  (`../NSDiablo3Decomp`), or pointed at with `-DD3_DECOMP_DIR`.
+
+The paths below are placeholders. Run each command from the repository named before it.
+
+## 1. A game folder from the PS4's archives
+
+```sh
+# in NSD3Recomp
+python3 tools/ps4/ps4game.py --ps4 /path/to/PS4 --out /path/to/ps4game
+```
+
+This makes `/path/to/ps4game/romfs/CPKs` and `romfs/Update/CPKs` as symbolic links to your
+archives (nothing is copied), with each base archive replaced by the update's copy where
+there is one. The folder is named `romfs` only because that is where the game looks; it holds
+nothing of the Switch's. This is the build's `D3_GAME_DIR`.
+
+## 2. The decomp's generated inputs, from PS4 metadata
+
+The decomp needs some tables, SNO lists and protobuf bindings that are normally generated
+from the Switch executable. On this route they are generated from metadata in the PS4's
+archives instead.
+
+```sh
+# in NSD3Recomp: copy the metadata the generator reads into an empty private folder
+python3 tools/stage_desktop_metadata.py --ps4 /path/to/PS4/base_game --ps4 /path/to/PS4/update \
+    --out /path/to/ps4metadata
+
+# in NSDiablo3Decomp: generate everything from it
+python3 tools/bootstrap_game_data.py --no-switch /path/to/ps4metadata --build-protoc
+```
+
+The generator stops with an error if anything it needs is missing; don't work around that
+with files made from a Switch dump. It writes into the decomp's ignored generated folders.
+See the decomp's AGENTS.md, **Experimental desktop v1 bootstrap**, for previewing one
+component at a time.
+
+## 3. A first build, to read the game's data layouts
+
+The pack converter needs the layouts of 2.7.7's data files, which a build writes out and
+then quits. Configure without a pack for now, in a build folder of its own, with a new save
+folder:
+
+```sh
+# in NSD3Recomp
+cmake -S . -B build/ps4only -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DD3_NO_SWITCH=ON -DD3_SIZE_HINTS= -DD3_MOD_LOOSE_FILES=1 \
+    -DD3_GAME_DIR=/path/to/ps4game -DD3_SAVE_DIR=/path/to/new-save
+cmake --build build/ps4only
+D3_DUMP_TYPES=/path/to/types277.json ./build/ps4only/d3
+```
+
+The program writes `types277.json` and exits once the game's file list is read.
+
+## 4. The shader translator
+
+The PS4's shader programs (GCN code) are translated to Metal with shadPS4's shader
+recompiler and SPIRV-Cross. Check both out into the ignored `extern/reference/ps4/` folder.
+These are the versions that were tested:
+
+```sh
+# in NSD3Recomp
+git clone https://github.com/shadps4-emu/shadPS4 extern/reference/ps4/shadPS4
+git -C extern/reference/ps4/shadPS4 checkout 8317cf44e0ac0a8f2bcde36f369ede568a1bc5a1
+git -C extern/reference/ps4/shadPS4 submodule update --init externals/sirit externals/fmt \
+    externals/ext-boost externals/magic_enum externals/half externals/robin-map externals/xbyak
+git clone https://github.com/KhronosGroup/SPIRV-Cross extern/reference/ps4/SPIRV-Cross
+git -C extern/reference/ps4/SPIRV-Cross checkout 8c854b7768200b55b4e78899c316cde37f598e96
+
+cmake -S tools/ps4shader -B build/ps4shader -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/ps4shader
+```
+
+This builds `build/ps4shader/ps4shader` (the translator) and `build/ps4shader/mtlcheck`
+(compiles translations to check them).
+
+## 5. The pack
+
+The pack converts the PS4's textures, fonts, string lists, UI layouts, materials, particles,
+models, sound effects and shader files into the forms the game reads. Give it a new, empty
+folder:
+
+```sh
+# in NSD3Recomp
+python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/ps4pack \
+    --all-textures --fonts --strings --ui --materials --particles --models --soundbanks \
+    --shaders /path/to/ps4programs --types /path/to/types277.json
+```
+
+This takes about 20 minutes and writes about 30 GB. The shaders part also writes each
+PS4 shader program to `/path/to/ps4programs`: a `.gnm` and a `.plan` (its layout) per
+program, plus the hand-written FXAA and gamma-correction shaders as `.metal`.
+`ps4pack.txt` in the pack lists everything it wrote; the build checks it for the
+`#pack<TAB>no-switch` line, which a complete `--no-switch` run writes. A later run with only
+some parts rewrites just those parts. `--remove` deletes the pack's files.
+
+`--locale` picks the voices and cutscene language (`enUS`, the default, `esMX` or `frFR`).
+Only English has been checked.
+
+## 6. Translate the shaders
+
+```sh
+# in NSD3Recomp
+mkdir -p /path/to/ps4metal
+./build/ps4shader/ps4shader /path/to/ps4metal /path/to/ps4programs/*.gnm
+cp /path/to/ps4programs/*.metal /path/to/ps4metal/
+./build/ps4shader/mtlcheck /path/to/ps4metal/*.metal
+```
+
+Expect all 1,398 programs to translate ("1398 ok, 0 failed") and every `.metal` to compile.
+The renderer loads each one by name on the first draw that needs it.
+
+## 7. Build and play
+
+Configure the same build again, now with the pack and the translated shaders:
+
+```sh
+# in NSD3Recomp
+cmake -S . -B build/ps4only -DD3_SNO_DIR=/path/to/ps4pack -DD3_PS4_SHADERS=/path/to/ps4metal
+cmake --build build/ps4only
+./build/ps4only/d3
+```
+
+Both can be overridden when running, with the `D3_SNO_DIR` and `D3_PS4_SHADERS` environment
+variables. CMake refuses a pack whose `ps4pack.txt` lacks the `no-switch` line. This profile
+renders at 1920x1080 by default, the size the PS4's font sets are made for. A build folder
+configured before `D3_NO_SWITCH` was set keeps its old size: pass
+`-DD3_MOD_RENDER_SIZE=1920x1080` there.
+
+From PS4 data the controls are the PS4's: Options pauses, and the touch pad (or Share) opens
+the inventory. The button pictures are the PS4's too.
+
+## What has been checked
+
+On macOS, from the PS4 data alone:
+
+- The license prompt, title, menus and fonts.
+- Starting a game from the title and reaching New Tristram with no shader stand-ins.
+- Item tooltips, the inventory, Skills and Paragon pages, the quest tracker, lore messages
+  and cutscene subtitles.
+- FXAA.
+- Leaving a game and starting another (shaders are reloaded after a game ends).
+
+## Known gaps
+
+- **Five rare effects**, now translated but never seen on screen: the Crusader's slash buff,
+  three bloom particle shaders and the noisy-deform foliage.
+- **One shader stage is left out**: it needs a stand-in texture and has no free unit. What
+  it draws is missing.
+- **186 textures stay out of the pack**, mostly small cube maps and sizes the converter does
+  not expect.
+- **Sound banks in FSB Vorbis stay silent**: their decoder setup comes from the executable.
+  The pack's sound effects are PCM and play.
+- **Not tested**:
+  - Spanish and French.
+  - The Quests page itself.
+  - A real PS4 controller (only scripted input has been tested).
+  - Seasons 20 and 22 beyond their Kanai's Cube settings.
+  - The live Siegebreaker fight.
