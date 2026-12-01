@@ -236,20 +236,80 @@ int Clamp(int value)
 int g_scriptStickX, g_scriptStickY, g_scriptRStickX, g_scriptRStickY;
 std::atomic<Uint32> g_inGameTicks{0};
 
-uint64_t ScriptedButtons()
+extern "C" void d3_capture_next(const char * path);   // the renderer: save the next frame shown
+
+const struct { const char * name; int button; } kNames[] = {
+    {"A", D3_PAD_A}, {"B", D3_PAD_B}, {"X", D3_PAD_X}, {"Y", D3_PAD_Y}, {"L", D3_PAD_L}, {"R", D3_PAD_R},
+    {"ZL", D3_PAD_ZL}, {"ZR", D3_PAD_ZR}, {"PLUS", D3_PAD_PLUS}, {"MINUS", D3_PAD_MINUS},
+    {"LEFT", D3_PAD_LEFT}, {"UP", D3_PAD_UP}, {"RIGHT", D3_PAD_RIGHT}, {"DOWN", D3_PAD_DOWN}};
+
+// Input from a file, for driving a running game by hand from a shell (two copies at once,
+// say): D3_INPUT_FILE=/path/to/file presses the button named on each line added to the
+// file, for a tenth of a second each, a quarter of a second apart, in order:
+// `echo A >> /path/to/file`. Names as in D3_INPUT_SCRIPT; a line SHOT saves the next
+// frame shown as /path/to/file-<n>.png (on the Metal renderer).
+uint64_t FileButtons()
 {
-    static const struct { const char * name; int button; } kNames[] = {
-        {"A", D3_PAD_A}, {"B", D3_PAD_B}, {"X", D3_PAD_X}, {"Y", D3_PAD_Y}, {"L", D3_PAD_L}, {"R", D3_PAD_R},
-        {"ZL", D3_PAD_ZL}, {"ZR", D3_PAD_ZR}, {"PLUS", D3_PAD_PLUS}, {"MINUS", D3_PAD_MINUS},
-        {"LEFT", D3_PAD_LEFT}, {"UP", D3_PAD_UP}, {"RIGHT", D3_PAD_RIGHT}, {"DOWN", D3_PAD_DOWN}};
-    static const char * script = getenv("D3_INPUT_SCRIPT");
-    static Uint32 start = SDL_GetTicks();
-    if (!script)
+    static const char * path = getenv("D3_INPUT_FILE");
+    static long offset = 0;
+    static Uint32 pressUntil = 0, releaseUntil = 0;
+    static uint64_t pressed = 0;
+    if (!path)
     {
         return 0;
     }
+    const Uint32 now = SDL_GetTicks();
+    if (now < pressUntil)
+    {
+        return pressed;
+    }
+    if (now < releaseUntil)
+    {
+        return 0;
+    }
+    FILE * f = fopen(path, "rb");
+    if (!f)
+    {
+        return 0;
+    }
+    char line[32];
+    fseek(f, offset, SEEK_SET);
+    if (fgets(line, sizeof(line), f) && strchr(line, '\n'))
+    {
+        offset = ftell(f);
+        line[strcspn(line, "\r\n ")] = '\0';
+        if (strcmp(line, "SHOT") == 0)
+        {
+            static int shots = 0;
+            static char shot[1100];
+            snprintf(shot, sizeof shot, "%s-%d.png", path, ++shots);
+            d3_capture_next(shot);
+        }
+        pressed = 0;
+        for (const auto & n : kNames)
+        {
+            if (strcmp(n.name, line) == 0)
+            {
+                pressed = 1ull << n.button;
+            }
+        }
+        pressUntil = now + 100;
+        releaseUntil = now + 350;
+    }
+    fclose(f);
+    return 0;
+}
+
+uint64_t ScriptedButtons()
+{
+    static const char * script = getenv("D3_INPUT_SCRIPT");
+    static Uint32 start = SDL_GetTicks();
+    uint64_t buttons = FileButtons();
+    if (!script)
+    {
+        return buttons;
+    }
     double now = (SDL_GetTicks() - start) / 1000.0;
-    uint64_t buttons = 0;
     g_scriptStickX = g_scriptStickY = g_scriptRStickX = g_scriptRStickY = 0;
     static bool fired[64];
     int entry = 0;
