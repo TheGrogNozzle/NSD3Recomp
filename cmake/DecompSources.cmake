@@ -76,6 +76,19 @@ function(d3_patch_source relative)
     endforeach()
 endfunction()
 
+# Encode literal source text before storing it in a CMake list or Ninja command.
+function(d3_patch_encode out text)
+    string(REPLACE ";" "$<SEMICOLON>" _encoded "${text}")
+    string(REPLACE "\n" "@D3_PATCH_NEWLINE@" _encoded "${_encoded}")
+    set(${out} "${_encoded}" PARENT_SCOPE)
+endfunction()
+
+function(d3_patch_source_lines relative old new)
+    d3_patch_encode(_old "${old}")
+    d3_patch_encode(_new "${new}")
+    d3_patch_source("${relative}" --replace "${_old}" "${_new}")
+endfunction()
+
 function(d3_apply_patches)
     get_property(_files GLOBAL PROPERTY D3_PATCH_FILES)
     foreach(relative IN LISTS _files)
@@ -96,6 +109,102 @@ function(d3_apply_patches)
     endforeach()
     set(D3_DECOMP_SOURCES "${D3_DECOMP_SOURCES}" PARENT_SCOPE)
 endfunction()
+
+# Host adaptations for the PS4-backed desktop profile. Keep the console decomp
+# unchanged; its original auth, achievement and save paths still build normally.
+if(D3_NO_SWITCH)
+    set(_desktop_auth_dir "Contrib/Contrib/DemonWare/bdLobby/bdAuth")
+    set(_desktop_auth_header "${_desktop_auth_dir}/bdAuthSwitch.h")
+    set(_desktop_auth_source "${_desktop_auth_dir}/bdAuthSwitch.cpp")
+    set(_desktop_header_root "${CMAKE_BINARY_DIR}/generated/mods")
+    set(_desktop_header "${_desktop_header_root}/${_desktop_auth_header}")
+    d3_patch_encode(_issuer_init [=[// DWARF bdAuthSwitch.h:32; original _ZL23BD_DEFAULT_ISS_ENV_JSON data, including final NUL.
+#line 32
+static const bdNChar8 BD_DEFAULT_ISS_ENV_JSON[406] =
+#include "../../../../../X/Common/generated-game-data/issuer_mapping.inc"
+;]=])
+    add_custom_command(OUTPUT "${_desktop_header}"
+        COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/patch_source.py"
+            "${_src}/${_desktop_auth_header}" "${_desktop_header}" --replace "${_issuer_init}" ""
+        DEPENDS "${_src}/${_desktop_auth_header}" "${PROJECT_SOURCE_DIR}/tools/patch_source.py"
+        COMMENT "Desktop: omitting the Switch issuer initializer" VERBATIM)
+
+    # Both users must select the same patched header, rather than their original
+    # quote-relative path. Its own relative imports resolve against the source dir.
+    d3_patch_source("${_desktop_auth_source}"
+        --replace [=[#include "bdAuthSwitch.h"]=] "#include \"${_desktop_header}\"")
+    d3_patch_source("X/Client/Console/LobbyService.cpp"
+        --replace [=[#include "../../../Contrib/Contrib/DemonWare/bdLobby/bdAuth/bdAuthSwitch.h"]=]
+                  "#include \"${_desktop_header}\"")
+    # The desktop profile never starts console token authentication.
+    d3_patch_source_lines("X/Client/Console/LobbyService.cpp" [=[    case CONNSTATE_AUTH_START:
+    {]=] [=[    case CONNSTATE_AUTH_START:
+    {
+        Disconnect();
+        SetReconnectDelay();
+#if 0]=])
+    d3_patch_source_lines("X/Client/Console/LobbyService.cpp" [=[            m_eConnectionState = CONNSTATE_AUTH_PENDING;
+        }
+        break;]=] [=[            m_eConnectionState = CONNSTATE_AUTH_PENDING;
+        }
+#endif
+        break;]=])
+    d3_patch_source_lines("X/Client/Console/LobbyService.cpp" [=[void LobbyServiceInternal::RunTokenAuthentication_Internal()
+{]=] [=[void LobbyServiceInternal::RunTokenAuthentication_Internal()
+{
+#if 0]=])
+    d3_patch_source_lines("X/Client/Console/LobbyService.cpp" [=[        m_bRunningTokenAuthentication = TRUE;
+    }
+}]=] [=[        m_bRunningTokenAuthentication = TRUE;
+    }
+#endif
+}]=])
+
+    # The desktop event catalog can differ in length and omit console-only IDs.
+    d3_patch_source_lines("X/Client/Achievements/CAchievementUtils.cpp" [=[static const Event gEvents[135] = {]=] [=[static const Event gEvents[] = {]=])
+    d3_patch_source_lines("X/Client/Achievements/CAchievementUtils.cpp" [=[    for (int32 i = 0; ; ++i)
+    {
+        if (gEvents[i].eID == eID)
+            return &gEvents[i];
+    }]=] [=[    for (const Event &event : gEvents)
+        if (event.eID == eID) return &event;
+    return NULL;]=])
+
+    d3_patch_source_lines("X/Common/Definitions/Definitions.cpp" [=[                return;
+
+            if (dwVersion > snoGroupInfo.tVersions.GetVersion(SIGMAPLATFORM_UNKNOWN))]=] [=[                return;
+
+            const uint32 expectedVersion = snoGroupInfo.tVersions.GetVersion(SIGMAPLATFORM_UNKNOWN);
+            const CRefString fileName = SNOFileGetName(snoname);
+            fprintf(stderr, "Desktop asset version mismatch: %s (group %d, SNO %d), found %u, expected %u.\n",
+                    fileName.str(), (int)snoname.snoGroup, (int)snoname.snoHandle, dwVersion, expectedVersion);
+            if (dwVersion > expectedVersion)]=])
+
+    # The original save restores ATTRIBUTE_SKILLKIT. Desktop save v1 does not
+    # serialize it, so rehydrate the default class kit on the fresh actor before
+    # the normal setter. Let that setter handle actual changes as usual.
+    d3_patch_source_lines("X/Server/SHero.cpp" [=[tACD.SetSkillKit(pHeroData->arSkillKit[0], FALSE);]=]
+        [=[if (!bNewHero && pHeroData->arSkillKit[0] != SNO_NONE && tACD.GetSkillKit() == SNO_NONE)
+            tACD.AttributesSetInt(FastAttribKey(ATTRIBUTE_SKILLKIT), pHeroData->arSkillKit[0]);
+        tACD.SetSkillKit(pHeroData->arSkillKit[0], FALSE);]=])
+
+    # Desktop preflight can exit before NVN initializes global render targets.
+    d3_patch_source_lines("X/Client/Gfx/NX64/NX64NVNCore.cpp" [=[NVNTexInfo::~NVNTexInfo()
+{]=] [=[NVNTexInfo::~NVNTexInfo()
+{
+    if (!ptTexture)
+        return;]=])
+
+    # Desktop Lua aliases retired crafter names to INVALID.
+    d3_patch_source_lines("X/Server/LuaScript/ScriptUtil.cpp" [=[#include "ScriptUtil.h"]=]
+        [=[#include "ScriptUtil.h"
+#include "../../Common/Crafting/ItemCraftingSwig.h"]=])
+    d3_patch_source_lines("X/Server/LuaScript/ScriptUtil.cpp" [=[void UnlockCrafter(VACDID idActorPlayer, CrafterType eCrafterType)
+{]=] [=[void UnlockCrafter(VACDID idActorPlayer, CrafterType eCrafterType)
+{
+    if (eCrafterType < CRAFTER_TYPE_BLACKSMITH || eCrafterType >= CRAFTER_TYPE_COUNT)
+        return;]=])
+endif()
 
 # D3_MOD_RUN_SPEED=2 makes heroes walk, run and sprint at twice the game's speed.
 set(D3_MOD_RUN_SPEED "" CACHE STRING "Mod: multiply the heroes' movement speed by this number (empty: unchanged)")
@@ -978,11 +1087,21 @@ foreach(_entry IN LISTS _patched_sources)
     set_source_files_properties("${_file}" TARGET_DIRECTORY d3_decomp PROPERTIES INCLUDE_DIRECTORIES "${_dir}")
 endforeach()
 target_link_libraries(d3_decomp PRIVATE d3_decomp_flags)
+if(D3_NO_SWITCH)
+    target_sources(d3_decomp PRIVATE "${_desktop_header}")
+    set_property(SOURCE "${_desktop_header_root}/${_desktop_auth_source}"
+                        "${_desktop_header_root}/X/Client/Console/LobbyService.cpp"
+        TARGET_DIRECTORY d3_decomp APPEND PROPERTY INCLUDE_DIRECTORIES "${_src}/${_desktop_auth_dir}")
+endif()
+
 
 # Libraries the original built with `char` unsigned (recorded in its debug info).
 file(GLOB_RECURSE _unsigned_char CONFIGURE_DEPENDS
     "${_contrib}/BlizzardProtoBuf/*.cc" "${_contrib}/DemonWare/*.cpp" "${_contrib}/lua/src/*.c"
     "${_src}/Externals/curl/*.c")
+if(D3_NO_SWITCH)
+    list(APPEND _unsigned_char "${_desktop_header_root}/${_desktop_auth_source}")
+endif()
 set_property(SOURCE ${_unsigned_char} TARGET_DIRECTORY d3_decomp APPEND PROPERTY COMPILE_OPTIONS -funsigned-char)
 
 file(GLOB _pcre CONFIGURE_DEPENDS "${_contrib}/PCRE/*.c")
