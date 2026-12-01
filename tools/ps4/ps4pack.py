@@ -1324,7 +1324,13 @@ def merge_font(p, n, widen=False):
                 if idx >= 0:
                     struct.pack_into('<h', chars, i * FONT_CHAR + 0x10, idx + shift)
         ko, ks = struct.unpack_from('<2I', pt, 0x40)
-        return [(pt, 0x28, bytes(chars)), (pt, 0x40, b[ko:ko + ks])]
+        kerning.append((pt, b[ko:ko + ks]))
+        return [(pt, 0x28, bytes(chars))]
+    # The kerning tables are not read on their own (sFontConsoleDefinitionForceLoad reads only
+    # the glyph tables): they must lie in the part read in one go, before dwCustomDataOffset,
+    # as the PS4's and the Switch's have them, right after the point sizes. Past it, the
+    # game's kerning pointer ran off what it had read (a crash drawing the waypoint map).
+    kerning = []
     try:
         for pt in npts:
             blobs += point_blobs(pt, nb, 0)
@@ -1337,7 +1343,11 @@ def merge_font(p, n, widen=False):
     points = sorted(npts + ppts, key=lambda pt: struct.unpack_from('<f', pt, 0x54)[0])
     to = FONT_FIXED
     po = to + len(textures) * FONT_TEXTURE
-    at = po + len(points) * FONT_POINT          # dwCustomDataOffset: the part read in one go
+    inline = bytearray()
+    for pt, blob in kerning:
+        struct.pack_into('<2I', pt, 0x40, (po + len(points) * FONT_POINT + len(inline)) if blob else 0, len(blob))
+        inline += blob
+    at = po + len(points) * FONT_POINT + len(inline)   # dwCustomDataOffset: the part read in one go
     body = bytearray(nb[:FONT_FIXED])
     struct.pack_into('<2I', body, 0xa8, to, len(textures) * FONT_TEXTURE)
     struct.pack_into('<2I', body, 0xb8, len(textures), len(points))
@@ -1355,6 +1365,7 @@ def merge_font(p, n, widen=False):
         body += t
     for pt in points:
         body += pt
+    body += inline
     body += data
     return bytes(n[:B]) + bytes(body), '%d+%d atlases, %d+%d point sizes' % (len(ntex), len(ptex), len(npts), len(ppts))
 
@@ -1623,8 +1634,45 @@ def main():
         written[rel] = part[0]
         return True
 
+    def save_manifest(files, clean):
+        parts = set(files.values())
+        with open(os.path.join(out, MANIFEST), 'w') as f:
+            f.write('# Written by tools/ps4/ps4pack.py (part, tab, file); --remove deletes these.\n')
+            if files and None not in parts and parts <= clean:
+                f.write(NO_SWITCH_PACK + '\n')
+            f.writelines('%s\t%s\n' % (NO_SWITCH_PART, p) for p in sorted(clean & parts))
+            f.writelines('%s\t%s\n' % (p, rel) if p else rel + '\n' for rel, p in sorted(files.items()))
+
     t0 = time.time()
     arc = Archives()
+    try:
+        build_parts(a, arc, ps4, romfs, out, write, part)
+    except BaseException:
+        # A run that stops part-way still records what it wrote, so the next run may replace
+        # those files (otherwise they would be "not the pack's" and kept as they are). Nothing
+        # is deleted, and the parts it was writing are not marked complete (no #no-switch-part).
+        files = dict(mine)
+        files.update(written)
+        save_manifest(files, clean - set(written.values()))
+        raise
+    # Files an earlier run of a part run again wrote and this one did not (left out this time);
+    # the other parts' files stay.
+    ran = set(written.values()) | {p for p, on in (
+        ('textures', a.textures or a.all_textures), ('index', NO_SWITCH and (a.all_textures or a.index)), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
+        ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
+        ('cutscenes', a.video or a.sound)) if on}
+    delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))
+    files = {rel: p for rel, p in mine.items() if p not in ran and rel not in written}
+    files.update(written)
+    clean = (clean - ran) | (ran if NO_SWITCH else set())
+    save_manifest(files, clean)
+    if kept:
+        print('%d files already in %s were not the pack\'s and were left alone (first: %s)' % (len(kept), out, kept[0]))
+    print('done in %.0f s: %d files in %s' % (time.time() - t0, len(written), out))
+
+
+def build_parts(a, arc, ps4, romfs, out, write, part):
+    """The parts asked for, in order; `part` names the one being written."""
     with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
         if a.all_textures:
             part[0] = 'textures'
@@ -1667,26 +1715,6 @@ def main():
         if a.video or a.sound:
             part[0] = 'cutscenes'
             build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
-    # Files an earlier run of a part run again wrote and this one did not (left out this time);
-    # the other parts' files stay.
-    ran = set(written.values()) | {p for p, on in (
-        ('textures', a.textures or a.all_textures), ('index', NO_SWITCH and (a.all_textures or a.index)), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
-        ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
-        ('cutscenes', a.video or a.sound)) if on}
-    delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))
-    files = {rel: p for rel, p in mine.items() if p not in ran and rel not in written}
-    files.update(written)
-    clean = (clean - ran) | (ran if NO_SWITCH else set())
-    parts = set(files.values())
-    with open(os.path.join(out, MANIFEST), 'w') as f:
-        f.write('# Written by tools/ps4/ps4pack.py (part, tab, file); --remove deletes these.\n')
-        if files and None not in parts and parts <= clean:
-            f.write(NO_SWITCH_PACK + '\n')
-        f.writelines('%s\t%s\n' % (NO_SWITCH_PART, p) for p in sorted(clean & parts))
-        f.writelines('%s\t%s\n' % (p, rel) if p else rel + '\n' for rel, p in sorted(files.items()))
-    if kept:
-        print('%d files already in %s were not the pack\'s and were left alone (first: %s)' % (len(kept), out, kept[0]))
-    print('done in %.0f s: %d files in %s' % (time.time() - t0, len(written), out))
 
 
 if __name__ == '__main__':

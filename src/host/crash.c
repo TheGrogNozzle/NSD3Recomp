@@ -29,6 +29,17 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS * info)
             ExceptionName(info->ExceptionRecord->ExceptionCode), (unsigned long)info->ExceptionRecord->ExceptionCode,
             info->ExceptionRecord->ExceptionAddress,
             (unsigned long long)((char *)info->ExceptionRecord->ExceptionAddress - (char *)exe));
+    if (info->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && info->ExceptionRecord->NumberParameters >= 2)
+    {
+        ULONG_PTR kind = info->ExceptionRecord->ExceptionInformation[0];
+        fprintf(stderr, "  %s address %p\n", kind == 0 ? "reading" : kind == 1 ? "writing" : "running at",
+                (void *)info->ExceptionRecord->ExceptionInformation[1]);
+    }
+    const CONTEXT * c = info->ContextRecord;
+    fprintf(stderr, "  rax %016llx rbx %016llx rcx %016llx rdx %016llx\n"
+                    "  rsi %016llx rdi %016llx rbp %016llx rsp %016llx\n"
+                    "  r8  %016llx r9  %016llx r10 %016llx r11 %016llx\n",
+            c->Rax, c->Rbx, c->Rcx, c->Rdx, c->Rsi, c->Rdi, c->Rbp, c->Rsp, c->R8, c->R9, c->R10, c->R11);
     for (USHORT i = 0; i < count; i++)
     {
         HMODULE module = NULL;
