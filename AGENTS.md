@@ -15,14 +15,23 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   to link the local PS4 archives into an isolated game root. Use
   `-DD3_MOD_LOOSE_FILES=1` for PS4 data and a private `D3_SNO_DIR` for the
   converted runtime pack. The archive hook covers unchanged group layouts
-  only; the other groups still need real asset conversion.
+  only. Build the pack in a new private folder with
+  `python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/pack --all-textures --fonts --ui --materials --particles --models --soundbanks --shaders /path/to/programs --types /path/to/types277.json`.
+  Supply the 2.7.7 descriptors from a desktop preview build with Loose Files
+  enabled and `D3_DUMP_TYPES` set (the process dumps and quits). Do not use
+  `--data`. Translate the resulting GNM programs with `tools/ps4shader`'s
+  `ps4shader` executable, copy the authored `.metal` files beside the translated
+  shaders, and set `D3_PS4_SHADERS` to that directory.
 - Test in a private build, for example:
   `cmake -S . -B build/desktop-v1 -G Ninja -DD3_NO_SWITCH=ON -DD3_MOD_LOOSE_FILES=1 -DD3_SIZE_HINTS= -DD3_DECOMP_DIR=/path/to/decomp-worktree -DD3_GAME_DIR=/path/to/runtime-assets -DD3_SAVE_DIR=/path/to/new-save`.
   Require a validated PS4-derived runtime asset tree before launching. Its
   `romfs/` directory name is a host layout convention, not permission to use Switch
-  RomFS. This branch does not supply a complete PS4-only runtime asset preparation
-  command. Do not use the ordinary CMake `D3_PS4_PACK` integration in this
-  profile; it still expects a Switch comparison tree. The no-Switch profile
+  RomFS. Set `D3_SNO_DIR` in the launch environment or use `-DD3_SNO_DIR=/path/to/pack`
+  at configure time. The pack must have the exact `#pack<TAB>no-switch` line in
+  `ps4pack.txt`, using a literal tab. A per-part marker alone isn't sufficient.
+  Under `D3_NO_SWITCH`, passing `D3_PS4_PACK` requires a prebuilt marked pack
+  (from `D3_SNO_DIR` or the configured save folder's `loose/` subfolder); it does
+  not invoke the legacy packer or remove existing files. The no-Switch profile
   with Loose Files defaults to 1920x1080 so it selects the PS4 font atlases.
   In an existing CMake cache, pass `-DD3_MOD_RENDER_SIZE=1920x1080` explicitly.
 - The no-Switch build selects the zero-setup PCM audio profile. PCM banks and

@@ -18,6 +18,46 @@ void d3_set_host_args(int argc, char ** argv);
 #endif
 
 #ifdef D3_NO_SWITCH
+#ifndef D3_DEFAULT_SNO_DIR
+#define D3_DEFAULT_SNO_DIR ""
+#endif
+
+static bool prepare_desktop_pack()
+{
+    const char * requested = std::getenv("D3_SNO_DIR");
+    const bool explicit_pack = requested && *requested;
+    const char * save = std::getenv("D3_SAVE_DIR");
+    const fs::path pack = explicit_pack ? fs::path(requested)
+        : *D3_DEFAULT_SNO_DIR ? fs::path(D3_DEFAULT_SNO_DIR)
+        : fs::path(save ? save : D3_DEFAULT_SAVE_DIR) / "loose";
+    std::error_code ec;
+    if (!explicit_pack && !*D3_DEFAULT_SNO_DIR && !fs::exists(pack, ec))
+        return !ec;
+
+    // An environment override, or a pack changed after configure, cannot
+    // bypass the same provenance check made by CMake.
+    std::ifstream manifest(pack / "ps4pack.txt", std::ios::binary);
+    for (std::string line; std::getline(manifest, line); )
+    {
+        if (!manifest.eof() && !line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line != "#pack\tno-switch")
+            continue;
+        if (!explicit_pack && *D3_DEFAULT_SNO_DIR)
+        {
+#ifdef _WIN32
+            return _putenv_s("D3_SNO_DIR", D3_DEFAULT_SNO_DIR) == 0;
+#else
+            return setenv("D3_SNO_DIR", D3_DEFAULT_SNO_DIR, 1) == 0;
+#endif
+        }
+        return true;
+    }
+    std::fprintf(stderr, "Desktop v1 requires a PS4 pack marked '#pack<TAB>no-switch': %s\n",
+                 pack.string().c_str());
+    return false;
+}
+
 // A deliberate format boundary: never initialize desktop v1 against an existing
 // console/Recomp save tree. Empty directories become desktop v1 on first use.
 static bool prepare_desktop_save()
@@ -75,6 +115,8 @@ int main(int argc, char ** argv)
     }
 
 #ifdef D3_NO_SWITCH
+    if (!prepare_desktop_pack())
+        return 1;
     if (!prepare_desktop_save())
     {
         std::fputs("Desktop v1 will not open an existing unmarked save directory. Set D3_SAVE_DIR to a fresh folder.\n", stderr);
