@@ -59,6 +59,22 @@ void d3_input_read_player(int player, struct d3_pad_state * out);
 void d3_input_capture(int on);
 void d3_input_read_raw(struct d3_pad_state * out);
 
+// Typing into the game's own text field (the Name Entry mod, src/mods/name_entry.cpp).
+// While on, the keyboard no longer acts as player 1's controller: what is typed, and the
+// editing keys below, are queued for d3_text_take instead. Game controllers still play.
+// Main thread.
+enum {
+    D3_TEXT_CHARACTERS = 0,     // utf8 holds the typed text
+    D3_TEXT_BACKSPACE, D3_TEXT_DELETE, D3_TEXT_LEFT, D3_TEXT_RIGHT, D3_TEXT_HOME, D3_TEXT_END,
+    D3_TEXT_RETURN, D3_TEXT_ESCAPE,
+};
+struct d3_text_event {
+    int key;
+    char utf8[32];
+};
+void d3_text_capture(int on);
+int d3_text_take(struct d3_text_event * out, int max);
+
 // Hotkeys pressed since the last call (D3_HOTKEY_* bits), then cleared. Any thread.
 // d3_hotkeys_take takes the cheat keys (F1-F3), which only the Cheats mod (D3_MOD_CHEATS)
 // acts on; d3_hotkeys_take_mask takes the given ones. F5-F7 are the developer tools'

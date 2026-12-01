@@ -89,7 +89,7 @@ Adventure Mode with bounties and Nephalem Rifts, dying and resurrecting, local c
 PvP, and offline seasons, Challenge Rifts and events (mods).
 
 - [ ] Every act to its end, each act's bosses, Greater Rifts outside the Challenge Rifts, and the Necromancer and other DLC content, checked one by one
-- [ ] Hero names: there is no on-screen keyboard; the name comes from `D3_HERO_NAME` (or "Hero")
+- [x] Hero names typed in the game's own dialog, with the PC's text field (`D3_MOD_NAME_ENTRY`); a controller-only player takes the suggested name, as there is no on-screen keyboard
 - [ ] A way to compare behaviour with the original: recorded inputs or logged game state
 
 ## 6. Sound

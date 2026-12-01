@@ -444,6 +444,29 @@ if(D3_MOD_EXIT_GAME)
                   "    D3ModRequestExit()$<SEMICOLON>")
 endif()
 
+# D3_MOD_NAME_ENTRY (on unless set OFF): hero names are typed in the game, as on the PC,
+# in place of the Switch's on-screen keyboard (src/mods/name_entry.cpp). The game's request
+# for text opens its own OK/Cancel dialog with the PC's text field added, holding the
+# suggested name; the keyboard types into it. The answer goes back through the keyboard's
+# own queued callback. Off, the name is D3_HERO_NAME or "Hero" (src/nn/swkbd/).
+option(D3_MOD_NAME_ENTRY "Mod: type hero names in the game" ON)
+if(D3_MOD_NAME_ENTRY)
+    message(STATUS "Mod: hero names typed in the game")
+    d3_patch_source("X/Client/Console/UtilitiesNX64.cpp"
+        --replace "#line 55 \"X/Client/Console/UtilitiesNX64.cpp\""
+                  "BOOL D3ModNameEntryShow(int32, LPCSTR, LPCSTR, LPCSTR, uint32, const StringInputCallback &)$<SEMICOLON>@D3_PATCH_NEWLINE@#line 55 \"X/Client/Console/UtilitiesNX64.cpp\""
+        --replace "    nn::swkbd::ShowKeyboardArg arg$<SEMICOLON>"
+                  "    if (D3ModNameEntryShow(nUserIndex, szDefaultText, szDialogTitle, szDialogMessage, dwMaxTextLength, cb)) return$<SEMICOLON> nn::swkbd::ShowKeyboardArg arg$<SEMICOLON>"
+        --replace "#line 138 \"X/Client/Console/UtilitiesNX64.cpp\""
+                  "void D3ModNameEntryDeliver(StringInputCallback cb, BOOL bSuccess, LPCSTR szText) { GamerProfile::Internal::QueueCallback(OnlineService::internal::method_binder_2<void, OnlineService::internal::callback_base<2, StringInputCallback>, int, const CRefString&>::bind<&OnlineService::internal::callback_base<2, StringInputCallback>::execute>(cb, bSuccess != FALSE, szText))$<SEMICOLON> }@D3_PATCH_NEWLINE@#line 138 \"X/Client/Console/UtilitiesNX64.cpp\"")
+    d3_patch_source("X/Client/UserInterface/Console/ConsoleModalNotificationManager.cpp"
+        --replace "    Vector2D vecFrameTL, vecFrameDim, vecStackTL, vecStackDim$<SEMICOLON>"
+                  "    { void D3ModNameEntryDecorate(ModalNotificationId, UIStackPanel &, UIText &)$<SEMICOLON> D3ModNameEntryDecorate(tNotificationInfo.id, tDialogContent, tMessage)$<SEMICOLON> } Vector2D vecFrameTL, vecFrameDim, vecStackTL, vecStackDim$<SEMICOLON>"
+        --replace "    if (modalNotificationManager.GetCurrentlyShowingNotification() == INVALID_MODAL_NOTIFICATION_ID)"
+                  "    { void D3ModNameEntryUpdate()$<SEMICOLON> D3ModNameEntryUpdate()$<SEMICOLON> } if (modalNotificationManager.GetCurrentlyShowingNotification() == INVALID_MODAL_NOTIFICATION_ID)")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/name_entry.cpp")
+endif()
+
 # D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (Auto unless set empty) picks the
 # controller scheme and shows Xbox or PlayStation buttons in the game's prompts for those.
 # Auto follows the first pad attached at start; D3_CONTROLLER_SCHEME or controller.txt in

@@ -74,6 +74,27 @@ pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 d3_pad_state g_state;
 d3_pad_state g_others[kPlayers];  // players 2-4 (index 1-3), under g_lock
 int g_hotkeys;  // under g_lock
+// d3_text_capture: typing goes to the game's text field, not the controller. Main thread.
+bool g_typing;
+std::vector<d3_text_event> g_typed;
+
+// The editing key a key press is while typing, or -1.
+int TypingKey(SDL_Scancode code)
+{
+    switch (code)
+    {
+    case SDL_SCANCODE_BACKSPACE: return D3_TEXT_BACKSPACE;
+    case SDL_SCANCODE_DELETE: return D3_TEXT_DELETE;
+    case SDL_SCANCODE_LEFT: return D3_TEXT_LEFT;
+    case SDL_SCANCODE_RIGHT: return D3_TEXT_RIGHT;
+    case SDL_SCANCODE_HOME: return D3_TEXT_HOME;
+    case SDL_SCANCODE_END: return D3_TEXT_END;
+    case SDL_SCANCODE_RETURN:
+    case SDL_SCANCODE_KP_ENTER: return D3_TEXT_RETURN;
+    case SDL_SCANCODE_ESCAPE: return D3_TEXT_ESCAPE;
+    default: return -1;
+    }
+}
 
 const int kMouseQueue = 256;
 d3_mouse_event g_mouse[kMouseQueue];  // under g_lock
@@ -272,12 +293,35 @@ uint64_t FileButtons()
     {
         return 0;
     }
-    char line[32];
+    char line[128];
     fseek(f, offset, SEEK_SET);
     if (fgets(line, sizeof(line), f) && strchr(line, '\n'))
     {
         offset = ftell(f);
-        line[strcspn(line, "\r\n ")] = '\0';
+        line[strcspn(line, "\r\n")] = '\0';
+        // While a text field has the keyboard: "TYPE text" types it, "KEY name" presses
+        // BACKSPACE, DELETE, LEFT, RIGHT, HOME, END, RETURN or ESCAPE.
+        if (g_typing && strncmp(line, "TYPE ", 5) == 0)
+        {
+            d3_text_event t = {};
+            t.key = D3_TEXT_CHARACTERS;
+            strncpy(t.utf8, line + 5, sizeof(t.utf8) - 1);
+            g_typed.push_back(t);
+        }
+        if (g_typing && strncmp(line, "KEY ", 4) == 0)
+        {
+            static const char * const kTypingKeys[] = {"", "BACKSPACE", "DELETE", "LEFT", "RIGHT", "HOME", "END", "RETURN", "ESCAPE"};
+            for (int k = D3_TEXT_BACKSPACE; k <= D3_TEXT_ESCAPE; k++)
+            {
+                if (strcmp(line + 4, kTypingKeys[k]) == 0)
+                {
+                    d3_text_event t = {};
+                    t.key = k;
+                    g_typed.push_back(t);
+                }
+            }
+        }
+        line[strcspn(line, " ")] = '\0';
         if (strcmp(line, "SHOT") == 0)
         {
             static int shots = 0;
@@ -463,18 +507,33 @@ void Sample()
     memset(&s, 0, sizeof s);
     s.connected = 1;
 
-    const Uint8 * keys = SDL_GetKeyboardState(nullptr);
-    for (const KeyButton & k : kKeys)
+    // While typing the keyboard is not a controller, and after typing it stays quiet until
+    // every key is up, so the Return that closed the field is not also an A press.
+    static bool waitForRelease;
+    int keyCount = 0;
+    const Uint8 * keys = SDL_GetKeyboardState(&keyCount);
+    if (g_typing)
     {
-        if (keys[k.key])
-        {
-            s.buttons |= 1ull << k.button;
-        }
+        waitForRelease = true;
     }
-    s.leftX = Axis(keys[SDL_SCANCODE_D], keys[SDL_SCANCODE_A]);
-    s.leftY = Axis(keys[SDL_SCANCODE_W], keys[SDL_SCANCODE_S]);
-    s.rightX = Axis(keys[SDL_SCANCODE_L], keys[SDL_SCANCODE_J]);
-    s.rightY = Axis(keys[SDL_SCANCODE_I], keys[SDL_SCANCODE_K]);
+    else if (waitForRelease)
+    {
+        waitForRelease = std::find(keys, keys + keyCount, 1) != keys + keyCount;
+    }
+    if (!waitForRelease)
+    {
+        for (const KeyButton & k : kKeys)
+        {
+            if (keys[k.key])
+            {
+                s.buttons |= 1ull << k.button;
+            }
+        }
+        s.leftX = Axis(keys[SDL_SCANCODE_D], keys[SDL_SCANCODE_A]);
+        s.leftY = Axis(keys[SDL_SCANCODE_W], keys[SDL_SCANCODE_S]);
+        s.rightX = Axis(keys[SDL_SCANCODE_L], keys[SDL_SCANCODE_J]);
+        s.rightY = Axis(keys[SDL_SCANCODE_I], keys[SDL_SCANCODE_K]);
+    }
 
     if (g_controller)
     {
@@ -721,6 +780,17 @@ int d3_window_pump(void)
             g_quit = true;
             break;
         case SDL_KEYDOWN:
+            if (g_typing)
+            {
+                int key = TypingKey(e.key.keysym.scancode);
+                if (key >= 0)
+                {
+                    d3_text_event t = {};
+                    t.key = key;
+                    g_typed.push_back(t);
+                    break;
+                }
+            }
             if (!e.key.repeat && g_window &&
                 (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
                  (e.key.keysym.scancode == SDL_SCANCODE_F && (e.key.keysym.mod & KMOD_GUI))))
@@ -746,6 +816,15 @@ int d3_window_pump(void)
                     g_hotkeys |= key;
                     pthread_mutex_unlock(&g_lock);
                 }
+            }
+            break;
+        case SDL_TEXTINPUT:
+            if (g_typing)
+            {
+                d3_text_event t = {};
+                t.key = D3_TEXT_CHARACTERS;
+                strncpy(t.utf8, e.text.text, sizeof(t.utf8) - 1);
+                g_typed.push_back(t);
             }
             break;
         case SDL_MOUSEMOTION:
@@ -835,6 +914,32 @@ int d3_hotkeys_take_mask(int mask)
 int d3_hotkeys_take(void)
 {
     return d3_hotkeys_take_mask(D3_HOTKEY_LEVEL_MAX | D3_HOTKEY_PARAGON | D3_HOTKEY_GOLD);
+}
+
+void d3_text_capture(int on)
+{
+    if (g_typing == (on != 0))
+    {
+        return;
+    }
+    g_typing = on != 0;
+    g_typed.clear();
+    if (g_typing)
+    {
+        SDL_StartTextInput();
+    }
+    else
+    {
+        SDL_StopTextInput();
+    }
+}
+
+int d3_text_take(struct d3_text_event * out, int max)
+{
+    int n = std::min(max, static_cast<int>(g_typed.size()));
+    std::copy(g_typed.begin(), g_typed.begin() + n, out);
+    g_typed.erase(g_typed.begin(), g_typed.begin() + n);
+    return n;
 }
 
 static bool g_captured;  // under g_lock

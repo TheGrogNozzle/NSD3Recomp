@@ -108,7 +108,6 @@ Not verified yet, or not working:
   Challenge Rifts (which the Challenge mod runs offline), and the Necromancer and other
   DLC content have not been checked one by one. Please open
   an issue if something breaks.
-- Hero names come from `D3_HERO_NAME` (or "Hero"): there is no on-screen keyboard.
 - The first run draws nothing until shaders are translated (see Setup).
 - Online features are absent by design: network calls behave like a console with
   nothing attached, and console system dialogs do nothing. The one exception is the
@@ -298,11 +297,21 @@ hero and closes. The Switch build has no such entry; this is its unused "Quit De
 entry for store demo units, turned on by `D3_MOD_EXIT_GAME` (on unless you build
 with `-DD3_MOD_EXIT_GAME=OFF`). Closing the window does the same.
 
+A new hero's name is typed in the game, as on the PC. Where the Switch opens its on-screen
+keyboard, the game's own Hero Name dialog shows the PC's text field, holding the name the
+game suggests. Type over it and press Return (or A) to accept, or Escape (or B) to cancel.
+With only a controller, A takes the suggested name. While the field is open the keyboard
+types and does not move or press buttons. This is `D3_MOD_NAME_ENTRY`
+(`src/mods/name_entry.cpp`), on unless you build with `-DD3_MOD_NAME_ENTRY=OFF`. Without
+it, or with `D3_HERO_NAME` set, the name is `D3_HERO_NAME` (or "Hero").
+
 ## Useful switches
 
 Environment variables: `D3_HEADLESS=1` (no window), `D3_LANGUAGE=fr` (a Switch
 language code), `D3_PLAYER_NAME=...` (account nickname), `D3_HERO_NAME=...` (the
-answer to the game's name prompt), `D3_GAME_DIR`, `D3_SAVE_DIR` and
+answer to the game's name prompt, with no dialog; `D3_HEADLESS`, `D3_INPUT_SCRIPT` and
+`D3_MOUSE_SCRIPT` skip the dialog too), `D3_NAME_ENTRY_TRACE=1` (what the name dialog
+asked and got), `D3_GAME_DIR`, `D3_SAVE_DIR` and
 `D3_SHADER_CACHE` (other folders than `game/2.7.7/`, `save/2.7.7/` and
 `cache/shaders-2.7.7/`),
 `D3_NVN_TRACE=frames` or `all`,
@@ -319,7 +328,8 @@ one that draws wrongly), `D3_METAL_PIPELINES=1`, `D3_SHADER_SKIP=<hash>,...`, `D
 `D3_SOUND_DUMP=<directory>` (first decoded samples as WAV), `D3_NO_SOUND=1`,
 `D3_INPUT_FILE=<file>` (press the button named on each line added to the file, while the
 game runs: `echo A >> file`; a line `SHOT` saves the next frame as `<file>-<n>.png` on
-Metal), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN co-op,
+Metal; while the name field is open, `TYPE <text>` types and `KEY BACKSPACE` (or `DELETE`,
+`LEFT`, `RIGHT`, `HOME`, `END`, `RETURN`, `ESCAPE`) presses that key), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN co-op,
 [LAN-COOP.md](docs/LAN-COOP.md#settings)).
 
 Arguments after `d3` go to the game as its own command line, as Blizzard's tools passed
