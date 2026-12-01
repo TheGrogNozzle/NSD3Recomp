@@ -145,8 +145,8 @@ Decomp `00404d6` restores the original source. The desktop overlay handles
 offline Switch authentication and removes the issuer include, bounds
 achievement lookup, reports asset-version mismatches, handles uninitialized
 NVN textures at early exit, and rejects retired Lua crafter IDs. The
-existing shader-purge change in `573f75b` remains in Decomp pending the
-renderer fix. No protected Recomp source file was edited.
+shader-purge workaround in `573f75b` was later reverted; see the reload
+regression test below. No protected Recomp source file was edited directly.
 
 The original hero save restores `ATTRIBUTE_SKILLKIT`; desktop v1 intentionally
 does not persist it. The normal setter interpreted an unset kit on a fresh
@@ -163,6 +163,25 @@ Ancients assigned in the secondary slot. The equipped axe, 23 gold and
 the Captain Rumford objective were present. The test copy exited normally.
 The scratch window harness supplied input after observed frames; it was not
 committed. No new strict-profile or stock retail link is claimed.
+
+### Same-process shader reload regression
+
+Recomp merge `44aec11` brought in `331a09f`: Loose Files now lets the
+prefetcher reload assets that loaded successfully and were later dropped.
+Decomp `391e6c5` reverts the shader-purge skip without changing the purge
+itself. Decomp's tracked C++ source contains no remaining `D3_NO_SWITCH`
+code.
+
+The PS4-only preview linked. Using the approved test save in a private
+copy, I entered New Tristram from the title screen, used the in-game Quit
+confirmation to end the game, and then selected Continue from the menu in
+the same process. The trace verified that the normal purge ran between
+visits and the same loose shader files were requested again. New Tristram
+rendered on the second visit, player movement worked, and the
+fast shader lookup logged zero fallbacks throughout the run. No
+`D3_LOAD_WORLD` shortcut was used; the test process exited normally.
+All 48 Decomp desktop tests and eight Recomp tests passed. This does not
+remove the 38-slot strict-bootstrap blocker.
 
 ## Offline SNO registration audit
 
