@@ -470,7 +470,11 @@ if(D3_MOD_LOOSE_FILES)
     message(STATUS "Mod: loose game data files")
     d3_patch_source("X/Common/SNO/SNOFiles.cpp"
         --replace "            HSARCHIVE hArchive = 0$<SEMICOLON>"
-                  "            HSARCHIVE hArchive = 0$<SEMICOLON> { BOOL D3ModSnoOverride(int32, uint32, LPCSTR, FileReference &)$<SEMICOLON> if (D3ModSnoOverride(tEntry.snoGroup, tEntry.uGuid, sSNOGroupNeedsName(tEntry.snoGroup) ? (LPCSTR)tEntry.GetName() : NULL, tRef)) { tSNOFileRef.tRef = tRef$<SEMICOLON> eLocale = XLOCALE_GLOBAL$<SEMICOLON> eSNOFileType = SNOFILETYPE_LOCAL$<SEMICOLON> return TRUE$<SEMICOLON> } }")
+                  "            HSARCHIVE hArchive = 0$<SEMICOLON> { BOOL D3ModSnoOverride(int32, uint32, LPCSTR, FileReference &)$<SEMICOLON> if (D3ModSnoOverride(tEntry.snoGroup, tEntry.uGuid, sSNOGroupNeedsName(tEntry.snoGroup) ? (LPCSTR)tEntry.GetName() : NULL, tRef)) { tSNOFileRef.tRef = tRef$<SEMICOLON> eLocale = XLOCALE_GLOBAL$<SEMICOLON> eSNOFileType = SNOFILETYPE_LOCAL$<SEMICOLON> return TRUE$<SEMICOLON> } }"
+        # A PS4 file in the archives (running from the PS4's data) is read with the version the
+        # game expects, as the folder's are (src/mods/loose_files.cpp).
+        --replace "        if (!sSNOHeaderFromFileHeader(tSNOHeaderOnDisk, ptLazyData->tSNOFileHeader))"
+                  "        { void D3ModSnoArchiveHeader(int32, void *)$<SEMICOLON> D3ModSnoArchiveHeader(ptSNOElement->tEntry.snoGroup, &tSNOHeaderOnDisk)$<SEMICOLON> } if (!sSNOHeaderFromFileHeader(tSNOHeaderOnDisk, ptLazyData->tSNOFileHeader))")
     # After the dev mods' patch of the same line, which this one still matches.
     d3_patch_source("X/Common/SNO/SNOTOC.cpp"
         --replace "Read(sPrepareSNOFilesFromTOC, sAppendEntryToSNOFiles, NULL) != FALSE"

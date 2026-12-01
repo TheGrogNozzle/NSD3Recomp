@@ -26,6 +26,7 @@ the layout the translator (ps4shader) gives its Metal version. Things the Switch
 get the renderer's stand-ins: the PS4's ambient occlusion and normal-map textures (a white
 or flat normal texture) and the vertex tangent frame (attributes 29 and 30, constant).
 """
+import os
 import struct
 
 import reflect as R
@@ -56,6 +57,17 @@ STUB_INPUTS = {'TANGENT0': 29, 'BINORMAL0': 30}
 OTHER_WAY = {'postfx fsaa fxaa.shd': 'the PS4 does FXAA another way',
              'postfx fsaa amd fxaa.shd': 'the PS4 does FXAA another way',
              'gamma_correction.shd': 'the PS4 corrects gamma with a ramp texture the game does not make'}
+
+
+# For a game folder with no Switch shader files (the PS4's alone, tools/ps4/ps4game.py), the
+# pixel shaders of OTHER_WAY written by hand (tools/ps4shader/authored), as the Switch's draw:
+# {file: (Metal source, CBMain constants it reads [(name, offset)])}. Their vertex shaders are
+# the PS4's.
+AUTHORED = {'postfx fsaa fxaa.shd': ('fxaa_ps.metal', []),
+            'postfx fsaa amd fxaa.shd': ('fxaa_ps.metal', []),
+            'gamma_correction.shd': ('gamma_ps.metal', [('Constant0', 0)])}
+AUTHORED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'authored')
+CBMAIN_SIZE = 0x950
 
 
 class Elsewhere(ValueError):
@@ -113,9 +125,9 @@ def pssl(rec):
     """reflect.ps4 plus what the GLSLC reflection needs: the buffers' element ranges and the
     elements in order."""
     q = R.ps4(rec)
-    k = rec.find(b'OrbShdr')
-    rest = rec[k + 0x20:]
-    nres = struct.unpack_from('<I', rec, k + 0x1c)[0]
+    at = q['reflection_at']
+    rest = rec[at:]
+    nres = struct.unpack_from('<I', rec, at - 4)[0]
     nel = struct.unpack_from('<H', rest, 4)[0]
     o = 0x18
     q['buffers'] = []
@@ -254,12 +266,30 @@ def glslc(stage, gnm, q, inputs):
     return bytes(out), h
 
 
-def convert(data, header, name=''):
+def authored(file):
+    """The GLSLC output of a hand-written pixel shader of AUTHORED, and its Metal source and hash
+    (which the renderer loads it by, as <hash>.metal)."""
+    source, used = AUTHORED[file]
+    with open(os.path.join(AUTHORED_DIR, source), 'rb') as f:
+        metal = f.read()
+    q = {'buffers': [(0, CBMAIN_SIZE, CBUFFER, len(used), 0, 'CBMain')] if used else [],
+         'elements': [{'type': 0, 'offset': offset, 'size': 16, 'count': 0, 'members': 0, 'first_member': 0,
+                       'name': n} for n, offset in used]}
+    g, h = glslc('ps', metal, q, [])
+    return g, metal, h
+
+
+def convert(data, header, name='', own=False, skipped=None):
     """The PS4 .shd `data` as the game loads it, with the Switch header `header`, and its
     programs [(hash, Gnm program, plan lines, name)]. Raises ValueError if a stage cannot be
-    converted (the file then stays the Switch's). `name` is the file's name in the archives."""
-    other = OTHER_WAY.get(name.replace('\\', '/').rsplit('/', 1)[-1].lower())
-    if other:
+    converted (the file then stays the Switch's). `name` is the file's name in the archives.
+    With `own`, a file of OTHER_WAY gets its pixel shaders from AUTHORED (their programs are
+    Metal source, with no plan) rather than raising Elsewhere, and a stage that cannot be
+    converted gets an empty program, which the renderer has no translation for and so does
+    not draw (its reason goes to the list `skipped`), as there is no Switch file to keep."""
+    file = name.replace('\\', '/').rsplit('/', 1)[-1].lower()
+    other = OTHER_WAY.get(file)
+    if other and not own:
         raise Elsewhere(other)
     body = data[16:]
     co, cs = struct.unpack_from('<2I', body, 0x28)
@@ -276,14 +306,32 @@ def convert(data, header, name=''):
             if not ss:
                 continue
             rec = blob[n * 16 + so:n * 16 + so + ss]
+            if other and stage == 'ps':
+                g, metal, h = authored(file)
+                records += bytes(-len(records) % 16)
+                struct.pack_into('<2I', table, p * 16 + i, len(records), 16 + len(g))
+                records += struct.pack('<QQ', 0, len(g)) + g
+                programs.append((h, metal, None, '%d.%s' % (p, stage)))
+                continue
             try:
-                q = pssl(rec)
-            except Exception as e:
-                raise ValueError('pass %d %s: unreadable PSSL reflection (%s)' % (p, stage, e))
-            try:
-                lines, inputs = plan(stage, q)
+                try:
+                    q = pssl(rec)
+                except Exception as e:
+                    raise ValueError('pass %d %s: unreadable PSSL reflection (%s)' % (p, stage, e))
+                try:
+                    lines, inputs = plan(stage, q)
+                except ValueError as e:
+                    raise type(e)('pass %d %s: %s' % (p, stage, e))
             except ValueError as e:
-                raise type(e)('pass %d %s: %s' % (p, stage, e))
+                if not own:
+                    raise
+                if skipped is not None:
+                    skipped.append(str(e))
+                g, h = glslc(stage, b'', {'buffers': [], 'elements': []}, [])
+                records += bytes(-len(records) % 16)
+                struct.pack_into('<2I', table, p * 16 + i, len(records), 16 + len(g))
+                records += struct.pack('<QQ', 0, len(g)) + g
+                continue
             g, h = glslc(stage, q['gnm'], q, inputs)
             records += bytes(-len(records) % 16)
             struct.pack_into('<2I', table, p * 16 + i, len(records), 16 + len(g))

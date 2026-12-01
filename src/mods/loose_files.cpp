@@ -172,6 +172,51 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
 // (Definitions.cpp), so a PS4 file in the folder, <Group>/<sno><ext>, is given the Switch's
 // version as it is opened (the file itself is not changed). Groups whose bodies differ on the
 // PS4 are left alone; they need converting first.
+// Gives a PS4 header (adwHeader, as on disk) the version the game reads for its group, or
+// returns false when it is not a PS4 header of a group whose bodies are the same as the
+// Switch's.
+static bool sPs4Version(SNOGroup snoGroup, uint32 adwHeader[4], const char * szWhat)
+{
+    switch (snoGroup)
+    {
+    case SNOGROUP_NONE:
+    case APPEARANCE_SNO:  // models
+    case PARTICLE_SNO:
+    case SHADER_SNO:
+    case SOUNDBANK_SNO:   // ATRAC9
+    case TEXTURE_SNO:
+    case MATERIAL_SNO:
+    case FONT_SNO:
+    case UI_SNO:
+        return false;
+    default:
+        break;
+    }
+    const SNOGroupInfo * ptInfo = SNOGroupGetInfo(snoGroup);
+    if (!ptInfo)
+    {
+        return false;
+    }
+    uint32 dwPs4 = ptInfo->tVersions.dwVersions[SIGMAPLATFORM_PS4];
+    uint32 dwOurs = ptInfo->tVersions.GetVersion(SIGMAPLATFORM_UNKNOWN);
+    static const char * szLog = getenv("D3_LOOSE_LOG");
+    if (adwHeader[1] != dwPs4 || dwPs4 == dwOurs)
+    {
+        if (szLog && *szLog && adwHeader[1] != dwOurs)
+        {
+            fprintf(stderr, "loose: %s (%s) has version %u; the game reads %u, the PS4 %u\n", szWhat, SNOGroupGetName(snoGroup), adwHeader[1], dwOurs, dwPs4);
+        }
+        return false;
+    }
+    adwHeader[1] = dwOurs;
+    static std::atomic<int> snCount{0};
+    if (++snCount == 1 || (szLog && *szLog))
+    {
+        fprintf(stderr, "loose: %s (%s) is a PS4 file; read as version %u (from %u)\n", szWhat, SNOGroupGetName(snoGroup), dwOurs, dwPs4);
+    }
+    return true;
+}
+
 static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16])
 {
     if (strncmp(szPath, "d3loose:", 8) != 0)
@@ -197,47 +242,25 @@ static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16])
     char szName[32];
     memcpy(szName, szGroup, szSlash - szGroup);
     szName[szSlash - szGroup] = 0;
-    SNOGroup snoGroup = SNOGroupGetByName(szName);
-    switch (snoGroup)
-    {
-    case SNOGROUP_NONE:
-    case APPEARANCE_SNO:  // models
-    case PARTICLE_SNO:
-    case SHADER_SNO:
-    case SOUNDBANK_SNO:   // ATRAC9
-    case TEXTURE_SNO:
-    case MATERIAL_SNO:
-    case FONT_SNO:
-    case UI_SNO:
-        return false;
-    default:
-        break;
-    }
-    const SNOGroupInfo * ptInfo = SNOGroupGetInfo(snoGroup);
-    if (!ptInfo)
+    if (!sPs4Version(SNOGroupGetByName(szName), adwHeader, szPath))
     {
         return false;
     }
-    uint32 dwPs4 = ptInfo->tVersions.dwVersions[SIGMAPLATFORM_PS4];
-    uint32 dwOurs = ptInfo->tVersions.GetVersion(SIGMAPLATFORM_UNKNOWN);
-    if (adwHeader[1] != dwPs4 || dwPs4 == dwOurs)
-    {
-        static const char * szLog = getenv("D3_LOOSE_LOG");
-        if (szLog && *szLog && adwHeader[1] != dwOurs)
-        {
-            fprintf(stderr, "loose: %s has version %u; the game reads %u, the PS4 %u\n", szPath, adwHeader[1], dwOurs, dwPs4);
-        }
-        return false;
-    }
-    adwHeader[1] = dwOurs;
     memcpy(aHeader, adwHeader, sizeof adwHeader);
-    static std::atomic<int> snCount{0};
-    static const char * szLog = getenv("D3_LOOSE_LOG");
-    if (++snCount == 1 || (szLog && *szLog))
-    {
-        fprintf(stderr, "loose: %s is a PS4 file; read as version %u (from %u)\n", szPath, dwOurs, dwPs4);
-    }
     return true;
+}
+
+// The same for a file the game reads from its archives, which are the PS4's when it runs from
+// the PS4's data alone (D3_GAME_DIR holding the PS4's CPKs; tools/ps4/ps4game.py). Called
+// with the header as it is on disk, before the game takes it in (SNOFiles.cpp, patched).
+void D3ModSnoArchiveHeader(int32 snoGroup, void * pHeader)
+{
+    uint32 adwHeader[4];
+    memcpy(adwHeader, pHeader, sizeof adwHeader);
+    if (adwHeader[0] == 0xDEADBEEF && sPs4Version(static_cast<SNOGroup>(snoGroup), adwHeader, "an archive's file"))
+    {
+        memcpy(pHeader, adwHeader, sizeof adwHeader);
+    }
 }
 
 // A sound file the game opens by path rather than by SNO (a bank's samples, such as

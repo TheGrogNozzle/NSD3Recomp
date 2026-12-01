@@ -20,6 +20,8 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               the rest) whose definition is the same on both and only the 16-byte header
               differs, written as they are. The Loose Files mod reads a PS4 header as the
               Switch's (src/mods/loose_files.cpp). About 1.1 GB.
+  --ui        the 424 UI layouts with the Switch's header: 378 are the Switch's but for it,
+              22 are laid out differently and 24 (the auction house) only the PS4 has.
   --materials the 3,823 materials (one is the PS4's alone). The PS4's also name normal maps (mostly the terrain's
               made-up *_autonm maps) that the Switch does not ship; a texture the game does
               not have is taken out of its material, as the Switch's copies do, and the
@@ -60,6 +62,11 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               D3_PS4_SHADERS=METAL. A file the game draws another way than the PS4 build
               (FXAA, gamma correction) or with a program that cannot be converted stays the
               Switch's.
+  --authored  with --shaders, for a game folder with no Switch files (tools/ps4/ps4game.py):
+              FXAA and gamma correction get hand-written pixel shaders
+              (tools/ps4shader/authored), written to PROGRAMS as <hash>.metal; copy them
+              to METAL with the translations. A stage that cannot be converted gets an
+              empty program, so what it draws is left out.
 
 The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
@@ -116,7 +123,8 @@ B = 0x10                      # the file header before the definition
 # uncompressed 8-bit RGBA (the PS4 stores it B,G,R,A). The NVN formats are the ones the
 # Switch's own files use for each.
 FORMATS = {9: (4, 8, 0x42), 10: (4, 8, 0x42), 11: (4, 16, 0x43), 12: (4, 16, 0x44), 43: (4, 16, 0x44),
-           0: (1, 4, 0x25), 23: (1, 1, 0x01)}   # 23: a font atlas, one 8-bit channel
+           0: (1, 4, 0x25), 23: (1, 1, 0x01),   # 23: a font atlas, one 8-bit channel
+           4: (1, 2, 0x3b), 7: (1, 1, 0x01)}    # 4: 16-bit 5-5-5-1 (UI); 7: one 8-bit channel (UI)
 LEVEL_ALIGN = 0x100           # each PS4 level starts on a 256-byte boundary
 MANIFEST = 'ps4pack.txt'
 MAX_DIFF = 8.0                # mean colour difference (0-255) above which a picture "differs"
@@ -229,6 +237,42 @@ def untile(data, bw, bh, bb):
     return out[:bh, :bw].tobytes()
 
 
+def untile_thick(data, w, h, d, bb):
+    """A PS4 volume level (8x8x4-element tiles, the element bits x0 y0 x1 z0 y1 z1 x2 y2 inside
+    one; tiles across, then down, then each 4 slices) -> elements in slice, row order.
+    Established from the colour lookup tables, which match the Switch's exactly."""
+    tw, th, td = (w + 7) // 8, (h + 7) // 8, (d + 3) // 4
+    src = np.frombuffer(data, np.uint8)[:tw * th * td * 256 * bb].reshape(td, th, tw, 256, bb)
+    out = np.empty((td * 4, th * 8, tw * 8, bb), np.uint8)
+    for i in range(256):
+        x = (i & 1) | (i >> 1 & 2) | (i >> 4 & 4)
+        y = (i >> 1 & 1) | (i >> 3 & 2) | (i >> 5 & 4)
+        z = (i >> 3 & 1) | (i >> 4 & 2)
+        out[z::4, y::8, x::8] = src[:, :, :, i]
+    return out[:d, :h, :w].tobytes()
+
+
+def swizzle3d(plain, row_bytes, rows, slices):
+    """A plain volume -> the Switch's 3D block-linear layout: blocks one tile (8 rows) high and
+    up to 16 slices deep (Deswizzle3D in src/gfx/metal/nvn_metal.mm)."""
+    bd = 16
+    while bd > 1 and slices <= bd // 2:
+        bd //= 2
+    ta = T._align(row_bytes, 64) // 64
+    down = (rows + 7) // 8
+    block = 512 * bd
+    out = bytearray(ta * down * block * ((slices + bd - 1) // bd))
+    for z in range(slices):
+        zb = (z // bd) * ta * down * block + (z % bd) * 512
+        for y in range(rows):
+            rb = zb + (y // 8) * ta * block
+            line = (z * rows + y) * row_bytes
+            for x in range(0, row_bytes, 16):
+                o = rb + (x // 64) * block + ((x % 64) // 32) * 256 + ((y % 8) // 2) * 64 + ((x % 32) // 16) * 32 + (y % 2) * 16
+                out[o:o + 16] = plain[line + x:line + x + 16]
+    return bytes(out)
+
+
 @functools.lru_cache(None)
 def _swizzle_map(row_bytes, rows):
     """For each 16 bytes of a Switch block-linear level, which 16 of the plain rows (or -1)."""
@@ -314,9 +358,40 @@ def ps4_levels(d):
         if fmt == 0:  # B,G,R,A -> the Switch's R,G,B,A
             a = np.frombuffer(plain, np.uint8).reshape(-1, 4)
             plain = a[:, [2, 1, 0, 3]].tobytes()
+        elif fmt == 4:  # the 5-bit red and blue the other way round from the Switch's
+            a = np.frombuffer(plain, np.uint16)
+            plain = ((a & 0x83e0) | ((a & 0x1f) << 10) | ((a >> 10) & 0x1f)).astype(np.uint16).tobytes()
         levels.append((lw, lh, plain))
         at += n
     return levels if at == len(payload) else None
+
+
+def ps4_cube(d):
+    """The PS4 cube map's faces, each [(width, height, plain elements)] by level, or None.
+    Each level holds the faces' copies of it (each as ps4_levels has a level) in eight slots,
+    six used, or with one level in six; the faces match the Switch's in order."""
+    fmt, w, h, faces, _, _, lo, hi = struct.unpack_from('<8I', d, B + 0x10)
+    off, size = struct.unpack_from('<2I', d, B + 0x30)
+    payload = d[B + off:B + off + size]
+    dim, bb, _ = FORMATS[fmt]
+    sizes = []
+    for i in range(hi - lo + 1):
+        lw, lh = max(w >> i, 1), max(h >> i, 1)
+        ew, eh = (lw + dim - 1) // dim, (lh + dim - 1) // dim
+        n = ((ew + 7) // 8) * ((eh + 7) // 8) * 64 * bb
+        sizes.append((lw, lh, ew, eh, (n + LEVEL_ALIGN - 1) // LEVEL_ALIGN * LEVEL_ALIGN))
+    slots = next((k for k in (8, 6) if k * sum(x[4] for x in sizes) == len(payload)), None)
+    if slots is None:
+        return None
+    at, out = 0, [[] for _ in range(6)]
+    for lw, lh, ew, eh, n in sizes:
+        for f in range(6):
+            plain = untile(payload[at + f * n:at + (f + 1) * n], ew, eh, bb)
+            if fmt == 0:
+                plain = np.frombuffer(plain, np.uint8).reshape(-1, 4)[:, [2, 1, 0, 3]].tobytes()
+            out[f].append((lw, lh, plain))
+        at += slots * n
+    return out
 
 
 def switch_level(d, width):
@@ -338,19 +413,35 @@ def switch_level(d, width):
     return None
 
 
-def package(fmt, width, height, levels):
+def package(fmt, width, height, levels, depth=1, faces=None):
     """Plain levels, largest first -> an NVN texture package (tools/port10/texture.py's,
     for any of FORMATS, with the layout word the Switch's own files have: log2 of the first
-    level's block height)."""
+    level's block height). A volume (`depth` above 1) has one level. A cube map gives
+    `faces`, six lists of levels in place of `levels`: each face's levels follow the last's."""
     dim, bb, nvn = FORMATS[fmt]
     data, offsets = bytearray(), []
-    for i, plain in enumerate(levels):
-        w, h = max(width >> i, 1), max(height >> i, 1)
-        offsets.append(len(data))
-        data += swizzle(plain, (w + dim - 1) // dim * bb, (h + dim - 1) // dim)
-    layout = T._block_height((height + dim - 1) // dim).bit_length() - 1
-    header = struct.pack('<QIIIIIIII17I', len(data), T.DATA_ALIGN, width, height, 1, 1, nvn,
-                         len(levels), len(data), *(offsets + [0] * (17 - len(offsets))))
+    for f, face in enumerate(faces or [levels]):
+        for i, plain in enumerate(face):
+            w, h = max(width >> i, 1), max(height >> i, 1)
+            if f == 0:
+                offsets.append(len(data))
+            if depth > 1:
+                data += swizzle3d(plain, w * bb, h, depth)
+            else:
+                data += swizzle(plain, (w + dim - 1) // dim * bb, (h + dim - 1) // dim)
+        if f == 0:
+            stride = len(data)
+    levels = faces[0] if faces else levels
+    if depth > 1:               # log2 of the block depth (blocks are one tile high), as swizzle3d
+        bd = 16
+        while bd > 1 and depth <= bd // 2:
+            bd //= 2
+        layout = (bd.bit_length() - 1) << 4
+    else:
+        layout = T._block_height((height + dim - 1) // dim).bit_length() - 1
+    header = struct.pack('<QIIIIIIII17I', len(data), T.DATA_ALIGN, width, height, depth,
+                         8 if faces else 2 if depth > 1 else 1, nvn, len(levels), stride,
+                         *(offsets + [0] * (17 - len(offsets))))
     header += struct.pack('<Iii', layout, 0x10007, 0)
     out = bytearray(struct.pack('<4sIII', b'DFvN', 0x10, 1, 1))
     out += T._block_header(0x78, 0x24, 2, 0) + header
@@ -435,6 +526,77 @@ def build_textures(arc, ps4, romfs, out, write, log):
         done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
 
 
+
+def convert_texture_ps4(p, header):
+    """A PS4 texture file on its own -> (the file in the Switch's layout, with `header`, its
+    own definition and every level the PS4 has, note) or (None, why)."""
+    fmt, w, h, faces, depth = struct.unpack_from('<5I', p, B + 0x10)
+    if fmt not in FORMATS:
+        return None, 'format %d not converted' % fmt
+    off, size = struct.unpack_from('<2I', p, B + 0x30)
+    if B + off + size != len(p):
+        return None, 'image not last in the file'
+    if faces == 6:
+        cube = ps4_cube(p)
+        if cube is None:
+            return None, 'cube map not as expected'
+        if FORMATS[fmt][0] == 4:
+            cube = [[lv for lv in face if lv[0] >= 4 and lv[1] >= 4] for face in cube]
+        pkg = package(fmt, w, h, None, faces=[[lv[2] for lv in face] for face in cube])
+        d = bytearray(header) + p[B:B + off] + pkg
+        struct.pack_into('<8I', d, B + 0x10, fmt, w, h, 6, 1, 0, 0, len(cube[0]) - 1)
+        struct.pack_into('<2I', d, B + 0x30, off, len(pkg))
+        return bytes(d), 'cube %dx%d' % (w, h)
+    if faces != 1:
+        return None, '%d faces' % faces
+    if depth > 1:               # a colour lookup table: one uncompressed level
+        dim, bb, _ = FORMATS[fmt]
+        if dim != 1 or struct.unpack_from('<I', p, B + 0x2c)[0] or size != w * h * T._align(depth, 4) * bb:
+            return None, 'volume not as expected'
+        plain = untile_thick(p[B + off:B + off + size], w, h, depth, bb)
+        if fmt == 0:            # B,G,R,A -> the Switch's R,G,B,A
+            plain = np.frombuffer(plain, np.uint8).reshape(-1, 4)[:, [2, 1, 0, 3]].tobytes()
+        pkg = package(fmt, w, h, [plain], depth)
+        d = bytearray(header) + p[B:B + off] + pkg
+        struct.pack_into('<2I', d, B + 0x30, off, len(pkg))
+        return bytes(d), '%dx%dx%d' % (w, h, depth)
+    levels = ps4_levels(p)
+    if levels is None:
+        return None, 'image size not as expected'
+    if FORMATS[fmt][0] == 4:
+        levels = [lv for lv in levels if lv[0] >= 4 and lv[1] >= 4]  # 2.7.7 stops at 4x4
+    if not levels:
+        return None, 'smaller than one block'
+    pkg = package(fmt, w, h, [lv[2] for lv in levels])
+    d = bytearray(header) + p[B:B + off] + pkg
+    struct.pack_into('<8I', d, B + 0x10, fmt, w, h, 1, 1, 0, 0, len(levels) - 1)
+    struct.pack_into('<2I', d, B + 0x30, off, len(pkg))
+    return bytes(d), '%dx%d' % (w, h)
+
+
+def build_all_textures(arc, ps4, romfs, out, write, log, locale):
+    """Every PS4 texture, for the PS4-only route: each from the PS4's own file."""
+    nx, ps = sno_files(arc, ps4, romfs, locale)
+    done = skipped = 0
+    reasons = {}
+    for k in sorted(k for k in ps if k.startswith('textures\\')):
+        p = arc.read(*ps[k])
+        if len(p) < B + 0x38 or p[:4] != b'\xef\xbe\xad\xde':
+            d, why = None, 'not a texture file'
+        else:
+            d, why = convert_texture_ps4(p, switch_header(arc, nx, k, 'textures\\'))
+        log.write('%s %s\n' % (ps[k][1], why))
+        if d is None:
+            skipped += 1
+            reasons[why] = reasons.get(why, 0) + 1
+            continue
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
+            done += 1
+            if done % 5000 == 0:
+                print('  all textures: %d' % done, flush=True)
+    print('all textures: %d written, %d left out (%s)' % (
+        done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
+
 # --- data files and materials -----------------------------------------------------------
 
 # Groups whose definitions differ between the PS4 and the Switch: each has its own part or
@@ -445,10 +607,16 @@ MAT_TEXTURES = 0x20 + 0x4c   # MaterialDefinition.tUberMaterial.serMatTexList {o
 MAT_TEXTURE = 0x20           # MaterialTextureEntry; its snoTex at 0x18
 
 
-def sno_files(arc, ps4, romfs):
-    nx = game_files(arc, [romfs], '', ARCHIVES.__contains__)
-    ps = game_files(arc, ps4, '', ARCHIVES.__contains__)
-    return nx, ps
+def sno_files(arc, ps4, romfs, locale=None):
+    """The Switch's and the PS4's files ({lower name: (archive, name)}), from the archives all
+    languages share, and with locale also that language's (its sound banks hold the voices).
+    A language's file wins over a shared one of the same name."""
+    if not locale:
+        return (game_files(arc, [romfs], '', ARCHIVES.__contains__),
+                game_files(arc, ps4, '', ARCHIVES.__contains__))
+    names = set(ARCHIVES) | {locale + '_' + a for a in ARCHIVES}
+    return (game_files(arc, [romfs], '', names.__contains__, locale),
+            game_files(arc, ps4, '', names.__contains__, locale))
 
 
 def loose_name(name, sno):
@@ -476,6 +644,27 @@ def build_data(arc, ps4, romfs, out, write, log):
                 print('  data: %d' % done, flush=True)
     print('data: %d written, %d left out (%s)' % (
         done, sum(skipped.values()), ', '.join('%s %d' % kv for kv in sorted(skipped.items()))))
+
+
+def build_ui(arc, ps4, romfs, out, write, log):
+    """Every PS4 UI layout, with the Switch's header (version 480; the PS4's say 479 but are
+    laid out the same: most bodies are the Switch's byte for byte). The PS4's own layouts
+    are kept where they differ (its buttons, menus and screens of its own)."""
+    nx, ps = sno_files(arc, ps4, romfs)
+    done = same = 0
+    for k in sorted(k for k in ps if k.startswith('ui\\')):
+        b = arc.read(*ps[k])
+        if len(b) < B + 4 or b[:4] != b'\xef\xbe\xad\xde':
+            log.write('%s not a data file\n' % ps[k][1])
+            continue
+        h = switch_header(arc, nx, k, 'ui\\')
+        if k in nx and arc.read(*nx[k])[B:] == b[B:]:
+            same += 1
+        else:
+            log.write('%s the PS4\'s own layout\n' % ps[k][1])
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', b, B)[0]), h + b[B:]):
+            done += 1
+    print('ui: %d written, %d of them the same as the Switch\'s' % (done, same))
 
 
 def convert_material(p, textures, header):
@@ -682,10 +871,11 @@ def build_models(arc, ps4, romfs, out, write, log, types):
 
 
 
-def build_shaders(arc, ps4, romfs, out, write, log, programs):
+def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
     """The shader files with the PS4's programs (tools/ps4shader/direct.py), and each program
     with its plan in `programs` for the translator. A file whose programs cannot all be
-    converted stays the Switch's."""
+    converted stays the Switch's. With `own`, the passes the game draws another way get
+    hand-written pixel shaders (direct.AUTHORED), written to `programs` as <hash>.metal."""
     sys.path.insert(0, os.path.join(REPO, 'tools', 'ps4shader'))
     import direct  # noqa: E402
     nx, ps = sno_files(arc, ps4, romfs)
@@ -695,8 +885,13 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs):
     switch_programs = set()     # hashes of the programs in the files of direct.OTHER_WAY
     for k in sorted(k for k in ps if k.startswith('shaders\\') and k.endswith('.shd')):
         data = arc.read(*ps[k])
+        skipped = []
         try:
-            converted[k] = direct.convert(data, switch_header(arc, nx, k, 'shaders\\'), k)
+            converted[k] = direct.convert(data, switch_header(arc, nx, k, 'shaders\\'), k, own, skipped)
+            for e in skipped:
+                log.write('%s: a stage is not drawn: %s\n' % (ps[k][1], e))
+                why = 'not drawn: ' + e.split(': ', 1)[-1].split(' (')[0]
+                kept[why] = kept.get(why, 0) + 1
         except (ValueError, struct.error) as e:
             log.write('%s stays the Switch\'s: %s\n' % (ps[k][1], e))
             why = str(e).split(': ', 1)[-1].split(' (')[0]
@@ -714,7 +909,10 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs):
     for k, (d, progs) in sorted(converted.items()):
         for h, gnm, lines, stage in progs:
             name = '%016x' % h
-            if name not in hashes:
+            if lines is None:           # a hand-written one (direct.AUTHORED): Metal source
+                with open(os.path.join(programs, name + '.metal'), 'wb') as f:
+                    f.write(gnm)
+            elif name not in hashes:
                 hashes.add(name)
                 with open(os.path.join(programs, name + '.gnm'), 'wb') as f:
                     f.write(gnm)
@@ -812,9 +1010,9 @@ def convert_bank(p, ffmpeg):
     return fsb_pcm16(bank, [at9_decode(s, ffmpeg) for s in bank['samples']])
 
 
-def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg):
+def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
     import concurrent.futures
-    nx, ps = sno_files(arc, ps4, romfs)
+    nx, ps = sno_files(arc, ps4, romfs, locale)
     banks = {}
     for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.fsb')):
         banks.setdefault(k.rsplit('\\', 1)[0], []).append(k)
@@ -841,12 +1039,12 @@ def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg):
                     done += 1
                     sizes[k] = len(d)
             print('  sound banks: %d' % (at + len(batch)), flush=True)
-    # Each bank's definition, with the sizes of the files written.
+    # Each bank's definition, with the sizes of the files written. Every bank's: those whose
+    # samples are Ogg files (music, ambience; played as they are) or that have none need only
+    # the Switch's header.
     defs = 0
-    for bank, ks in banks.items():
-        k = bank + '.sbk'
-        if k not in ps:
-            continue
+    for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.sbk')):
+        ks = banks.get(k[:-4], [])
         d = bytearray(switch_header(arc, nx, k, 'soundbank\\') + arc.read(*ps[k])[B:])
         at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
         for f in ks:
@@ -1095,10 +1293,18 @@ def build_cutscenes(arc, ps4, romfs, out, write, log, locale, video, sound):
 # --- output -----------------------------------------------------------------------------
 
 def read_manifest(out):
+    """{file: the part of the pack that wrote it (textures, data ...; None if the manifest is
+    older than parts)} of what the pack wrote to `out`."""
     path = os.path.join(out, MANIFEST)
     if not os.path.exists(path):
-        return []
-    return [line.rstrip('\n') for line in open(path) if line.strip() and not line.startswith('#')]
+        return {}
+    files = {}
+    for line in open(path):
+        line = line.rstrip('\n')
+        if line.strip() and not line.startswith('#'):
+            part, tab, rel = line.partition('\t')
+            files[rel if tab else part] = part if tab else None
+    return files
 
 
 def delete(out, files):
@@ -1135,26 +1341,32 @@ def main():
     ap.add_argument('--textures', action='store_true', help='the larger textures')
     ap.add_argument('--video', action='store_true', help='the cutscenes\' 1080p picture')
     ap.add_argument('--sound', action='store_true', help='the cutscenes\' 5.1 sound')
+    ap.add_argument('--all-textures', action='store_true',
+                    help='every texture, each from the PS4\'s own file, in place of --textures (PS4-only route)')
     ap.add_argument('--fonts', action='store_true', help='the fonts\' 1080- and 2160-line glyph sets')
     ap.add_argument('--data', action='store_true', help='the data files that differ only in their header (PS4-only route)')
     ap.add_argument('--materials', action='store_true', help='the materials, with the textures the game lacks taken out (PS4-only route)')
+    ap.add_argument('--ui', action='store_true', help='the UI layouts, with the Switch\'s version (PS4-only route)')
     ap.add_argument('--particles', action='store_true', help='the particle systems, in the Switch\'s layout (PS4-only route)')
     ap.add_argument('--models', action='store_true', help='the models, in the Switch\'s layout (PS4-only route)')
     ap.add_argument('--soundbanks', action='store_true', help='the sound effects, decoded from ATRAC9 to PCM with ffmpeg (PS4-only route)')
     ap.add_argument('--shaders', metavar='PROGRAMS',
                     help='the shader files with the PS4\'s programs, which go to PROGRAMS for tools/ps4shader to '
                          'translate (PS4-only route)')
+    ap.add_argument('--authored', action='store_true',
+                    help='with --shaders: hand-written FXAA and gamma pixel shaders, for a game folder with no '
+                         'Switch files (tools/ps4/ps4game.py)')
     ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
                     help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
-    ap.add_argument('--locale', default='enUS', help='the cutscenes\' language (enUS, esMX or frFR; default enUS)')
+    ap.add_argument('--locale', default='enUS', help='the language of the cutscenes and the voices in --soundbanks (enUS, esMX or frFR; default enUS)')
     ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     if a.remove:
         remove(out)
         return
-    if not (a.textures or a.video or a.sound or a.fonts or a.data or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
-        ap.error('choose at least one of --textures, --video, --sound, --fonts, --data, --materials, --particles, '
+    if not (a.textures or a.all_textures or a.video or a.sound or a.fonts or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
+        ap.error('choose at least one of --textures, --all-textures, --video, --sound, --fonts, --data, --ui, --materials, --particles, '
                  '--models, --soundbanks, --shaders')
     if (a.particles or a.models) and not os.path.exists(a.types):
         ap.error('--particles and --models need the 2.7.7 type tables, %s: run a build with D3_MOD_LOOSE_FILES=1 and '
@@ -1167,9 +1379,10 @@ def main():
     if not os.path.isdir(os.path.join(romfs, 'CPKs')):
         ap.error('%s has no romfs/CPKs' % a.game)
     os.makedirs(out, exist_ok=True)
-    mine = set(read_manifest(out))
-    written = set()
+    mine = read_manifest(out)
+    written = {}                # file -> part
     kept = []
+    part = ['']                 # the part being written
 
     def write(rel, data):
         path = os.path.join(out, rel)
@@ -1180,37 +1393,59 @@ def main():
         with open(path + '.part', 'wb') as f:
             f.write(data)
         os.replace(path + '.part', path)
-        written.add(rel)
+        written[rel] = part[0]
         return True
 
     t0 = time.time()
     arc = Archives()
     with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
-        if a.textures:
+        if a.all_textures:
+            part[0] = 'textures'
+            build_all_textures(arc, ps4, romfs, out, write, log, a.locale)
+        elif a.textures:
+            part[0] = 'textures'
             build_textures(arc, ps4, romfs, out, write, log)
         if a.fonts:
+            part[0] = 'fonts'
             build_fonts(arc, ps4, romfs, out, write, log)
         if a.data:
+            part[0] = 'data'
             build_data(arc, ps4, romfs, out, write, log)
+        if a.ui:
+            part[0] = 'ui'
+            build_ui(arc, ps4, romfs, out, write, log)
         if a.materials:
+            part[0] = 'materials'
             build_materials(arc, ps4, romfs, out, write, log)
         if a.particles or a.models:
             types = load_types(a.types)
         if a.particles:
+            part[0] = 'particles'
             build_particles(arc, ps4, romfs, out, write, log, types)
         if a.models:
+            part[0] = 'models'
             build_models(arc, ps4, romfs, out, write, log, types)
         if a.shaders:
-            build_shaders(arc, ps4, romfs, out, write, log, os.path.abspath(a.shaders))
+            part[0] = 'shaders'
+            build_shaders(arc, ps4, romfs, out, write, log, os.path.abspath(a.shaders), a.authored)
         if a.soundbanks:
-            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg')
+            part[0] = 'soundbanks'
+            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg', a.locale)
         if a.video or a.sound:
+            part[0] = 'cutscenes'
             build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
-    # Files from an earlier run that this one did not write (a part left out this time).
-    delete(out, sorted(mine - written))
+    # Files an earlier run of a part run again wrote and this one did not (left out this time);
+    # the other parts' files stay.
+    ran = set(written.values()) | {p for p, on in (
+        ('textures', a.textures or a.all_textures), ('fonts', a.fonts), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
+        ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
+        ('cutscenes', a.video or a.sound)) if on}
+    delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))
+    files = {rel: p for rel, p in mine.items() if p not in ran and rel not in written}
+    files.update(written)
     with open(os.path.join(out, MANIFEST), 'w') as f:
-        f.write('# Written by tools/ps4/ps4pack.py; --remove deletes these.\n')
-        f.writelines(rel + '\n' for rel in sorted(written))
+        f.write('# Written by tools/ps4/ps4pack.py (part, tab, file); --remove deletes these.\n')
+        f.writelines('%s\t%s\n' % (p, rel) if p else rel + '\n' for rel, p in sorted(files.items()))
     if kept:
         print('%d files already in %s were not the pack\'s and were left alone (first: %s)' % (len(kept), out, kept[0]))
     print('done in %.0f s: %d files in %s' % (time.time() - t0, len(written), out))
