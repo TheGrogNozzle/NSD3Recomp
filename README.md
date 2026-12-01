@@ -24,6 +24,57 @@ compile to the exact original instructions. Neither of these is translated machi
 > contains no game data, game code or Nintendo SDK material. To use it you need
 > your own legally obtained copy of Diablo III: Eternal Collection for Nintendo Switch.
 
+## Features
+
+**The game.** Diablo III: Eternal Collection as the Switch's last update (2.7.7) left it:
+the campaign, Adventure Mode with bounties and rifts, Reaper of Souls and Rise of the
+Necromancer. Heroes save to a folder on your computer. Not every part has been checked
+one by one yet ([Status](#status)).
+
+**Platforms and input**
+- macOS on Apple silicon (Metal), Windows x86-64 (Vulkan), and Linux and the Steam Deck
+  (Vulkan, experimental: [LINUX.md](docs/LINUX.md)).
+- Keyboard, any game controller, and mouse or trackpad ([Mouse mod](#mods)). Button prompts
+  for Xbox, PlayStation or Switch controllers.
+- Up to four players on one computer, each with a controller: local co-op and PvP, as on
+  the Switch.
+- LAN co-op: play together on different computers on one network, using the game's own
+  local wireless play (experimental: [LAN-COOP.md](docs/LAN-COOP.md)).
+- Full screen or a window, any size and shape.
+
+**Two ways to get the game data**, both from your own copy:
+- From a Switch dump ([Setup](#setup)), optionally with the PS4's larger textures,
+  1080p cutscenes, 5.1 cutscene sound and sharper fonts on top ([PS4 pack](#ps4-pack)).
+- From a PS4 copy alone, with no Switch files at all (experimental:
+  [PS4-ONLY.md](docs/PS4-ONLY.md)).
+
+**Mods**, chosen on a page in your browser that builds and starts the game
+(`Mods.command` or `python3 tools/mods.py`). All are off until you pick them; [Mods](#mods)
+has the detail.
+- Picture: render at up to 4K, frame rates beyond 60, vsync, anisotropic filtering,
+  sharper textures and shadows, a frame-rate counter, and live filters (colour looks,
+  ambient occlusion, fog, outlines, Diablo 1's retro look, MetalFX upscaling). The
+  filters and some picture options are on macOS only so far.
+- Camera: pulled back further, or a third-person chase camera.
+- Seasons offline: any season's Season Journey and seasonal heroes, with that season's
+  theme. Challenge Rifts without the servers. Events the servers used to run: the
+  Darkening of Tristram, the cow level, and secret areas such as Development Hell.
+- Gameplay and loot: faster heroes, instant portals, identifying and crafting, how
+  ancients and primals roll, and looser drop rules.
+- New content: Deckard Cain selling custom legendary gems, Kanai's Cube corrupting
+  legendaries with boss skills, the PlayStation-only Last of Us rift, and 1.0's PvP
+  arenas, announcer and token merchant brought back into 2.7.7.
+- Tools: cheats, an armory designer and rules for games (the Mods page's tabs),
+  Blizzard's developer views and test worlds, and the BlizzCon demo.
+
+**Changeable at the source.** The whole game is readable C++ from
+[NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp), so any system can be
+changed: every mod above is a small patch to it, made at build time
+([Mods](#mods)).
+
+Not offered: anything online. Battle.net, online seasons and leaderboards, and Blizzard's
+or Nintendo's servers are never contacted.
+
 ## Branches
 
 - **`dev`**: 2.7.7, built from the decomp's `dev` branch. All work happens here.
@@ -63,7 +114,9 @@ Not verified yet, or not working:
   nothing attached, and console system dialogs do nothing. The one exception is the
   LAN co-op mod, which carries the game's own local wireless play over a home network
   ([LAN-COOP.md](docs/LAN-COOP.md)).
-- Only macOS on Apple silicon so far.
+- macOS on Apple silicon is the best tested. Windows x86-64 has been played; Linux
+  and the Steam Deck build and start, but have not been played on real hardware
+  ([LINUX.md](docs/LINUX.md)).
 
 See the [roadmap](docs/ROADMAP.md) for the detail.
 
