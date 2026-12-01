@@ -352,6 +352,7 @@ struct LooseState
 {
     bool bLoose;
     bool bTried;
+    bool bFailed;           // it was tried and did not load
 };
 static std::mutex sLooseMutex;
 static std::unordered_map<uint64_t, LooseState> sLooseKnown;
@@ -366,7 +367,7 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
     }
     char szFile[512];
     bool bLoose = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
-    return sLooseKnown[uKey] = LooseState{bLoose, false};
+    return sLooseKnown[uKey] = LooseState{bLoose, false, false};
 }
 
 // The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
@@ -384,6 +385,7 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
         }
         tState.bTried = true;
     }
+    bool bLoaded = false;
     GroupDefinition * ptGroupDef = GameDefinitionGet((SNOGroup)snoGroup);
     if (ptGroupDef)
     {
@@ -391,19 +393,25 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
         if (lpDef)
         {
             ptGroupDef->UnlockR(lpDef);
+            bLoaded = true;
         }
     }
+    std::lock_guard<std::mutex> tLock(sLooseMutex);
+    sLooseStateLocked(snoGroup, uGuid).bFailed = !bLoaded;
     return TRUE;
 }
 
-// Whether a file in the folder has been through D3ModSnoLoadLoose, for the prefetcher's
-// status (also patched): one that would not load is then reported as loaded rather than
-// unloaded, so whatever waits on it (a scene on its lightmap) does not wait forever.
+// Whether a file in the folder would not load through D3ModSnoLoadLoose, for the
+// prefetcher's status (also patched): it is then reported as loaded rather than unloaded, so
+// whatever waits on it (a scene on its lightmap) does not wait forever. One that did load
+// is not: once a game ends and drops it (DefinitionPurgeNonRequired), it must be reported
+// unloaded to be loaded again. (Reporting it loaded kept the shaders a game drops from ever
+// coming back, so the next game drew with the error shader.)
 BOOL D3ModSnoIsLoose(int32 snoGroup, uint32 uGuid)
 {
     std::lock_guard<std::mutex> tLock(sLooseMutex);
     const LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
-    return tState.bLoose && tState.bTried;
+    return tState.bLoose && tState.bTried && tState.bFailed;
 }
 
 // D3_DUMP_TYPES=<file>: the type descriptors as JSON, then quit.
