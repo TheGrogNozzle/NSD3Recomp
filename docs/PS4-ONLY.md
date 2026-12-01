@@ -43,7 +43,9 @@ films and fonts on top of the Switch data.
   [below](#on-windows-vulkan) and not yet tested on a Windows machine.
 - **ffmpeg** with its ATRAC9 decoder (`brew install ffmpeg`). The PS4's sound effects are
   ATRAC9; the pack decodes them to PCM.
-- **Python 3**.
+- **Python 3** with numpy: `python3 -m pip install -r requirements.txt` in this repository
+  (`python -m pip ...` on Windows; if pip refuses, `requirements.txt` says how to use a private
+  environment). The mods page checks for it before building.
 - **protoc 2.6.0** for the game's protobuf bindings. Either use
   `bootstrap_game_data.py --build-protoc` (needs a C++ compiler and Make), or build it
   yourself and pass `--protoc`.

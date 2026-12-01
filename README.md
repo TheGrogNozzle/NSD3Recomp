@@ -835,7 +835,7 @@ The mods page has it under Display as "PS4 pack": tick the parts, give the PS4 f
 `-DD3_PS4_PACK=Textures,Video,Sound,Fonts` (any of the four) and `-DD3_PS4_DIR=/path/to/PS4`.
 The build then runs the tool into its save folder's `loose/` whenever the choice changes,
 turns the Loose Files mod on, and removes the pack when `D3_PS4_PACK` is set back to empty.
-The tool needs Python's numpy.
+The tool needs Python's numpy (`python3 -m pip install -r requirements.txt`).
 
 What the PS4 data holds, and what the pack leaves out:
 

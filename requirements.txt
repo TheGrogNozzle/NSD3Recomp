@@ -1,0 +1,16 @@
+# Python packages for this repository's tools.
+# Install with:  python3 -m pip install -r requirements.txt   (on Windows: python -m pip ...)
+#
+# The other tools use only Python's standard library.
+#
+# If pip refuses because the Python is "externally managed" (Homebrew's, on macOS), use a
+# private environment in this folder, and start the mods page with its Python:
+#   python3 -m venv .venv
+#   .venv/bin/python3 -m pip install -r requirements.txt
+#   .venv/bin/python3 tools/mods.py
+
+# tools/ps4/ps4pack.py: converts your PS4 copy for the PS4-only build (docs/PS4-ONLY.md).
+numpy
+
+# Not listed: the 1.0 arenas tab's Unicorn emulator, which goes in a private environment of
+# its own (build/port10/venv; see the mods page's Arenas tab).

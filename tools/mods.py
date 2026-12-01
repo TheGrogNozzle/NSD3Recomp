@@ -37,6 +37,7 @@ from the 1.0 discs in build/D3C1.0, ports arenas into the save folder's loose/ f
 starts the game in one.
 """
 import argparse
+import importlib.util
 import json
 import os
 import pathlib
@@ -47,6 +48,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -671,9 +673,30 @@ def finish_ps4(values, folders):
     return run(ps4_configure(values, True, pack)) and run(["cmake", "--build", PS4_BUILD])
 
 
+def missing_packages():
+    """The packages in requirements.txt this Python cannot import, as written there."""
+    missing = []
+    for line in (ROOT / "requirements.txt").read_text().splitlines():
+        line = line.split("#")[0].strip()
+        if line:
+            name = re.split(r"[<>=!~\[; ]", line)[0]
+            if importlib.util.find_spec(name) is None:
+                missing.append(line)
+    return missing
+
+
 def build(version, values):
     try:
         build_dir = build_dir_for(version)
+        if version == "ps4":
+            missing = missing_packages()
+            if missing:
+                say("The PS4 files' tools need Python packages this Python does not have: " + ", ".join(missing))
+                say(f"Install them with:  \"{sys.executable}\" -m pip install -r requirements.txt")
+                say(f"(run it in {ROOT}), then press Build again.")
+                with lock:
+                    state["result"] = "failed"
+                return
         if version == "2.6.2":
             if not set_up_262():
                 with lock:
@@ -727,6 +750,13 @@ def build(version, values):
             state["result"] = "ok"
     except FileNotFoundError as e:
         say(f"Could not run {e.filename}: is it installed?")
+        with lock:
+            state["result"] = "failed"
+    except Exception:
+        # Anything else (a missing Python package, say) goes on the page, not only the console.
+        for line in traceback.format_exc().splitlines():
+            say(line)
+        say("The build stopped with the error above.")
         with lock:
             state["result"] = "failed"
     finally:
@@ -1055,7 +1085,7 @@ const T = new URLSearchParams(location.search).get("t");
 const playBody = (extra = {}) => JSON.stringify(Object.assign({fullscreen: document.getElementById("fullscreen").checked}, extra));
 const $ = id => document.getElementById(id);
 const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-let mods = [], built = {}, shown = 0, drawn = false, drawnBuild = null, wasBuilding = false;
+let mods = [], built = {}, shown = 0, drawn = false, drawnBuild = null, wasBuilding = false, lastResult = "";
 
 // Tabs.
 document.querySelector("nav").addEventListener("click", e => {
@@ -1535,8 +1565,9 @@ async function poll() {
     log.textContent += s.lines.join("\n") + "\n"; shown += s.lines.length; log.scrollTop = log.scrollHeight;
   }
   if (s.building && !wasBuilding) $("logbox").open = true;
-  if (!s.building && wasBuilding && s.result === "failed") $("logbox").open = true;
-  wasBuilding = s.building;
+  // A build can fail between two looks (a missing package, say): open the output then too.
+  if (!s.building && s.result === "failed" && (wasBuilding || lastResult !== "failed")) $("logbox").open = true;
+  wasBuilding = s.building; lastResult = s.result;
   $("build").disabled = s.building || s.arenas.porting;
   $("play").disabled = s.building || !s.built || s.running;
   $("play").textContent = s.running ? "Running" : "Start game";
