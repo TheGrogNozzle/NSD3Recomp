@@ -88,23 +88,38 @@ def wanted(name):
     return None
 
 
-def select(folders):
+def locale_archives(folders, locale):
+    if not re.fullmatch(r"[a-z]{2}[A-Z]{2}", locale):
+        raise ValueError("locale must look like enUS")
+    base, updates = {}, {}
+    for folder in folders:
+        for directory, paths in ((folder / "CPKs", base), (folder / "Update" / "CPKs", updates)):
+            for path in directory.glob(locale + "_*.cpk"):
+                paths[path.name] = path
+    return [*(base[k] for k in sorted(base)), *(updates[k] for k in sorted(updates))]
+
+
+def select(folders, locale="enUS"):
     result, catalog = {}, set()
-    for path in archives(folders):
+    for path, stage_payloads in [
+        *((path, True) for path in archives(folders)),
+        *((path, False) for path in locale_archives(folders, locale)),
+    ]:
         archive = PlainCPK(path)
         with closing(archive.f):
             for i, name in enumerate(archive.names):
                 name = canonical_name(name)
                 if name:
                     catalog.add(name)
-                target = wanted(name)
-                if target:
-                    result[target] = path, i
+                if stage_payloads:
+                    target = wanted(name)
+                    if target:
+                        result[target] = path, i
     return result, catalog
 
 
-def stage(folders, output, allow_missing_coretoc=False):
-    files, catalog = select(folders)
+def stage(folders, output, allow_missing_coretoc=False, locale="enUS"):
+    files, catalog = select(folders, locale)
     required = {"ui/gamehudpc.ui"} if allow_missing_coretoc else {"coretoc.dat", "ui/gamehudpc.ui"}
     missing = required - files.keys()
     if missing:
@@ -138,9 +153,10 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="empty private scratch directory")
     parser.add_argument("--allow-missing-coretoc", action="store_true",
                         help="stage available metadata and a names-only archive catalog for preview")
+    parser.add_argument("--locale", default="enUS", help="locale archive names to include in preview catalog")
     args = parser.parse_args()
     try:
-        count, skipped = stage(args.ps4, args.out, args.allow_missing_coretoc)
+        count, skipped = stage(args.ps4, args.out, args.allow_missing_coretoc, args.locale)
     except (OSError, AssertionError, ValueError, struct.error, zlib.error) as error:
         parser.exit(1, f"PS4 metadata staging failed: {error}\n")
     print(f"Staged {count} private metadata files.")
