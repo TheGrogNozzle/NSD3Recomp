@@ -1,16 +1,66 @@
 # Diablo III 2.7.7 desktop v1: no-Switch worktree checkpoint
 
-**Status: independent input generation and native component tests, not a playable
-PS4-only build.** A clean configure with `-DD3_NO_SWITCH=ON -DD3_SIZE_HINTS=`
-stopped at the desktop profile gate. The 2.7.7 PS4 update CoreTOC was not
-available as readable metadata. The older base CoreTOC and archive directory
-names were useful previews but are not replacements. No game session was
-launched, so title, character creation, town, combat, and saving/reloading are
-unverified.
+**Current status: the updated PS4 CoreTOC reads correctly, and the no-Switch
+preview links on macOS. Strict bootstrap still fails on unresolved SNO roles.
+The PS4-only startup diagnostic did not reach title.** The earlier component
+and Switch-oracle comparisons below are kept as a baseline. See the follow-up
+for the current results.
 
 Both `astra/no-switch-main` branches were based on their respective 2.7.7
 `dev` branch (Decomp `4065cf1`, Recomp `515c2de`). The normal Switch profile
 remains separate. See each worktree's Git log for the individual commits.
+
+## Updated PS4 archive and link follow-up
+
+- Recomp `eb17621` reads flagged PS4 CPK zlib packets with the XOR64 step in
+  the tracked game reader. It stages only named metadata, privately. The
+  existing CPK reader reproduced the selected `CoreCommon.cpk` TOC byte for
+  byte; structural checks found 215,319 entries across 64 groups. Staging
+  from the PS4 base and 2.7.7 update yielded 56 metadata files plus the
+  names-only catalog. Probes did not read any PS4 executable or modules.
+- Decomp `ac50569` expanded the typed roles to 1,055 of 2,034 fixed slots,
+  plus 117 extra slots. The desktop profile explicitly excludes 12 slots.
+  Of the 967 unresolved, 929 lack a match under the known spellings, 37
+  lack a typed mapping, and one is ambiguous. All individually audited
+  smoke-floor roles resolve. The expanded include passed a native slot
+  registration probe. Against the NX scratch oracle: 971 exact typed
+  names, 14 alternate names in the same group, 769 oracle-only and 70
+  desktop-only. No unresolved slots were silently turned into successful
+  registrations.
+- Decomp `9237948` completes strict Lua generation: 1,123 commands and
+  3,371 constant names. The scratch comparison found 3,356 exact constant
+  values and 15 deliberate desktop differences: seven retired crafter
+  aliases, seven legacy quest constants (including an inert flag), and the
+  signed 32-bit StringList sentinel. The native Lua tests also checked that
+  the retired crafter IDs cannot index the native crafter array.
+- Actual strict bootstrap with stock protoc 2.6.0 stops at the 967
+  unresolved SNO roles; it writes no marker. CMake in the real worktree
+  correctly stops at the bootstrap gate with `-DD3_NO_SWITCH=ON
+  -DD3_SIZE_HINTS=`. A private scratch CMake copy identified its input
+  manifest as a diagnostic preview, not as desktop v1. In that copy, all
+  57 generated inputs configured and linked an arm64 macOS `d3` binary.
+  The Ninja graph had neither Switch extractor. No Switch ELF, NSO,
+  RomFS or extracted data definitions were used for the link.
+- A single-instance launch in a fresh save directory used 135 CPK paths
+  whose targets all resolved to the user-supplied PS4 base or update.
+  Metal initialized and CPKs opened through the 2.7.7 patch. The first
+  identified blocker was `Anim/HealthGlyph_heart_idle_0` (SNO 8859,
+  group 6): PS4 animation version 130 vs the loader's expected NX version
+  129. The loader trapped before title (exit 133); no title frame was
+  captured. Decomp `75f9464` logs mismatched versions and `0f48680`
+  makes missing-asset preflight exit 1 instead of calling the uninitialized
+  NVN texture finalizer. The diagnostic does not change acceptance rules.
+- Verification with updated local fixtures: 31 desktop Decomp tests, two
+  achievement schema tests, six Recomp Python tests, and the native PCM
+  probe passed. No gameplay or live save round-trip was reached.
+
+**Next runtime work:** validate PS4 animation v130's serialized layout
+before accepting or converting it. Keep the asset-version choice separate
+from Switch runtime emulation; changing the global platform would also
+change unrelated input/UI and graphics behavior. Do not relabel version
+headers without verifying the payload schema. Once the first mismatch is
+resolved, continue tracing the PS4-only startup, especially UI, fonts and
+translated Metal shaders. Claude-owned files were not changed.
 
 ## Input and oracle summary
 
@@ -56,14 +106,13 @@ PS4 metadata. The Switch-derived files were separate scratch test oracles.
   link data; `b189e4b`, `12932cc` and `ff96153` cover the build profile,
   save isolation and PCM probe; `643189b` and `fde4ea2` validate the manifest.
 
-## Separate sources and protection boundary
+## Private inputs
 
-The stager refuses a sector marked protected by the archive. Two exploratory
-probes invoked the existing archive reader before filtering on that flag. The
-protected-sector outputs and derived scan findings were discarded, and no
-such output was used in the committed generators or validation results. No
-PS4 executable or module file was opened. Preview assets and references stayed
-in local scratch; no asset, extracted table or generated binding is tracked.
+The initial checkpoint withheld the flagged archive packets while their
+format and scope were being checked. The follow-up uses the game's XOR64
+CPK packet decoder on the user's local PS4 assets. Scratch outputs remain
+outside version control. No executable/module, key material from a dump,
+asset, extracted table or generated binding is tracked.
 
 ## Runtime handoff
 
