@@ -110,7 +110,12 @@ endif()
 set(_gfx_budget 390070272)  # GRAPHICS_PERSISTENT_MEMORY_SIZE; mods below may raise it
 # D3_MOD_RENDER_SIZE=2560x1440 draws the game at that size instead of the Switch's
 # docked 1600x900. The window shows whatever size is drawn, scaled to fit.
-set(D3_MOD_RENDER_SIZE "" CACHE STRING "Mod: the size the game draws at, as WIDTHxHEIGHT (empty: 1600x900)")
+set(_default_render_size "")
+if(D3_NO_SWITCH AND D3_MOD_LOOSE_FILES)
+    # The PS4-only font pack supplies a 1080-line set, not the Switch's 900-line set.
+    set(_default_render_size "1920x1080")
+endif()
+set(D3_MOD_RENDER_SIZE "${_default_render_size}" CACHE STRING "Mod: the size the game draws at, as WIDTHxHEIGHT (empty: 1600x900)")
 if(D3_MOD_RENDER_SIZE)
     if(NOT D3_MOD_RENDER_SIZE MATCHES "^([0-9]+)x([0-9]+)$")
         message(FATAL_ERROR "D3_MOD_RENDER_SIZE must look like 2560x1440")
@@ -135,7 +140,7 @@ if(D3_MOD_RENDER_SIZE)
     # pack's Fonts part (D3_PS4_PACK below) adds the PS4's 1080- and 2160-line sets,
     # so with it the game picks its own.
     string(TOLOWER "${D3_PS4_PACK}" _ps4_parts_lower)
-    if(NOT _ps4_parts_lower MATCHES "(^|,)fonts(,|$)")
+    if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(^|,)fonts(,|$)")
         d3_patch_source("X/Client/Definitions/FontDefinition.cpp"
             --replace "dwResolutionFlags = 1 << FCR_2160P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;"
             --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;")

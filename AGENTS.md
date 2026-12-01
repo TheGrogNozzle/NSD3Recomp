@@ -11,13 +11,20 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   decoding for flagged zlib packets. It does not open PS4 executables or modules.
   `--allow-missing-coretoc` creates a names-only catalog for SNO previews. It is
   not a standalone runtime asset pack or a complete CoreTOC.
+- Use `tools/ps4/ps4game.py --ps4 /path/to/PS4 --out /path/to/runtime-assets`
+  to link the local PS4 archives into an isolated game root. Use
+  `-DD3_MOD_LOOSE_FILES=1` for PS4 data and a private `D3_SNO_DIR` for the
+  converted runtime pack. The archive hook covers unchanged group layouts
+  only; the other groups still need real asset conversion.
 - Test in a private build, for example:
-  `cmake -S . -B build/desktop-v1 -G Ninja -DD3_NO_SWITCH=ON -DD3_SIZE_HINTS= -DD3_DECOMP_DIR=/path/to/decomp-worktree -DD3_GAME_DIR=/path/to/runtime-assets -DD3_SAVE_DIR=/path/to/new-save`.
+  `cmake -S . -B build/desktop-v1 -G Ninja -DD3_NO_SWITCH=ON -DD3_MOD_LOOSE_FILES=1 -DD3_SIZE_HINTS= -DD3_DECOMP_DIR=/path/to/decomp-worktree -DD3_GAME_DIR=/path/to/runtime-assets -DD3_SAVE_DIR=/path/to/new-save`.
   Require a validated PS4-derived runtime asset tree before launching. Its
   `romfs/` directory name is a host layout convention, not permission to use Switch
   RomFS. This branch does not supply a complete PS4-only runtime asset preparation
-  pipeline. Keep the existing pack disabled in no-Switch mode; it still compares
-  against Switch assets.
+  command. Do not use the ordinary CMake `D3_PS4_PACK` integration in this
+  profile; it still expects a Switch comparison tree. The no-Switch profile
+  with Loose Files defaults to 1920x1080 so it selects the PS4 font atlases.
+  In an existing CMake cache, pass `-DD3_MOD_RENDER_SIZE=1920x1080` explicitly.
 - The no-Switch build selects the zero-setup PCM audio profile. PCM banks and
   self-contained Ogg files do not need an executable-derived Vorbis setup;
   FSB Vorbis banks with those setups unavailable stay silent. On Mac,
