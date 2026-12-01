@@ -6,7 +6,9 @@
 //   F1, F2 and F3 are the Cheats mod's hotkeys (d3_hotkeys_take).
 // Mouse: queued for the Mouse mod (d3_mouse_take), which hands it to the game.
 // Game controllers map by position: the right-hand face button is always the
-// Switch's A, whatever letter is printed on it.
+// Switch's A, whatever letter is printed on it. Running from the PS4's data, the menu buttons
+// are the PS4's (d3_set_ps4_data): Options (Xbox Menu) is the pause menu, the Switch's minus,
+// and the touch pad or Share (Xbox View) the inventory, the Switch's plus.
 // Up to four players: the keyboard and the first game controller are player 1, and each
 // further controller is the next player, for local co-op and local PvP. A controller keeps
 // its player until it is unplugged; a new one takes the first free player.
@@ -210,6 +212,9 @@ const PadButton kPad[] = {
     {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, D3_PAD_RIGHT}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, D3_PAD_DOWN},
 };
 
+// d3_set_ps4_data: the PS4's menu buttons in place of kPad's Start and Back.
+std::atomic<bool> g_ps4Data{false};
+
 int Axis(int positive, int negative)
 {
     return (positive ? 32767 : 0) - (negative ? 32767 : 0);
@@ -354,13 +359,29 @@ void AddController(SDL_GameController * c, d3_pad_state & s)
             s.buttons |= 1ull << b.button;
         }
     }
+    const bool ps4 = g_ps4Data.load(std::memory_order_relaxed);
     for (const PadButton & b : kPad)
     {
         if (SDL_GameControllerGetButton(c, b.from))
         {
-            s.buttons |= 1ull << b.button;
+            int button = b.button;
+            if (ps4 && b.from == SDL_CONTROLLER_BUTTON_START)
+            {
+                button = D3_PAD_MINUS;
+            }
+            else if (ps4 && b.from == SDL_CONTROLLER_BUTTON_BACK)
+            {
+                button = D3_PAD_PLUS;
+            }
+            s.buttons |= 1ull << button;
         }
     }
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    if (ps4 && SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_TOUCHPAD))
+    {
+        s.buttons |= 1ull << D3_PAD_PLUS;
+    }
+#endif
     if (SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 8000)
     {
         s.buttons |= 1ull << D3_PAD_ZL;
@@ -810,6 +831,14 @@ void d3_input_read(struct d3_pad_state * out)
 int d3_controller_scheme(void)
 {
     return g_scheme;
+}
+
+void d3_set_ps4_data(void)
+{
+    if (!g_ps4Data.exchange(true))
+    {
+        fprintf(stderr, "controller: the PS4's menu buttons (Options pauses, the touch pad or Share opens the inventory)\n");
+    }
 }
 
 void d3_controller_scheme_default(const char * scheme)

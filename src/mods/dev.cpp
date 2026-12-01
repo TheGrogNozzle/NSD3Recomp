@@ -1007,7 +1007,9 @@ void D3ModDevToolsUpdate()
     // In a game only; a key pressed before then waits.
     ActorCommonData * ptACD = CGameIsValid() ? ACDTryToGet(LocalPlayerACDGet()) : NULL;
     // D3_CUTSCENE=<act, 1 to 5> plays that act's cinematic once the hero is first in a game
-    // (for checking cutscenes at other frame rates).
+    // (for checking cutscenes at other frame rates). Only the act the hero is in works: each
+    // act's films are in an archive of its own (<locale>_Act<n>Cutscene.cpk) that the game
+    // opens only in that act, so another act's film is dropped as it fails to open.
     static bool bCutscenePlayed = false;
     Player * ptPrimary = ptACD ? LocalPlayerGetPrimary() : NULL;
     if (ptPrimary && !bCutscenePlayed && getenv("D3_CUTSCENE"))

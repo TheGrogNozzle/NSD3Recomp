@@ -20,6 +20,10 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               the rest) whose definition is the same on both and only the 16-byte header
               differs, written as they are. The Loose Files mod reads a PS4 header as the
               Switch's (src/mods/loose_files.cpp). About 1.1 GB.
+  --strings   the string lists the game asks a label of that the PS4's lack, for English,
+              Spanish and French: the first-run autosave notice, which the PS4 keeps under
+              its own label (AutosaveWarningScreenText_PS4), is added under the game's
+              (_Switch; STRING_ALIASES). The other lists are read from the archives.
   --ui        the 424 UI layouts with the Switch's header: 378 are the Switch's but for it,
               22 are laid out differently and 24 (the auction house) only the PS4 has.
   --materials the 3,823 materials (one is the PS4's alone). The PS4's also name normal maps (mostly the terrain's
@@ -75,7 +79,7 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               --sound compare with the Switch's files and are refused. For the PS4-only route:
 
                   python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --all-textures \
-                      --fonts --ui --materials --particles --models --soundbanks --shaders PROGRAMS
+                      --fonts --strings --ui --materials --particles --models --soundbanks --shaders PROGRAMS
 
 The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
@@ -1081,6 +1085,74 @@ def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
     print('sound banks: %d files written, %d left out; %d bank definitions' % (done, failed, defs))
 
 
+# --- string lists -----------------------------------------------------------------------
+
+# StringListDefinition (X/Common/Definitions/StringListDefinition.h), from the start of the
+# body: its StringTableEntry array's SerializeData at 0x18; each entry is 24 bytes, the text's
+# SerializeData at 8 and the label's hash (XHashKey) at 0x10. The texts follow the array, each
+# once and padded to 8 bytes.
+STL_ENTRIES = 0x18
+STL_ENTRY = 24
+# Labels the game asks for that a PS4 string list keeps under another label:
+# {list: [(the game's label hash, the PS4's label hash)]}, as XHashKey (h = h * 33 + c). The
+# first-run autosave notice (UIConsoleStartupFlow.cpp) asks ConsoleUI for
+# AutosaveWarningScreenText_Switch; the PS4's is AutosaveWarningScreenText_PS4.
+STRING_ALIASES = {'consoleui': [(0x28368814, 0xaa2967f9)]}
+
+
+def stl_entries(b):
+    """A string list's body -> [(label hash, text bytes with its NUL)]."""
+    off, size = struct.unpack_from('<II', b, STL_ENTRIES)
+    out = []
+    for e in range(off, off + size - size % STL_ENTRY, STL_ENTRY):
+        to, ts = struct.unpack_from('<II', b, e + 8)
+        out.append((struct.unpack_from('<I', b, e + 0x10)[0], bytes(b[to:to + ts])))
+    return out
+
+
+def stl_build(head, body, entries):
+    """The string list with these entries: body's fixed part, the array, then the texts."""
+    off = struct.unpack_from('<I', body, STL_ENTRIES)[0] or STL_ENTRIES + 16
+    fixed = bytearray(body[:off])
+    struct.pack_into('<II', fixed, STL_ENTRIES, off, len(entries) * STL_ENTRY)
+    table = bytearray()
+    texts = bytearray()
+    at = off + len(entries) * STL_ENTRY
+    at += -at % 8
+    where = {}  # each text once: entries with the same text share it, as the game's tools write them
+    for h, t in entries:
+        if t not in where:
+            texts += b'\0' * (-(at + len(texts)) % 8)
+            where[t] = at + len(texts)
+            texts += t
+        table += struct.pack('<QIIII', 0, where[t], len(t), h, 0)
+    pad = b'\0' * (-(off + len(table)) % 8)
+    return bytes(head) + bytes(fixed) + bytes(table) + pad + bytes(texts)
+
+
+def build_strings(arc, ps4, romfs, out, write, log):
+    """Each string list in STRING_ALIASES, for each of the PS4's languages, with the game's
+    labels added: StringList/<locale>/<sno>.stl."""
+    done = 0
+    for locale in FONT_LOCALES:
+        mine = locale.lower() + '_'
+        ps = game_files(arc, ps4, 'stringlist\\', lambda a: a in ARCHIVES or a.lower().startswith(mine), locale)
+        for name, aliases in sorted(STRING_ALIASES.items()):
+            k = 'stringlist\\%s.stl' % name
+            if k not in ps:
+                log.write('%s %s: no such string list\n' % (locale, name))
+                continue
+            d = arc.read(*ps[k])
+            entries = stl_entries(d[B:])
+            have = dict(entries)
+            added = [(game, have[theirs]) for game, theirs in aliases if game not in have and theirs in have]
+            log.write('%s %s: %d labels added\n' % (locale, ps[k][1], len(added)))
+            if added and write('StringList/%s/%d.stl' % (locale, struct.unpack_from('<i', d, B)[0]),
+                               stl_build(d[:B], d[B:], entries + added)):
+                done += 1
+    print('strings: %d string lists written (%s)' % (done, ', '.join(FONT_LOCALES)))
+
+
 # --- fonts ------------------------------------------------------------------------------
 
 # FontDefinition (X/Client/Definitions/FontDefinition.h), from the start of the body.
@@ -1396,6 +1468,7 @@ def main():
     ap.add_argument('--fonts', action='store_true', help='the fonts\' 1080- and 2160-line glyph sets')
     ap.add_argument('--data', action='store_true', help='the data files that differ only in their header (PS4-only route)')
     ap.add_argument('--materials', action='store_true', help='the materials, with the textures the game lacks taken out (PS4-only route)')
+    ap.add_argument('--strings', action='store_true', help='labels the game asks for that the PS4\'s string lists keep under others (PS4-only route)')
     ap.add_argument('--ui', action='store_true', help='the UI layouts, with the Switch\'s version (PS4-only route)')
     ap.add_argument('--particles', action='store_true', help='the particle systems, in the Switch\'s layout (PS4-only route)')
     ap.add_argument('--models', action='store_true', help='the models, in the Switch\'s layout (PS4-only route)')
@@ -1418,8 +1491,8 @@ def main():
     if a.remove:
         remove(out)
         return
-    if not (a.textures or a.all_textures or a.video or a.sound or a.fonts or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
-        ap.error('choose at least one of --textures, --all-textures, --video, --sound, --fonts, --data, --ui, --materials, --particles, '
+    if not (a.textures or a.all_textures or a.video or a.sound or a.fonts or a.strings or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
+        ap.error('choose at least one of --textures, --all-textures, --video, --sound, --fonts, --strings, --data, --ui, --materials, --particles, '
                  '--models, --soundbanks, --shaders')
     if (a.particles or a.models) and not os.path.exists(a.types):
         ap.error('--particles and --models need the 2.7.7 type tables, %s: run a build with D3_MOD_LOOSE_FILES=1 and '
@@ -1470,6 +1543,9 @@ def main():
         if a.fonts:
             part[0] = 'fonts'
             build_fonts(arc, ps4, romfs, out, write, log)
+        if a.strings:
+            part[0] = 'strings'
+            build_strings(arc, ps4, romfs, out, write, log)
         if a.data:
             part[0] = 'data'
             build_data(arc, ps4, romfs, out, write, log)
@@ -1499,7 +1575,7 @@ def main():
     # Files an earlier run of a part run again wrote and this one did not (left out this time);
     # the other parts' files stay.
     ran = set(written.values()) | {p for p, on in (
-        ('textures', a.textures or a.all_textures), ('fonts', a.fonts), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
+        ('textures', a.textures or a.all_textures), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
         ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
         ('cutscenes', a.video or a.sound)) if on}
     delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))

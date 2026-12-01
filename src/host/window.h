@@ -29,6 +29,10 @@ int d3_controller_scheme(void);
 // "xbox", "playstation" or "auto"); the Controller Icons mod sets it before the window
 // opens. The string must last.
 void d3_controller_scheme_default(const char * scheme);
+// The game is running from the PS4's data (tools/ps4): controllers then use the PS4's buttons
+// for the menus, as its help text and button pictures show (see window.cpp). The Loose Files
+// mod calls it once the game's file list shows the PS4's archives. Any thread.
+void d3_set_ps4_data(void);
 
 // Opens the window. Does nothing when D3_HEADLESS is set or no display is available.
 void d3_window_create(void);
