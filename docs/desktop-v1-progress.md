@@ -1,13 +1,58 @@
 # Diablo III 2.7.7 desktop v1: no-Switch worktree checkpoint
 
-**Current status: the PS4-only macOS preview renders the title screen.
-Strict bootstrap still stops at 605 unresolved SNO roles.** No Switch
-executable or RomFS was used in the title test. The earlier component and
-oracle checks below are retained as baselines.
+**Current status: the official PS4-only pack renders the title screen.
+Strict desktop bootstrap still rejects 417 unresolved fixed SNO roles.** Preview
+runs use an explicitly different scratch profile and are not evidence of a
+strict build. The earlier component and oracle checks below are baselines.
 
 Both `astra/no-switch-main` branches were based on their respective 2.7.7
 `dev` branch (Decomp `4065cf1`, Recomp `515c2de`). The normal Switch profile
 remains separate. See each worktree's Git log for the individual commits.
+
+## Official PS4-only pack
+
+- Recomp merged `8de2de7` as `77c177d`. Commit `e60b24b` allows a prebuilt
+  pack under `D3_NO_SWITCH` only when its `ps4pack.txt` contains the exact
+  full-pack marker. Both configure and startup reject an unmarked pack,
+  including per-part-only markers; the runtime rechecks environment
+  overrides. The legacy in-build packer and its removal rule do not run
+  in this profile. Eight Recomp Python tests and the native PCM probe passed.
+- The official command uses descriptors dumped by the compiled desktop
+  preview, not a Switch donor. The game root contains only 135 links into
+  the local PS4 base/update archives. The private preview was built with
+  `D3_NO_SWITCH=ON`, `D3_MOD_LOOSE_FILES=1` and an empty `D3_SIZE_HINTS`.
+  Neither the Switch-data extraction target nor the Vorbis extraction
+  rule appears in its Ninja graph. The strict configure still refuses a
+  checkout without the completed desktop manifest.
+- The official pack produced 137,771 files (29 GiB) outside both worktrees
+  without `--data`. Its manifest carries the full pack marker and all eight
+  part markers. The shader tool translated 1,373 of 1,378 programs; all five
+  failures were constant-buffer planning errors. Both authored Metal files
+  were copied beside the translations. No changes were made to the protected
+  converter or renderer sources.
+- Decomp `99c645c` and `5a81f28` resolve 18 more roles than the prior 1,587.
+  The actual desktop bootstrap resolves 1,605 of 2,034 fixed roles, with 12
+  explicit exclusions, 116 extras, and 417 unresolved. Strict bootstrap
+  exits without installing any outputs; no incomplete manifest is accepted.
+  Fourteen focused SNO tests passed. The scratch Switch oracle matched 1,447
+  typed names at `99c645c` and all three additions at `5a81f28`. The menu
+  filigree actor remains unresolved: no corresponding typed PS4 asset was
+  found, and an unrelated actor was not substituted.
+- The first official-pack launch rendered the autosave and title art,
+  including the first-run license dialog. A timed press inadvertently
+  advanced that dialog before it was identified. The preview was stopped
+  and that disposable save folder was set aside permanently. Do not script
+  the first-run license confirmation without explicit approval. No hero data
+  was written in this run. The autosave notice still requests the missing
+  Switch-specific text key. A part-only test pack was rejected by both the
+  actual preview build's CMake gate and the linked executable; startup
+  refused it before initializing a save.
+- A second single-instance launch with no scripted input, using a different
+  fresh save directory, rendered “Press Any Button,” version C2.7.7.92380.
+  The run ended at the title after 28 seconds. Hero creation, town, combat,
+  and gameplay save/reload await a reviewed first-run confirmation. A
+  scratch save inspector tested all six requested field categories on
+  synthetic input; this is not a live persistence result.
 
 ## Loose Files merge and title-screen follow-up
 
@@ -52,15 +97,11 @@ group mismatches. The actual strict invocation still exits before writing
 a manifest. Nine focused SNO tests and the generated C++ registration probe
 passed.
 
-**Handoff:** The existing pack CLI in `tools/ps4/ps4pack.py` still treats
-`--game` as a Switch donor for versions, texture membership and fonts;
-pointing it at the PS4 tree does not replace that dependency. Add an
-explicit standalone PS4 mode that takes host group versions from source
-or the built host, validates them for each conversion, uses the converted
-PS4 texture set for materials, and emits native PS4-only font atlases.
-No changes to the merged header hook, FS or Metal were needed to reach
-title. Track untranslated shaders and the autosave string separately.
-No protected paths were edited outside the requested merge.
+**Historical handoff:** This run demonstrated title using the existing
+converters, but did not demonstrate the official pack CLI. The temporary
+adapter was discarded. No changes to the merged header hook, FS or Metal
+were needed to reach title. The untranslated shaders and the autosave
+string remain separate issues.
 
 ## Updated PS4 archive and link follow-up
 
