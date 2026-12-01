@@ -33,6 +33,9 @@ endif()
 # _FORTIFY_SOURCE=0: macOS otherwise turns memcpy and friends into macros, and
 # middleware uses those names in declarations.
 target_compile_definitions(d3_decomp_flags INTERFACE NDEBUG NON_MATCHING _FORTIFY_SOURCE=0)
+if(D3_NO_SWITCH)
+    target_compile_definitions(d3_decomp_flags INTERFACE D3_NO_SWITCH=1)
+endif()
 # `char` is signed in the game's own code. Libraries that differ are set below.
 target_compile_options(d3_decomp_flags INTERFACE -fsigned-char -fno-strict-aliasing
     $<$<COMPILE_LANGUAGE:CXX>:-std=c++11 -fno-exceptions -fno-rtti>
@@ -987,6 +990,11 @@ set_source_files_properties(${_ogg_sources} TARGET_DIRECTORY d3_decomp PROPERTIE
 # LibTomCrypt 1.10 / LibTomMath 0.38, configured as in the decomp.
 set(_tom "${_contrib}/DemonWare/external")
 file(GLOB_RECURSE _tom_sources CONFIGURE_DEPENDS "${_tom}/libtomcrypt/src/*.c" "${_tom}/libtommath/*.c")
+if(D3_NO_SWITCH)
+    set(_desktop_link_data "${PROJECT_SOURCE_DIR}/src/desktop/link_data.c")
+    target_sources(d3_decomp PRIVATE "${_desktop_link_data}")
+    list(APPEND _tom_sources "${_desktop_link_data}")
+endif()
 set_source_files_properties(${_tom_sources} TARGET_DIRECTORY d3_decomp PROPERTIES
     COMPILE_DEFINITIONS "LTC_SOURCE;ARGTYPE=3;LTC_NO_TEST;LTM_DESC;LTC_NO_CIPHERS;DES;RIJNDAEL;LTC_NO_HASHES;SHA512;SHA384;SHA256;SHA224;SHA1;MD5;TIGER;LTC_NO_PRNGS;YARROW;FORTUNA;YARROW_AES=3;FORTUNA_POOLS=32;FORTUNA_WD=10;XMALLOC=libTomCryptMalloc;XREALLOC=libTomCryptRealloc;XCALLOC=libTomCryptCalloc;XFREE=libTomCryptFree;XQSORT=libTomCryptQsort"
     INCLUDE_DIRECTORIES "${_tom}/libtomcrypt/upstream-headers;${_tom}/libtommath")
