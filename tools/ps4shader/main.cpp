@@ -1,0 +1,610 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// PS4 shader translator: Gnm programs (from extract.py) to SPIR-V with shadPS4's recompiler,
+// then to Metal Shading Language with SPIRV-Cross.
+//
+//   ps4shader OUT_DIR FILE.gnm...
+//
+// Each FILE.gnm comes with FILE.plan (prepare.py), which says where each of the program's
+// PS4 slots goes in the Switch renderer's layout; FILE is the Switch shader's hash, so
+// OUT_DIR/FILE.metal is found by the renderer in place of the Switch translation.
+//
+// The translator reads descriptors while it works, so stand-in ones are built: textures of
+// the type the plan gives, float4 constant buffers, and a fetch shader written from the
+// program's vertex inputs. Each stand-in carries its Gnm slot number, so the resources the
+// translator finds can be traced back to slots and bound where the plan says.
+// Writes OUT_DIR/<name>.metal (and <name>.srt, the pointer walk, if any) and prints one line
+// per program: "ok NAME" or "fail NAME: reason".
+
+#include <algorithm>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "shader_recompiler/backend/bindings.h"
+#include "shader_recompiler/backend/spirv/emit_spirv.h"
+#include "shader_recompiler/info.h"
+#include "shader_recompiler/params.h"
+#include "shader_recompiler/profile.h"
+#include "shader_recompiler/recompiler.h"
+#include "shader_recompiler/runtime_info.h"
+#include "srt_program.h"
+#include "video_core/amdgpu/regs_primitive.h"
+#include "video_core/amdgpu/regs_shader.h"
+#include "video_core/amdgpu/resource.h"
+
+#include "spirv_msl.hpp"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+enum Usage : u8 {
+    ImmResource = 0x00,
+    ImmSampler = 0x01,
+    ImmConstBuffer = 0x02,
+    ImmVertexBuffer = 0x03,
+    SubPtrFetchShader = 0x12,
+    PtrResourceTable = 0x13,
+    PtrSamplerTable = 0x15,
+    PtrConstBufferTable = 0x16,
+    PtrVertexBufferTable = 0x17,
+    PtrExtendedUserData = 0x1b,
+};
+
+struct Slot {
+    u8 type, api, reg, flags;
+};
+
+struct VsInput {
+    u8 semantic, vgpr, size, pad;
+};
+
+struct Program {
+    std::string name;
+    bool pixel;
+    std::vector<u32> code;
+    u32 rsrc1, rsrc2;
+    // vertex
+    u32 vs_out_config, pos_format, pa_cl_vs_out_cntl;
+    std::vector<VsInput> inputs;
+    // pixel
+    u32 z_format, col_format, ps_input_ena, ps_input_addr, ps_in_control, db_shader_control;
+    std::vector<Slot> slots;
+    u64 hash;
+    // plan
+    std::map<u32, u32> cb, samp;                  // PS4 slot -> Metal index
+    std::map<u32, std::pair<u32, u32>> tex;       // PS4 slot -> (Metal index, dimension)
+    std::vector<std::pair<u32, bool>> in;         // vertex input -> (location, unsigned)
+    std::vector<u32> param;                       // pixel input -> vertex output
+    std::vector<u32> lights;                      // Metal indices of CBLights, in the PS4 layout
+    std::vector<std::pair<u32, std::string>> stubs;  // stand-in texture units and their kind
+};
+
+std::string ReadPlan(const fs::path& path, Program& p) {
+    std::ifstream f(path);
+    if (!f) {
+        return "no plan";
+    }
+    std::string line;
+    while (std::getline(f, line)) {
+        std::istringstream in(line);
+        std::string what;
+        in >> what;
+        u32 a = 0, b = 0, c = 0;
+        if (what == "cb" && in >> a >> b) {
+            p.cb[a] = b;
+            std::string kind;
+            if (in >> kind && kind == "lights") {
+                p.lights.push_back(b);
+            }
+        } else if (what == "samp" && in >> a >> b) {
+            p.samp[a] = b;
+        } else if (what == "tex" && in >> a >> b >> c) {
+            p.tex[a] = {b, c};
+        } else if (what == "in" && in >> a >> b) {
+            std::string type;
+            in >> type;
+            p.in.resize(std::max<size_t>(p.in.size(), a + 1));
+            p.in[a] = {b, type == "uint"};
+        } else if (what == "stub" && in >> a) {
+            std::string kind;
+            in >> kind;
+            p.stubs.emplace_back(a, kind);
+        } else if (what == "param" && in >> a >> b) {
+            p.param.resize(std::max<size_t>(p.param.size(), a + 1));
+            p.param[a] = b;
+        }
+    }
+    return {};
+}
+
+u32 Word(const std::vector<u8>& b, size_t at) {
+    u32 v;
+    std::memcpy(&v, b.data() + at, 4);
+    return v;
+}
+
+std::string Parse(const fs::path& path, Program& p) {
+    std::ifstream f(path, std::ios::binary);
+    std::vector<u8> b((std::istreambuf_iterator<char>(f)), {});
+    if (b.size() < 0x80 || std::memcmp(b.data(), "Shdr", 4) != 0) {
+        return "not a Gnm program";
+    }
+    const size_t k = b.size() - 0x20;
+    if (std::memcmp(b.data() + k, "OrbShdr", 7) != 0) {
+        return "no OrbShdr footer";
+    }
+    p.name = path.stem().string();
+    p.pixel = b[8] == 2;
+    const u32 length = Word(b, k + 8) >> 8;
+    const u8 chunk_base = b[k + 12], nslots = b[k + 13];
+    p.hash = u64(Word(b, k + 16)) | u64(Word(b, k + 20)) << 32;
+    const size_t s0 = k - chunk_base * 4 - nslots * 4;
+    for (u32 i = 0; i < nslots; i++) {
+        p.slots.push_back({b[s0 + i * 4], b[s0 + i * 4 + 1], b[s0 + i * 4 + 2], b[s0 + i * 4 + 3]});
+    }
+    size_t code = 0x18;
+    while (code + 4 <= k && Word(b, code) != 0xBEEB03FF) {
+        code += 4;
+    }
+    if (code + length > k) {
+        return "code not found";
+    }
+    p.code.resize(length / 4);
+    std::memcpy(p.code.data(), b.data() + code, length);
+
+    p.rsrc1 = Word(b, 0x20);
+    p.rsrc2 = Word(b, 0x24);
+    if (!p.pixel) {
+        p.vs_out_config = Word(b, 0x28);
+        p.pos_format = Word(b, 0x2c);
+        p.pa_cl_vs_out_cntl = Word(b, 0x30);
+        const u8 ninputs = b[0x34], nexports = b[0x35];
+        // Then the usage slots (4 bytes each), the inputs, and the exports (2 bytes each,
+        // padded to a multiple of 4).
+        const size_t in0 = code - ((nexports * 2 + 3) & ~3u) - ninputs * 4;
+        for (u32 i = 0; i < ninputs; i++) {
+            VsInput in;
+            std::memcpy(&in, b.data() + in0 + i * 4, 4);
+            p.inputs.push_back(in);
+        }
+    } else {
+        p.z_format = Word(b, 0x28);
+        p.col_format = Word(b, 0x2c);
+        p.ps_input_ena = Word(b, 0x30);
+        p.ps_input_addr = Word(b, 0x34);
+        p.ps_in_control = Word(b, 0x38);
+        p.db_shader_control = Word(b, 0x40);
+    }
+    return {};
+}
+
+// Guest memory the user data points at. It is all host memory; shadPS4 reads it through
+// 48-bit pointers, which arm64 user-space addresses fit.
+struct Guest {
+    std::array<u32, 16> user_data{};
+    std::vector<u32> eud = std::vector<u32>(256);
+    std::vector<u32> fetch;
+    std::vector<u32> vb_table = std::vector<u32>(4 * 32);
+    std::vector<u32> res_table = std::vector<u32>(8 * 128);
+    std::vector<u32> samp_table = std::vector<u32>(4 * 16);
+    std::vector<u32> cb_table = std::vector<u32>(4 * 20);
+};
+
+void PutPtr(u32* at, const void* p) {
+    const u64 v = reinterpret_cast<u64>(p);
+    std::memcpy(at, &v, 8);
+}
+
+// Stand-in descriptors carry their Gnm slot: buffers and textures in their address,
+// samplers in the (unused) border colour pointer.
+constexpr u64 kTagBase = 0x100000;
+
+void Texture(u32* at, u32 slot, u32 dim) {
+    AmdGpu::Image t{};
+    t.base_address = kTagBase + slot;
+    t.data_format = u64(AmdGpu::DataFormat::Format8_8_8_8);
+    t.num_format = u64(AmdGpu::NumberFormat::Unorm);
+    t.width = 255;
+    t.height = 255;
+    t.dst_sel_x = 4;
+    t.dst_sel_y = 5;
+    t.dst_sel_z = 6;
+    t.dst_sel_w = 7;
+    t.type = u64(dim == 4   ? AmdGpu::ImageType::Cube
+                 : dim == 3 ? AmdGpu::ImageType::Color3D
+                            : AmdGpu::ImageType::Color2D);
+    t.depth = dim == 3 ? 15 : 0;
+    t.last_array = dim == 4 ? 5 : 0;
+    t.pitch = 255;
+    std::memcpy(at, &t, 32);
+}
+
+// Constant buffers are described the way Gnm's initAsConstantBuffer does: 16-byte elements.
+// A shader indexing one (bones) loads with idxen, address = index * stride + offset, so a
+// stride of 0 would put every bone at the first.
+constexpr u32 kCbStride = 16, kCbRecords = 0x10000 / kCbStride;
+
+void Buffer(u32* at, u32 stride, u32 records, u32 slot = 0, bool uint = false) {
+    AmdGpu::Buffer v{};
+    v.base_address = kTagBase + slot;
+    v.stride = stride;
+    v.num_records = records;
+    v.dst_sel_x = 4;
+    v.dst_sel_y = 5;
+    v.dst_sel_z = 6;
+    v.dst_sel_w = 7;
+    v.num_format = u32(uint ? AmdGpu::NumberFormat::Uint : AmdGpu::NumberFormat::Float);
+    v.data_format = u32(AmdGpu::DataFormat::Format32_32_32_32);
+    std::memcpy(at, &v, 16);
+}
+
+void Sampler(u32* at, u32 slot) {
+    std::memset(at, 0, 16);
+    at[3] = slot + 1; // border_color_ptr
+}
+
+// s_load_dwordx4 / buffer_load_format per input, then s_setpc_b64 s[0:1].
+void FetchShader(const Program& p, Guest& g, u32 vb_sgpr) {
+    u32 i = 0;
+    for (const VsInput& in : p.inputs) {
+        const u32 sdst = 8 + 4 * i;
+        g.fetch.push_back(0xC0000000u | 2u << 22 | sdst << 15 | (vb_sgpr / 2) << 9 | 1u << 8 |
+                          (4 * i));
+        g.fetch.push_back(0xBF8C0000u | 0x7f); // s_waitcnt lgkmcnt(0)
+        const u32 op = std::clamp<u32>(in.size, 1, 4) - 1; // buffer_load_format_x..xyzw
+        g.fetch.push_back(0xE0000000u | op << 18 | 1u << 13);
+        g.fetch.push_back(0u | u32(in.vgpr) << 8 | (sdst / 4) << 16 | 0x80u << 24);
+        Buffer(&g.vb_table[4 * i], 16, 1024, 0, i < p.in.size() && p.in[i].second);
+        i++;
+    }
+    g.fetch.push_back(0xBF8C0000u); // s_waitcnt 0
+    g.fetch.push_back(0xBE802000u); // s_setpc_b64 s[0:1]
+}
+
+void UserData(const Program& p, Guest& g) {
+    const auto dim = [&](u32 slot) { return p.tex.count(slot) ? p.tex.at(slot).second : 2u; };
+    for (u32 i = 0; i < g.res_table.size() / 8; i++) {
+        Texture(&g.res_table[8 * i], i, dim(i));
+    }
+    for (u32 i = 0; i < g.cb_table.size() / 4; i++) {
+        Buffer(&g.cb_table[4 * i], kCbStride, kCbRecords, i);
+    }
+    for (u32 i = 0; i < g.samp_table.size() / 4; i++) {
+        Sampler(&g.samp_table[4 * i], i);
+    }
+    u32 vb_reg = 0;
+    for (const Slot& s : p.slots) {
+        if (s.type == PtrVertexBufferTable) {
+            vb_reg = s.reg;
+        }
+    }
+    for (const Slot& s : p.slots) {
+        u32* at = s.reg < 16 ? &g.user_data[s.reg] : &g.eud[s.reg - 16];
+        switch (s.type) {
+        case ImmResource:
+            if (s.flags & 1) {
+                Texture(at, s.api, dim(s.api));
+            } else {
+                Buffer(at, 0, 0x10000, s.api);
+            }
+            break;
+        case ImmSampler:
+            Sampler(at, s.api);
+            break;
+        case ImmConstBuffer:
+        case ImmVertexBuffer:
+            Buffer(at, kCbStride, kCbRecords, s.api);
+            break;
+        case SubPtrFetchShader:
+            FetchShader(p, g, vb_reg);
+            PutPtr(at, g.fetch.data());
+            break;
+        case PtrResourceTable:
+            PutPtr(at, g.res_table.data());
+            break;
+        case PtrSamplerTable:
+            PutPtr(at, g.samp_table.data());
+            break;
+        case PtrConstBufferTable:
+            PutPtr(at, g.cb_table.data());
+            break;
+        case PtrVertexBufferTable:
+            PutPtr(at, g.vb_table.data());
+            break;
+        case PtrExtendedUserData:
+            PutPtr(at, g.eud.data());
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+Shader::Profile MetalProfile() {
+    return Shader::Profile{
+        .max_viewport_width = 16384,
+        .max_viewport_height = 16384,
+        .max_shared_memory_size = 32768,
+        .supported_spirv = 0x00010500,
+        .subgroup_size = 32,
+        .support_int8 = true,
+        .support_int16 = true,
+        .support_int64 = true,
+        .support_float16 = true,
+        .support_float64 = false,
+        .supports_image_load_store_lod = true,
+        .needs_unorm_fixup = true,
+    };
+}
+
+void RuntimeFor(const Program& p, Shader::RuntimeInfo& rt) {
+    using namespace Shader;
+    rt.Initialize(p.pixel ? HwStage::Fragment : HwStage::Vertex,
+                  p.pixel ? SwStage::Fragment : SwStage::Vertex);
+    rt.props.fp_round_mode32 = AmdGpu::FpRoundMode((p.rsrc1 >> 12) & 3);
+    rt.props.fp_round_mode16_64 = AmdGpu::FpRoundMode((p.rsrc1 >> 14) & 3);
+    rt.props.fp_denorm_mode32 = AmdGpu::FpDenormMode((p.rsrc1 >> 16) & 3);
+    rt.props.fp_denorm_mode16_64 = AmdGpu::FpDenormMode((p.rsrc1 >> 18) & 3);
+    rt.props.num_allocated_vgprs = ((p.rsrc1 & 0x3f) + 1) * 4;
+    rt.props.num_user_data = (p.rsrc2 >> 1) & 0x1f;
+    rt.props.dx10_clamp = (p.rsrc1 >> 21) & 1;
+    if (!p.pixel) {
+        rt.props.num_input_vgprs = (p.rsrc1 >> 24) & 3;
+        AmdGpu::VsOutputControl ctl;
+        std::memcpy(&ctl, &p.pa_cl_vs_out_cntl, 4);
+        u32 n = 0;
+        auto& o = rt.hw.vs.outputs;
+        if (ctl.vs_out_misc_enable) {
+            o[n][0] = ctl.use_vtx_point_size ? Output::PointSize : Output::None;
+            o[n][1] = Output::None;
+            o[n][2] = ctl.use_vtx_render_target_idx ? Output::RenderTargetIndex : Output::None;
+            o[n][3] = ctl.use_vtx_viewport_idx ? Output::ViewportIndex : Output::None;
+            n++;
+        }
+        if (ctl.vs_out_ccdist0_enable) {
+            for (u32 i = 0; i < 4; i++) {
+                o[n][i] = ctl.IsClipDistEnabled(i) ? Output(u32(Output::ClipDist0) + i)
+                                                   : Output::None;
+            }
+            n++;
+        }
+        rt.hw.vs.num_outputs = n;
+    } else {
+        auto& fs = rt.hw.fs;
+        std::memcpy(&fs.en_flags, &p.ps_input_ena, sizeof(fs.en_flags));
+        std::memcpy(&fs.addr_flags, &p.ps_input_addr, sizeof(fs.addr_flags));
+        fs.num_inputs = p.ps_in_control & 0x3f;
+        for (u32 i = 0; i < fs.num_inputs; i++) {
+            fs.inputs[i] = {.param_index = u16(i < p.param.size() ? p.param[i] : i)};
+        }
+        for (u32 i = 0; i < MaxColorBuffers; i++) {
+            fs.color_buffers[i] = PsColorBuffer{
+                .swizzle = AmdGpu::IdentityMapping.raw,
+                .num_class = u16(AmdGpu::NumberClass::Float),
+                .export_format = u16((p.col_format >> (4 * i)) & 0xf),
+            };
+        }
+        fs.z_export_format = AmdGpu::ShaderExportFormat(p.z_format & 0xf);
+        // DB_SHADER_CONTROL: z export bit 0, stencil exports bits 1-2, coverage-to-mask bit 7,
+        // mask export bit 8. shadPS4 packs them as z | stencil << 1 | mask << 2 | coverage << 3.
+        const u32 db = p.db_shader_control;
+        fs.mrtz_mask = (db & 1) | (((db >> 1) | (db >> 2)) & 1) << 1 | ((db >> 8) & 1) << 2 |
+                       ((db >> 7) & 1) << 3;
+        fs.num_samples = 1;
+    }
+}
+
+std::string Translate(const Program& p, const fs::path& out) {
+    Guest g;
+    UserData(p, g);
+    Shader::ShaderParams params{
+        .user_data = std::span<const u32, 16>(g.user_data),
+        .code = std::span<const u32>(p.code),
+        .hash = p.hash,
+    };
+    const auto hw = p.pixel ? Shader::HwStage::Fragment : Shader::HwStage::Vertex;
+    const auto sw = p.pixel ? Shader::SwStage::Fragment : Shader::SwStage::Vertex;
+    Shader::Info info(hw, sw, params);
+    Shader::RuntimeInfo rt{};
+    RuntimeFor(p, rt);
+    const Shader::Profile profile = MetalProfile();
+    Shader::Pools pools;
+    std::vector<u32> spv;
+    try {
+        const auto program = Shader::TranslateProgram(params.code, pools, info, rt, profile);
+        Shader::Backend::Bindings binding{};
+        spv = Shader::Backend::SPIRV::EmitSPIRV(profile, rt, program, binding);
+    } catch (const std::exception& e) {
+        return std::string("translate: ") + e.what();
+    }
+    const auto& srt = Ps4Shader::LastSrtProgram();
+    if (!srt.steps.empty()) {
+        std::ofstream f(out / (p.name + ".srt"));
+        f << "flat " << srt.flat_size_dw << "\n";
+        for (const auto& n : srt.nodes) {
+            f << "node " << int(n.kind) << " " << n.imm << " " << n.a << " " << n.b << " " << n.c
+              << "\n";
+        }
+        for (const auto& s : srt.steps) {
+            f << "step " << int(s.op) << " " << s.expr << " " << s.dst << "\n";
+        }
+    }
+    // The bindings shadPS4 gave (EmitContext::DefineBuffers, DefineImagesAndSamplers),
+    // traced to Gnm slots through the stand-ins' tags and placed where the plan says.
+    const auto model = p.pixel ? spv::ExecutionModelFragment : spv::ExecutionModelVertex;
+    std::vector<spirv_cross::MSLResourceBinding> binds;
+    u32 unified = 0;
+    for (const auto& b : info.buffers) {
+        const u32 binding = unified++;
+        if (b.buffer_type == Shader::BufferType::ClipPlanes) {
+            // Added to every vertex shader; read only when user clip planes are enabled,
+            // which this game never does.
+            spirv_cross::MSLResourceBinding r;
+            r.stage = model;
+            r.desc_set = 0;
+            r.binding = binding;
+            r.count = 1;
+            r.basetype = spirv_cross::SPIRType::Struct;
+            r.msl_buffer = 29;
+            binds.push_back(r);
+            continue;
+        }
+        if (b.buffer_type != Shader::BufferType::Guest) {
+            return "special buffer " + std::to_string(int(b.buffer_type));
+        }
+        const u64 slot = b.GetSharp(info).base_address - kTagBase;
+        if (!p.cb.count(u32(slot))) {
+            return "constant buffer slot " + std::to_string(slot) + " is not in the plan";
+        }
+        spirv_cross::MSLResourceBinding r;
+        r.stage = model;
+        r.desc_set = 0;
+        r.binding = binding;
+        r.count = 1;
+        r.basetype = spirv_cross::SPIRType::Struct;
+        r.msl_buffer = p.cb.at(u32(slot));
+        binds.push_back(r);
+    }
+    for (const auto& img : info.images) {
+        const u32 binding = unified;
+        unified += img.NumBindings(info);
+        const u64 slot = img.GetSharp(info).base_address - kTagBase;
+        if (!p.tex.count(u32(slot))) {
+            return "texture slot " + std::to_string(slot) + " is not in the plan";
+        }
+        spirv_cross::MSLResourceBinding r;
+        r.stage = model;
+        r.desc_set = 0;
+        r.binding = binding;
+        r.count = 1;
+        r.basetype = spirv_cross::SPIRType::Image;
+        r.msl_texture = p.tex.at(u32(slot)).first;
+        binds.push_back(r);
+    }
+    for (const auto& smp : info.samplers) {
+        const u32 binding = unified++;
+        const auto sharp = smp.GetSharp(info);
+        u32 words[4];
+        std::memcpy(words, &sharp, 16);
+        const u32 slot = (words[3] & 0xfff) - 1;
+        if (!p.samp.count(slot)) {
+            return "sampler slot " + std::to_string(slot) + " is not in the plan";
+        }
+        spirv_cross::MSLResourceBinding r;
+        r.stage = model;
+        r.desc_set = 0;
+        r.binding = binding;
+        r.count = 1;
+        r.basetype = spirv_cross::SPIRType::Sampler;
+        r.msl_sampler = p.samp.at(slot);
+        binds.push_back(r);
+    }
+    try {
+        spirv_cross::CompilerMSL msl(spv);
+        auto opts = msl.get_msl_options();
+        opts.platform = spirv_cross::CompilerMSL::Options::macOS;
+        opts.set_msl_version(3, 0);
+        msl.set_msl_options(opts);
+        for (auto& r : binds) {
+            msl.add_msl_resource_binding(r);
+        }
+        // shadPS4's push constants (unused by these shaders) go out of the renderer's way.
+        spirv_cross::MSLResourceBinding push;
+        push.stage = model;
+        push.desc_set = spirv_cross::kPushConstDescSet;
+        push.binding = spirv_cross::kPushConstBinding;
+        push.basetype = spirv_cross::SPIRType::Struct;
+        push.count = 1;
+        push.msl_buffer = 30;
+        msl.add_msl_resource_binding(push);
+        if (!p.pixel) {
+            for (const auto& v : msl.get_shader_resources().stage_inputs) {
+                const u32 loc = msl.get_decoration(v.id, spv::DecorationLocation);
+                if (loc >= p.in.size()) {
+                    return "vertex input " + std::to_string(loc) + " is not in the plan";
+                }
+                msl.set_decoration(v.id, spv::DecorationLocation, p.in[loc].first);
+            }
+        }
+        msl.rename_entry_point("main", p.pixel ? "d3_fragment" : "d3_vertex", model);
+        const std::string src = msl.compile();
+        std::ofstream f(out / (p.name + ".metal"));
+        for (u32 b : p.lights) {
+            f << "// d3-ps4 lights " << b << "\n";   // the renderer converts this buffer
+        }
+        for (const auto& [unit, kind] : p.stubs) {
+            f << "// d3-ps4 stub " << unit << " " << kind << "\n";   // the renderer binds a stand-in
+        }
+        f << src;
+    } catch (const std::exception& e) {
+        return std::string("msl: ") + e.what();
+    }
+    return {};
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: ps4shader OUT_DIR FILE.gnm...\n");
+        return 2;
+    }
+    const fs::path out = argv[1];
+    fs::create_directories(out);
+    int ok = 0, failed = 0;
+    for (int i = 2; i < argc; i++) {
+        const fs::path in = argv[i];
+        // One child per program, so a crash in the recompiler costs one shader only.
+        int fds[2];
+        if (pipe(fds) != 0) {
+            return 1;
+        }
+        const pid_t pid = fork();
+        if (pid == 0) {
+            close(fds[0]);
+            Program p;
+            std::string err = ReadPlan(fs::path(in).replace_extension(".plan"), p);
+            if (err.empty()) {
+                err = Parse(in, p);
+            }
+            if (err.empty()) {
+                err = Translate(p, out);
+            }
+            if (!err.empty()) {
+                (void)!write(fds[1], err.data(), err.size());
+            }
+            _exit(err.empty() ? 0 : 1);
+        }
+        close(fds[1]);
+        std::string msg;
+        char buf[512];
+        for (ssize_t n; (n = read(fds[0], buf, sizeof(buf))) > 0;) {
+            msg.append(buf, n);
+        }
+        close(fds[0]);
+        int status = 0;
+        waitpid(pid, &status, 0);
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            std::printf("ok %s\n", in.stem().c_str());
+            ok++;
+        } else {
+            if (WIFSIGNALED(status)) {
+                msg = "signal " + std::to_string(WTERMSIG(status));
+            }
+            std::replace(msg.begin(), msg.end(), '\n', ' ');
+            std::printf("fail %s: %s\n", in.stem().c_str(), msg.c_str());
+            failed++;
+        }
+        std::fflush(stdout);
+    }
+    std::fprintf(stderr, "%d ok, %d failed\n", ok, failed);
+    return failed ? 1 : 0;
+}

@@ -133,8 +133,11 @@ set_source_files_properties(src/gfx/metal/nvn_metal.mm PROPERTIES COMPILE_OPTION
 set(D3_SAVE_DIR "${PROJECT_SOURCE_DIR}/save/2.7.7" CACHE PATH "Folder for save data")
 # Translated shaders, made from the player's own game data. Ignored by git.
 set(D3_SHADER_CACHE "${PROJECT_SOURCE_DIR}/cache/shaders-2.7.7" CACHE PATH "Folder for translated shaders")
+# PS4 shaders translated by tools/ps4shader, named after the Switch shaders they replace.
+# Empty: the Switch shaders only. The environment's D3_PS4_SHADERS overrides it.
+set(D3_PS4_SHADERS "" CACHE PATH "Folder of PS4 shaders translated by tools/ps4shader (empty: none)")
 target_compile_definitions(d3_platform PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_DEFAULT_SAVE_DIR="${D3_SAVE_DIR}"
-    D3_DEFAULT_SHADER_CACHE="${D3_SHADER_CACHE}")
+    D3_DEFAULT_SHADER_CACHE="${D3_SHADER_CACHE}" D3_DEFAULT_PS4_SHADERS="${D3_PS4_SHADERS}")
 # The PS4 pack (D3_PS4_PACK, cmake/DecompSources.cmake): tools/ps4/ps4pack.py writes the chosen
 # parts to the save folder's loose/ when the choice (or the tool) changes, deleting the files
 # of parts no longer chosen; with none chosen, a pack made before is removed.

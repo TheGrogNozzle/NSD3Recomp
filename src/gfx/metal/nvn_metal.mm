@@ -23,6 +23,7 @@
 #include "../null/nvn_null.h"
 #include "host/window.h"
 
+#include <unordered_map>
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -48,11 +49,11 @@ namespace {
 
 // ---- statistics (D3_METAL_STATS=1) ----
 
-enum Stat { kDrawn, kNoShader, kNoPipeline, kNoBuffer, kNoTarget, kUnsupported, kStatCount };
+enum Stat { kDrawn, kNoShader, kNoPipeline, kNoBuffer, kNoTarget, kUnsupported, kDrawnPs4, kStatCount };
 unsigned g_stats[kStatCount];
 const char * const kStatNames[kStatCount] = {"drawn", "skipped: shader not translated", "skipped: pipeline rejected",
                                              "skipped: data not in a known memory pool", "skipped: no render target",
-                                             "skipped: primitive or index type not supported"};
+                                             "skipped: primitive or index type not supported", "drawn with PS4 shaders"};
 
 // ---- formats ----
 
@@ -169,6 +170,11 @@ static_assert(sizeof(AttribState) == 4 && sizeof(StreamState) == 8 && sizeof(Ble
 
 struct ProgramState {               // Program is 0xc0 bytes
     void * function;                // retained id<MTLFunction>, null if the shader has no translation
+    void * ps4Function;             // retained id<MTLFunction> of the PS4 shader for it, or null (see Ps4FunctionFor)
+    int ps4Looked;                  // ps4Function has been looked for (on the first draw that could use it)
+    uint32_t ps4Lights;             // bit n: Metal buffer n is CBLights, read in the PS4 layout (see LightsPs4)
+    uint16_t ps4Stubs;              // bit n: texture/sampler unit n is a stand-in (see StubTexture)
+    uint8_t ps4StubKind[16];        // its kind, a StubKind
     int stage;                      // 0 vertex, 1 fragment
     const void * literals;          // the shader's pool of literal constants (its c[1])
     uint32_t literalSize;
@@ -1149,6 +1155,195 @@ id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBy
     return function;
 }
 
+// PS4 shaders (tools/ps4shader): the PS4 version of a Switch shader, translated to Metal and
+// laid out like the Switch translations (same buffers, textures, attributes), named by the
+// Switch shader's hash. Varyings only match between two PS4 shaders, so a draw uses them
+// when both of its shaders have one (UsePs4).
+NSMutableDictionary<NSNumber *, id> * g_ps4Functions;
+// What the header lines of a PS4 shader's .metal say (tools/ps4shader/main.cpp writes them).
+struct Ps4Info
+{
+    uint32_t lights;
+    uint16_t stubs;
+    uint8_t stubKind[16];
+};
+std::unordered_map<uint64_t, Ps4Info> g_ps4Info;
+
+// Stand-ins for textures only the PS4 build has, so its shader draws as the Switch one does.
+enum StubKind : uint8_t { kStubWhite, kStubFlatNormal, kStubKinds };
+
+id<MTLFunction> Ps4FunctionFor(uint64_t hash, int stage, Ps4Info * info)
+{
+    static NSString * folder;
+    static bool looked;
+    if (!looked)
+    {
+        looked = true;
+        const char * env = getenv("D3_PS4_SHADERS");
+        const char * path = env ? env : D3_DEFAULT_PS4_SHADERS;
+        folder = path && *path ? @(path) : nil;
+        if (folder)
+        {
+            fprintf(stderr, "metal: PS4 shaders from %s\n", path);
+        }
+    }
+    if (!folder)
+    {
+        return nil;
+    }
+    if (!g_ps4Functions)
+    {
+        g_ps4Functions = [NSMutableDictionary dictionary];
+    }
+    id known = g_ps4Functions[@(hash)];
+    if (known)
+    {
+        *info = g_ps4Info[hash];
+        return known == [NSNull null] ? nil : known;
+    }
+    NSString * file = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx.metal", hash]];
+    NSString * source = [NSString stringWithContentsOfFile:file encoding:NSUTF8StringEncoding error:nil];
+    id<MTLFunction> function = nil;
+    if (source)
+    {
+        NSError * error = nil;
+        id<MTLLibrary> library = [g_device newLibraryWithSource:source options:nil error:&error];
+        function = [library newFunctionWithName:stage ? @"d3_fragment" : @"d3_vertex"];
+        if (!function)
+        {
+            fprintf(stderr, "metal: PS4 shader %016llx does not compile: %s\n", hash, error.localizedDescription.UTF8String);
+        }
+    }
+    // tools/ps4shader names the constant buffers it reads in the PS4's CBLights layout, and
+    // the units where it reads a texture the Switch build does not have.
+    *info = {};
+    for (NSString * line in [source componentsSeparatedByString:@"\n"])
+    {
+        NSArray<NSString *> * w = [line componentsSeparatedByString:@" "];
+        if (w.count >= 4 && [w[1] isEqualToString:@"d3-ps4"] && [w[2] isEqualToString:@"lights"])
+        {
+            info->lights |= 1u << w[3].intValue;
+        }
+        else if (w.count >= 5 && [w[1] isEqualToString:@"d3-ps4"] && [w[2] isEqualToString:@"stub"] && w[3].intValue < 16)
+        {
+            int unit = w[3].intValue;
+            info->stubs |= 1u << unit;
+            info->stubKind[unit] = [w[4] isEqualToString:@"flatnormal"] ? kStubFlatNormal : kStubWhite;
+        }
+        else
+        {
+            break;
+        }
+    }
+    g_ps4Functions[@(hash)] = function ?: [NSNull null];
+    g_ps4Info[hash] = *info;
+    return function;
+}
+
+bool g_usePs4;      // this draw's shaders are the PS4 pair
+
+id<MTLTexture> StubTexture(int kind)
+{
+    static id<MTLTexture> made[kStubKinds];
+    if (!made[kind])
+    {
+        static const uint8_t texel[kStubKinds][4] = {{255, 255, 255, 255}, {128, 128, 255, 128}};
+        MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:1 height:1 mipmapped:NO];
+        made[kind] = [g_device newTextureWithDescriptor:d];
+        [made[kind] replaceRegion:MTLRegionMake2D(0, 0, 1, 1) mipmapLevel:0 withBytes:texel[kind] bytesPerRow:4];
+    }
+    return made[kind];
+}
+
+id<MTLSamplerState> StubSampler()
+{
+    static id<MTLSamplerState> made;
+    if (!made)
+    {
+        made = [g_device newSamplerStateWithDescriptor:[MTLSamplerDescriptor new]];
+    }
+    return made;
+}
+
+// Attributes 29 and 30 of a PS4 vertex shader are the tangent and binormal the Switch meshes
+// do not have (tools/ps4shader/prepare.py only asks for them where a flat normal map makes
+// their direction irrelevant): one constant pair of packed byte vectors, from buffer 28.
+constexpr int kStubAttribFirst = 29, kStubAttribBuffer = 28;
+const uint8_t kStubAttribs[8] = {255, 128, 128, 255, 128, 255, 128, 255};
+
+// CBLights holds 16 lights of each kind on the PS4 and 1 directional, 1 point, 4 spot,
+// 1 cylindrical and 16 point-linear on the Switch; the members of each light are the same.
+// Builds the PS4 buffer from the Switch one, the PS4's spare lights zero.
+constexpr size_t kLightsPs4Size = 6192;
+
+void LightsPs4(const uint8_t * nx, size_t size, uint8_t * ps4)
+{
+    struct Part { size_t ps4, nx, bytes; };
+    static const Part parts[] = {
+        {0, 0, 16},             // colAmbient
+        {16, 16, 48},           // lightDirectionals: wv, colDiffuse, colSpecular
+        {784, 64, 80},          // lightPoints: wp, atten, colAmbient, colDiffuse, colSpecular
+        {2064, 144, 4 * 96},    // lightSpots: wp, wv, radii, colAmbient, colDiffuse, colSpecular
+        {3600, 528, 96},        // lightCylindricals, the same members
+        {5136, 624, 16 * 64},   // lightPointLinears: wp, colAmbient_radiiA, colDiffuse_radiiB, colSpecular
+        {6160, 1648, 32},       // numLights, numLightsFloat
+    };
+    memset(ps4, 0, kLightsPs4Size);
+    for (const Part & part : parts)
+    {
+        if (part.nx + part.bytes <= size)
+        {
+            memcpy(ps4 + part.ps4, nx + part.nx, part.bytes);
+        }
+    }
+}
+
+// Compiled on the first draw that uses the shader: the game makes all its programs at the
+// start, and compiling every PS4 shader then would hold up the title screen.
+void * Ps4Function(ProgramState * p)
+{
+    if (!p->ps4Looked)
+    {
+        p->ps4Looked = 1;
+        Ps4Info info;
+        id<MTLFunction> ps4 = Ps4FunctionFor(p->hash, p->stage, &info);
+        p->ps4Lights = info.lights;
+        p->ps4Stubs = info.stubs;
+        memcpy(p->ps4StubKind, info.stubKind, sizeof(info.stubKind));
+        p->ps4Function = ps4 ? (__bridge_retained void *)ps4 : nullptr;
+    }
+    return p->ps4Function;
+}
+
+bool UsePs4()
+{
+    return g_draw.program[0] && g_draw.program[1] && Ps4Function(g_draw.program[0]) && Ps4Function(g_draw.program[1]);
+}
+
+void * ActiveFunction(int stage)
+{
+    return g_usePs4 ? g_draw.program[stage]->ps4Function : g_draw.program[stage]->function;
+}
+
+// shadPS4 samples cube maps as six-layer 2D arrays.
+NSMapTable<id<MTLTexture>, id<MTLTexture>> * g_cubeArrays;
+
+id<MTLTexture> AsArray(id<MTLTexture> cube)
+{
+    if (!g_cubeArrays)
+    {
+        g_cubeArrays = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    id<MTLTexture> view = [g_cubeArrays objectForKey:cube];
+    if (!view)
+    {
+        view = [cube newTextureViewWithPixelFormat:cube.pixelFormat textureType:MTLTextureType2DArray
+                                            levels:NSMakeRange(0, cube.mipmapLevelCount) slices:NSMakeRange(0, 6)];
+        [g_cubeArrays setObject:view forKey:cube];
+    }
+    return view;
+}
+
 int ProgramInitialize(ProgramState * p, void * device)
 {
     (void)device;
@@ -1186,6 +1381,10 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
         }
         id<MTLFunction> function = FunctionFor(code, size, instructionBytes, &p->stage, &p->hash);
         p->function = function ? (__bridge_retained void *)function : nullptr;
+        p->ps4Function = nullptr;
+        p->ps4Looked = 0;
+        p->ps4Lights = 0;
+        p->ps4Stubs = 0;
         // The control block says where the shader's literal constants sit inside its code.
         if (shaders[0].control)
         {
@@ -1319,12 +1518,12 @@ NSMutableDictionary<NSNumber *, id<MTLDepthStencilState>> * g_depthStates;
 
 id<MTLRenderPipelineState> Pipeline()
 {
-    id<MTLFunction> vertex = (__bridge id<MTLFunction>)g_draw.program[0]->function;
-    id<MTLFunction> fragment = (__bridge id<MTLFunction>)g_draw.program[1]->function;
+    id<MTLFunction> vertex = (__bridge id<MTLFunction>)ActiveFunction(0);
+    id<MTLFunction> fragment = (__bridge id<MTLFunction>)ActiveFunction(1);
     PipelineKey key;
     memset(&key, 0, sizeof(key));
-    key.vertex = g_draw.program[0]->function;
-    key.fragment = g_draw.program[1]->function;
+    key.vertex = ActiveFunction(0);
+    key.fragment = ActiveFunction(1);
     for (MTLVertexAttribute * a in vertex.vertexAttributes)
     {
         NSUInteger i = a.attributeIndex;
@@ -1361,6 +1560,16 @@ id<MTLRenderPipelineState> Pipeline()
         {
             continue;
         }
+        if (g_usePs4 && i >= kStubAttribFirst && i < kStubAttribFirst + 2)
+        {
+            layout.attributes[i].format = MTLVertexFormatUChar4;
+            layout.attributes[i].offset = (i - kStubAttribFirst) * 4;
+            layout.attributes[i].bufferIndex = kStubAttribBuffer;
+            layout.layouts[kStubAttribBuffer].stride = sizeof(kStubAttribs);
+            layout.layouts[kStubAttribBuffer].stepFunction = MTLVertexStepFunctionConstant;
+            layout.layouts[kStubAttribBuffer].stepRate = 0;
+            continue;
+        }
         if (i >= static_cast<NSUInteger>(g_draw.attribCount) || !g_draw.attribs[i].set)
         {
             ok = false;     // the shader reads an input the game did not describe
@@ -1368,6 +1577,26 @@ id<MTLRenderPipelineState> Pipeline()
         }
         bool integer = a.attributeType == MTLDataTypeUInt4 || a.attributeType == MTLDataTypeInt4;
         MTLVertexFormat format = VertexFormat(g_draw.attribs[i].format, integer);
+        if (g_usePs4 && integer)
+        {
+            // A PS4 shader's integer input is four bytes or four 16-bit values whatever the
+            // Switch format calls them (two shorts of texture coordinates arrive as four
+            // bytes the shader puts back together), so read the same bytes that way.
+            switch (format)
+            {
+            case MTLVertexFormatUChar4Normalized: case MTLVertexFormatChar4Normalized: case MTLVertexFormatUShort2Normalized:
+            case MTLVertexFormatUChar4: case MTLVertexFormatHalf2: case MTLVertexFormatFloat:
+            case MTLVertexFormatUInt1010102Normalized:
+                format = MTLVertexFormatUChar4;
+                break;
+            case MTLVertexFormatUShort4Normalized: case MTLVertexFormatShort4Normalized: case MTLVertexFormatShort4:
+            case MTLVertexFormatUShort4: case MTLVertexFormatHalf4: case MTLVertexFormatFloat2:
+                format = MTLVertexFormatUShort4;
+                break;
+            default:
+                break;
+            }
+        }
         if (format == MTLVertexFormatInvalid)
         {
             fprintf(stderr, "metal: vertex format %d is not mapped yet\n", g_draw.attribs[i].format);
@@ -1526,7 +1755,8 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     d3_nvn_called("nvnCommandBufferDrawElementsBaseVertex");
     @autoreleasepool
     {
-        if (!g_draw.program[0] || !g_draw.program[1] || !g_draw.program[0]->function || !g_draw.program[1]->function)
+        g_usePs4 = UsePs4();
+        if (!g_draw.program[0] || !g_draw.program[1] || !ActiveFunction(0) || !ActiveFunction(1))
         {
             g_stats[kNoShader]++;
             return;
@@ -1591,6 +1821,15 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                     {
                         fprintf(stderr, "@%p", static_cast<const void *>(bound));     // which screen-sized buffer
                     }
+                }
+            }
+            fprintf(stderr, " attribs");      // location:format,stream+offset (stride)
+            for (int i = 0; i < g_draw.attribCount && i < 16; i++)
+            {
+                const AttribState & a = g_draw.attribs[i];
+                if (a.set)
+                {
+                    fprintf(stderr, " %d:f%u,s%u+%u(%d)", i, a.format, a.stream, a.offset, g_draw.streams[a.stream].stride);
                 }
             }
             fprintf(stderr, "\n");
@@ -1680,7 +1919,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             // Every stream the shader reads must be small enough, or none is copied:
             // the copies start at the draw's first vertex and the originals do not.
             size_t total = 0;
-            id<MTLFunction> vf = (__bridge id<MTLFunction>)g_draw.program[0]->function;
+            id<MTLFunction> vf = (__bridge id<MTLFunction>)ActiveFunction(0);
             for (MTLVertexAttribute * a in vf.vertexAttributes)
             {
                 if (!a.active || a.attributeIndex >= 16)
@@ -1717,7 +1956,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         }
 
         // Vertex data: straight from the game's pools.
-        id<MTLFunction> vertex = (__bridge id<MTLFunction>)g_draw.program[0]->function;
+        id<MTLFunction> vertex = (__bridge id<MTLFunction>)ActiveFunction(0);
         for (MTLVertexAttribute * a in vertex.vertexAttributes)
         {
             if (!a.active || a.attributeIndex >= 16)
@@ -1748,6 +1987,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             }
             [pass setVertexBuffer:buffer offset:offset atIndex:16 + stream];
         }
+        if (g_usePs4)
+        {
+            [pass setVertexBytes:kStubAttribs length:sizeof(kStubAttribs) atIndex:kStubAttribBuffer];
+        }
 
         // Constant blocks (a copy per draw), literal pools, textures.
         for (int stage = 0; stage < 2; stage++)
@@ -1759,7 +2002,17 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 {
                     continue;
                 }
-                id<MTLBuffer> copy = Snapshot(reinterpret_cast<const void *>(u.address), u.size, &offset);
+                id<MTLBuffer> copy;
+                if (g_usePs4 && (g_draw.program[stage]->ps4Lights >> (i + 3) & 1))
+                {
+                    uint8_t ps4[kLightsPs4Size];
+                    LightsPs4(reinterpret_cast<const uint8_t *>(u.address), u.size, ps4);
+                    copy = Snapshot(ps4, sizeof(ps4), &offset);
+                }
+                else
+                {
+                    copy = Snapshot(reinterpret_cast<const void *>(u.address), u.size, &offset);
+                }
                 if (!copy)
                 {
                     continue;
@@ -1774,7 +2027,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 }
             }
             const ProgramState * p = g_draw.program[stage];
-            if (p->literals)
+            if (p->literals && !g_usePs4)
             {
                 id<MTLBuffer> copy = Snapshot(p->literals, p->literalSize, &offset);
                 if (copy && stage == 0)
@@ -1791,6 +2044,11 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 const TextureBinding & t = g_draw.textures[stage][i];
                 id<MTLTexture> texture = Metal(t.texture);
                 id<MTLSamplerState> sampler = t.sampler && t.sampler->metal ? (__bridge id<MTLSamplerState>)t.sampler->metal : nil;
+                if (g_usePs4 && (p->ps4Stubs >> i & 1))
+                {
+                    texture = StubTexture(p->ps4StubKind[i]);
+                    sampler = StubSampler();
+                }
                 if (!texture)
                 {
                     continue;
@@ -1802,6 +2060,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 else if (depthCopy && texture == Metal(g_depth))
                 {
                     texture = depthCopy;    // see CopyOfDepth
+                }
+                if (g_usePs4 && texture.textureType == MTLTextureTypeCube)
+                {
+                    texture = AsArray(texture);
                 }
                 if (stage == 0)
                 {
@@ -1835,6 +2097,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                          baseVertex:copied ? -static_cast<NSInteger>(minIndex) : baseVertex
                        baseInstance:0];
         g_stats[kDrawn]++;
+        g_stats[kDrawnPs4] += g_usePs4;
     }
 }
 

@@ -2,7 +2,7 @@
 """ps4pack.py: an optional PS4 pack for the Loose Files mod, built from your own copy of the
 PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242).
 
-Four parts, each on its own or together:
+Four parts, each on its own or together, and two more for the PS4-only route (below):
 
   --textures  the PS4's larger copies of 17,517 textures (most are twice the Switch's
               width and height), converted to the Switch's layout. About 3.4 GB.
@@ -12,6 +12,45 @@ Four parts, each on its own or together:
               films' sound is encoded the same on both.
   --fonts     the PS4's glyph sets for 1080 and 2160 lines (the Switch's stop at 900),
               added to the game's fonts for English, Spanish and French. About 150 MB.
+
+The PS4-only route, steps toward running from the PS4's data alone. On their own they change
+nothing you would see, as the files they write equal the Switch's in what the game reads:
+
+  --data      the 132,780 data files (actors, monsters, powers, scenes, worlds, sounds and
+              the rest) whose definition is the same on both and only the 16-byte header
+              differs, written as they are. The Loose Files mod reads a PS4 header as the
+              Switch's (src/mods/loose_files.cpp). About 1.1 GB.
+  --materials the 3,823 materials (one is the PS4's alone). The PS4's also name normal maps (mostly the terrain's
+              made-up *_autonm maps) that the Switch does not ship; a texture the game does
+              not have is taken out of its material, as the Switch's copies do, and the
+              header is the Switch's. 3,811 then equal the Switch's; 11 keep a flat normal
+              map (flat_nm) the Switch's leave out.
+  --particles the 21,691 particle systems. The Switch's Particle (version 213) adds one
+              field, ParticleQuad, a trimmed quad for each frame of the texture, so less
+              of each billboard is drawn where the texture is clear; the PS4's (192) has
+              none. It is added empty, and the game then draws each frame's whole quad
+              (tDefaultParticleQuadPos), which looks the same. Everything else then
+              equals the Switch's, in all 21,691. It needs the 2.7.7 type tables:
+              --types, made by a build with D3_MOD_LOOSE_FILES as tools/port10 does
+              (D3_DUMP_TYPES=build/port10/types277.json).
+  --models    the 11,455 models (appearances). The PS4's vertices carry a tangent and a
+              bitangent (8 bytes) that the Switch's do not, and store vertex colours
+              B,G,R,A where the Switch's are R,G,B,A. The pack drops the 8 bytes, swaps
+              the colours and lays the file out again (needs --types too). Checked
+              against the Switch's copy with the bone palette and triangle order set
+              aside: 10,747 then have the same data and draw the same triangles; 671
+              differ only in values each platform's tools baked on their own (light
+              samples, bounds in the last bits); 37 have a different skinned mesh. The
+              Switch's tools also merged some vertices that became the same without
+              their tangents; the pack keeps them all, which costs a little memory.
+  --soundbanks the 31,662 sound effect banks. The PS4's are ATRAC9; each is decoded with
+              your ffmpeg to 16-bit PCM (FMOD's codec 2, which the game's sound host
+              plays), so they grow about nine times, to about 6 GB: the Switch's are FMOD
+              ADPCM at 22 or 44 kHz, the PS4's mostly 48 kHz. ATRAC9 starts 256 samples
+              late (its encoder delay); the PS4's frame counts and loop points leave it
+              out, as the decoded sound is lined up with the Switch's once it is skipped,
+              so the pack skips it too. Each bank's .sbk is written with the new file
+              sizes, which the game hands FMOD as each file's length.
 
 The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
@@ -43,6 +82,7 @@ definition, sets the PS4's size and levels and writes them as an NVN package
 Switch's: the ones whose picture differs (baked lighting masks, mostly) are left out.
 """
 import argparse
+import bisect
 import functools
 import os
 import shutil
@@ -386,6 +426,384 @@ def build_textures(arc, ps4, romfs, out, write, log):
         done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
 
 
+# --- data files and materials -----------------------------------------------------------
+
+# Groups whose definitions differ between the PS4 and the Switch: each has its own part or
+# is not converted yet.
+DIFFERENT = ('textures', 'soundbank', 'particle', 'appearance', 'shaders', 'material', 'ui', 'fonts',
+             'stringlist', 'data_d3')
+MAT_TEXTURES = 0x20 + 0x4c   # MaterialDefinition.tUberMaterial.serMatTexList {offset, size}
+MAT_TEXTURE = 0x20           # MaterialTextureEntry; its snoTex at 0x18
+
+
+def sno_files(arc, ps4, romfs):
+    nx = game_files(arc, [romfs], '', ARCHIVES.__contains__)
+    ps = game_files(arc, ps4, '', ARCHIVES.__contains__)
+    return nx, ps
+
+
+def loose_name(name, sno):
+    """'Actor\\Foo.acr' -> 'Actor/<sno>.acr', where the Loose Files mod looks for it."""
+    folder, rest = name.split('\\', 1)
+    return '%s/%d%s' % (folder, sno, os.path.splitext(rest)[1])
+
+
+def build_data(arc, ps4, romfs, out, write, log):
+    nx, ps = sno_files(arc, ps4, romfs)
+    done = 0
+    skipped = {}
+    for k in sorted(set(nx) & set(ps)):
+        if '\\' not in k or k.split('\\')[0] in DIFFERENT:
+            continue
+        a, b = arc.read(*nx[k]), arc.read(*ps[k])
+        if len(b) < B + 4 or b[:4] != b'\xef\xbe\xad\xde' or a[B:] != b[B:]:
+            why = 'not a data file' if b[:4] != b'\xef\xbe\xad\xde' else 'differs'
+            skipped[why] = skipped.get(why, 0) + 1
+            log.write('%s %s\n' % (ps[k][1], why))
+            continue
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', b, B)[0]), b):
+            done += 1
+            if done % 20000 == 0:
+                print('  data: %d' % done, flush=True)
+    print('data: %d written, %d left out (%s)' % (
+        done, sum(skipped.values()), ', '.join('%s %d' % kv for kv in sorted(skipped.items()))))
+
+
+def convert_material(p, textures, header):
+    """The PS4's material with every texture the game lacks taken out, and the given header."""
+    d = bytearray(p)
+    d[:B] = header
+    at, size = struct.unpack_from('<II', d, B + MAT_TEXTURES)
+    gone = 0
+    for e in range(B + at, B + at + size, MAT_TEXTURE):
+        sno = struct.unpack_from('<i', d, e + 0x18)[0]
+        if sno != -1 and sno not in textures:
+            struct.pack_into('<i', d, e + 0x18, -1)
+            gone += 1
+    return bytes(d), gone
+
+
+def build_materials(arc, ps4, romfs, out, write, log):
+    nx, ps = sno_files(arc, ps4, romfs)
+    textures = {struct.unpack_from('<i', arc.head(*nx[k], B + 4), B)[0] for k in nx if k.startswith('textures\\')}
+    mats = [k for k in sorted(ps) if k.startswith('material\\')]
+    some = next(k for k in sorted(nx) if k.startswith('material\\'))
+    version = arc.head(*nx[some], B)[4:8]
+    done = same = 0
+    for k in mats:
+        p = arc.read(*ps[k])
+        n = arc.read(*nx[k]) if k in nx else None
+        header = n[:B] if n else b'\xef\xbe\xad\xde' + version + bytes(8)
+        d, gone = convert_material(p, textures, header)
+        same += d == n
+        log.write('%s %d textures taken out%s\n' % (ps[k][1], gone, ', the Switch\'s' if d == n else ''))
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
+            done += 1
+    print('materials: %d written, %d of them the same as the Switch\'s' % (done, same))
+
+
+# Particle: the PS4's lacks the Switch's ParticleQuad array (its pointer and SerializeData),
+# 16 bytes at 0x290, so the PS4's struct is 0x2b0 bytes and the Switch's 0x2c0.
+PARTICLE_QUADS = 0x290
+PARTICLE_PS4_SIZE = 0x2b0
+
+
+def load_types(path):
+    """The 2.7.7 type tables D3_DUMP_TYPES writes: {name: {size, fields}}."""
+    import json
+    types = {}
+    for v in json.load(open(path)).values():
+        fs = [f for f in v['fields'] if f['type'] != 'DT_NULL']
+        types.setdefault(v['name'], {'size': v['fields'][-1]['offset'], 'fields': fs})
+    return types
+
+
+def shift_offsets(d, types, tname, at, shift, start, done):
+    """Adds shift to every serialized-data offset at or past start in the tname struct at
+    d[B + at], and in everything it holds. Two arrays may share one block: each struct is
+    visited once."""
+    t = types.get(tname)
+    if not t or (tname, at) in done:
+        return
+    done.add((tname, at))
+    for f in t['fields']:
+        o = at + f['offset']
+        if f['type'] == 'DT_VARIABLEARRAY':
+            off, size = struct.unpack_from('<II', d, B + o + f['ser'])
+            if off >= start:
+                off += shift
+                struct.pack_into('<I', d, B + o + f['ser'], off)
+            e = types[f['aux']]['size'] if f['aux'] in types else 0
+            for i in range(size // e if e else 0):
+                shift_offsets(d, types, f['aux'], off + i * e, shift, start, done)
+        elif f['type'] == 'DT_FIXEDARRAY' and f['aux'] in types:
+            for i in range(f['count']):
+                shift_offsets(d, types, f['aux'], o + i * types[f['aux']]['size'], shift, start, done)
+        elif f['type'] in types:
+            shift_offsets(d, types, f['type'], o, shift, start, done)
+
+
+def convert_particle(p, types, header):
+    d = bytearray(header) + p[B:B + PARTICLE_QUADS] + bytes(16) + p[B + PARTICLE_QUADS:]
+    shift_offsets(d, types, 'Particle', 0, 16, PARTICLE_PS4_SIZE, set())
+    return bytes(d)
+
+
+def switch_header(arc, nx, k, prefix):
+    """The Switch's header for k: its own copy's, or the group's version with no hash."""
+    if k in nx:
+        return arc.head(*nx[k], B)
+    some = next(n for n in sorted(nx) if n.startswith(prefix))
+    return b'\xef\xbe\xad\xde' + arc.head(*nx[some], B)[4:8] + bytes(8)
+
+
+def build_particles(arc, ps4, romfs, out, write, log, types):
+    nx, ps = sno_files(arc, ps4, romfs)
+    done = same = 0
+    for k in sorted(k for k in ps if k.startswith('particle\\')):
+        d = convert_particle(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'particle\\'))
+        if k in nx:
+            n = arc.read(*nx[k])
+            off, size = struct.unpack_from('<II', n, B + PARTICLE_QUADS + 8)
+            if size:   # compare without the Switch's quads, which sit at the end
+                n = bytearray(n[:B + off].rstrip(b'\0'))
+                struct.pack_into('<II', n, B + PARTICLE_QUADS + 8, 0, 0)
+            same += d.rstrip(b'\0') == bytes(n).rstrip(b'\0')
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
+            done += 1
+    print('particles: %d written, %d of them the same as the Switch\'s but for its trimmed quads' % (done, same))
+
+
+# Appearance: the vertex streams the type tables do not describe as arrays, by the type and
+# offset of their SerializeData: (PS4 bytes a vertex, the byte ranges kept, the offsets of
+# colours to turn from B,G,R,A to R,G,B,A in the kept vertex).
+MODEL_STREAMS = {
+    ('Appearance', 0x210): (2, None, ()),                       # indices, by SubObject
+    ('Appearance', 0x218): (40, [(0, 32)], ()),                 # FatVertex, by SubObject
+    ('SubObject', 0xb0): (36, [(0, 12), (20, 36)], (12, 16)),   # rigid packed vertices
+    ('SkinningInfo', 0x28): (44, [(0, 12), (20, 44)], (12,)),   # skinned packed vertices
+    ('SkinningInfo', 0x40): (2, None, ()),                      # their indices
+}
+
+
+def model_blocks(d, types, tname, at, out, done):
+    """Every serialized block under the tname struct at d[B + at]:
+    out[SerializeData offset] = (block offset, size, element type or stream)."""
+    t = types.get(tname)
+    if not t or (tname, at) in done:
+        return
+    done.add((tname, at))
+    for (st, so), spec in MODEL_STREAMS.items():
+        if st == tname:
+            off, size = struct.unpack_from('<II', d, B + at + so)
+            out[at + so] = (off, size, spec)
+    for f in t['fields']:
+        o = at + f['offset']
+        if f['type'] in ('DT_VARIABLEARRAY', 'DT_TAGMAP'):
+            off, size = struct.unpack_from('<II', d, B + o + f['ser'])
+            out[o + f['ser']] = (off, size, f['aux'])
+            e = types[f['aux']]['size'] if f['type'] == 'DT_VARIABLEARRAY' and f['aux'] in types else 0
+            for i in range(size // e if e else 0):
+                model_blocks(d, types, f['aux'], off + i * e, out, done)
+        elif f['type'] == 'DT_FIXEDARRAY' and f['aux'] in types:
+            for i in range(f['count']):
+                model_blocks(d, types, f['aux'], o + i * types[f['aux']]['size'], out, done)
+        elif f['type'] in types:
+            model_blocks(d, types, f['type'], o, out, done)
+
+
+def convert_model(p, types, header):
+    """The PS4's Appearance in the Switch's layout: each serialized block in the same order,
+    the vertex streams converted, every offset moved to the block's new place."""
+    found = {}
+    model_blocks(p, types, 'Appearance', 0, found, set())
+    blocks = {}
+    for off, size, spec in found.values():
+        if size:
+            if blocks.get(off, (size,))[0] != size:
+                raise ValueError('the block at 0x%x is named with two sizes' % off)
+            blocks[off] = (size, spec)
+    body = bytearray(p[B:B + types['Appearance']['size']])
+    moved = {}
+    for off in sorted(blocks):
+        size, spec = blocks[off]
+        data = p[B + off:B + off + size]
+        if isinstance(spec, tuple) and spec[1]:
+            step, keep, colours = spec
+            if size % step:
+                raise ValueError('the stream at 0x%x is not a whole number of vertices' % off)
+            out = bytearray()
+            for i in range(0, size, step):
+                v = bytearray(b''.join(data[i + a:i + z] for a, z in keep))
+                for c in colours:
+                    v[c], v[c + 2] = v[c + 2], v[c]
+                out += v
+            data = bytes(out)
+        at = (len(body) + 7) & ~7
+        body += bytes(at - len(body))
+        moved[off] = (at, len(data))
+        body += data
+    starts = sorted(blocks)
+    for so, (off, size, spec) in found.items():
+        # a SerializeData inside a block moves with it
+        i = bisect.bisect_right(starts, so) - 1
+        host = starts[i] if i >= 0 and so < starts[i] + blocks[starts[i]][0] else None
+        at = moved[host][0] + so - host if host is not None else so
+        struct.pack_into('<II', body, at, *(moved[off] if size else (off, 0)))
+    return bytes(header) + bytes(body)
+
+
+def build_models(arc, ps4, romfs, out, write, log, types):
+    nx, ps = sno_files(arc, ps4, romfs)
+    done = 0
+    failed = {}
+    for k in sorted(k for k in ps if k.startswith('appearance\\')):
+        try:
+            d = convert_model(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'appearance\\'))
+        except (ValueError, struct.error) as e:
+            log.write('%s left out: %s\n' % (ps[k][1], e))
+            failed[str(e).split(' at ')[0]] = failed.get(str(e).split(' at ')[0], 0) + 1
+            continue
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
+            done += 1
+            if done % 2000 == 0:
+                print('  models: %d' % done, flush=True)
+    print('models: %d written, %d left out%s' % (done, sum(failed.values()),
+          ' (%s)' % ', '.join('%s %d' % kv for kv in failed.items()) if failed else ''))
+
+
+# Sound banks: FSB5 files, one per sample of a bank (SoundBank/<bank>/<index>.fsb), and the
+# bank's definition (SoundBank/<bank>.sbk), whose SoundSample list gives each file's size.
+FSB_RATES = [4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000]
+FSB_CHANNELS = [1, 2, 6, 8]
+FSB_AT9, FSB_PCM16 = 13, 2
+AT9_GUID = bytes.fromhex('d242e147ba368d4d88fc61654f8c836c')
+AT9_DELAY = 256          # samples the ATRAC9 decoder gives before the sound starts
+SBK_SAMPLES = 0x0c       # SoundBankDefinition.serSoundSamples, from the body
+SBK_SAMPLE = 0x10        # SoundSample; dwSampleSize at 0x0c
+
+
+def fsb_parse(b):
+    version, count, hsize, nsize, dsize, codec = struct.unpack_from('<6I', b, 4)
+    base = 0x40 if version == 0 else 0x3c
+    at, samples = base, []
+    for _ in range(count):
+        a, w = struct.unpack_from('<II', b, at)
+        at += 8
+        s = {'a': a, 'rate': FSB_RATES[(a >> 1) & 15], 'channels': FSB_CHANNELS[(a >> 5) & 3],
+             'offset': (((w & 3) << 25) | (a >> 7)) << 5, 'frames': w >> 2, 'chunks': []}
+        more = a & 1
+        while more:
+            c = struct.unpack_from('<I', b, at)[0]
+            n = (c >> 1) & 0xffffff
+            s['chunks'].append((c >> 25, b[at + 4:at + 4 + n]))
+            at += 4 + n
+            more = c & 1
+        for kind, v in s['chunks']:
+            if kind == 1:
+                s['channels'] = v[0]
+            elif kind == 2:
+                s['rate'] = struct.unpack_from('<I', v)[0]
+        samples.append(s)
+    start = base + hsize + nsize
+    for i, s in enumerate(samples):
+        end = samples[i + 1]['offset'] if i + 1 < count else dsize
+        s['data'] = b[start + s['offset']:start + end]
+    return {'codec': codec, 'samples': samples, 'names': b[base + hsize:base + hsize + nsize], 'head': b[:0x3c]}
+
+
+def at9_decode(s, ffmpeg):
+    """One ATRAC9 sample as 16-bit PCM, its encoder delay skipped, cut to its frame count."""
+    config = dict(s['chunks'])[9]
+    block = struct.unpack_from('<I', config)[0]
+    ch = s['channels']
+    fmt = (struct.pack('<HHIIHHHHI', 0xfffe, ch, s['rate'], 0, block, 0, 34, 256, 4 if ch == 1 else 3)
+           + AT9_GUID + struct.pack('<I', 1) + config[4:8] + bytes(4))
+
+    def riff(kind, v):
+        return kind + struct.pack('<I', len(v)) + v + bytes(len(v) & 1)
+    wave = riff(b'RIFF', b'WAVE' + riff(b'fmt ', fmt) + riff(b'fact', struct.pack('<III', s['frames'], 0, 0))
+                + riff(b'data', s['data']))
+    pcm = subprocess.run([ffmpeg, '-v', 'error', '-f', 'wav', '-i', 'pipe:0', '-f', 's16le', 'pipe:1'],
+                         input=wave, capture_output=True, check=True).stdout
+    frame = 2 * ch
+    pcm = pcm[AT9_DELAY * frame:(AT9_DELAY + s['frames']) * frame]
+    if len(pcm) != s['frames'] * frame:
+        raise ValueError('decoded %d frames of %d' % (len(pcm) // frame, s['frames']))
+    return pcm
+
+
+def fsb_pcm16(bank, pcms):
+    """The bank as FSB5 version 1, codec 2: the same names and chunks but the ATRAC9 config,
+    each sample's data on a 32-byte boundary (FSB5 counts offsets in 32-byte units)."""
+    heads, data = b'', b''
+    for s, pcm in zip(bank['samples'], pcms):
+        data += bytes(-len(data) % 32)
+        unit = len(data) >> 5
+        chunks = [(k, v) for k, v in s['chunks'] if k != 9]
+        a = (s['a'] & 0x7e) | int(bool(chunks)) | ((unit & 0x1ffffff) << 7)
+        heads += struct.pack('<II', a, (len(pcm) // (2 * s['channels'])) << 2 | unit >> 25)
+        for j, (k, v) in enumerate(chunks):
+            heads += struct.pack('<I', k << 25 | len(v) << 1 | int(j < len(chunks) - 1)) + v
+        data += pcm
+    head = bytearray(bank['head'])
+    struct.pack_into('<6I', head, 4, 1, len(bank['samples']), len(heads), len(bank['names']), len(data), FSB_PCM16)
+    return bytes(head) + heads + bank['names'] + data
+
+
+def convert_bank(p, ffmpeg):
+    bank = fsb_parse(p)
+    if bank['codec'] != FSB_AT9:
+        return p  # not ATRAC9 (a few are the Switch's own Vorbis): as it is
+    return fsb_pcm16(bank, [at9_decode(s, ffmpeg) for s in bank['samples']])
+
+
+def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg):
+    import concurrent.futures
+    nx, ps = sno_files(arc, ps4, romfs)
+    banks = {}
+    for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.fsb')):
+        banks.setdefault(k.rsplit('\\', 1)[0], []).append(k)
+    done = failed = 0
+    sizes = {}
+
+    def one(k, p):
+        try:
+            return k, convert_bank(p, ffmpeg), None
+        except (ValueError, subprocess.CalledProcessError, KeyError, struct.error) as e:
+            return k, None, e
+    # The archives are read here (their reads seek a shared file); ffmpeg runs in the pool,
+    # a batch at a time so the decoded banks do not pile up in memory.
+    todo = [k for ks in banks.values() for k in ks]
+    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 4) - 1)) as pool:
+        for at in range(0, len(todo), 256):
+            batch = [(k, arc.read(*ps[k])) for k in todo[at:at + 256]]
+            for k, d, e in pool.map(lambda kp: one(*kp), batch):
+                if d is None:
+                    failed += 1
+                    log.write('%s left out: %s\n' % (ps[k][1], e))
+                    continue
+                if write(ps[k][1].replace('\\', '/'), d):
+                    done += 1
+                    sizes[k] = len(d)
+            print('  sound banks: %d' % (at + len(batch)), flush=True)
+    # Each bank's definition, with the sizes of the files written.
+    defs = 0
+    for bank, ks in banks.items():
+        k = bank + '.sbk'
+        if k not in ps:
+            continue
+        d = bytearray(switch_header(arc, nx, k, 'soundbank\\') + arc.read(*ps[k])[B:])
+        at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
+        for f in ks:
+            i = int(os.path.splitext(f.rsplit('\\', 1)[1])[0])
+            if f in sizes and i < size // SBK_SAMPLE:
+                struct.pack_into('<I', d, B + at + i * SBK_SAMPLE + 0x0c, sizes[f])
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), bytes(d)):
+            defs += 1
+    print('sound banks: %d files written, %d left out; %d bank definitions' % (done, failed, defs))
+
+
 # --- fonts ------------------------------------------------------------------------------
 
 # FontDefinition (X/Client/Definitions/FontDefinition.h), from the start of the body.
@@ -664,6 +1082,13 @@ def main():
     ap.add_argument('--video', action='store_true', help='the cutscenes\' 1080p picture')
     ap.add_argument('--sound', action='store_true', help='the cutscenes\' 5.1 sound')
     ap.add_argument('--fonts', action='store_true', help='the fonts\' 1080- and 2160-line glyph sets')
+    ap.add_argument('--data', action='store_true', help='the data files that differ only in their header (PS4-only route)')
+    ap.add_argument('--materials', action='store_true', help='the materials, with the textures the game lacks taken out (PS4-only route)')
+    ap.add_argument('--particles', action='store_true', help='the particle systems, in the Switch\'s layout (PS4-only route)')
+    ap.add_argument('--models', action='store_true', help='the models, in the Switch\'s layout (PS4-only route)')
+    ap.add_argument('--soundbanks', action='store_true', help='the sound effects, decoded from ATRAC9 to PCM with ffmpeg (PS4-only route)')
+    ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
+                    help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
     ap.add_argument('--locale', default='enUS', help='the cutscenes\' language (enUS, esMX or frFR; default enUS)')
     ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
     a = ap.parse_args()
@@ -671,8 +1096,12 @@ def main():
     if a.remove:
         remove(out)
         return
-    if not (a.textures or a.video or a.sound or a.fonts):
-        ap.error('choose at least one of --textures, --video, --sound, --fonts')
+    if not (a.textures or a.video or a.sound or a.fonts or a.data or a.materials or a.particles or a.models or a.soundbanks):
+        ap.error('choose at least one of --textures, --video, --sound, --fonts, --data, --materials, --particles, '
+                 '--models, --soundbanks')
+    if (a.particles or a.models) and not os.path.exists(a.types):
+        ap.error('--particles and --models need the 2.7.7 type tables, %s: run a build with D3_MOD_LOOSE_FILES=1 and '
+                 'D3_DUMP_TYPES=%s' % (a.types, a.types))
     ps4 = game_folders(a.ps4)
     if not ps4:
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
@@ -704,6 +1133,18 @@ def main():
             build_textures(arc, ps4, romfs, out, write, log)
         if a.fonts:
             build_fonts(arc, ps4, romfs, out, write, log)
+        if a.data:
+            build_data(arc, ps4, romfs, out, write, log)
+        if a.materials:
+            build_materials(arc, ps4, romfs, out, write, log)
+        if a.particles or a.models:
+            types = load_types(a.types)
+        if a.particles:
+            build_particles(arc, ps4, romfs, out, write, log, types)
+        if a.models:
+            build_models(arc, ps4, romfs, out, write, log, types)
+        if a.soundbanks:
+            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg')
         if a.video or a.sound:
             build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
     # Files from an earlier run that this one did not write (a part left out this time).

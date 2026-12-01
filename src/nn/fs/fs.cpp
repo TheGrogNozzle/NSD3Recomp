@@ -137,6 +137,20 @@ extern "C" void d3_fs_mount(const char * name, const char * folder)
     Mount(name, folder);
 }
 
+// A mod may change the first 16 bytes of a file the game opens without changing the file:
+// the Loose Files mod gives a PS4 data file the Switch's SNO header (src/mods/loose_files.cpp).
+// The hook is asked once per open with the game's path and the file's first 16 bytes, and
+// returns true when it changed them; reads of those bytes then see the changed copy.
+typedef bool (*D3HeaderFixup)(const char * path, unsigned char header[16]);
+static D3HeaderFixup g_headerFixup;
+static std::mutex g_headerMutex;
+static std::map<int, std::vector<unsigned char>> g_headers;  // fd -> changed first 16 bytes
+
+extern "C" void d3_fs_set_header_fixup(D3HeaderFixup fixup)
+{
+    g_headerFixup = fixup;
+}
+
 namespace nn { namespace fs {
 
 struct FileHandle { void * handle; };
@@ -239,6 +253,15 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
         return FromErrno();
     }
     out->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd) + 1);
+    if (g_headerFixup && !(mode & 2))
+    {
+        unsigned char header[16];
+        if (pread(fd, header, sizeof header, 0) == static_cast<ssize_t>(sizeof header) && g_headerFixup(path, header))
+        {
+            std::lock_guard<std::mutex> lock(g_headerMutex);
+            g_headers[fd].assign(header, header + sizeof header);
+        }
+    }
     return ResultSuccess();
 }
 
@@ -249,6 +272,11 @@ static int Fd(FileHandle file)
 
 void CloseFile(FileHandle file)
 {
+    if (g_headerFixup)
+    {
+        std::lock_guard<std::mutex> lock(g_headerMutex);
+        g_headers.erase(Fd(file));
+    }
     close(Fd(file));
 }
 
@@ -278,6 +306,18 @@ Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer
             break;
         }
         done += n;
+    }
+    if (g_headerFixup && offset < 16 && done)
+    {
+        std::lock_guard<std::mutex> lock(g_headerMutex);
+        auto it = g_headers.find(Fd(file));
+        if (it != g_headers.end())
+        {
+            for (size_t i = 0; offset + i < 16 && i < done; i++)
+            {
+                static_cast<unsigned char *>(buffer)[i] = it->second[offset + i];
+            }
+        }
     }
     *out = done;
     return ResultSuccess();
