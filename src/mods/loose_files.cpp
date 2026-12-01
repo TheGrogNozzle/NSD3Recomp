@@ -174,12 +174,17 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
 // PS4 are left alone; they need converting first.
 // Gives a PS4 header (adwHeader, as on disk) the version the game reads for its group, or
 // returns false when it is not a PS4 header of a group whose bodies are the same as the
-// Switch's.
-static bool sPs4Version(SNOGroup snoGroup, uint32 adwHeader[4], const char * szWhat)
+// Switch's. bConverted: the file is the PS4 pack's (the folder's), already in the layout the
+// game reads, so its group's version is given whatever the group; the pack's --no-switch mode
+// leaves the PS4's headers as they are for this.
+static bool sPs4Version(SNOGroup snoGroup, uint32 adwHeader[4], const char * szWhat, bool bConverted = false)
 {
-    switch (snoGroup)
+    if (snoGroup == SNOGROUP_NONE)
     {
-    case SNOGROUP_NONE:
+        return false;
+    }
+    switch (bConverted ? SNOGROUP_NONE : snoGroup)
+    {
     case APPEARANCE_SNO:  // models
     case PARTICLE_SNO:
     case SHADER_SNO:
@@ -242,7 +247,7 @@ static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16])
     char szName[32];
     memcpy(szName, szGroup, szSlash - szGroup);
     szName[szSlash - szGroup] = 0;
-    if (!sPs4Version(SNOGroupGetByName(szName), adwHeader, szPath))
+    if (!sPs4Version(SNOGroupGetByName(szName), adwHeader, szPath, true))
     {
         return false;
     }
