@@ -38,8 +38,11 @@ class PlainCPK(CPK):
                 raise ProtectedSector("protected CPK sector; supply accessible metadata instead")
             if not size or cursor + size > len(raw):
                 raise ValueError("invalid CPK chunk length")
-            value = zlib.decompressobj().decompress(raw[cursor:cursor + size])
-            if len(value) != (low | (high << 16)):
+            expected = low | (high << 16)
+            if not expected or expected > end - start - len(out):
+                raise ValueError("invalid CPK chunk output length")
+            value = zlib.decompressobj().decompress(raw[cursor:cursor + size], expected + 1)
+            if len(value) != expected:
                 raise ValueError("CPK chunk decompressed to an unexpected length")
             out += value
             cursor += size
@@ -57,14 +60,15 @@ def archives(folders):
         if not (folder / "CPKs").is_dir():
             raise ValueError(f"expected a CPKs directory in {folder}")
         for path in sorted((folder / "CPKs").glob("*.cpk")):
-            if path.name in {"CoreCommon.cpk", "CoreData.cpk", "Common.cpk", "Data.cpk"}:
+            if path.stem in {"CoreCommon", "CoreData", "Common", "Data", "ClientCommon", "ServerCommon",
+                              "Act1", "Act2", "Act3", "Act4", "Act5"}:
                 base[path.name] = path
         for path in sorted((folder / "Update" / "CPKs").glob("Patch*.cpk")):
             match = re.fullmatch(r"Patch(\d+)_(\d+)_(\d+)([a-z]?)\.cpk", path.name)
             if match:
                 key = (*map(int, match.groups()[:3]), match[4])
                 updates[key] = path
-    return [*base.values(), *(updates[k] for k in sorted(updates))]
+    return [*(base[k] for k in sorted(base)), *(updates[k] for k in sorted(updates))]
 
 
 def canonical_name(name):
@@ -101,7 +105,8 @@ def select(folders):
 
 def stage(folders, output, allow_missing_coretoc=False):
     files, catalog = select(folders)
-    missing = {"coretoc.dat", "ui/gamehudpc.ui"} - files.keys()
+    required = {"ui/gamehudpc.ui"} if allow_missing_coretoc else {"coretoc.dat", "ui/gamehudpc.ui"}
+    missing = required - files.keys()
     if missing:
         raise ValueError("PS4 metadata not found: " + ", ".join(sorted(missing)))
     output.mkdir(parents=True, exist_ok=True)
