@@ -1,7 +1,9 @@
 # Diablo III 2.7.7 desktop v1: no-Switch worktree checkpoint
 
-**Current status: the official PS4-only pack renders the title screen.
-Strict desktop bootstrap still rejects 417 unresolved fixed SNO roles.** Preview
+**Current status: the official PS4-only pack runs the Act I campaign
+preview. Hero creation, New Tristram, combat, and a live save/reload were
+verified. Strict desktop bootstrap still rejects 401 unresolved fixed SNO
+roles.** Preview
 runs use an explicitly different scratch profile and are not evidence of a
 strict build. The earlier component and oracle checks below are baselines.
 
@@ -49,10 +51,9 @@ remains separate. See each worktree's Git log for the individual commits.
   refused it before initializing a save.
 - A second single-instance launch with no scripted input, using a different
   fresh save directory, rendered “Press Any Button,” version C2.7.7.92380.
-  The run ended at the title after 28 seconds. Hero creation, town, combat,
-  and gameplay save/reload await a reviewed first-run confirmation. A
-  scratch save inspector tested all six requested field categories on
-  synthetic input; this is not a live persistence result.
+  That run ended at the title after 28 seconds, before the later authorized
+  playtest. The scratch save inspector also tested all six requested field
+  categories on synthetic input.
 
 ### Authorized fresh-profile playtest
 
@@ -63,6 +64,81 @@ read the displayed End User License Agreement screen, then selected
 previous test preferences were not reused. The dialog refers to Blizzard's
 full terms online; the direct website returned HTTP 403. No EULA flag or
 save file was edited to bypass the flow.
+
+The fresh run created a level-one female Barbarian, selected the Normal
+Act I campaign, and loaded New Tristram (client world 71150, local player
+present, loading flag clear). Hero Creation and the main menu rendered;
+their missing optional focus decoration displayed the purple Bad Data
+actor. The first town presentation was entirely black, and a later
+diagnostic displayed the old loading artwork after the client had entered
+the live world.
+
+The game wrote hero and account files on exit. After starting a new
+process on the same profile, the starter axe and shield reappeared and the
+observed hero/account protobuf bytes matched their pre-wrap bytes exactly.
+The decoded starter inventory, Bash assignment, and active Fallen Star
+quest matched too. This was real save/load of the starter state, not yet
+proof of combat loot, a deliberately changed skill, a completed quest
+step, or earned gold. The observer logged before the game's existing
+save wrapper and after a successful load; it did not change the format.
+
+The Metal draw log showed the rejected world pipelines were all using the
+error shader, not unconverted programs. For example, the source copy
+shader's valid SNO was opened from the pack and registered in the cache
+during startup, then its map entry became invalid at the world transition.
+Reopening shaders synchronously from the fast render lookup proved the
+files were readable, but raced the normal loader in the scratch experiment
+and was abandoned. The exact lifetime fix needs a successful in-world test.
+
+The scratch experiment that prevented a shader purge rendered New Tristram
+and the Slaughtered Calf Inn. A narrower desktop-only fix in Decomp
+`573f75b` leaves the shader bank alone in the non-required definition
+sweep at world teardown, without changing the fast lookup, graphics reset
+or the ordinary Switch path. The narrow fix rendered the town after
+relaunch with no other game active; the recorded frame trace had no shader
+fallbacks. None of the protected Recomp files was edited.
+
+I fought the Risen at the gate and in the inn, crossed the town checkpoint,
+reached level 2, unlocked Hammer of the Ancients, gathered 23 gold, and
+advanced The Fallen Star to step 50 (talk to Captain Rumford). Those
+changes survived a quit and relaunch. I then used the character menus
+to move the equipped Weathered Hand Axe into the backpack and clear
+Bash. I used the in-game Quit and Exit Game confirmations. The next
+process loaded the prior hero and account bytes exactly. In the resumed
+town, the axe was still in the backpack and the gold and quest step
+matched. Bash was re-added after joining the world even though its
+saved slot was correctly empty, so this is not proof an explicitly
+cleared starter slot remains empty in play.
+
+A separate positive change test re-equipped the axe, moved the Buckler
+into the backpack, and explicitly assigned Hammer of the Ancients in
+the secondary skill menu. Before the fix, the post-parse protobufs
+matched byte-for-byte, but entering town silently unassigned Hammer.
+The loaded hero already had its saved skills and ownership attributes.
+Installing the class skill kit on the fresh actor was being treated
+as a kit change and reset those slots. Decomp `77e6141` installs the
+initial kit without resetting a loaded desktop hero. New heroes, actual
+kit changes, and mastery/rune validation retain their existing behavior.
+The wire format was not changed.
+
+I then relaunched once more with the narrow patch and an unchanged copy
+of the just-saved test profile. The decoded comparison and raw hero and
+account bytes matched, including 10 saved achievement records. The actual
+town UI also showed the Buckler in the backpack, Hammer assigned in the
+secondary slot, 23 gold, and the objective to talk to Captain Rumford
+(The Fallen Star step 50). Paragon was not earned or allocated. All live
+observations used scratch-only instrumentation and a disposable save.
+The two changed Decomp translation units passed syntax checks with and
+without the desktop macro. Sixteen SNO and eight Recomp tests passed.
+
+The purple Bad Data highlight, some black silhouettes, and the five shader
+translation errors are still visual issues. None prevented these tests.
+
+Decomp `e27fe09` added 13 verified registrations, and `a6653fd` added three
+more. The actual strict bootstrap now reports 1,621 fixed roles, 401
+unresolved, 12 exclusions, and 116 typed extras. Sixteen SNO tests pass.
+The scratch Switch oracle matched 1,475 typed names after the first of
+those commits; the three additions in the second commit also matched.
 
 ## Loose Files merge and title-screen follow-up
 
