@@ -734,12 +734,37 @@ PARTICLE_PS4_SIZE = 0x2b0
 
 
 def load_types(path):
-    """The 2.7.7 type tables D3_DUMP_TYPES writes: {name: {size, fields}}."""
+    """The 2.7.7 type tables D3_DUMP_TYPES writes: {name: {size, fields}}.
+
+    A few names belong to two types (Monster is both the monster file and a small struct
+    inside it, at offset 36). By name the first registered wins, and which that is depends
+    on the platform's start-up order; a field naming such a type is pointed at the exact one
+    by the descriptor address in its raw words (ptDataType at 0x08, ptAuxDataType at 0x38),
+    which is also kept under its "name@address" key."""
+    import collections
     import json
+    dump = json.load(open(path))
+    names = collections.Counter(v['name'] for v in dump.values())
+    by_address = {}
+    for key, v in dump.items():
+        try:
+            by_address[int(key.rsplit('@', 1)[1], 16)] = key
+        except (IndexError, ValueError):
+            pass
+
+    def exact(name, raw, word):
+        if names.get(name, 0) < 2 or len(raw) < word + 2:
+            return name
+        return by_address.get(raw[word] | raw[word + 1] << 32, name)
+
     types = {}
-    for v in json.load(open(path)).values():
-        fs = [f for f in v['fields'] if f['type'] != 'DT_NULL']
-        types.setdefault(v['name'], {'size': v['fields'][-1]['offset'], 'fields': fs})
+    for key, v in dump.items():
+        fs = [dict(f, type=exact(f['type'], f['raw'], 2), aux=exact(f['aux'], f['raw'], 14))
+              for f in v['fields'] if f['type'] != 'DT_NULL']
+        t = {'size': v['fields'][-1]['offset'], 'fields': fs}
+        types.setdefault(v['name'], t)
+        if names[v['name']] > 1:
+            types[key] = t
     return types
 
 

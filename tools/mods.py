@@ -432,8 +432,24 @@ def say(line):
 def tool_env():
     """The environment for builds. On Windows, the toolchain downloaded into
     build/win-tools (llvm-mingw, CMake and Ninja, glslang, SDL2) goes first on PATH,
-    as build/win-tools/env.ps1 does; a toolchain already on PATH works too."""
+    as build/win-tools/env.ps1 does; a toolchain already on PATH works too. The user's and
+    the system's PATH are read afresh, so a tool installed while this page runs (ffmpeg with
+    winget, say) is found without restarting it."""
     env = dict(os.environ)
+    if HOST == "windows":
+        import winreg
+        fresh = []
+        for root, key in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                          (winreg.HKEY_CURRENT_USER, "Environment")):
+            try:
+                with winreg.OpenKey(root, key) as k:
+                    fresh += os.path.expandvars(winreg.QueryValueEx(k, "Path")[0]).split(os.pathsep)
+            except OSError:
+                pass
+        have = {p.lower() for p in env.get("PATH", "").split(os.pathsep)}
+        added = [p for p in fresh if p and p.lower() not in have]
+        if added:
+            env["PATH"] = os.pathsep.join([env.get("PATH", "")] + added)
     if HOST == "windows" and WIN_TOOLS.is_dir():
         paths = [*sorted((WIN_TOOLS / "llvm-mingw").glob("*/bin")), WIN_TOOLS / "venv" / "Scripts", WIN_TOOLS / "glslang" / "bin"]
         env["PATH"] = os.pathsep.join([str(x) for x in paths if x.is_dir()] + [env.get("PATH", "")])
@@ -618,7 +634,8 @@ def build_ps4shader():
                 return False
         if not run(["git", "-C", where, "checkout", commit]):
             return False
-        if submodules and not run(["git", "-C", where, "submodule", "update", "--init", *submodules]):
+        # --recursive: sirit has a submodule of its own (SPIRV-Headers).
+        if submodules and not run(["git", "-C", where, "submodule", "update", "--init", "--recursive", *submodules]):
             return False
     configure = ["cmake", "-S", PS4SHADER, "-B", PS4SHADER_BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"]
     if HOST == "windows":
@@ -642,7 +659,8 @@ def finish_ps4(values, folders):
             return False
         if not shutil.which("ffmpeg", path=tool_env().get("PATH")):
             say("The pack needs ffmpeg (with its ATRAC9 decoder) for the PS4's sound effects: install it "
-                "(macOS: brew install ffmpeg) and build again.")
+                "(macOS: brew install ffmpeg; Windows: winget install Gyan.FFmpeg, then restart Mods.bat) "
+                "and build again.")
             return False
         say(f"PS4 files: converting your PS4 copy into {pack} (about 30 GB; this takes a while).")
         pack.mkdir(parents=True, exist_ok=True)

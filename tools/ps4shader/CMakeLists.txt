@@ -48,6 +48,10 @@ target_compile_options(shadps4_recompiler PRIVATE -w)
 
 add_executable(ps4shader main.cpp)
 target_link_libraries(ps4shader PRIVATE shadps4_recompiler spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+if(WIN32)
+    # llvm-mingw's libc++ and libunwind linked in, so it runs without the toolchain on PATH.
+    target_link_options(ps4shader PRIVATE -static)
+endif()
 
 # mtlcheck: compiles translated .metal files the way the game does (macOS only).
 if(APPLE)

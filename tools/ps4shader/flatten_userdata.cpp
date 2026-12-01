@@ -88,7 +88,8 @@ void SrtProgram::Run(const uint32_t* user_data, uint32_t* flat) const {
     }
 }
 
-static void RunLast(const u32* user_data, u32* flat) {
+// PS4_SYSV_ABI, as PFN_SrtWalker is: on Windows that is not the default calling convention.
+static void PS4_SYSV_ABI RunLast(const u32* user_data, u32* flat) {
     g_last_program.Run(user_data, flat);
 }
 

@@ -795,8 +795,7 @@ int main(int argc, char** argv) {
             failed++;
         }
         std::fflush(stdout);
-        continue;
-#endif
+#else
         // One child per program, so a crash in the recompiler costs one shader only.
         int fds[2];
         if (pipe(fds) != 0) {
@@ -839,6 +838,7 @@ int main(int argc, char** argv) {
             failed++;
         }
         std::fflush(stdout);
+#endif
     }
     std::fprintf(stderr, "%d ok, %d failed\n", ok, failed);
     return failed ? 1 : 0;
