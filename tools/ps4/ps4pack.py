@@ -2,14 +2,16 @@
 """ps4pack.py: an optional PS4 pack for the Loose Files mod, built from your own copy of the
 PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242).
 
-Three parts, each on its own or together:
+Four parts, each on its own or together:
 
-  --textures  the PS4's larger copies of 17,502 textures (most are twice the Switch's
+  --textures  the PS4's larger copies of 17,517 textures (most are twice the Switch's
               width and height), converted to the Switch's layout. About 3.4 GB.
   --video     the cutscenes' 1080p picture where the Switch's is smaller (720p or
               1280x544): 82 films, about 5.6 GB for one language.
   --sound     the cutscenes' 5.1 sound where the Switch's is stereo: 24 films. The other
               films' sound is encoded the same on both.
+  --fonts     the PS4's glyph sets for 1080 and 2160 lines (the Switch's stop at 900),
+              added to the game's fonts for English, Spanish and French. About 150 MB.
 
 The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
@@ -60,7 +62,13 @@ from cpk import CPK  # noqa: E402
 
 ARCHIVES = ['Act1', 'Act2', 'Act3', 'Act4', 'Act5', 'ClientCommon', 'Common', 'CoreCommon', 'ServerCommon']
 B = 0x10                      # the file header before the definition
-BLOCK = {9: 8, 10: 8, 11: 16, 12: 16}   # DXT1 (two numbers), DXT3, DXT5: bytes per 4x4 block
+# Texture formats the pack converts: (pixels per block side, bytes per block, NVN format).
+# 9 and 10 DXT1, 11 DXT3, 12 DXT5, 43 a two-channel normal map in 16-byte blocks; 0 is
+# uncompressed 8-bit RGBA (the PS4 stores it B,G,R,A). The NVN formats are the ones the
+# Switch's own files use for each.
+FORMATS = {9: (4, 8, 0x42), 10: (4, 8, 0x42), 11: (4, 16, 0x43), 12: (4, 16, 0x44), 43: (4, 16, 0x44),
+           0: (1, 4, 0x25), 23: (1, 1, 0x01)}   # 23: a font atlas, one 8-bit channel
+LEVEL_ALIGN = 0x100           # each PS4 level starts on a 256-byte boundary
 MANIFEST = 'ps4pack.txt'
 MAX_DIFF = 8.0                # mean colour difference (0-255) above which a picture "differs"
 
@@ -162,7 +170,8 @@ MORTON = [_morton(i) for i in range(64)]
 
 
 def untile(data, bw, bh, bb):
-    """One PS4 level (8x8-block tiles, Morton inside) -> blocks in row order."""
+    """One PS4 level (8x8-element tiles, Morton inside; an element is a block or, uncompressed,
+    a pixel) -> elements in row order."""
     tw, th = (bw + 7) // 8, (bh + 7) // 8
     src = np.frombuffer(data, np.uint8)[:tw * th * 64 * bb].reshape(th, tw, 64, bb)
     out = np.empty((th * 8, tw * 8, bb), np.uint8)
@@ -230,26 +239,39 @@ def colours(blocks, bw, bh, bb):
     return out.reshape(bh * 4, bw * 4, 3)
 
 
+def pixels(fmt, plain, ew, eh):
+    """A level's colour as (rows, columns, 3) floats, for comparing two copies."""
+    dim, bb, _ = FORMATS[fmt]
+    if dim == 4:
+        return colours(plain, ew, eh, bb)
+    return np.frombuffer(plain, np.uint8)[:ew * eh * bb].reshape(eh, ew, bb)[..., :3].astype(float)
+
+
 def ps4_levels(d):
-    """The PS4 texture's levels as [(width, height, plain blocks)], or None."""
+    """The PS4 texture's levels as [(width, height, plain elements)], or None."""
     fmt, w, h, _, _, _, lo, hi = struct.unpack_from('<8I', d, B + 0x10)
     off, size = struct.unpack_from('<2I', d, B + 0x30)
     payload = d[B + off:B + off + size]
-    bb = BLOCK[fmt]
+    dim, bb, _ = FORMATS[fmt]
     at, levels = 0, []
     for i in range(hi - lo + 1):
         lw, lh = max(w >> i, 1), max(h >> i, 1)
-        bw, bh = (lw + 3) // 4, (lh + 3) // 4
-        n = ((bw + 7) // 8) * ((bh + 7) // 8) * 64 * bb
+        ew, eh = (lw + dim - 1) // dim, (lh + dim - 1) // dim
+        n = ((ew + 7) // 8) * ((eh + 7) // 8) * 64 * bb
+        n = (n + LEVEL_ALIGN - 1) // LEVEL_ALIGN * LEVEL_ALIGN
         if at + n > len(payload):
             return None
-        levels.append((lw, lh, untile(payload[at:at + n], bw, bh, bb)))
+        plain = untile(payload[at:at + n], ew, eh, bb)
+        if fmt == 0:  # B,G,R,A -> the Switch's R,G,B,A
+            a = np.frombuffer(plain, np.uint8).reshape(-1, 4)
+            plain = a[:, [2, 1, 0, 3]].tobytes()
+        levels.append((lw, lh, plain))
         at += n
     return levels if at == len(payload) else None
 
 
 def switch_level(d, width):
-    """The Switch texture's level of that width as (width, height, plain blocks), or None."""
+    """The Switch texture's level of that width as (width, height, plain elements), or None."""
     off, size = struct.unpack_from('<2I', d, B + 0x30)
     pkg = d[B + off:B + off + size]
     if pkg[:4] != b'DFvN':
@@ -258,21 +280,47 @@ def switch_level(d, width):
     _, _, w, h, _, _, _, n, _ = struct.unpack_from('<QIIIIIIII', hdr)
     offsets = struct.unpack_from('<17I', hdr, 0x28)[:n]
     data_at = struct.unpack_from('<Q', pkg, 0x34 + 0x78 + 0x10)[0] + 0x34 + 0x78
-    bb = BLOCK[struct.unpack_from('<I', d, B + 0x10)[0]]
+    dim, bb, _ = FORMATS[struct.unpack_from('<I', d, B + 0x10)[0]]
     for i in range(n):
         lw, lh = max(w >> i, 1), max(h >> i, 1)
         if lw == width:
-            plain = deswizzle(pkg[data_at + offsets[i]:], (lw + 3) // 4 * bb, (lh + 3) // 4)
+            plain = deswizzle(pkg[data_at + offsets[i]:], (lw + dim - 1) // dim * bb, (lh + dim - 1) // dim)
             return None if plain is None else (lw, lh, plain)
     return None
+
+
+def package(fmt, width, height, levels):
+    """Plain levels, largest first -> an NVN texture package (tools/port10/texture.py's,
+    for any of FORMATS, with the layout word the Switch's own files have: log2 of the first
+    level's block height)."""
+    dim, bb, nvn = FORMATS[fmt]
+    data, offsets = bytearray(), []
+    for i, plain in enumerate(levels):
+        w, h = max(width >> i, 1), max(height >> i, 1)
+        offsets.append(len(data))
+        data += swizzle(plain, (w + dim - 1) // dim * bb, (h + dim - 1) // dim)
+    layout = T._block_height((height + dim - 1) // dim).bit_length() - 1
+    header = struct.pack('<QIIIIIIII17I', len(data), T.DATA_ALIGN, width, height, 1, 1, nvn,
+                         len(levels), len(data), *(offsets + [0] * (17 - len(offsets))))
+    header += struct.pack('<Iii', layout, 0x10007, 0)
+    out = bytearray(struct.pack('<4sIII', b'DFvN', 0x10, 1, 1))
+    out += T._block_header(0x78, 0x24, 2, 0) + header
+    at = len(out)
+    start = T._align(at + 0x24, T.DATA_ALIGN)
+    out += T._block_header(len(data), start - at, 3, 1)
+    out += b'\0' * (start - len(out)) + data
+    out += T._block_header(0x18, 0x24, 5, 2) + struct.pack('<6I', 0, 0, 1, 1, 0, 0)
+    return bytes(out)
 
 
 def convert_texture(p, n):
     """PS4 and Switch texture files -> (the Switch's at the PS4's size, note) or (None, why)."""
     fmt, w, h, faces = struct.unpack_from('<4I', p, B + 0x10)
-    if fmt not in BLOCK:
+    if fmt not in FORMATS:
         return None, 'format %d not converted' % fmt
     if faces != 1:
+        # Only the first face of a PS4 cube map is a plain image; the rest are laid out
+        # some other way. They are small lighting (irradiance) maps, so little is lost.
         return None, 'cube map not converted'
     if struct.unpack_from('<I', n, B + 0x10)[0] != fmt:
         return None, 'the Switch has another format'
@@ -281,23 +329,23 @@ def convert_texture(p, n):
     levels = ps4_levels(p)
     if levels is None:
         return None, 'image size not as expected'
-    levels = [lv for lv in levels if lv[0] >= 4 and lv[1] >= 4]  # 2.7.7 stops at 4x4
+    dim = FORMATS[fmt][0]
+    if dim == 4:
+        levels = [lv for lv in levels if lv[0] >= 4 and lv[1] >= 4]  # 2.7.7 stops at 4x4
     nw, nh = struct.unpack_from('<2I', n, B + 0x14)
     cw = min(nw, 64)
     ref = switch_level(n, cw)
     mine = next((lv for lv in levels if lv[0] == cw), None)
     if ref is None or mine is None or ref[1] != mine[1]:
         return None, 'no level to compare'
-    bb = BLOCK[fmt]
-    shape = (max(cw // 4, 1), max(ref[1] // 4, 1), bb)
-    diff = float(np.abs(colours(ref[2], *shape) - colours(mine[2], *shape)).mean())
+    ew, eh = (cw + dim - 1) // dim, (ref[1] + dim - 1) // dim
+    diff = float(np.abs(pixels(fmt, ref[2], ew, eh) - pixels(fmt, mine[2], ew, eh)).mean())
     if diff > MAX_DIFF:
         return None, 'picture differs (%.1f)' % diff
     off, size = struct.unpack_from('<2I', n, B + 0x30)
     if B + off + size != len(n):
         return None, 'image not last in the file'
-    T.swizzle = swizzle
-    pkg = T.package(fmt, w, h, [lv[2] for lv in levels])
+    pkg = package(fmt, w, h, [lv[2] for lv in levels])
     d = bytearray(n[:B + off]) + pkg
     struct.pack_into('<8I', d, B + 0x10, fmt, w, h, 1, 1, 0, 0, len(levels) - 1)
     struct.pack_into('<2I', d, B + 0x30, off, len(pkg))
@@ -336,6 +384,134 @@ def build_textures(arc, ps4, romfs, out, write, log):
                 print('  textures: %d' % (done + skipped), flush=True)
     print('textures: %d written, %d left out (%s)' % (
         done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
+
+
+# --- fonts ------------------------------------------------------------------------------
+
+# FontDefinition (X/Client/Definitions/FontDefinition.h), from the start of the body.
+FONT_FIXED = 0xd8
+FONT_TEXTURE = 0x28           # FontConsoleTexture
+FONT_POINT = 0x58             # FontPointSizeData
+FONT_CHAR = 0x18              # FontChar
+FONT_LOCALES = ('enUS', 'esMX', 'frFR')
+PS4_FONT_SETS = 0x18          # the PS4's sets: 1080 lines (1 << 3) and 2160 (1 << 4)
+
+
+def merge_font(p, n):
+    """PS4 and Switch font files -> (the Switch's with the PS4's 1080- and 2160-line sets
+    added, note) or (None, why).
+
+    A font holds sets of ready-made glyphs, each for a display height (dwResolutionFlags):
+    the Switch's are for 720 and 900 lines, the PS4's for 1080 and 2160. The game draws text
+    from the set for the height it draws at (FontDefinition.cpp), so the merged font keeps the
+    Switch's sets and adds the PS4's: their atlases (8-bit images, untiled as the textures
+    are and written as NVN packages) after the Switch's in the texture table, their point
+    sizes merged into the Switch's in size order (the lookup walks them in order), each glyph's
+    texture index moved past the Switch's atlases. The Switch's header and font-wide fields
+    are kept."""
+    pb, nb = p[B:], n[B:]
+    if struct.unpack_from('<i', pb, 0)[0] != struct.unpack_from('<i', nb, 0)[0]:
+        return None, 'a different SNO'
+    if pb[0xc:0xa8] != nb[0xc:0xa8]:
+        return None, 'the font-wide fields differ'
+
+    def tables(b):
+        to, _ = struct.unpack_from('<2I', b, 0xa8)
+        nt, npt = struct.unpack_from('<2I', b, 0xb8)
+        po, _ = struct.unpack_from('<2I', b, 0xc0)
+        return ([bytearray(b[to + i * FONT_TEXTURE:to + (i + 1) * FONT_TEXTURE]) for i in range(nt)],
+                [bytearray(b[po + i * FONT_POINT:po + (i + 1) * FONT_POINT]) for i in range(npt)])
+    ntex, npts = tables(nb)
+    ptex, ppts = tables(pb)
+    def sets(texs, pts):  # dwResolutionFlags of each atlas and each point size
+        return [struct.unpack_from('<I', t, 0)[0] for t in texs] + [struct.unpack_from('<I', pt, 0x20)[0] for pt in pts]
+    if any(f & PS4_FONT_SETS for f in sets(ntex, npts)):
+        return None, 'the Switch font already has 1080- or 2160-line sets'
+    if any(f & ~PS4_FONT_SETS for f in sets(ptex, ppts)):
+        return None, 'the PS4 font has sets other than 1080 and 2160 lines'
+
+    blobs = []                  # (record, field offset, bytes): SerializeData to relocate
+
+    for t in ntex:
+        do, ds = struct.unpack_from('<2I', t, 0x10)
+        fo, fs = struct.unpack_from('<2I', t, 0x20)
+        blobs += [(t, 0x10, nb[do:do + ds]), (t, 0x20, nb[fo:fo + fs])]
+    for t in ptex:
+        _, fmt, w, h, do, ds = struct.unpack_from('<6I', t, 0)
+        fo, fs = struct.unpack_from('<2I', t, 0x20)
+        if fmt != 23 or ds != ((w + 7) // 8) * ((h + 7) // 8) * 64:
+            return None, 'an atlas not as expected (format %d, %dx%d, %d bytes)' % (fmt, w, h, ds)
+        blobs += [(t, 0x10, package(23, w, h, [untile(pb[do:do + ds], w, h, 1)])), (t, 0x20, pb[fo:fo + fs])]
+
+    def point_blobs(pt, b, shift):
+        nch = struct.unpack_from('<I', pt, 0x24)[0]
+        co, cs = struct.unpack_from('<2I', pt, 0x28)
+        if cs != nch * FONT_CHAR:
+            raise ValueError('a glyph table not as expected')
+        chars = bytearray(b[co:co + cs])
+        if shift:
+            for i in range(nch):  # a glyph with no image (INVALID_SNO) has index -1
+                idx, = struct.unpack_from('<h', chars, i * FONT_CHAR + 0x10)
+                if idx >= 0:
+                    struct.pack_into('<h', chars, i * FONT_CHAR + 0x10, idx + shift)
+        ko, ks = struct.unpack_from('<2I', pt, 0x40)
+        return [(pt, 0x28, bytes(chars)), (pt, 0x40, b[ko:ko + ks])]
+    try:
+        for pt in npts:
+            blobs += point_blobs(pt, nb, 0)
+        for pt in ppts:
+            blobs += point_blobs(pt, pb, len(ntex))
+    except ValueError as e:
+        return None, str(e)
+
+    textures = ntex + ptex
+    points = sorted(npts + ppts, key=lambda pt: struct.unpack_from('<f', pt, 0x54)[0])
+    to = FONT_FIXED
+    po = to + len(textures) * FONT_TEXTURE
+    at = po + len(points) * FONT_POINT          # dwCustomDataOffset: the part read in one go
+    body = bytearray(nb[:FONT_FIXED])
+    struct.pack_into('<2I', body, 0xa8, to, len(textures) * FONT_TEXTURE)
+    struct.pack_into('<2I', body, 0xb8, len(textures), len(points))
+    struct.pack_into('<2I', body, 0xc0, po, len(points) * FONT_POINT)
+    struct.pack_into('<I', body, 0xd0, at)
+    data = bytearray()
+    for rec, field, blob in blobs:
+        if blob:
+            data += b'\0' * (-(at + len(data)) % 16)
+            struct.pack_into('<2I', rec, field, at + len(data), len(blob))
+            data += blob
+        else:
+            struct.pack_into('<2I', rec, field, 0, 0)
+    for t in textures:
+        body += t
+    for pt in points:
+        body += pt
+    body += data
+    return bytes(n[:B]) + bytes(body), '%d+%d atlases, %d+%d point sizes' % (len(ntex), len(ptex), len(npts), len(ppts))
+
+
+def build_fonts(arc, ps4, romfs, out, write, log):
+    """Each font, merged, for each of the PS4's languages as Font/<locale>/<sno>.fnt (the
+    loose folder's copy for one language; the game's localized fonts share one number)."""
+    nx = game_files(arc, [romfs], 'font\\', ARCHIVES.__contains__)
+    done = skipped = 0
+    for locale in FONT_LOCALES:
+        mine = locale.lower() + '_'
+        ps = game_files(arc, ps4, 'font\\', lambda a: a in ARCHIVES or a.lower().startswith(mine), locale)
+        for k in sorted(ps):
+            src = nx.get('%s|%s' % (k, locale.lower())) or nx.get(k)
+            if src is None:
+                continue
+            n = arc.read(*src)
+            d, why = merge_font(arc.read(*ps[k]), n)
+            log.write('%s %s %s\n' % (locale, ps[k][1], why))
+            if d is None:
+                skipped += 1
+                continue
+            folder = src[1].split('\\')[0]
+            if write('%s/%s/%d.fnt' % (folder, locale, struct.unpack_from('<i', n, B)[0]), d):
+                done += 1
+    print('fonts: %d written (%s), %d left out' % (done, ', '.join(FONT_LOCALES), skipped))
 
 
 # --- cutscenes --------------------------------------------------------------------------
@@ -487,6 +663,7 @@ def main():
     ap.add_argument('--textures', action='store_true', help='the larger textures')
     ap.add_argument('--video', action='store_true', help='the cutscenes\' 1080p picture')
     ap.add_argument('--sound', action='store_true', help='the cutscenes\' 5.1 sound')
+    ap.add_argument('--fonts', action='store_true', help='the fonts\' 1080- and 2160-line glyph sets')
     ap.add_argument('--locale', default='enUS', help='the cutscenes\' language (enUS, esMX or frFR; default enUS)')
     ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
     a = ap.parse_args()
@@ -494,8 +671,8 @@ def main():
     if a.remove:
         remove(out)
         return
-    if not (a.textures or a.video or a.sound):
-        ap.error('choose at least one of --textures, --video, --sound')
+    if not (a.textures or a.video or a.sound or a.fonts):
+        ap.error('choose at least one of --textures, --video, --sound, --fonts')
     ps4 = game_folders(a.ps4)
     if not ps4:
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
@@ -525,6 +702,8 @@ def main():
     with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
         if a.textures:
             build_textures(arc, ps4, romfs, out, write, log)
+        if a.fonts:
+            build_fonts(arc, ps4, romfs, out, write, log)
         if a.video or a.sound:
             build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
     # Files from an earlier run that this one did not write (a part left out this time).

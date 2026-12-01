@@ -6,7 +6,10 @@
 // by its group's folder name and its SNO number: Worlds/102100.wrl, Scene/100826.scn,
 // Appearance/100823.app. Most groups keep only a hash of each file's name in the game's file
 // list (CoreTOC.dat), so the number is what is matched; for the groups that keep names
-// (sSNOGroupNeedsName in SNOFiles.cpp) <Group>/<name><ext> is tried as well.
+// (sSNOGroupNeedsName in SNOFiles.cpp) <Group>/<name><ext> is tried as well. A copy for the
+// game's language, <Group>/<locale>/<sno><ext> (Font/enUS/72350.fnt), is taken first: the
+// game's localized copies of a file share its number (each language's fonts do), so a file
+// meant for one language goes there.
 //
 // A file whose number is already in the game's list replaces the game's copy. A new number
 // must also be named in the folder's index.txt, one file per line:
@@ -46,6 +49,7 @@
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/SNO/SNOFiles.h"
 #include "X/Sigma/Files/XFiles.h"
+#include "X/Sigma/UnicodeText.h"
 #include "X/Sigma/TypeDescriptor/TypeDescriptor.h"
 #include "X/Sigma/TypeDescriptor/TypeDescriptorField.h"
 
@@ -92,6 +96,26 @@ static const std::string & sLooseFolder()
     return *spFolder;
 }
 
+// <Group>/<locale>/<sno><ext> for the game's language, or <Group>/<sno><ext>, whichever the
+// folder has (the first when both), relative to the folder; false when neither.
+static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize)
+{
+    const std::string & sFolder = sLooseFolder();
+    if (sFolder.empty())
+    {
+        return false;
+    }
+    struct stat st;
+    snprintf(szFile, nSize, "%s/%s/%u%s", SNOGroupGetName(snoGroup), XLocaleToString(UnicodeText::GetCurrentLocale()), uGuid,
+             SNOGetGroupExtension(snoGroup));
+    if (stat((sFolder + "/" + szFile).c_str(), &st) == 0)
+    {
+        return true;
+    }
+    snprintf(szFile, nSize, "%s/%u%s", SNOGroupGetName(snoGroup), uGuid, SNOGetGroupExtension(snoGroup));
+    return stat((sFolder + "/" + szFile).c_str(), &st) == 0;
+}
+
 BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference & tRef)
 {
     const std::string & sFolder = sLooseFolder();
@@ -104,7 +128,10 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
     {
         if (i == 0)
         {
-            snprintf(szFile, sizeof szFile, "%s/%u%s", SNOGroupGetName(snoGroup), uGuid, SNOGetGroupExtension(snoGroup));
+            if (!sLooseFind(snoGroup, uGuid, szFile, sizeof szFile))
+            {
+                continue;
+            }
         }
         else if (szName && *szName)
         {
@@ -228,15 +255,8 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
     {
         return it->second;
     }
-    const std::string & sFolder = sLooseFolder();
-    bool bLoose = false;
-    if (!sFolder.empty())
-    {
-        char szFile[512];
-        snprintf(szFile, sizeof szFile, "%s/%s/%u%s", sFolder.c_str(), SNOGroupGetName(snoGroup), uGuid, SNOGetGroupExtension(snoGroup));
-        struct stat st;
-        bLoose = stat(szFile, &st) == 0;
-    }
+    char szFile[512];
+    bool bLoose = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
     return sLooseKnown[uKey] = LooseState{bLoose, false};
 }
 

@@ -34,12 +34,12 @@
     "id": "D3_PS4_PACK",
     "title": "PS4 pack",
     "group": "Display",
-    "description": "Sharper art from your own copy of the PS4 release (Ultimate Evil Edition): its larger textures and its cutscenes' 1080p picture and 5.1 sound, made by tools/ps4/ps4pack.py when you build and read through Loose files, which it turns on. With the PS4 update 1.47 (game 2.7.7): Larger textures puts in the 17,502 textures the PS4 has at twice the width and height (3.4 GB). 1080p cutscenes puts in the 82 films the Switch has at 720p or smaller (5.6 GB). 5.1 cutscene sound puts in the 24 films whose sound the Switch has in stereo. Untick one and build again to take it out; switching the pack off removes it. Taking one part of a film without the other needs ffmpeg. The PS4's sound effects and music are not better than the Switch's, so they are not used.",
+    "description": "Sharper art from your own copy of the PS4 release (Ultimate Evil Edition): its larger textures and its cutscenes' 1080p picture and 5.1 sound, made by tools/ps4/ps4pack.py when you build and read through Loose files, which it turns on. With the PS4 update 1.47 (game 2.7.7): Larger textures puts in the 17,502 textures the PS4 has at twice the width and height (3.4 GB). 1080p cutscenes puts in the 82 films the Switch has at 720p or smaller (5.6 GB). 5.1 cutscene sound puts in the 24 films whose sound the Switch has in stereo. Sharper text adds the PS4's glyph sets for 1080 and 2160 lines to the game's fonts (English, Spanish and French; 150 MB), used when the render size is 1080 lines or more (the Switch has sets only up to 900 lines). Untick one and build again to take it out; switching the pack off removes it. Taking one part of a film without the other needs ffmpeg. The PS4's sound effects and music are not better than the Switch's, so they are not used.",
     "type": "multi",
     "default": "Textures,Video,Sound",
-    "pattern": "^(Textures|Video|Sound)(,(Textures|Video|Sound))*$",
-    "choices": ["Textures", "Video", "Sound"],
-    "labels": ["Larger textures", "1080p cutscenes", "5.1 cutscene sound"]
+    "pattern": "^(Textures|Video|Sound|Fonts)(,(Textures|Video|Sound|Fonts))*$",
+    "choices": ["Textures", "Video", "Sound", "Fonts"],
+    "labels": ["Larger textures", "1080p cutscenes", "5.1 cutscene sound", "Sharper text"]
   },
   {
     "id": "D3_PS4_DIR",

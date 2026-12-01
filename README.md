@@ -624,7 +624,8 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
 - `-DD3_MOD_LOOSE_FILES=1`: game data files are read from `loose/` in the save folder
   (or the folder `D3_SNO_DIR` names) before the game's archives. A file there is found by
   its group's folder and SNO number (`Worlds/102100.wrl`, `Scene/100826.scn`) and replaces
-  the game's copy; one with a new number is added to the game's file list when the
+  the game's copy; a copy in a folder named for the game's language
+  (`Font/enUS/72350.fnt`) is taken first, for files whose localized copies share a number; one with a new number is added to the game's file list when the
   folder's `index.txt` names it (`<group> <SNO> <name>` per line). With the mod on,
   `D3_LOAD_WORLD=<world name>` starts the game in a world, and `D3_DUMP_TYPES=<file>`
   writes the game's type descriptors as JSON and quits (for `tools/port10`);
@@ -797,18 +798,19 @@ What carries over and what does not:
 ### PS4 pack
 
 The PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242) ships larger copies of
-many textures and sharper cutscenes. `tools/ps4/ps4pack.py` takes them from your own copy of
+many textures, sharper cutscenes and fonts with glyph sets for 1080 and 2160 lines. `tools/ps4/ps4pack.py` takes them from your own copy of
 it and writes them where the Loose Files mod reads them, so a build with
-`-DD3_MOD_LOOSE_FILES=1` uses them in place of the Switch's. Choose any of the three parts:
+`-DD3_MOD_LOOSE_FILES=1` uses them in place of the Switch's. Choose any of the four parts:
 
 | Part | What | Size |
 |---|---|---|
-| `--textures` | The 17,502 textures the PS4 has larger, most at twice the width and height (1024x1024 where the Switch has 512x512) | 3.4 GB |
+| `--textures` | The 17,517 textures the PS4 has larger, most at twice the width and height (1024x1024 where the Switch has 512x512) | 3.4 GB |
 | `--video` | The cutscenes' picture at 1920x1080, in the 82 films where the Switch's is 1280x720 or 1280x544 | 5.6 GB (one language) |
 | `--sound` | The cutscenes' 5.1 sound, in the 24 films where the Switch's is stereo | the films' sound |
+| `--fonts` | The PS4's glyph sets for 1080 and 2160 lines, added to the game's five fonts (English, Spanish and French) | 154 MB |
 
 ```bash
-python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4 --textures --video --sound
+python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4 --textures --video --sound --fonts
 ```
 
 `--ps4` is your PS4 copy: a folder holding the base game's and the update's folders side by
@@ -827,7 +829,7 @@ others (the 1.0 arenas', say). Taking one part of a film without the other needs
 
 The mods page has it under Display as "PS4 pack": tick the parts, give the PS4 folder
 (or put your copy in `game/ps4`) and build. The same as CMake options:
-`-DD3_PS4_PACK=Textures,Video,Sound` (any of the three) and `-DD3_PS4_DIR=/path/to/PS4`.
+`-DD3_PS4_PACK=Textures,Video,Sound,Fonts` (any of the four) and `-DD3_PS4_DIR=/path/to/PS4`.
 The build then runs the tool into its save folder's `loose/` whenever the choice changes,
 turns the Loose Files mod on, and removes the pack when `D3_PS4_PACK` is set back to empty.
 The tool needs Python's numpy.
@@ -839,8 +841,20 @@ What the PS4 data holds, and what the pack leaves out:
   The pack keeps the Switch's definition and writes the PS4's levels as an NVN package. The
   Switch's usually have one level fewer and match the PS4's below it (a mean colour
   difference of about 1/255). Each texture's 64-pixel level is compared with the Switch's
-  first, and the 144 that differ are left out (baked lighting masks, mostly), with cube
-  maps, uncompressed textures and those whose format differs (193 in all).
+  first, and the 144 that differ are left out (baked lighting masks, mostly). Uncompressed
+  textures (B,G,R,A on the PS4, in 8x8-pixel tiles) are converted too. Cube maps are left
+  out (19 small lighting maps: only the first face of a PS4 cube map is a plain image), and
+  one 8-bit texture whose picture differs (178 in all).
+- Fonts: each font holds sets of ready-made glyphs, one per display height. The Switch's
+  are for 720 and 900 lines, so the render-size mod (`D3_MOD_RENDER_SIZE`) makes the game
+  use the 900-line set at any height. The PS4's are for 1080 and 2160 lines. The pack keeps
+  the Switch's sets and adds the PS4's (their atlases untiled as the textures are, their
+  point sizes merged in size order), and with the Fonts part chosen the build lets the game
+  pick the set for its height. The fonts' localized copies share one SNO number, so the
+  pack writes one per language as `Font/<locale>/<sno>.fnt`, which the Loose Files mod
+  takes before `Font/<sno>.fnt`; other languages keep the Switch's fonts. The PS4's sets
+  lack the Polish, Cyrillic and Japanese characters the Switch's base fonts carry, so a
+  name in those letters shows them only at 900 lines and below.
 - Cutscenes: both use Theora video with Vorbis sound. The PS4 has none for the
   Necromancer or the Diablo 1 event in the base game; update 1.47 adds them, so every
   Switch film has a PS4 copy. 15 are no better (the same size on both). Acts II to IV's
@@ -853,7 +867,9 @@ What the PS4 data holds, and what the pack leaves out:
 Seen in the game (macOS, 2560x1440): the larger textures load and draw (wood, plants and
 ground are sharper; the difference is clearest close up with the free camera), the HUD and
 the controller-button pictures are unchanged, and the Act I cinematic plays at 1080p from
-the pack. Not checked: frame rate and memory with the larger textures, the Windows build,
+the pack. With the Fonts part at 2560x1440 the title screen's text is drawn from the PS4's
+1080-line set (cleanly; about as sharp as the 900-line set at that size). Not checked: text at
+2160 lines, the uncompressed textures in the game, frame rate and memory with the larger textures, the Windows build,
 and the sound of the remuxed films (they decode cleanly and one plays in the game).
 
 ## Measuring progress

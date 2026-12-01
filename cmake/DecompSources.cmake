@@ -116,12 +116,6 @@ if(D3_MOD_RENDER_SIZE)
     d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
         --replace "globals.dwDeviceWidth = 1600;" "globals.dwDeviceWidth = ${CMAKE_MATCH_1};"
         --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = ${CMAKE_MATCH_2};")
-    # Text is drawn from ready-made font sets, one per display height. The Switch's
-    # data holds the 900-line set (and a 720-line one) but none for 1080 or 2160
-    # lines, so above 1080 lines no text would appear: keep the 900-line set.
-    d3_patch_source("X/Client/Definitions/FontDefinition.cpp"
-        --replace "dwResolutionFlags = 1 << FCR_2160P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;"
-        --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;")
     # The game gives its screen-sized buffers a fixed budget, sized for 1600x900. It
     # is raised in proportion to the number of pixels (never lowered, and kept under
     # 2 GB, which is as far as the heap's 32-bit sizes are known to be safe).
@@ -132,6 +126,17 @@ if(D3_MOD_RENDER_SIZE)
         set(_budget 2013265920)
     endif()
     math(EXPR _gfx_budget "${_budget} / 1048576 * 1048576")
+    # Text is drawn from ready-made font sets, one per display height. The Switch's
+    # data holds the 900-line set (and a 720-line one) but none for 1080 or 2160
+    # lines, so above 1080 lines no text would appear: keep the 900-line set. The PS4
+    # pack's Fonts part (D3_PS4_PACK below) adds the PS4's 1080- and 2160-line sets,
+    # so with it the game picks its own.
+    string(TOLOWER "${D3_PS4_PACK}" _ps4_parts_lower)
+    if(NOT _ps4_parts_lower MATCHES "(^|,)fonts(,|$)")
+        d3_patch_source("X/Client/Definitions/FontDefinition.cpp"
+            --replace "dwResolutionFlags = 1 << FCR_2160P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;"
+            --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;")
+    endif()
 endif()
 
 # D3_MOD_GRAPHICS: picture improvements, comma-separated. Anisotropic and TextureDetail are
@@ -330,12 +335,12 @@ set(D3_MOD_BLIZZCON "" CACHE STRING "Mod: the BlizzCon demo; 1 to turn on, empty
 # controller view, developer views the game still draws once switched on; F8 the designer
 # menu (src/mods/designer_menu.inc); F9 a free camera.
 set(D3_MOD_DEV_TOOLS "" CACHE STRING "Mod: developer views on F5-F7, the designer menu on F8 and a free camera on F9; 1 to turn on, empty for off")
-# D3_PS4_PACK: parts of the PS4 pack (Textures, Video, Sound, comma-separated), which the
+# D3_PS4_PACK: parts of the PS4 pack (Textures, Video, Sound, Fonts, comma-separated), which the
 # build makes with tools/ps4/ps4pack.py from your own copy of the PS4 release in D3_PS4_DIR
 # (the folder holding its CPKs/, or one holding the base game's and the update's folders;
 # game/ps4 when empty). The Loose Files mod reads the pack, so
 # it is turned on. The pack itself is made in CMakeLists.txt, once the save folder is known.
-set(D3_PS4_PACK "" CACHE STRING "Mod: the PS4 pack's parts (Textures, Video, Sound; comma-separated), from your own PS4 copy; empty for none")
+set(D3_PS4_PACK "" CACHE STRING "Mod: the PS4 pack's parts (Textures, Video, Sound, Fonts; comma-separated), from your own PS4 copy; empty for none")
 set(D3_PS4_DIR "" CACHE PATH "Your PS4 copy for D3_PS4_PACK: the folder holding CPKs/, or one holding the base game and update folders; empty for game/ps4")
 if(D3_PS4_PACK AND NOT D3_MOD_LOOSE_FILES)
     message(STATUS "Mod: the PS4 pack turns on loose game data files")
