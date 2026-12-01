@@ -28,7 +28,7 @@ passes on a clean checkout, not before. Last reviewed 2026-11-30.
 - [x] Builds 2.7.7 by default on `dev`, from the decomp's `dev` branch
 - [x] Document how to produce the dumps from one's own copy (README, "Getting the game files")
 - [x] Check the dumps: the decomp's `tools/verify_original_inputs.py` for 2.6.2, a recorded hash for the 2.7.7 program
-- [x] Licence: MIT for this repository's own code (`LICENSE`); README states the project is unofficial and holds no game material
+- [x] Licence: GPL-3.0-or-later for this repository's own code (`LICENSE`; MIT up to 806f856); README states the project is unofficial and holds no game material
 - [ ] Pin the decomp: a submodule at a fixed commit, or a recorded commit checked at configure time. Today any checkout of its `dev` branch is used
 - [ ] Contribution rules
 

@@ -889,8 +889,14 @@ python3 tools/link_probe.py
 
 ## Licence
 
-The code in this repository is under the [MIT licence](LICENSE). That covers only
-what is written here. It grants nothing for the game, its data, the decompiled
-source in NSDiablo3Decomp, or anything from Nintendo's SDK. The Switch GPU
-instruction table in `src/shader/` comes from envytools and keeps its own MIT
-licence (`src/shader/LICENSE-envytools`).
+The code in this repository is under the [GNU General Public License](LICENSE), version 3
+or (at your option) any later version (GPL-3.0-or-later). Anyone who shares a build, or
+code made from this repository, must share its source under the same terms. Versions up
+to commit 806f856 were released under the MIT licence, and copies taken from those stay
+under it.
+
+The licence covers only what is written here. It grants nothing for the game, its data,
+the decompiled source in NSDiablo3Decomp, or anything from Nintendo's SDK. The Switch GPU
+instruction table in `src/shader/` comes from envytools and keeps its own MIT licence
+(`src/shader/LICENSE-envytools`). NSDiablo3Decomp's own tooling stays under MIT, which the
+GPL allows this repository to build with.
