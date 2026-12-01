@@ -97,12 +97,16 @@ file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
 # Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
 # the same entry points leaves the do-nothing driver to run alone (src/gfx/headless/).
 list(FILTER D3_PLATFORM_SOURCES EXCLUDE REGEX "/src/gfx/(metal|headless|vulkan)/")
-if(NOT APPLE)
+# D3_MAC_VULKAN=ON draws with the Vulkan renderer on macOS too, through MoltenVK (Homebrew's
+# molten-vk, vulkan-loader and vulkan-headers), to test it without a Windows or Linux machine.
+# Run with SDL_VULKAN_LIBRARY=/opt/homebrew/lib/libvulkan.dylib.
+option(D3_MAC_VULKAN "macOS: draw with the Vulkan renderer through MoltenVK (for testing it)" OFF)
+if(NOT APPLE OR D3_MAC_VULKAN)
     file(GLOB _vk_headers "${PROJECT_SOURCE_DIR}/build/win-tools/vulkan-headers/*/include")
     find_path(D3_VULKAN_INCLUDE vulkan/vulkan.h HINTS ${_vk_headers}
         DOC "Folder holding vulkan/vulkan.h (Vulkan-Headers, the Vulkan SDK, or libvulkan-dev)")
 endif()
-if(APPLE)
+if(APPLE AND NOT D3_MAC_VULKAN)
     list(APPEND D3_PLATFORM_SOURCES src/gfx/metal/nvn_metal.mm)
 elseif(D3_VULKAN_INCLUDE)
     message(STATUS "Renderer: Vulkan (headers in ${D3_VULKAN_INCLUDE})")
@@ -132,7 +136,7 @@ endif()
 # Window and input. SDL2 must be installed (on macOS: Homebrew's sdl2).
 find_package(SDL2 REQUIRED)
 target_include_directories(d3_platform PRIVATE src)
-if(NOT APPLE AND D3_VULKAN_INCLUDE)
+if((NOT APPLE OR D3_MAC_VULKAN) AND D3_VULKAN_INCLUDE)
     target_include_directories(d3_platform PRIVATE "${D3_VULKAN_INCLUDE}")
     target_compile_definitions(d3_platform PRIVATE D3_VULKAN)
 endif()

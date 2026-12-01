@@ -33,7 +33,7 @@
     },
     {
       "name": "windows",
-      "displayName": "Windows (llvm-mingw, no renderer yet)",
+      "displayName": "Windows (llvm-mingw, Vulkan)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/windows",
       "cacheVariables": {

@@ -1,7 +1,11 @@
 # ps4shader: translates the PS4 release's shaders (GCN programs in Gnm shader files) to
-# Metal with shadPS4's shader recompiler (GPL-2.0-or-later), then SPIRV-Cross.
+# Metal (and SPIR-V for the Vulkan renderer) with shadPS4's shader recompiler
+# (GPL-2.0-or-later), then SPIRV-Cross.
 cmake_minimum_required(VERSION 3.20)
 project(ps4shader CXX C)
+if(APPLE)
+    enable_language(OBJC)
+endif()
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
@@ -44,3 +48,10 @@ target_compile_options(shadps4_recompiler PRIVATE -w)
 
 add_executable(ps4shader main.cpp)
 target_link_libraries(ps4shader PRIVATE shadps4_recompiler spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+
+# mtlcheck: compiles translated .metal files the way the game does (macOS only).
+if(APPLE)
+    add_executable(mtlcheck mtlcheck.m)
+    set_source_files_properties(mtlcheck.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+    target_link_libraries(mtlcheck PRIVATE "-framework Metal" "-framework Foundation")
+endif()

@@ -584,12 +584,13 @@ void ToggleFullScreen()
 
 }  // namespace
 
-// The window carries a Metal view on macOS and a Vulkan surface where the Vulkan renderer
-// is built (src/gfx/vulkan/); otherwise it is plain (src/gfx/headless/).
-#if defined(__APPLE__)
-#define D3_WINDOW_RENDERER SDL_WINDOW_METAL
-#elif defined(D3_VULKAN)
+// The window carries a Vulkan surface where the Vulkan renderer is built (src/gfx/vulkan/; on
+// macOS only with D3_MAC_VULKAN), a Metal view otherwise on macOS, and is plain elsewhere
+// (src/gfx/headless/).
+#if defined(D3_VULKAN)
 #define D3_WINDOW_RENDERER SDL_WINDOW_VULKAN    // src/gfx/vulkan/
+#elif defined(__APPLE__)
+#define D3_WINDOW_RENDERER SDL_WINDOW_METAL
 #else
 #define D3_WINDOW_RENDERER 0
 #endif
@@ -615,7 +616,7 @@ void d3_window_create(void)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
     }
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(D3_VULKAN)
     else
     {
         g_metalView = SDL_Metal_CreateView(g_window);

@@ -12,8 +12,9 @@
 // the type the plan gives, float4 constant buffers, and a fetch shader written from the
 // program's vertex inputs. Each stand-in carries its Gnm slot number, so the resources the
 // translator finds can be traced back to slots and bound where the plan says.
-// Writes OUT_DIR/<name>.metal (and <name>.srt, the pointer walk, if any) and prints one line
-// per program: "ok NAME" or "fail NAME: reason".
+// Writes OUT_DIR/<name>.metal (and <name>.srt, the pointer walk, if any) for the Metal renderer,
+// and OUT_DIR/<name>.spv with OUT_DIR/<name>.vk for the Vulkan one (see VulkanOutput), and
+// prints one line per program: "ok NAME" or "fail NAME: reason".
 
 #include <algorithm>
 #include <cstdio>
@@ -24,8 +25,10 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#ifndef _WIN32
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include "shader_recompiler/backend/bindings.h"
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -414,6 +417,162 @@ void RuntimeFor(const Program& p, Shader::RuntimeInfo& rt) {
     }
 }
 
+// The Vulkan renderer's descriptor bindings (src/gfx/vulkan/nvn_vulkan.cpp), all in set 0:
+// constant block n of a stage at stage * 24 + n (n is the Metal buffer index: 3-16 the game's,
+// kVkInlineBuffer and kVkClipPlanes below), texture unit u at 48 + stage * 16 + u, and its
+// sampler at 80 + stage * 16 + u.
+constexpr u32 kVkInlineBuffer = 21, kVkClipPlanes = 22;
+u32 VkBufferBinding(bool pixel, u32 n) { return (pixel ? 24 : 0) + n; }
+u32 VkImageBinding(bool pixel, u32 u) { return 48 + (pixel ? 16 : 0) + u; }
+u32 VkSamplerBinding(bool pixel, u32 u) { return 80 + (pixel ? 16 : 0) + u; }
+
+// The same SPIR-V for the Vulkan renderer: its bindings renumbered as above and its vertex
+// inputs given the plan's locations, written as <name>.spv, with <name>.vk saying what the
+// renderer binds, one line each (the renderer stops at the first line it does not know):
+//   // d3: stage=v inputs=0f,4i,29i cbufs=3,5 ubufs=5 textures=0:2d,2:2darray samplers=0,2 push=64
+//   // d3-ps4 lights N         constant block N is CBLights, in the PS4's layout
+//   // d3-ps4 stub U KIND      texture unit U gets a stand-in (white, flatnormal)
+//   // d3-ps4 data N HEX       constant block N holds these bytes
+// inputs: f float, i unsigned, s signed. ubufs: the constant blocks that are uniform buffers
+// (the rest are storage buffers). textures: 2d, 3d, cube or 2darray (a cube map read as six
+// layers). push: the size of the push constant block, which these programs do not read.
+std::string VulkanOutput(const Program& p, std::vector<u32> spv, const std::map<u32, u32>& buffer_n,
+                         const std::map<u32, u32>& image_unit, const std::map<u32, u32>& sampler_unit,
+                         const std::vector<u8>& inline_data, const fs::path& out) {
+    spirv_cross::Compiler c(spv);
+    const auto res = c.get_shader_resources();
+    if (!res.storage_images.empty() || !res.sampled_images.empty() || !res.atomic_counters.empty() ||
+        !res.subpass_inputs.empty()) {
+        return "vulkan: a storage, combined or subpass image";
+    }
+    std::map<u32, u32> rebind;      // old binding -> new
+    std::map<u32, char> input_kind; // new location -> f, i, s
+    std::map<u32, u32> new_location;  // variable id -> plan location
+    std::string cbufs, ubufs, textures, samplers;
+    const auto list = [](std::string& s, const std::string& item) { s += (s.empty() ? "" : ",") + item; };
+    const auto old_binding = [&](u32 id) { return c.get_decoration(id, spv::DecorationBinding); };
+    for (const auto* set : {&res.uniform_buffers, &res.storage_buffers}) {
+        for (const auto& r : *set) {
+            const u32 b = old_binding(r.id);
+            if (!buffer_n.count(b)) {
+                return "vulkan: buffer binding " + std::to_string(b) + " has no place";
+            }
+            const u32 n = buffer_n.at(b);
+            rebind[b] = VkBufferBinding(p.pixel, n);
+            list(cbufs, std::to_string(n));
+            if (set == &res.uniform_buffers) {
+                list(ubufs, std::to_string(n));
+            }
+        }
+    }
+    for (const auto& r : res.separate_images) {
+        const u32 b = old_binding(r.id);
+        if (!image_unit.count(b)) {
+            return "vulkan: image binding " + std::to_string(b) + " has no place";
+        }
+        const u32 u = image_unit.at(b);
+        const auto& t = c.get_type(r.type_id).image;
+        const char* kind = t.dim == spv::Dim3D     ? "3d"
+                           : t.dim == spv::DimCube ? (t.arrayed ? nullptr : "cube")
+                           : t.dim == spv::Dim2D   ? (t.arrayed ? "2darray" : "2d")
+                                                   : nullptr;
+        if (!kind) {
+            return "vulkan: an image of an unexpected kind";
+        }
+        rebind[b] = VkImageBinding(p.pixel, u);
+        list(textures, std::to_string(u) + ":" + kind);
+    }
+    for (const auto& r : res.separate_samplers) {
+        const u32 b = old_binding(r.id);
+        if (!sampler_unit.count(b)) {
+            return "vulkan: sampler binding " + std::to_string(b) + " has no place";
+        }
+        rebind[b] = VkSamplerBinding(p.pixel, sampler_unit.at(b));
+        list(samplers, std::to_string(sampler_unit.at(b)));
+    }
+    u32 push = 0;
+    for (const auto& r : res.push_constant_buffers) {
+        push = std::max<u32>(push, u32(c.get_declared_struct_size(c.get_type(r.base_type_id))));
+    }
+    std::string inputs;
+    if (!p.pixel) {
+        for (const auto& v : res.stage_inputs) {
+            const u32 loc = c.get_decoration(v.id, spv::DecorationLocation);
+            if (loc >= p.in.size()) {
+                return "vulkan: vertex input " + std::to_string(loc) + " is not in the plan";
+            }
+            const auto base = c.get_type(v.base_type_id).basetype;
+            const char kind = base == spirv_cross::SPIRType::UInt  ? 'i'
+                              : base == spirv_cross::SPIRType::Int ? 's'
+                                                                   : 'f';
+            new_location[v.id] = p.in[loc].first;
+            input_kind[p.in[loc].first] = kind;
+        }
+        for (const auto& [loc, kind] : input_kind) {
+            list(inputs, std::to_string(loc) + kind);
+        }
+    }
+    // Rewrite the decorations in place: OpDecorate is opcode 71, its words the target, the
+    // decoration and its literal.
+    for (size_t at = 5; at < spv.size();) {
+        const u32 count = spv[at] >> 16, op = spv[at] & 0xffff;
+        if (count == 0 || at + count > spv.size()) {
+            return "vulkan: malformed SPIR-V";
+        }
+        if (op == 71 && count >= 4) {
+            const u32 target = spv[at + 1], decoration = spv[at + 2];
+            if (decoration == spv::DecorationBinding) {
+                if (!rebind.count(spv[at + 3])) {
+                    return "vulkan: binding " + std::to_string(spv[at + 3]) + " of nothing known";
+                }
+                spv[at + 3] = rebind.at(spv[at + 3]);
+            } else if (decoration == spv::DecorationLocation && new_location.count(target)) {
+                spv[at + 3] = new_location.at(target);
+            }
+        }
+        at += count;
+    }
+    // shadPS4 writes SPIR-V 1.5 and uses DemoteToHelperInvocation, core only from 1.6: name its
+    // extension (OpExtension, opcode 10), after the last OpCapability (opcode 17).
+    size_t after_caps = 0;
+    bool demote = false;
+    for (size_t at = 5; at < spv.size() && (spv[at] & 0xffff) == 17; at += spv[at] >> 16) {
+        demote |= spv[at + 1] == spv::CapabilityDemoteToHelperInvocation;
+        after_caps = at + (spv[at] >> 16);
+    }
+    if (demote) {
+        const char name[] = "SPV_EXT_demote_to_helper_invocation";
+        std::vector<u32> ext((sizeof(name) + 3) / 4 + 1, 0);
+        ext[0] = u32(ext.size()) << 16 | 10;
+        std::memcpy(&ext[1], name, sizeof(name));
+        spv.insert(spv.begin() + std::ptrdiff_t(after_caps), ext.begin(), ext.end());
+    }
+    {
+        std::ofstream f(out / (p.name + ".spv"), std::ios::binary);
+        f.write(reinterpret_cast<const char*>(spv.data()), std::streamsize(spv.size() * 4));
+    }
+    std::ofstream f(out / (p.name + ".vk"));
+    f << "// d3: stage=" << (p.pixel ? "f" : "v") << " inputs=" << inputs << " cbufs=" << cbufs
+      << " ubufs=" << ubufs << " textures=" << textures << " samplers=" << samplers
+      << " push=" << push << "\n";
+    for (u32 b : p.lights) {
+        f << "// d3-ps4 lights " << b << "\n";
+    }
+    for (const auto& [unit, kind] : p.stubs) {
+        f << "// d3-ps4 stub " << unit << " " << kind << "\n";
+    }
+    if (!inline_data.empty()) {
+        f << "// d3-ps4 data " << kVkInlineBuffer << " ";
+        for (u8 byte : inline_data) {
+            char h[3];
+            std::snprintf(h, sizeof h, "%02x", byte);
+            f << h;
+        }
+        f << "\n";
+    }
+    return {};
+}
+
 std::string Translate(const Program& p, const fs::path& out) {
     Guest g;
     UserData(p, g);
@@ -454,6 +613,7 @@ std::string Translate(const Program& p, const fs::path& out) {
     const auto model = p.pixel ? spv::ExecutionModelFragment : spv::ExecutionModelVertex;
     std::vector<spirv_cross::MSLResourceBinding> binds;
     std::vector<u8> inline_data;    // what the program reads of the plan's data (kInlineBuffer)
+    std::map<u32, u32> buffer_n, image_unit, sampler_unit;  // shadPS4's binding -> the Vulkan renderer's
     u32 unified = 0;
     for (const auto& b : info.buffers) {
         const u32 binding = unified++;
@@ -468,6 +628,7 @@ std::string Translate(const Program& p, const fs::path& out) {
             r.basetype = spirv_cross::SPIRType::Struct;
             r.msl_buffer = 29;
             binds.push_back(r);
+            buffer_n[binding] = kVkClipPlanes;
             continue;
         }
         if (b.buffer_type != Shader::BufferType::Guest) {
@@ -491,6 +652,7 @@ std::string Translate(const Program& p, const fs::path& out) {
             r.basetype = spirv_cross::SPIRType::Struct;
             r.msl_buffer = kInlineBuffer;
             binds.push_back(r);
+            buffer_n[binding] = kVkInlineBuffer;
             continue;
         }
         const u64 slot = sharp.base_address - kTagBase;
@@ -505,6 +667,10 @@ std::string Translate(const Program& p, const fs::path& out) {
         r.basetype = spirv_cross::SPIRType::Struct;
         r.msl_buffer = p.cb.at(u32(slot));
         binds.push_back(r);
+        if (r.msl_buffer < 3 || r.msl_buffer > 16) {
+            return "constant buffer slot " + std::to_string(slot) + " goes to buffer " + std::to_string(r.msl_buffer);
+        }
+        buffer_n[binding] = r.msl_buffer;
     }
     for (const auto& img : info.images) {
         const u32 binding = unified;
@@ -521,6 +687,7 @@ std::string Translate(const Program& p, const fs::path& out) {
         r.basetype = spirv_cross::SPIRType::Image;
         r.msl_texture = p.tex.at(u32(slot)).first;
         binds.push_back(r);
+        image_unit[binding] = r.msl_texture;
     }
     for (const auto& smp : info.samplers) {
         const u32 binding = unified++;
@@ -539,6 +706,7 @@ std::string Translate(const Program& p, const fs::path& out) {
         r.basetype = spirv_cross::SPIRType::Sampler;
         r.msl_sampler = p.samp.at(slot);
         binds.push_back(r);
+        sampler_unit[binding] = r.msl_sampler;
     }
     try {
         spirv_cross::CompilerMSL msl(spv);
@@ -589,7 +757,11 @@ std::string Translate(const Program& p, const fs::path& out) {
     } catch (const std::exception& e) {
         return std::string("msl: ") + e.what();
     }
-    return {};
+    try {
+        return VulkanOutput(p, spv, buffer_n, image_unit, sampler_unit, inline_data, out);
+    } catch (const std::exception& e) {
+        return std::string("vulkan: ") + e.what();
+    }
 }
 
 } // namespace
@@ -604,6 +776,27 @@ int main(int argc, char** argv) {
     int ok = 0, failed = 0;
     for (int i = 2; i < argc; i++) {
         const fs::path in = argv[i];
+#ifdef _WIN32
+        // No fork on Windows: each program in turn, in this process.
+        Program p;
+        std::string err = ReadPlan(fs::path(in).replace_extension(".plan"), p);
+        if (err.empty()) {
+            err = Parse(in, p);
+        }
+        if (err.empty()) {
+            err = Translate(p, out);
+        }
+        if (err.empty()) {
+            std::printf("ok %s\n", in.stem().string().c_str());
+            ok++;
+        } else {
+            std::replace(err.begin(), err.end(), '\n', ' ');
+            std::printf("fail %s: %s\n", in.stem().string().c_str(), err.c_str());
+            failed++;
+        }
+        std::fflush(stdout);
+        continue;
+#endif
         // One child per program, so a crash in the recompiler costs one shader only.
         int fds[2];
         if (pipe(fds) != 0) {

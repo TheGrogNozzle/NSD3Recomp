@@ -67,6 +67,23 @@ AUTHORED = {'postfx fsaa fxaa.shd': ('fxaa_ps.metal', []),
             'postfx fsaa amd fxaa.shd': ('fxaa_ps.metal', []),
             'gamma_correction.shd': ('gamma_ps.metal', [('Constant0', 0)])}
 AUTHORED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'authored')
+# The same shaders for the Vulkan renderer: {Metal source: (GLSL source, its .vk line)} (the
+# .vk format is in tools/ps4shader/main.cpp; linear=U: the renderer gives unit U a linear,
+# clamped sampler, as the Metal FXAA has its own).
+AUTHORED_VULKAN = {
+    'fxaa_ps.metal': ('fxaa_ps.frag', '// d3: stage=f inputs= cbufs= ubufs= textures=0:2d samplers=0 push=0 linear=0'),
+    'gamma_ps.metal': ('gamma_ps.frag', '// d3: stage=f inputs= cbufs=3 ubufs= textures=0:2d samplers=0 push=0'),
+}
+
+
+def authored_vulkan(metal):
+    """The GLSL source and .vk line of the hand-written shader whose Metal source is `metal`."""
+    for source, (frag, line) in AUTHORED_VULKAN.items():
+        with open(os.path.join(AUTHORED_DIR, source), 'rb') as f:
+            if f.read() == metal:
+                with open(os.path.join(AUTHORED_DIR, frag), 'rb') as g:
+                    return g.read(), line
+    raise ValueError('no Vulkan version of a hand-written shader')
 CBMAIN_SIZE = 0x950
 
 

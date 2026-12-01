@@ -23,6 +23,9 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   `--data`. Translate the resulting GNM programs with `tools/ps4shader`'s
   `ps4shader` executable, copy the authored `.metal` files beside the translated
   shaders, and set `D3_PS4_SHADERS` to that directory.
+  The translator also writes `<hash>.spv` and `<hash>.vk` for the Vulkan renderer
+  (Windows, Linux); test that path on a Mac with `-DD3_MAC_VULKAN=ON` (MoltenVK) in a
+  build folder of its own.
 - Test in a private build, for example:
   `cmake -S . -B build/desktop-v1 -G Ninja -DD3_NO_SWITCH=ON -DD3_MOD_LOOSE_FILES=1 -DD3_SIZE_HINTS= -DD3_DECOMP_DIR=/path/to/decomp-worktree -DD3_GAME_DIR=/path/to/runtime-assets -DD3_SAVE_DIR=/path/to/new-save`.
   Require a validated PS4-derived runtime asset tree before launching. Its

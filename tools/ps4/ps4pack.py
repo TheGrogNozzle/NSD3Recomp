@@ -68,8 +68,9 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               Switch's.
   --authored  with --shaders, for a game folder with no Switch files (tools/ps4/ps4game.py):
               FXAA and gamma correction get hand-written pixel shaders
-              (tools/ps4shader/authored), written to PROGRAMS as <hash>.metal; copy them
-              to METAL with the translations. A stage that cannot be converted gets an
+              (tools/ps4shader/authored), written to PROGRAMS as <hash>.metal, and for the
+              Vulkan renderer as <hash>.frag with <hash>.vk (compiled to <hash>.spv when
+              glslangValidator is found); copy them to METAL with the translations. A stage that cannot be converted gets an
               empty program, so what it draws is left out.
   --no-switch reads nothing of the Switch's: no --game. Each file keeps the PS4's header,
               which the Loose Files mod gives the game's version as it reads the folder's
@@ -900,6 +901,24 @@ def build_models(arc, ps4, romfs, out, write, log, types):
 
 
 
+def compile_frag(path, log):
+    """Compiles a hand-written GLSL pixel shader to <path without .frag>.spv for the Vulkan
+    renderer, with glslangValidator (D3_GLSLANG, else PATH; it comes with the Vulkan SDK), if
+    there is one; otherwise says how."""
+    out = path[:-len('.frag')] + '.spv'
+    glslang = next((g for g in (os.environ.get('D3_GLSLANG'), shutil.which('glslangValidator'), shutil.which('glslang'))
+                    if g), None)
+    if not glslang:
+        print('shaders: no glslangValidator for the Vulkan renderer; compile %s with: '
+              'glslangValidator -V --target-env vulkan1.3 -S frag %s -o %s' % (path, path, out))
+        return
+    r = subprocess.run([glslang, '-V', '--quiet', '--target-env', 'vulkan1.3', '-S', 'frag', path, '-o', out],
+                       capture_output=True, text=True)
+    if r.returncode:
+        log.write('%s does not compile: %s\n' % (path, (r.stdout + r.stderr).strip()))
+        print('shaders: %s does not compile (see the log)' % path)
+
+
 def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
     """The shader files with the PS4's programs (tools/ps4shader/direct.py), and each program
     with its plan in `programs` for the translator. A file whose programs cannot all be
@@ -935,12 +954,22 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
         del converted[k]
     done = 0
     hashes = set()
+    authored = set()
     for k, (d, progs) in sorted(converted.items()):
         for h, gnm, lines, stage in progs:
             name = '%016x' % h
             if lines is None:           # a hand-written one (direct.AUTHORED): Metal source
                 with open(os.path.join(programs, name + '.metal'), 'wb') as f:
                     f.write(gnm)
+                # and its GLSL for the Vulkan renderer, compiled when glslang is at hand
+                frag, line = direct.authored_vulkan(gnm)
+                with open(os.path.join(programs, name + '.frag'), 'wb') as f:
+                    f.write(frag)
+                with open(os.path.join(programs, name + '.vk'), 'w') as f:
+                    f.write(line + '\n')
+                if name not in authored:
+                    authored.add(name)
+                    compile_frag(os.path.join(programs, name + '.frag'), log)
             elif name not in hashes:
                 hashes.add(name)
                 with open(os.path.join(programs, name + '.gnm'), 'wb') as f:

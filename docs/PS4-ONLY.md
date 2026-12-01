@@ -38,8 +38,9 @@ films and fonts on top of the Switch data.
 
   About 34 GB.
 - **Space**: about 30 GB for the converted pack, plus build folders.
-- **A Mac**: the renderer is Metal. Install CMake 3.24+, Ninja, the Xcode command line
-  tools, SDL2 and LLVM (`brew install cmake ninja sdl2 llvm`).
+- **A Mac** (the Metal renderer): install CMake 3.24+, Ninja, the Xcode command line tools,
+  SDL2 and LLVM (`brew install cmake ninja sdl2 llvm`). Windows, with the Vulkan renderer, is
+  [below](#on-windows-vulkan) and not yet tested on a Windows machine.
 - **ffmpeg** with its ATRAC9 decoder (`brew install ffmpeg`). The PS4's sound effects are
   ATRAC9; the pack decodes them to PCM.
 - **Python 3**.
@@ -120,8 +121,8 @@ cmake -S tools/ps4shader -B build/ps4shader -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/ps4shader
 ```
 
-This builds `build/ps4shader/ps4shader` (the translator) and `build/ps4shader/mtlcheck`
-(compiles translations to check them).
+This builds `build/ps4shader/ps4shader` (the translator) and, on macOS,
+`build/ps4shader/mtlcheck` (compiles Metal translations to check them).
 
 ## 5. The pack
 
@@ -138,7 +139,9 @@ python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/ps4pa
 
 This takes about 20 minutes and writes about 30 GB. The shaders part also writes each
 PS4 shader program to `/path/to/ps4programs`: a `.gnm` and a `.plan` (its layout) per
-program, plus the hand-written FXAA and gamma-correction shaders as `.metal`.
+program, plus the hand-written FXAA and gamma-correction shaders as `.metal` (and as `.frag`
+with a `.vk` file for the Vulkan renderer, compiled to `.spv` when `glslangValidator` is on
+`PATH` or in `D3_GLSLANG`).
 `ps4pack.txt` in the pack lists everything it wrote; the build checks it for the
 `#pack<TAB>no-switch` line, which a complete `--no-switch` run writes. A later run with only
 some parts rewrites just those parts. `--remove` deletes the pack's files.
@@ -157,7 +160,9 @@ cp /path/to/ps4programs/*.metal /path/to/ps4metal/
 ```
 
 Expect all 1,398 programs to translate ("1398 ok, 0 failed") and every `.metal` to compile.
-The renderer loads each one by name on the first draw that needs it.
+The renderer loads each one by name on the first draw that needs it. The translator also
+writes each program for the Vulkan renderer (`.spv` and `.vk`), which the Metal renderer
+ignores.
 
 ## 7. Build and play
 
@@ -179,6 +184,41 @@ configured before `D3_NO_SWITCH` was set keeps its old size: pass
 From PS4 data the controls are the PS4's: Options pauses, and the touch pad (or Share) opens
 the inventory. The button pictures are the PS4's too.
 
+## On Windows (Vulkan)
+
+The Windows build draws with the Vulkan renderer, which reads the same translations: each
+program's `.spv` (SPIR-V) and `.vk` (what to bind). Steps 1, 2, 3, 5 and 7 are the same, run
+from a Windows shell with `python` in place of `python3`, and with:
+
+- **The Windows build**: the `windows` CMake preset (llvm-mingw's clang), SDL2, the Vulkan
+  headers, and a GPU driver with Vulkan 1.3. Add the options of steps 3 and 7 to its
+  configure command.
+- **Symbolic links**: `ps4game.py` makes them, which Windows allows only with Developer Mode
+  on (Settings > System > For developers) or from an administrator's shell. Otherwise it sets
+  nothing up: it warns, shows the layout the game needs, and lists each archive and where it
+  goes in `ps4game-files.txt`, so you can put copies (or hard links) there yourself.
+- **glslangValidator** (in the Vulkan SDK) on `PATH` when building the pack, for the two
+  hand-written shaders. Without it the pack prints the command to compile each `.frag`.
+
+The translator (step 4) can run on a Mac or Linux machine instead, and its output copied over:
+the translations are the same files everywhere. To translate on Windows, build it with the
+same llvm-mingw (it then translates the programs one at a time in one process). Then, in
+step 6, copy the Vulkan files as well:
+
+```sh
+./build/ps4shader/ps4shader /path/to/ps4shaders /path/to/ps4programs/*.gnm
+cp /path/to/ps4programs/*.spv /path/to/ps4programs/*.vk /path/to/ps4shaders/
+```
+
+`D3_PS4_SHADERS` names that folder, as on macOS. The GPU needs what the PS4 shaders use:
+8-, 16- and 64-bit integers in shaders, 8- and 16-bit storage buffer access, draw parameters
+and demote-to-helper-invocation. Current NVIDIA, AMD and Intel drivers have them all.
+
+On a Mac, `-DD3_MAC_VULKAN=ON -DD3_VULKAN_INCLUDE=/opt/homebrew/include` builds the Vulkan
+renderer instead of Metal, through MoltenVK (`brew install molten-vk vulkan-loader
+vulkan-headers`; run with `SDL_VULKAN_LIBRARY=/opt/homebrew/lib/libvulkan.dylib`). This is
+how the Vulkan path was tested.
+
 ## What has been checked
 
 On macOS, from the PS4 data alone:
@@ -188,6 +228,9 @@ On macOS, from the PS4 data alone:
 - Item tooltips, the inventory, Skills and Paragon pages, the quest tracker, lore messages
   and cutscene subtitles.
 - FXAA.
+- The Vulkan renderer through MoltenVK on macOS: the title screen and the game world (New
+  Tristram's edge, with monsters, lighting and the HUD), every draw with a PS4 shader, and no
+  errors from Khronos's validation layer.
 - Leaving a game and starting another (shaders are reloaded after a game ends).
 
 ## Known gaps
@@ -204,5 +247,7 @@ On macOS, from the PS4 data alone:
   - Spanish and French.
   - The Quests page itself.
   - A real PS4 controller (only scripted input has been tested).
+  - Windows itself: building the game and the translator there, and NVIDIA, AMD or Intel
+    drivers.
   - Seasons 20 and 22 beyond their Kanai's Cube settings.
   - The live Siegebreaker fight.

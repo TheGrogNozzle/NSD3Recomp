@@ -22,6 +22,9 @@
 #include "host/window.h"
 
 #define VK_NO_PROTOTYPES
+#ifdef __APPLE__
+#define VK_ENABLE_BETA_EXTENSIONS   // VK_KHR_portability_subset, for MoltenVK (D3_MAC_VULKAN)
+#endif
 #include <vulkan/vulkan.h>
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -40,6 +43,9 @@
 #ifndef D3_DEFAULT_SHADER_CACHE
 #define D3_DEFAULT_SHADER_CACHE "cache/shaders"
 #endif
+#ifndef D3_DEFAULT_PS4_SHADERS
+#define D3_DEFAULT_PS4_SHADERS ""
+#endif
 
 // ---- Vulkan functions, loaded through SDL ----
 
@@ -47,7 +53,7 @@
 #define D3_VK_INSTANCE(X)                                                                                          \
     X(vkDestroyInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties)                           \
     X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceMemoryProperties)                             \
-    X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceFormatProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
+    X(vkGetPhysicalDeviceFeatures) X(vkGetPhysicalDeviceFeatures2) X(vkGetPhysicalDeviceFormatProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
     X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceSurfaceSupportKHR)                               \
     X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR)                         \
     X(vkGetPhysicalDeviceSurfacePresentModesKHR)
@@ -67,7 +73,7 @@
     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetBlendConstants) X(vkCmdSetStencilReference)                 \
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable)              \
     X(vkCmdSetDepthCompareOp) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) X(vkCmdSetStencilCompareMask)    \
-    X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage)
+    X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdPushConstants)
 
 #define D3_VK_DECLARE(name) static PFN_##name name;
 D3_VK_GLOBAL(D3_VK_DECLARE)
@@ -82,12 +88,12 @@ namespace {
 
 // ---- statistics (D3_VULKAN_STATS=1) ----
 
-enum Stat { kDrawn, kNoShader, kNoPipeline, kNoBuffer, kNoDescriptor, kNoTexture, kNoTarget, kUnsupported, kStatCount };
+enum Stat { kDrawn, kNoShader, kNoPipeline, kNoBuffer, kNoDescriptor, kNoTexture, kNoTarget, kUnsupported, kDrawnPs4, kStatCount };
 unsigned g_stats[kStatCount];
 const char * const kStatNames[kStatCount] = {"drawn", "skipped: shader not translated", "skipped: pipeline rejected",
                                              "skipped: no room for its data", "skipped: no descriptor set",
                                              "drawn with a blank texture where none was bound", "skipped: no render target",
-                                             "skipped: primitive or index type not supported"};
+                                             "skipped: primitive or index type not supported", "drawn with PS4 shaders"};
 
 // ---- formats ----
 
@@ -207,7 +213,10 @@ struct ProgramState {               // Program is 0xc0 bytes
     const void * literals;          // the shader's pool of literal constants (its c[1])
     uint32_t literalSize;
     uint64_t hash;
+    Shader * ps4;                   // the PS4 shader for it, or null (see Ps4ShaderOf)
+    int ps4Looked;                  // ps4 has been looked for (on the first draw that could use it)
 };
+static_assert(sizeof(ProgramState) <= 0xc0, "program state must fit the game's object");
 
 struct UniformBinding { uint64_t address; size_t size; };
 struct TextureBinding { TextureState * texture; SamplerDesc * sampler; };
@@ -254,6 +263,7 @@ struct Image {
     VkDeviceMemory memory = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;          // for sampling (swizzled; depth aspect only)
     VkImageView attachView = VK_NULL_HANDLE;    // for drawing into
+    VkImageView arrayView = VK_NULL_HANDLE;     // a cube map's six faces as a 2D array (see ArrayViewOf)
     VkFormat format = VK_FORMAT_UNDEFINED;
     int width = 0, height = 0, depth = 1, levels = 1, layers = 1;
     bool isDepth = false, hasStencil = false;
@@ -491,6 +501,7 @@ void DestroyImage(Image * im)
         return;
     }
     if (im->attachView) vkDestroyImageView(g_device, im->attachView, nullptr);
+    if (im->arrayView) vkDestroyImageView(g_device, im->arrayView, nullptr);
     if (im->view) vkDestroyImageView(g_device, im->view, nullptr);
     if (im->image) vkDestroyImage(g_device, im->image, nullptr);
     if (im->memory) vkFreeMemory(g_device, im->memory, nullptr);
@@ -1190,10 +1201,21 @@ struct Shader {
     VkShaderModule module = VK_NULL_HANDLE;
     int stage = 0;
     uint32_t inputs = 0, integerInputs = 0;    // bit L: the shader reads vertex input L (as integers)
+    uint32_t signedInputs = 0;                  // bit L: ...as signed integers (PS4 shaders)
     uint32_t cbufs = 0;                         // bit N: constant block c[N]
     uint32_t textures = 0;                      // bit B: texture binding B
-    uint8_t textureKind[16] = {};               // 0 2D, 1 3D, 2 cube
+    uint8_t textureKind[16] = {};               // 0 2D, 1 3D, 2 cube, 3 a cube map read as a 2D array (PS4)
     uint64_t hash = 0;
+    // PS4 shaders (tools/ps4shader, see Ps4ShaderFor) take separate images and samplers, and say more:
+    bool ps4 = false;
+    uint32_t ubufs = 0;                         // bit N: c[N] is a uniform buffer (else a storage buffer)
+    uint32_t samplers = 0;                      // bit U: the sampler of texture unit U
+    uint32_t linear = 0;                        // bit U: ...is a linear, clamped one of the renderer's
+    uint32_t push = 0;                          // the size of its push constants (which it does not read)
+    uint32_t lights = 0;                        // bit N: c[N] is CBLights, in the PS4's layout (LightsPs4)
+    uint16_t stubs = 0;                         // bit U: texture unit U gets a stand-in
+    uint8_t stubKind[16] = {};                  // its kind, a StubKind
+    std::vector<uint8_t> data;                  // the bytes of c[kPs4DataBuffer], if it reads it
 };
 
 std::unordered_map<uint64_t, Shader *> g_shaders;   // null when there is no translation
@@ -1258,7 +1280,8 @@ void ParseInterface(const std::vector<char> & glsl, Shader * s)
         if (loc >= 0 && loc < 32)
         {
             s->inputs |= 1u << loc;
-            if (p < inputs.size() && inputs[p] == 'i') s->integerInputs |= 1u << loc;
+            if (p < inputs.size() && (inputs[p] == 'i' || inputs[p] == 's')) s->integerInputs |= 1u << loc;
+            if (p < inputs.size() && inputs[p] == 's') s->signedInputs |= 1u << loc;
         }
         while (p < inputs.size() && inputs[p] != ',') p++;
         if (p < inputs.size()) p++;
@@ -1279,7 +1302,10 @@ void ParseInterface(const std::vector<char> & glsl, Shader * s)
             s->textures |= 1u << b;
             if (colon != std::string::npos && (comma == std::string::npos || colon < comma))
             {
-                s->textureKind[b] = textures.compare(colon + 1, 2, "3d") == 0 ? 1 : textures.compare(colon + 1, 4, "cube") == 0 ? 2 : 0;
+                s->textureKind[b] = textures.compare(colon + 1, 2, "3d") == 0        ? 1
+                                    : textures.compare(colon + 1, 4, "cube") == 0    ? 2
+                                    : textures.compare(colon + 1, 7, "2darray") == 0 ? 3
+                                                                                     : 0;
             }
         }
         while (p < textures.size() && textures[p] != ',') p++;
@@ -1343,6 +1369,179 @@ Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int 
     return s;
 }
 
+// PS4 shaders (tools/ps4shader, as in the Metal driver): the PS4 version of a Switch shader, or
+// a PS4 program the game loaded from a converted shader file (tools/ps4shader/direct.py),
+// named by its hash in D3_PS4_SHADERS: <hash>.spv, and <hash>.vk saying what to bind (its
+// format is in tools/ps4shader/main.cpp). Varyings only match between two PS4 shaders, so a
+// draw uses them when both of its shaders have one (UsePs4).
+std::unordered_map<uint64_t, Shader *> g_ps4Shaders;     // null when there is none
+
+// Stand-ins for textures only the PS4 build has, so its shader draws as the Switch one does.
+enum StubKind : uint8_t { kStubWhite, kStubFlatNormal, kStubKinds };
+// The constant block of a table a PS4 program reads from its own address (main.cpp's
+// kVkInlineBuffer), and of the clip planes it is given but never reads (kVkClipPlanes).
+constexpr int kPs4DataBuffer = 21;     // (22, the clip planes, gets zeros like any block with no data)
+
+void ParsePs4(const std::vector<char> & vk, Shader * s)
+{
+    ParseInterface(vk, s);
+    std::string text(vk.begin(), vk.end());
+    size_t start = 0;
+    while (start < text.size())
+    {
+        size_t end = text.find('\n', start);
+        std::string line = text.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        start = end == std::string::npos ? text.size() : end + 1;
+        char kind[16] = {};
+        int n = 0;
+        auto field = [&](const char * name) {
+            size_t p = line.find(name);
+            return p == std::string::npos ? std::string() : line.substr(p + strlen(name), line.find(' ', p) - p - strlen(name));
+        };
+        if (line.compare(0, 6, "// d3:") == 0)
+        {
+            for (const char * name : {"ubufs=", "samplers=", "linear="})
+            {
+                uint32_t & bits = name[0] == 'u' ? s->ubufs : name[0] == 's' ? s->samplers : s->linear;
+                std::string list = field(name);
+                for (size_t p = 0; p < list.size();)
+                {
+                    int v = atoi(list.c_str() + p);
+                    if (v >= 0 && v < 32) bits |= 1u << v;
+                    while (p < list.size() && list[p] != ',') p++;
+                    if (p < list.size()) p++;
+                }
+            }
+            s->push = static_cast<uint32_t>(atoi(field("push=").c_str()));
+        }
+        else if (sscanf(line.c_str(), "// d3-ps4 lights %d", &n) == 1 && n >= 0 && n < 24)
+        {
+            s->lights |= 1u << n;
+        }
+        else if (sscanf(line.c_str(), "// d3-ps4 stub %d %15s", &n, kind) == 2 && n >= 0 && n < 16)
+        {
+            s->stubs |= 1u << n;
+            s->stubKind[n] = strcmp(kind, "flatnormal") == 0 ? kStubFlatNormal : kStubWhite;
+        }
+        else if (line.compare(0, 15, "// d3-ps4 data ") == 0)
+        {
+            size_t at = line.find(' ', 15);
+            if (atoi(line.c_str() + 15) != kPs4DataBuffer || at == std::string::npos)
+            {
+                break;
+            }
+            for (size_t i = at + 1; i + 1 < line.size(); i += 2)
+            {
+                char byte[3] = {line[i], line[i + 1], 0};
+                s->data.push_back(static_cast<uint8_t>(strtoul(byte, nullptr, 16)));
+            }
+        }
+        else if (!line.empty())
+        {
+            break;
+        }
+    }
+}
+
+Shader * Ps4ShaderFor(uint64_t hash, int stage)
+{
+    static std::string folder;
+    static bool looked;
+    if (!looked)
+    {
+        looked = true;
+        const char * env = getenv("D3_PS4_SHADERS");
+        folder = env ? env : D3_DEFAULT_PS4_SHADERS;
+        if (!folder.empty())
+        {
+            fprintf(stderr, "vulkan: PS4 shaders from %s\n", folder.c_str());
+        }
+    }
+    if (folder.empty())
+    {
+        return nullptr;
+    }
+    auto known = g_ps4Shaders.find(hash);
+    if (known != g_ps4Shaders.end())
+    {
+        return known->second;
+    }
+    char name[32];
+    snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
+    std::string base = folder + "/" + name;
+    Shader * s = nullptr;
+    std::vector<char> spv, vk;
+    if (ReadFile(base + ".spv", spv) && spv.size() >= 4 && ReadFile(base + ".vk", vk))
+    {
+        s = new Shader;
+        s->stage = stage;
+        s->hash = hash;
+        s->ps4 = true;
+        ParsePs4(vk, s);
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        ci.codeSize = spv.size();
+        ci.pCode = reinterpret_cast<const uint32_t *>(spv.data());
+        if (vkCreateShaderModule(g_device, &ci, nullptr, &s->module) != VK_SUCCESS)
+        {
+            fprintf(stderr, "vulkan: PS4 shader %s does not load\n", name);
+            delete s;
+            s = nullptr;
+        }
+    }
+    g_ps4Shaders[hash] = s;
+    return s;
+}
+
+// Loaded on the first draw that could use it, as in the Metal driver.
+Shader * Ps4ShaderOf(ProgramState * p)
+{
+    if (!p->ps4Looked)
+    {
+        p->ps4Looked = 1;
+        p->ps4 = Ps4ShaderFor(p->hash, p->stage);
+    }
+    return p->ps4;
+}
+
+bool g_usePs4;      // this draw's shaders are the PS4 pair
+
+bool UsePs4()
+{
+    return g_draw.program[0] && g_draw.program[1] && Ps4ShaderOf(g_draw.program[0]) && Ps4ShaderOf(g_draw.program[1]);
+}
+
+Shader * ActiveShader(int stage)
+{
+    return g_usePs4 ? g_draw.program[stage]->ps4 : g_draw.program[stage]->shader;
+}
+
+// CBLights holds 16 lights of each kind on the PS4 and 1 directional, 1 point, 4 spot,
+// 1 cylindrical and 16 point-linear on the Switch; the members of each light are the same.
+// Builds the PS4 buffer from the Switch one, the PS4's spare lights zero (as the Metal driver).
+constexpr size_t kLightsPs4Size = 6192;
+
+void LightsPs4(const uint8_t * nx, size_t size, uint8_t * ps4)
+{
+    struct Part { size_t ps4, nx, bytes; };
+    static const Part parts[] = {
+        {0, 0, 16},             // colAmbient
+        {16, 16, 48},           // lightDirectionals: wv, colDiffuse, colSpecular
+        {784, 64, 80},          // lightPoints: wp, atten, colAmbient, colDiffuse, colSpecular
+        {2064, 144, 4 * 96},    // lightSpots: wp, wv, radii, colAmbient, colDiffuse, colSpecular
+        {3600, 528, 96},        // lightCylindricals, the same members
+        {5136, 624, 16 * 64},   // lightPointLinears: wp, colAmbient_radiiA, colDiffuse_radiiB, colSpecular
+        {6160, 1648, 32},       // numLights, numLightsFloat
+    };
+    memset(ps4, 0, kLightsPs4Size);
+    for (const Part & part : parts)
+    {
+        if (part.nx + part.bytes <= size)
+        {
+            memcpy(ps4 + part.ps4, nx + part.nx, part.bytes);
+        }
+    }
+}
+
 int ProgramInitialize(ProgramState * p, void * device)
 {
     (void)device;
@@ -1364,6 +1563,21 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
     d3_nvn_last_buffer(&last, &size);
     if (last != code || size < 0x80)
     {
+        return 1;
+    }
+    p->ps4 = nullptr;
+    p->ps4Looked = 0;
+    p->literals = nullptr;
+    p->literalSize = 0;
+    // A PS4 program in a shader file tools/ps4shader/direct.py converted: its header names its
+    // translation, which Ps4ShaderOf loads on the first draw.
+    if (size >= 0x20 && memcmp(code, "D3PS4GNM", 8) == 0)
+    {
+        uint32_t stage;
+        memcpy(&stage, static_cast<const uint8_t *>(code) + 8, 4);
+        memcpy(&p->hash, static_cast<const uint8_t *>(code) + 16, 8);
+        p->stage = stage ? 1 : 0;
+        p->shader = nullptr;
         return 1;
     }
     size_t instructionBytes = size;
@@ -1427,6 +1641,28 @@ VkFormat VertexFormat(int nvn, bool integer)
     default: return VK_FORMAT_UNDEFINED;
     }
 }
+
+// A PS4 shader's integer input is four bytes or four 16-bit values whatever the Switch format
+// calls them (two shorts of texture coordinates arrive as four bytes the shader puts back
+// together), so the same bytes are read that way (as in the Metal driver).
+VkFormat Ps4IntegerFormat(int nvn, bool isSigned)
+{
+    switch (nvn)
+    {
+    case 10: case 17: case 37: case 38: case 39: case 61: case 18:
+        return isSigned ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UINT;
+    case 22: case 41: case 42: case 43: case 44: case 45:
+        return isSigned ? VK_FORMAT_R16G16B16A16_SINT : VK_FORMAT_R16G16B16A16_UINT;
+    default:
+        return VertexFormat(nvn, true);
+    }
+}
+
+// Attributes 29 and 30 of a PS4 vertex shader are the tangent and binormal the Switch meshes
+// do not have (tools/ps4shader/prepare.py only asks for them where a flat normal map makes
+// their direction irrelevant): one constant pair of packed byte vectors, from binding 16.
+constexpr int kStubAttribFirst = 29, kStubAttribBinding = 16;
+const uint8_t kStubAttribs[8] = {255, 128, 128, 255, 128, 255, 128, 255};
 
 VkBlendFactor BlendFactor(int f)
 {
@@ -1496,11 +1732,14 @@ VkStencilOp StencilOp(int op)
 // Descriptor bindings, as tools/shader_translate.py writes them.
 int CbufBinding(int stage, int n) { return stage * 24 + n; }
 int TextureBindingOf(int stage, int b) { return 48 + stage * 16 + b; }
+// A PS4 shader's samplers (tools/ps4shader/main.cpp), apart from its textures.
+int SamplerBindingOf(int stage, int u) { return 80 + stage * 16 + u; }
 
 struct Pipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    uint32_t push = 0;                  // the push constants' size (PS4 shaders)
 };
 
 struct PipelineKey {
@@ -1534,8 +1773,8 @@ VkPrimitiveTopology Topology(int primitive, bool * ok)
 
 Pipeline * PipelineFor(VkPrimitiveTopology topology)
 {
-    Shader * vs = g_draw.program[0]->shader;
-    Shader * fs = g_draw.program[1]->shader;
+    Shader * vs = ActiveShader(0);
+    Shader * fs = ActiveShader(1);
     Image * color = ImageOf(g_color);
     Image * depth = ImageOf(g_depth);
     PipelineKey key;
@@ -1565,23 +1804,38 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     }
 
     // Vertex inputs.
-    VkVertexInputAttributeDescription attrs[16];
-    VkVertexInputBindingDescription binds[16];
+    VkVertexInputAttributeDescription attrs[32];
+    VkVertexInputBindingDescription binds[17];
     uint32_t nAttrs = 0, nBinds = 0;
     uint32_t streamsUsed = 0;
     bool ok = true;
-    for (int i = 0; i < 16; i++)
+    for (int i = 0; i < 32; i++)
     {
         if (!(vs->inputs & (1u << i)))
         {
             continue;
         }
-        if (i >= g_draw.attribCount || !g_draw.attribs[i].set)
+        if (vs->ps4 && i >= kStubAttribFirst && i < kStubAttribFirst + 2)
+        {
+            bool isSigned = (vs->signedInputs >> i) & 1;
+            attrs[nAttrs++] = {static_cast<uint32_t>(i), kStubAttribBinding,
+                               isSigned ? VK_FORMAT_R8G8B8A8_SINT : VK_FORMAT_R8G8B8A8_UINT,
+                               static_cast<uint32_t>((i - kStubAttribFirst) * 4)};
+            if (!(streamsUsed & (1u << kStubAttribBinding)))
+            {
+                streamsUsed |= 1u << kStubAttribBinding;
+                binds[nBinds++] = {kStubAttribBinding, 0, VK_VERTEX_INPUT_RATE_VERTEX};     // stride 0: the same for every vertex
+            }
+            continue;
+        }
+        if (i >= 16 || i >= g_draw.attribCount || !g_draw.attribs[i].set)
         {
             ok = false;     // the shader reads an input the game did not describe
             break;
         }
-        VkFormat format = VertexFormat(g_draw.attribs[i].format, (vs->integerInputs >> i) & 1);
+        bool integer = (vs->integerInputs >> i) & 1;
+        VkFormat format = vs->ps4 && integer ? Ps4IntegerFormat(g_draw.attribs[i].format, (vs->signedInputs >> i) & 1)
+                                             : VertexFormat(g_draw.attribs[i].format, integer);
         if (format == VK_FORMAT_UNDEFINED)
         {
             fprintf(stderr, "vulkan: vertex format %d is not mapped yet\n", g_draw.attribs[i].format);
@@ -1604,7 +1858,7 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     }
 
     // Descriptor set: constant blocks (c[1] is the literal pool, c[3..16] the game's) and
-    // textures, for both stages.
+    // textures, for both stages; a PS4 shader's samplers apart from its textures.
     std::vector<VkDescriptorSetLayoutBinding> layoutBinds;
     for (int stage = 0; stage < 2; stage++)
     {
@@ -1614,15 +1868,20 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
         {
             if (s->cbufs & (1u << n))
             {
-                layoutBinds.push_back({static_cast<uint32_t>(CbufBinding(stage, n)), VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, flag, nullptr});
+                VkDescriptorType type = (s->ubufs >> n) & 1 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                layoutBinds.push_back({static_cast<uint32_t>(CbufBinding(stage, n)), type, 1, flag, nullptr});
             }
         }
         for (int b = 0; b < 16; b++)
         {
             if (s->textures & (1u << b))
             {
-                layoutBinds.push_back(
-                    {static_cast<uint32_t>(TextureBindingOf(stage, b)), VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, flag, nullptr});
+                VkDescriptorType type = s->ps4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+                layoutBinds.push_back({static_cast<uint32_t>(TextureBindingOf(stage, b)), type, 1, flag, nullptr});
+            }
+            if (s->samplers & (1u << b))
+            {
+                layoutBinds.push_back({static_cast<uint32_t>(SamplerBindingOf(stage, b)), VK_DESCRIPTOR_TYPE_SAMPLER, 1, flag, nullptr});
             }
         }
     }
@@ -1634,6 +1893,12 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pl.setLayoutCount = 1;
     pl.pSetLayouts = &p->setLayout;
+    // A PS4 shader declares push constants (shadPS4's), which these programs never read; a
+    // range is given all the same, and filled with zeros at each draw.
+    p->push = ((vs->push > fs->push ? vs->push : fs->push) + 3) / 4 * 4;
+    VkPushConstantRange range = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, p->push};
+    pl.pushConstantRangeCount = p->push ? 1 : 0;
+    pl.pPushConstantRanges = &range;
     vkCreatePipelineLayout(g_device, &pl, nullptr, &p->layout);
 
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
@@ -1727,6 +1992,27 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
 // declares (Metal gives zeros for an empty slot).
 Image * g_blank[3];
 VkSampler g_blankSampler;
+// PS4 shaders: stand-in textures (StubKind), and the linear, clamped sampler a hand-written
+// one asks for (Shader::linear).
+Image * g_stub[kStubKinds];
+VkSampler g_linearSampler;
+
+// shadPS4 samples cube maps as six-layer 2D arrays: a view of a cube map that way.
+VkImageView ArrayViewOf(Image * im)
+{
+    if (!im->arrayView)
+    {
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = im->image;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        vi.format = im->format;
+        vi.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        vi.subresourceRange.levelCount = im->levels;
+        vi.subresourceRange.layerCount = 6;
+        vkCreateImageView(g_device, &vi, nullptr, &im->arrayView);
+    }
+    return im->arrayView;
+}
 
 void MakeBlanks()
 {
@@ -1734,6 +2020,10 @@ void MakeBlanks()
     g_blank[0] = MakeImage(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, 1, 1, VK_IMAGE_VIEW_TYPE_2D, false, false, identity, false);
     g_blank[1] = MakeImage(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, 1, 1, VK_IMAGE_VIEW_TYPE_3D, false, false, identity, false);
     g_blank[2] = MakeImage(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, 1, 6, VK_IMAGE_VIEW_TYPE_CUBE, false, false, identity, false);
+    for (Image *& im : g_stub)
+    {
+        im = MakeImage(VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, 1, 1, VK_IMAGE_VIEW_TYPE_2D, false, false, identity, false);
+    }
     VkCommandBuffer cb = UploadCmd();
     VkClearColorValue black = {};
     VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
@@ -1745,10 +2035,20 @@ void MakeBlanks()
             vkCmdClearColorImage(cb, im->image, VK_IMAGE_LAYOUT_GENERAL, &black, 1, &all);
         }
     }
+    const VkClearColorValue stubColor[kStubKinds] = {{{1.0f, 1.0f, 1.0f, 1.0f}}, {{128 / 255.0f, 128 / 255.0f, 1.0f, 128 / 255.0f}}};
+    for (int kind = 0; kind < kStubKinds; kind++)
+    {
+        if (g_stub[kind])
+        {
+            vkCmdClearColorImage(cb, g_stub[kind]->image, VK_IMAGE_LAYOUT_GENERAL, &stubColor[kind], 1, &all);
+        }
+    }
     FullBarrier(cb);
     VkSamplerCreateInfo ci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     ci.addressModeU = ci.addressModeV = ci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     vkCreateSampler(g_device, &ci, nullptr, &g_blankSampler);
+    ci.magFilter = ci.minFilter = VK_FILTER_LINEAR;
+    vkCreateSampler(g_device, &ci, nullptr, &g_linearSampler);
 }
 
 // A draw that samples its own colour target (the gamma pass) or the depth buffer it is
@@ -1792,7 +2092,8 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     d3_nvn_called("nvnCommandBufferDrawElementsBaseVertex");
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_drawIndex++;
-    if (!g_draw.program[0] || !g_draw.program[1] || !g_draw.program[0]->shader || !g_draw.program[1]->shader)
+    g_usePs4 = UsePs4();
+    if (!g_draw.program[0] || !g_draw.program[1] || !ActiveShader(0) || !ActiveShader(1))
     {
         g_stats[kNoShader]++;
         return;
@@ -1817,7 +2118,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         g_stats[kNoPipeline]++;
         return;
     }
-    Shader * vs = g_draw.program[0]->shader;
+    Shader * vs = ActiveShader(0);
 
     // Copies for draws that read their own targets.
     Image * selfCopy = nullptr;
@@ -1862,9 +2163,20 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         return;
     }
     memcpy(at, reinterpret_cast<const void *>(indices), count * indexSize);
-    VkBuffer vbufs[16];
-    VkDeviceSize voffs[16];
+    VkBuffer vbufs[17];
+    VkDeviceSize voffs[17];
     uint32_t streamsUsed = 0;
+    if (vs->ps4 && (vs->inputs >> kStubAttribFirst & 3))
+    {
+        uint8_t * v = g_frameRing.Take(sizeof(kStubAttribs), 16, &vbufs[kStubAttribBinding], &voffs[kStubAttribBinding]);
+        if (!v)
+        {
+            g_stats[kNoBuffer]++;
+            return;
+        }
+        memcpy(v, kStubAttribs, sizeof(kStubAttribs));
+        streamsUsed |= 1u << kStubAttribBinding;
+    }
     for (int i = 0; i < 16; i++)
     {
         if (!(vs->inputs & (1u << i)) || i >= g_draw.attribCount)
@@ -1909,14 +2221,13 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         return;
     }
     VkDescriptorBufferInfo bufInfo[48];
-    VkDescriptorImageInfo imgInfo[32];
-    VkWriteDescriptorSet writes[80];
+    VkDescriptorImageInfo imgInfo[64];
+    VkWriteDescriptorSet writes[112];
     int nb = 0, ni = 0, nw = 0;
-    VkDeviceSize align = g_gpuProps.limits.minStorageBufferOffsetAlignment;
     static uint8_t zeros[256];
     for (int stage = 0; stage < 2; stage++)
     {
-        Shader * s = g_draw.program[stage]->shader;
+        Shader * s = ActiveShader(stage);
         const ProgramState * p = g_draw.program[stage];
         for (int n = 0; n < 24; n++)
         {
@@ -1926,7 +2237,8 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             }
             const void * data = zeros;
             size_t size = sizeof(zeros);
-            if (n == 1 && p->literals)
+            uint8_t lights[kLightsPs4Size];
+            if (n == 1 && p->literals && !s->ps4)
             {
                 data = p->literals;
                 size = p->literalSize;
@@ -1935,7 +2247,25 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             {
                 data = reinterpret_cast<const void *>(g_draw.uniforms[stage][n - 3].address);
                 size = g_draw.uniforms[stage][n - 3].size;
+                if (s->ps4 && (s->lights >> n & 1))
+                {
+                    LightsPs4(static_cast<const uint8_t *>(data), size, lights);
+                    data = lights;
+                    size = sizeof(lights);
+                }
             }
+            else if (s->ps4 && n == kPs4DataBuffer && !s->data.empty())
+            {
+                data = s->data.data();
+                size = s->data.size();
+            }
+            bool uniform = (s->ubufs >> n) & 1;
+            if (uniform && size > g_gpuProps.limits.maxUniformBufferRange)
+            {
+                size = g_gpuProps.limits.maxUniformBufferRange;
+            }
+            VkDeviceSize align = uniform ? g_gpuProps.limits.minUniformBufferOffsetAlignment
+                                         : g_gpuProps.limits.minStorageBufferOffsetAlignment;
             VkBuffer buffer;
             VkDeviceSize offset;
             uint8_t * c = g_frameRing.Take(size, align, &buffer, &offset);
@@ -1951,16 +2281,37 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             w.dstSet = set;
             w.dstBinding = CbufBinding(stage, n);
             w.descriptorCount = 1;
-            w.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            w.descriptorType = uniform ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             w.pBufferInfo = &bufInfo[nb++];
         }
         for (int b = 0; b < 16; b++)
         {
+            const TextureBinding & t = g_draw.textures[stage][b];
+            bool stub = s->ps4 && (s->stubs >> b & 1);
+            VkSampler sampler = t.sampler && t.sampler->vk ? t.sampler->vk : g_blankSampler;
+            if (stub)
+            {
+                sampler = g_blankSampler;
+            }
+            else if (s->linear >> b & 1)
+            {
+                sampler = g_linearSampler;
+            }
+            if (s->samplers & (1u << b))
+            {
+                imgInfo[ni] = {sampler, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED};
+                VkWriteDescriptorSet & w = writes[nw++];
+                w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                w.dstSet = set;
+                w.dstBinding = SamplerBindingOf(stage, b);
+                w.descriptorCount = 1;
+                w.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
+                w.pImageInfo = &imgInfo[ni++];
+            }
             if (!(s->textures & (1u << b)))
             {
                 continue;
             }
-            const TextureBinding & t = g_draw.textures[stage][b];
             Image * im = ImageOf(t.texture);
             if (im == color && selfCopy)
             {
@@ -1970,20 +2321,26 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             {
                 im = depthCopy;
             }
-            VkSampler sampler = t.sampler && t.sampler->vk ? t.sampler->vk : g_blankSampler;
-            if (!im || im->viewType != (s->textureKind[b] == 1 ? VK_IMAGE_VIEW_TYPE_3D : s->textureKind[b] == 2 ? VK_IMAGE_VIEW_TYPE_CUBE
-                                                                                                                  : VK_IMAGE_VIEW_TYPE_2D))
+            // Kind 3 (PS4): a cube map, read through its 2D-array view.
+            int kind = s->textureKind[b];
+            VkImageViewType want = kind == 1 ? VK_IMAGE_VIEW_TYPE_3D : kind >= 2 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+            if (stub && g_stub[s->stubKind[b]])
             {
-                im = g_blank[s->textureKind[b]];
+                im = g_stub[s->stubKind[b]];
+            }
+            else if (!im || im->viewType != want)
+            {
+                im = g_blank[kind >= 2 ? 2 : kind];
                 g_stats[kNoTexture]++;
             }
-            imgInfo[ni] = {sampler, im->view, VK_IMAGE_LAYOUT_GENERAL};
+            VkImageView view = kind == 3 ? ArrayViewOf(im) : im->view;
+            imgInfo[ni] = {s->ps4 ? VK_NULL_HANDLE : sampler, view, VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet & w = writes[nw++];
             w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             w.dstSet = set;
             w.dstBinding = TextureBindingOf(stage, b);
             w.descriptorCount = 1;
-            w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w.descriptorType = s->ps4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
             w.pImageInfo = &imgInfo[ni++];
         }
     }
@@ -1997,7 +2354,13 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     VkCommandBuffer cmd = g_frameCmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 1, &set, 0, nullptr);
-    for (int stream = 0; stream < 16; stream++)
+    if (pipeline->push)
+    {
+        static const uint8_t noPush[128] = {};
+        vkCmdPushConstants(cmd, pipeline->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           pipeline->push < sizeof(noPush) ? pipeline->push : sizeof(noPush), noPush);
+    }
+    for (int stream = 0; stream < 17; stream++)
     {
         if (streamsUsed & (1u << stream))
         {
@@ -2043,6 +2406,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                       Compare(d.backFunc));
     vkCmdDrawIndexed(cmd, static_cast<uint32_t>(count), 1, 0, -static_cast<int32_t>(minIndex), 0);
     g_stats[kDrawn]++;
+    if (g_usePs4)
+    {
+        g_stats[kDrawnPs4]++;
+    }
 }
 
 // ---- finishing early ----
@@ -2289,13 +2656,29 @@ bool Start()
     SDL_Vulkan_GetInstanceExtensions(window, &n, nullptr);
     std::vector<const char *> extensions(n);
     SDL_Vulkan_GetInstanceExtensions(window, &n, extensions.data());
+#ifdef __APPLE__
+    // MoltenVK honours an image view's channel swizzle (which the game's formats need) only
+    // when told to.
+    setenv("MVK_CONFIG_FULL_IMAGE_VIEW_SWIZZLE", "1", 0);
+#endif
+    // A driver over another API (MoltenVK on macOS) is listed only when asked for.
+    uint32_t available = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &available, nullptr);
+    std::vector<VkExtensionProperties> instanceExtensions(available);
+    vkEnumerateInstanceExtensionProperties(nullptr, &available, instanceExtensions.data());
+    bool portability = HasExtension(instanceExtensions, "VK_KHR_portability_enumeration");
+    if (portability)
+    {
+        extensions.push_back("VK_KHR_portability_enumeration");
+    }
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = "NSD3Recomp";
     app.apiVersion = VK_API_VERSION_1_3;
     VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;
-    ici.enabledExtensionCount = n;
+    ici.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     ici.ppEnabledExtensionNames = extensions.data();
+    ici.flags = portability ? 0x00000001 : 0;   // VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR
     const char * validation = "VK_LAYER_KHRONOS_validation";
     if (getenv("D3_VULKAN_VALIDATION"))
     {
@@ -2363,19 +2746,56 @@ bool Start()
     want.fillModeNonSolid = have.fillModeNonSolid;
     want.textureCompressionBC = have.textureCompressionBC;
     g_fillNonSolid = have.fillModeNonSolid;
+    // What the PS4 shaders (tools/ps4shader) use, where the GPU has it: 8-, 16- and 64-bit
+    // integers, 8- and 16-bit storage access, draw parameters, gathers with offsets and
+    // demote-to-helper. Desktop GPUs have them all.
+    VkPhysicalDeviceVulkan11Features has11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    VkPhysicalDeviceVulkan12Features has12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan13Features has13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceFeatures2 has2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    has2.pNext = &has11;
+    has11.pNext = &has12;
+    has12.pNext = &has13;
+    vkGetPhysicalDeviceFeatures2(g_gpu, &has2);
+    want.shaderInt16 = have.shaderInt16;
+    want.shaderInt64 = have.shaderInt64;
+    want.shaderImageGatherExtended = have.shaderImageGatherExtended;
+    VkPhysicalDeviceVulkan11Features v11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
+    v11.storageBuffer16BitAccess = has11.storageBuffer16BitAccess;
+    v11.shaderDrawParameters = has11.shaderDrawParameters;
+    VkPhysicalDeviceVulkan12Features v12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    v12.shaderInt8 = has12.shaderInt8;
+    v12.storageBuffer8BitAccess = has12.storageBuffer8BitAccess;
+    v11.pNext = &v12;
     VkPhysicalDeviceVulkan13Features v13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     v13.dynamicRendering = VK_TRUE;
+    v13.shaderDemoteToHelperInvocation = has13.shaderDemoteToHelperInvocation;
+    v12.pNext = &v13;
     float priority = 1.0f;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = g_queueFamily;
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
-    const char * deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    // Such a driver's device must have its portability subset enabled.
+    uint32_t deviceAvailable = 0;
+    vkEnumerateDeviceExtensionProperties(g_gpu, nullptr, &deviceAvailable, nullptr);
+    std::vector<VkExtensionProperties> deviceList(deviceAvailable);
+    vkEnumerateDeviceExtensionProperties(g_gpu, nullptr, &deviceAvailable, deviceList.data());
+    const char * deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_portability_subset"};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-    dci.pNext = &v13;
+    dci.pNext = &v11;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 1;
+    dci.enabledExtensionCount = HasExtension(deviceList, "VK_KHR_portability_subset") ? 2 : 1;
+#ifdef __APPLE__
+    // MoltenVK: the game's formats need image views' channel swizzles.
+    VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
+    if (dci.enabledExtensionCount == 2)
+    {
+        portabilityFeatures.imageViewFormatSwizzle = VK_TRUE;
+        v13.pNext = &portabilityFeatures;
+    }
+#endif
     dci.ppEnabledExtensionNames = deviceExtensions;
     dci.pEnabledFeatures = &want;
     if (vkCreateDevice(g_gpu, &dci, nullptr, &g_device) != VK_SUCCESS)
@@ -2398,10 +2818,12 @@ bool Start()
     vkCreateCommandPool(g_device, &cpi, nullptr, &g_pool);
     g_frameCmd = NewCommandBuffer();
     g_uploadCmd = NewCommandBuffer();
-    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 65536}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536}};
+    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 65536}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536},
+                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 65536},
+                                    {VK_DESCRIPTOR_TYPE_SAMPLER, 65536}};
     VkDescriptorPoolCreateInfo dpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpi.maxSets = 16384;
-    dpi.poolSizeCount = 2;
+    dpi.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]);
     dpi.pPoolSizes = sizes;
     vkCreateDescriptorPool(g_device, &dpi, nullptr, &g_descriptors);
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
