@@ -390,7 +390,7 @@
     "id": "D3_MOD_LAN",
     "title": "LAN co-op (experimental)",
     "group": "Extras",
-    "description": "Local Communication plays over your home network instead of the Switch's wireless. Every player picks Network Settings > Local Communication; the others then see the host under View Players Nearby (R) and join their party. Up to 4 players, each with this mod on and the same game version. The connection is for networks you trust: the game's traffic is encrypted, the lobby is not. Allow the game through the firewall on private networks. If a host is not listed, start the game with D3_LDN_PEERS set to the host's IP address.",
+    "description": "Local Communication plays over your home network instead of the Switch's wireless. Every player picks Network Settings > Local Communication; the others then see the host under View Players Nearby (R) and join their party. Up to 4 players, each with this mod on and the same game version. Switch builds and PS4-only builds cannot play together: each lists only games of its own kind. The connection is for networks you trust: the game's traffic is encrypted, the lobby is not. Allow the game through the firewall on private networks. If a host is not listed, start the game with D3_LDN_PEERS set to the host's IP address.",
     "type": "toggle",
     "default": "1",
     "pattern": "^1$"

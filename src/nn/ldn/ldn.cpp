@@ -185,7 +185,15 @@ namespace {
 const int kNodes = 8;
 const int kControlPorts = 8;       // hosts on one computer take the next free port
 const uint32_t kMagic = 0x4e4c3344;   // "D3LN"
-const uint8_t kVersion = 1;
+const uint8_t kVersion = 2;           // 2: scan replies and joins carry kBuild
+// Which game data this copy runs. A Switch build and a PS4-only build number the game's
+// data differently (generated from different files), so one cannot play in the other's
+// game: scans leave out games of the other kind, and hosts refuse their players.
+#ifdef D3_NO_SWITCH
+const char kBuild[16] = "PS4-only";
+#else
+const char kBuild[16] = "Switch";
+#endif
 const size_t kMaxMessage = 8192;
 enum : uint8_t { MSG_SCAN = 1, MSG_SCAN_REPLY = 2, MSG_JOIN = 3, MSG_ACCEPT = 4, MSG_UPDATE = 5, MSG_REJECT = 6 };
 
@@ -550,6 +558,19 @@ void RemoveNode(int node)
     RecountNodes();
 }
 
+// Why a host refused a player (MSG_REJECT's reason). `build` is the other copy's kBuild.
+std::string RejectText(uint8_t reason, const char * build)
+{
+    switch (reason)
+    {
+    case 1: return "wrong passphrase";
+    case 2: return "different game version";
+    case 3: return "the game is full";
+    case 4: return std::string("a ") + build + " build; this is a " + kBuild + " build";
+    default: return "reason " + std::to_string(reason);
+    }
+}
+
 // Host: a player asks to join.
 bool HandleJoin(Connection & c, Reader & r)
 {
@@ -561,14 +582,21 @@ bool HandleJoin(Connection & c, Reader & r)
     char name[33];
     r.Get(name, sizeof(name));
     name[32] = '\0';
+    char build[16];
+    r.Get(build, sizeof(build));
+    build[15] = '\0';
     if (!r.ok || c.node >= 0 || dataPort == 0)
     {
         return false;
     }
     uint8_t reason = 0;
     int node = -1;
-    if (passphraseSize != g_security.passphraseSize || passphraseSize > 64 ||
-        memcmp(passphrase, g_security.passphrase, passphraseSize) != 0)
+    if (strcmp(build, kBuild) != 0)
+    {
+        reason = 4;
+    }
+    else if (passphraseSize != g_security.passphraseSize || passphraseSize > 64 ||
+             memcmp(passphrase, g_security.passphrase, passphraseSize) != 0)
     {
         reason = 1;
     }
@@ -593,8 +621,7 @@ bool HandleJoin(Connection & c, Reader & r)
         Writer w(MSG_REJECT);
         w.Put8(reason);
         SendAll(c.socket, w.Done());
-        Log("refused '%s' from %s (%s)", name, AddressText(c.address, 0).c_str(),
-            reason == 1 ? "wrong passphrase" : reason == 2 ? "different game version" : "the game is full");
+        Log("refused '%s' from %s (%s)", name, AddressText(c.address, 0).c_str(), RejectText(reason, build).c_str());
         return false;
     }
     NodeInfo & n = g_info.nodes[node];
@@ -689,6 +716,7 @@ void AnswerScans()
         Writer w(MSG_SCAN_REPLY);
         w.Put16(g_controlPort);
         w.Put(&g_info, sizeof(g_info));
+        w.Put(kBuild, sizeof(kBuild));
         const std::vector<uint8_t> & bytes = w.Done();
         sendto(g_discovery, reinterpret_cast<const char *>(bytes.data()), static_cast<int>(bytes.size()), 0,
                reinterpret_cast<sockaddr *>(&from), length);
@@ -1269,7 +1297,7 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
     }
     std::vector<Found> found;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
-    std::vector<uint8_t> buffer(4 + 6 + 2 + sizeof(NetworkInfo) + 16);
+    std::vector<uint8_t> buffer(4 + 6 + 2 + sizeof(NetworkInfo) + sizeof(kBuild) + 16);
     while (std::chrono::steady_clock::now() < deadline)
     {
         pollfd p = {s, POLLIN, 0};
@@ -1297,12 +1325,29 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
             Found f;
             f.port = r.Get16();     // sent as it is held: network order
             r.Get(&f.info, sizeof(f.info));
+            char build[16];
+            r.Get(build, sizeof(build));
+            build[15] = '\0';
             f.address = from.sin_addr.s_addr;
             if (!r.ok || f.info.nodeCountMax < 1 || f.info.nodeCountMax > kNodes ||
                 f.info.advertiseDataSize > sizeof(f.info.advertiseData) ||
                 (wanted && f.info.localCommunicationId != wanted) ||
                 memcmp(f.info.sessionId, ownSession, sizeof(ownSession)) == 0)
             {
+                continue;
+            }
+            if (strcmp(build, kBuild) != 0)
+            {
+                // Said once for each such game, not on every scan.
+                static std::vector<std::string> told;
+                std::string key(reinterpret_cast<const char *>(f.info.sessionId), sizeof(f.info.sessionId));
+                if (std::find(told.begin(), told.end(), key) == told.end())
+                {
+                    told.push_back(key);
+                    f.info.nodes[0].userName[32] = '\0';
+                    Log("not listing '%s' at %s: a %s build cannot play with this %s build", f.info.nodes[0].userName,
+                        AddressText(f.address, 0).c_str(), build, kBuild);
+                }
                 continue;
             }
             bool seen = false;
@@ -1401,11 +1446,13 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     w.Put16(security.passphraseSize);
     w.Put(security.passphrase, sizeof(security.passphrase));
     w.Put(user.userName, sizeof(user.userName));
+    w.Put(kBuild, sizeof(kBuild));
     Connection c;
     c.socket = s;
     c.address = target.address;
     int node = -1;
     bool refused = false;
+    uint8_t reason = 0;
     if (SendAll(s, w.Done()))
     {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
@@ -1418,6 +1465,7 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
                 if (type == MSG_REJECT)
                 {
                     refused = true;
+                    reason = r.Get8();
                     return true;
                 }
                 if (type == MSG_ACCEPT && node < 0)
@@ -1441,8 +1489,15 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     if (node < 0)
     {
-        Log("%s %s", refused ? "the host refused to let us join:" : "no answer from the host at",
-            AddressText(target.address, target.port).c_str());
+        if (refused)
+        {
+            Log("the host at %s refused to let us join (%s)", AddressText(target.address, target.port).c_str(),
+                reason == 4 ? "a different kind of build" : RejectText(reason, "").c_str());
+        }
+        else
+        {
+            Log("no answer from the host at %s", AddressText(target.address, target.port).c_str());
+        }
         CloseSocket(s);
         CloseSocket(g_data);
         memset(&g_info, 0, sizeof(g_info));

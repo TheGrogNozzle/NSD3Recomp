@@ -225,6 +225,11 @@ if(D3_MOD_LAN)
     message(STATUS "Mod: local co-op over the LAN")
     target_compile_definitions(d3_platform PRIVATE D3_MOD_LAN=1)
 endif()
+# Local co-op tells Switch builds and PS4-only builds apart (they number the game's data
+# differently and cannot play together).
+if(D3_NO_SWITCH)
+    target_compile_definitions(d3_platform PRIVATE D3_NO_SWITCH=1)
+endif()
 # D3_MOD_VSYNC=1 presents in step with the display (src/gfx/metal/nvn_metal.mm), which then
 # paces the game at its refresh rate; D3_VSYNC=1 or 0 when starting the game overrides it.
 set(D3_MOD_VSYNC "" CACHE STRING "Mod: vsync; 1 to turn on, empty for off")
