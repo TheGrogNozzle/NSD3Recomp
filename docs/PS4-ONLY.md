@@ -51,6 +51,26 @@ films and fonts on top of the Switch data.
   [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) next to it
   (`../NSDiablo3Decomp`), or pointed at with `-DD3_DECOMP_DIR`.
 
+## The easy way: the mods page
+
+`python3 tools/mods.py` opens the mods page. Pick **Diablo III 2.7.7 from PS4 files only**,
+set **Your PS4 copy** to the folder holding your base game and update (or put them in
+`game/ps4`), choose mods, and press Build. It runs steps 1 to 7 below for you, skipping any
+already done:
+
+- the game folder in `game/ps4only/game`, and the decomp's generated inputs in a worktree of
+  your decomp checkout at `build/ps4only-decomp` (so your Switch setup is left alone);
+- a first build in `build/ps4only`, which writes the data layouts;
+- the shader translator (it downloads shadPS4 and SPIRV-Cross into `extern/reference/ps4/`
+  once);
+- the pack in `game/ps4only/pack`, or the folder named in **Converted files**;
+- the shader translations in `game/ps4only/shaders`, and the final build, with saves in
+  `save/ps4only`.
+
+The first build takes an hour or more and about 30 GB. Install ffmpeg first, and on Windows
+see [below](#on-windows-vulkan) for links and glslangValidator. Play starts the game from
+the same page. The steps below are what it does, for doing them by hand.
+
 The paths below are placeholders. Run each command from the repository named before it.
 
 ## 1. A game folder from the PS4's archives

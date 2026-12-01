@@ -21,6 +21,12 @@ The page builds one of two game versions:
          build sets them up as git worktrees under build/2.6.2/ and generates the decomp's
          game data there from your 2.6.2 dump in game/; later builds reuse them. It
          offers the mods that branch has, which are fewer.
+  ps4    2.7.7 from your copy of the PS4 release alone, with no Switch files
+         (docs/PS4-ONLY.md), in build/ps4only. The first build does every step of that
+         guide (see set_up_ps4 and finish_ps4): a decomp worktree in build/ps4only-decomp
+         with its game data generated from the PS4's, the shader translator, the converted
+         pack (about 30 GB, in game/ps4only/pack unless chosen otherwise) and the shaders'
+         translations; later builds reuse what is done.
 
 --version picks the one selected at start (2.7.7 by default).
 
@@ -49,12 +55,32 @@ OLD = ROOT / "build" / "2.6.2"          # the 2.6.2 worktrees
 OLD_SOURCE = OLD / "NSD3Recomp"
 OLD_DECOMP = OLD / "NSDiablo3Decomp"
 OLD_GAME = ROOT / "game"                 # the 2.6.2 dump (2.7.7's is game/2.7.7)
+# The PS4-only build (docs/PS4-ONLY.md): its build directory, its decomp worktree, and the
+# files made from the PS4 copy (all ignored by git).
+PS4_BUILD = ROOT / "build" / "ps4only"
+PS4_DECOMP = ROOT / "build" / "ps4only-decomp"
+PS4_WORK = ROOT / "game" / "ps4only"
+PS4_DEFAULT_COPY = ROOT / "game" / "ps4"
+PS4_DEFAULT_PACK = PS4_WORK / "pack"
+PS4_SAVE = ROOT / "save" / "ps4only"
+PS4SHADER = ROOT / "tools" / "ps4shader"
+PS4SHADER_BUILD = ROOT / "build" / "ps4shader"
+# shadPS4's shader recompiler and SPIRV-Cross, at the versions the translator was tested with.
+PS4SHADER_SOURCES = [
+    ("shadPS4", "https://github.com/shadps4-emu/shadPS4", "8317cf44e0ac0a8f2bcde36f369ede568a1bc5a1",
+     ["externals/sirit", "externals/fmt", "externals/ext-boost", "externals/magic_enum", "externals/half",
+      "externals/robin-map", "externals/xbyak"]),
+    ("SPIRV-Cross", "https://github.com/KhronosGroup/SPIRV-Cross", "8c854b7768200b55b4e78899c316cde37f598e96", []),
+]
 # The computer this runs on, which decides the build directory, preset and renderer.
 HOST = "windows" if os.name == "nt" else "macos" if sys.platform == "darwin" else "linux"
 HOST_NAME = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}[HOST]
-VERSIONS = {"2.7.7": f"Diablo III 2.7.7 ({HOST_NAME})", "2.6.2": "Diablo III 2.6.2 (macOS, older, fewer mods)"}
+VERSIONS = {"2.7.7": f"Diablo III 2.7.7 ({HOST_NAME})", "ps4": f"Diablo III 2.7.7 from PS4 files only ({HOST_NAME})",
+            "2.6.2": "Diablo III 2.6.2 (macOS, older, fewer mods)"}
 # Versions this computer can build: the 2.6.2 branch has only the macOS renderer.
-AVAILABLE = {"2.7.7"} | ({"2.6.2"} if HOST == "macos" else set())
+AVAILABLE = {"2.7.7", "ps4"} | ({"2.6.2"} if HOST == "macos" else set())
+# Versions built from this checkout (2.7.7's code), which have every tab.
+CURRENT = ("2.7.7", "ps4")
 EXE = "d3.exe" if HOST == "windows" else "d3"
 WIN_TOOLS = ROOT / "build" / "win-tools"
 TOKEN = secrets.token_urlsafe(16)
@@ -82,6 +108,8 @@ def is_277(build_dir):
 def build_dir_for(version):
     if version == "2.6.2":
         return OLD_SOURCE / "build" / "macos"
+    if version == "ps4":
+        return PS4_BUILD
     if HOST != "macos":
         return ROOT / "build" / HOST
     candidates = [ROOT / "build" / "macos", ROOT / "build" / "macos-277"]
@@ -115,7 +143,10 @@ def mods(version=None):
             except (subprocess.CalledProcessError, ValueError, OSError):
                 pass
         return []
-    return json.loads((ROOT / "config" / "mods.json").read_text())
+    listed = json.loads((ROOT / "config" / "mods.json").read_text())
+    if version == "ps4":
+        return ps4_mods(listed)
+    return listed
 
 
 def versions():
@@ -126,6 +157,9 @@ def versions():
             note = f"Builds on macOS only, not on {HOST_NAME}."
         elif vid == "2.6.2" and not OLD_SOURCE.exists():
             note = "The first build sets up the 2.6.2 branches in build/2.6.2."
+        elif vid == "ps4" and not (d / EXE).exists():
+            note = ("Builds in build/ps4only from your PS4 copy alone. The first build converts it: "
+                    "about 30 GB and an hour or more; see docs/PS4-ONLY.md.")
         else:
             note = f"Builds in {d.relative_to(ROOT)}."
         result.append({"id": vid, "label": label, "note": note, "available": vid in AVAILABLE})
@@ -405,10 +439,11 @@ def tool_env():
     return env
 
 
-def run(command, cwd=ROOT):
+def run(command, cwd=ROOT, extra_env=None):
     """Run a command, copying its output to the page; True when it succeeded."""
     say("$ " + " ".join(str(c) for c in command))
     env = tool_env()
+    env.update(extra_env or {})
     command = [str(c) for c in command]
     # Windows looks programs up on this program's own PATH, not the one handed over.
     command[0] = shutil.which(command[0], path=env.get("PATH")) or command[0]
@@ -464,6 +499,178 @@ def set_up_262():
     return True
 
 
+def ps4_mods(listed):
+    """The mods list for the PS4-only build: the PS4 pack (which adds PS4 art to the Switch's)
+    does not apply, the PS4 copy is required, and the converted files' folder can be chosen.
+    Loose files is always built in (finish_ps4)."""
+    result = [
+        {"id": "D3_PS4_DIR", "title": "Your PS4 copy", "group": "PS4 files", "type": "path", "default": "",
+         "pattern": r"^[^;\"\n\r]+$",
+         "description": "Required. A folder holding the base game's and the update's folders side by side "
+                        "(each with its CPKs folder), or one game folder holding CPKs. The update must be the "
+                        "one to game version 2.7.7 (PS4 update 1.47). Only the archives are read. "
+                        "Off: game/ps4 in this folder."},
+        {"id": "D3_SNO_DIR", "title": "Converted files", "group": "PS4 files", "type": "path", "default": "",
+         "pattern": r"^[^;\"\n\r]+$",
+         "description": "Where the first build puts the files converted from your PS4 copy (about 30 GB): "
+                        "an empty folder, or one an earlier build filled. Off: game/ps4only/pack in this folder."},
+    ]
+    for m in listed:
+        if m["id"] in ("D3_PS4_PACK", "D3_PS4_DIR"):
+            continue
+        if m["id"] == "D3_MOD_LOOSE_FILES":
+            m = dict(m, description=m.get("description", "") + " Always built in from PS4 files, which it reads.")
+        result.append(m)
+    return result
+
+
+def check_pack(pack):
+    """Whether `pack` is a complete PS4-only pack (tools/check_desktop_pack.py)."""
+    sys.path.insert(0, str(ROOT / "tools"))
+    from check_desktop_pack import has_marker
+    return has_marker(pathlib.Path(pack) / "ps4pack.txt")
+
+
+def set_up_ps4(values):
+    """The steps before the first PS4-only build: the game folder linking the PS4 archives
+    (tools/ps4/ps4game.py), and a decomp worktree whose game data is generated from the PS4
+    copy's (the Switch build's must not be mixed with it). Each is skipped once done. Returns
+    the PS4 copy's folders, or None."""
+    copy = pathlib.Path(values.get("D3_PS4_DIR") or PS4_DEFAULT_COPY)
+    sys.path.insert(0, str(ROOT / "tools" / "ps4"))
+    from ps4pack import game_folders
+    folders = game_folders([str(copy)]) if copy.is_dir() else []
+    if not folders:
+        say(f"Your PS4 copy was not found in {copy}: set Your PS4 copy to the folder holding the base game's "
+            "and the update's folders (each with CPKs/), or put them in game/ps4.")
+        return None
+    PS4_WORK.mkdir(parents=True, exist_ok=True)
+    say("PS4 files: the game folder (links to your archives).")
+    if not run([sys.executable, ROOT / "tools" / "ps4" / "ps4game.py", "--ps4", copy, "--out", PS4_WORK / "game"]):
+        say("The game folder could not be made: see the message above.")
+        return None
+    decomp = find_decomp()
+    if decomp is None:
+        say("Could not find the NSDiablo3Decomp checkout (next to this one, or D3_DECOMP_DIR).")
+        return None
+    # The worktree follows the decomp checkout's commit, so it builds the same code.
+    head = subprocess.run(["git", "-C", decomp, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    if not PS4_DECOMP.exists():
+        say(f"PS4 files: a decomp worktree for them, from {decomp}.")
+        if not run(["git", "-C", decomp, "worktree", "add", "--detach", PS4_DECOMP, head]):
+            return None
+    else:
+        now = subprocess.run(["git", "-C", PS4_DECOMP, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        if head and now != head and not run(["git", "-C", PS4_DECOMP, "checkout", "--detach", head]):
+            return None
+    if not (PS4_DECOMP / "src" / "X" / "Common" / "generated-game-data" / ".desktop-v1").exists():
+        say("PS4 files: the decomp's game data, from your PS4 copy's metadata.")
+        metadata = PS4_WORK / "metadata"
+        if metadata.exists():
+            shutil.rmtree(metadata)
+        staging = [sys.executable, ROOT / "tools" / "stage_desktop_metadata.py"]
+        for folder in folders:
+            staging += ["--ps4", folder]
+        if not run(staging + ["--out", metadata]):
+            return None
+        protoc = decomp / "build" / "game-tools" / "protoc-2.6.0"
+        command = [sys.executable, "tools/bootstrap_game_data.py", "--no-switch", metadata]
+        command += ["--protoc", protoc] if protoc.exists() else ["--build-protoc"]
+        if not run(command, cwd=PS4_DECOMP):
+            return None
+    return folders
+
+
+def ps4_configure(values, pack_ready, pack):
+    """The configure command for the PS4-only build: the desktop profile (D3_NO_SWITCH), its
+    decomp worktree and game folder, a save folder of its own, and the pack and translated
+    shaders once they are made."""
+    if cache_text(PS4_BUILD):
+        command = ["cmake", "-B", PS4_BUILD]
+    else:
+        command = ["cmake", "--preset", HOST, "-B", PS4_BUILD]
+    command += ["-DD3_NO_SWITCH=ON", "-DD3_SIZE_HINTS=", "-DD3_MOD_LOOSE_FILES=1", f"-DD3_DECOMP_DIR={PS4_DECOMP}",
+                f"-DD3_GAME_DIR={PS4_WORK / 'game'}", f"-DD3_SAVE_DIR={PS4_SAVE}",
+                f"-DD3_SNO_DIR={pack if pack_ready else ''}",
+                f"-DD3_PS4_SHADERS={PS4_WORK / 'shaders' if pack_ready else ''}"]
+    command += [f"-D{k}={v}" for k, v in values.items() if k not in ("D3_SNO_DIR", "D3_MOD_LOOSE_FILES", "D3_PS4_PACK")]
+    return command
+
+
+def ps4shader_exe():
+    return PS4SHADER_BUILD / ("ps4shader.exe" if HOST == "windows" else "ps4shader")
+
+
+def build_ps4shader():
+    """The shader translator (tools/ps4shader), with its two sources checked out into
+    extern/reference/ps4/ at the tested versions. Skipped once built."""
+    if ps4shader_exe().exists():
+        return True
+    say("PS4 files: the shader translator (downloads shadPS4's recompiler and SPIRV-Cross once).")
+    for name, url, commit, submodules in PS4SHADER_SOURCES:
+        where = ROOT / "extern" / "reference" / "ps4" / name
+        if not (where / ".git").exists():
+            if not run(["git", "clone", url, where]):
+                return False
+        if not run(["git", "-C", where, "checkout", commit]):
+            return False
+        if submodules and not run(["git", "-C", where, "submodule", "update", "--init", *submodules]):
+            return False
+    configure = ["cmake", "-S", PS4SHADER, "-B", PS4SHADER_BUILD, "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"]
+    if HOST == "windows":
+        configure += ["-DCMAKE_C_COMPILER=clang", "-DCMAKE_CXX_COMPILER=clang++"]
+    return run(configure) and run(["cmake", "--build", PS4SHADER_BUILD])
+
+
+def finish_ps4(values, folders):
+    """After the first PS4-only build (which has no pack yet): the 2.7.7 data layouts the pack
+    needs, written by the game itself; the shader translator; the pack; the translations of its
+    shader programs; and a build with them. Each is skipped once done. True when it all worked."""
+    pack = pathlib.Path(values.get("D3_SNO_DIR") or PS4_DEFAULT_PACK)
+    programs, shaders, types = PS4_WORK / "programs", PS4_WORK / "shaders", PS4_WORK / "types277.json"
+    if not check_pack(pack):
+        if not types.exists():
+            say("PS4 files: the game's data layouts (the game starts, writes them and quits).")
+            if not run([PS4_BUILD / EXE], extra_env={"D3_DUMP_TYPES": str(types)}) or not types.exists():
+                say("The game did not write its data layouts.")
+                return False
+        if not build_ps4shader():
+            return False
+        if not shutil.which("ffmpeg", path=tool_env().get("PATH")):
+            say("The pack needs ffmpeg (with its ATRAC9 decoder) for the PS4's sound effects: install it "
+                "(macOS: brew install ffmpeg) and build again.")
+            return False
+        say(f"PS4 files: converting your PS4 copy into {pack} (about 30 GB; this takes a while).")
+        pack.mkdir(parents=True, exist_ok=True)
+        command = [sys.executable, ROOT / "tools" / "ps4" / "ps4pack.py", "--no-switch"]
+        for folder in folders:
+            command += ["--ps4", folder]
+        command += ["--out", pack, "--all-textures", "--fonts", "--strings", "--ui", "--materials", "--particles",
+                    "--models", "--soundbanks", "--shaders", programs, "--types", types]
+        if not run(command) or not check_pack(pack):
+            say("The pack is not complete: see the messages above.")
+            return False
+    # Translations, for any program that has none yet (a new pack brings new ones).
+    if not build_ps4shader():
+        return False
+    shaders.mkdir(parents=True, exist_ok=True)
+    wanted = ".metal" if HOST == "macos" else ".spv"
+    new = sorted(g for g in programs.glob("*.gnm") if not (shaders / (g.stem + wanted)).exists())
+    if new:
+        say(f"PS4 files: translating {len(new)} shader programs.")
+        for i in range(0, len(new), 100):     # a few at a time: Windows limits a command's length
+            run([ps4shader_exe(), shaders, *new[i:i + 100]])
+    # The hand-written shaders (FXAA, gamma correction) go beside the translations.
+    for f in programs.iterdir():
+        if f.suffix in (".metal", ".spv", ".vk"):
+            shutil.copy2(f, shaders / f.name)
+    missing = [g for g in programs.glob("*.gnm") if not (shaders / (g.stem + wanted)).exists()]
+    if missing:
+        say(f"{len(missing)} shader programs have no translation; what they draw is left out.")
+    say("PS4 files: building with the pack and the translated shaders.")
+    return run(ps4_configure(values, True, pack)) and run(["cmake", "--build", PS4_BUILD])
+
+
 def build(version, values):
     try:
         build_dir = build_dir_for(version)
@@ -478,6 +685,25 @@ def build(version, values):
                          "-DCMAKE_BUILD_TYPE=RelWithDebInfo", f"-DD3_DECOMP_DIR={OLD_DECOMP}",
                          f"-DD3_GAME_DIR={OLD_GAME}", f"-DD3_SAVE_DIR={ROOT / 'save'}",
                          f"-DD3_SHADER_CACHE={ROOT / 'cache' / 'shaders'}"]
+        elif version == "ps4":
+            folders = set_up_ps4(values)
+            if folders is None:
+                with lock:
+                    state["result"] = "failed"
+                return
+            pack = pathlib.Path(values.get("D3_SNO_DIR") or PS4_DEFAULT_PACK)
+            ready = check_pack(pack)
+            # Built once without the pack when there is none yet: the pack needs the game's
+            # data layouts, which the build writes (finish_ps4).
+            if not (run(ps4_configure(values, ready, pack)) and run(["cmake", "--build", build_dir])
+                    and finish_ps4(values, folders)):
+                with lock:
+                    state["result"] = "failed"
+                return
+            say("Build finished.")
+            with lock:
+                state["result"] = "ok"
+            return
         elif cache_text(build_dir):
             # An existing build directory keeps its own settings (decomp, game files).
             configure = ["cmake", "-B", build_dir]
@@ -1165,7 +1391,7 @@ $("armory").addEventListener("click", async e => {
   }
 });
 function drawArmoryTab(s) {
-  const on = s.cheats && s.build === "2.7.7";   // the 2.6.2 branch's cheats have no armory
+  const on = s.cheats && s.build !== "2.6.2";   // the 2.6.2 branch's cheats have no armory
   $("armorytab").hidden = !on;
   if (!on) { if (!$("armory").hidden) showTab("mods"); return; }
   if (!armShown) { armShown = true; loadArmory(); }
@@ -1376,12 +1602,12 @@ class Handler(BaseHTTPRequestHandler):
                         theme=theme_built(values), theme_status=read_json(theme_dir() / "status.json", None),
                         themes=read_json(theme_dir() / "themes.json", []),
                         rules=[{"name": n, "title": t, "text": d, "normal": on} for n, t, d, on in RULES], rule_states=read_rules(),
-                        loose=bool(values.get("D3_MOD_LOOSE_FILES")) and current_version() == "2.7.7", arenas=arenas_status(),
+                        loose=bool(values.get("D3_MOD_LOOSE_FILES")) and current_version() in CURRENT, arenas=arenas_status(),
                         # D3_LOAD_WORLD is read by dev.cpp, built with any of these (DecompSources.cmake).
-                        secrets=current_version() == "2.7.7" and any(values.get(k) for k in
+                        secrets=current_version() in CURRENT and any(values.get(k) for k in
                             ("D3_MOD_LOAD_WORLD", "D3_MOD_BLIZZCON", "D3_MOD_DEV_TOOLS", "D3_MOD_LOOSE_FILES")),
                         secret_worlds=[{"name": n, "title": t, "text": d} for n, t, d in SECRET_WORLDS],
-                        filters=bool(values.get("D3_MOD_FILTERS")) and current_version() == "2.7.7", filter_values=read_filters())
+                        filters=bool(values.get("D3_MOD_FILTERS")) and current_version() in CURRENT, filter_values=read_filters())
             return self.send(body)
         if self.path.startswith("/armory"):
             return self.send({"catalogue": read_json(cheats_dir() / "armory.json", None),
