@@ -93,9 +93,17 @@ def ps4(rec):
 
     Returns {'resources': [(slot, size, kind, name)], 'constants': {name: (offset, size, type)},
     'samplers': [(slot, name)], 'inputs': [(type, semantic, index, resource, name)],
-    'outputs': [...], 'gnm': bytes from 'Shdr' to the end of the 'OrbShdr' footer}.
+    'outputs': [...], 'gnm': bytes from 'Shdr' to the end of the 'OrbShdr' footer,
+    'after': the bytes between the footer and the reflection}. The footer ('OrbShdr', the
+    program's length, slots and hash) is 0x1c bytes; the reflection's resource count follows
+    it, or a table the program reads first ('after').
     Resource kind 0x6a0416 is a constant buffer; 0x305xx a texture whose low byte is its
-    dimension (2 = 2D, 4 = cube)."""
+    dimension (2 = 2D, 4 = cube).
+
+    The reflection's first word counts a table between the resources and the constants
+    (32 bytes each: offset, constant index, type, ..., name), of the constants the program
+    reads; most programs have none. 'elements_at' is where the constants start, from the
+    reflection's start."""
     shdr = rec.find(b'Shdr')
     while shdr >= 3 and rec[shdr - 3:shdr] == b'Orb':
         shdr = rec.find(b'Shdr', shdr + 1)
@@ -120,9 +128,10 @@ def _ps4_reflection(rec, shdr, k, at):
     """The reflection at rec[at:], its resource count just before it."""
     rest = rec[at:]
     out = {'gnm': rec[shdr:k + 0x20], 'resources': [], 'constants': {}, 'samplers': [],
-           'inputs': [], 'outputs': [], 'reflection_at': at}
+           'inputs': [], 'outputs': [], 'reflection_at': at, 'after': rec[k + 0x1c:max(k + 0x1c, at - 4)]}
 
     nres = struct.unpack_from('<I', rec, at - 4)[0]
+    nused = struct.unpack_from('<I', rest, 0)[0]
     nel = struct.unpack_from('<H', rest, 4)[0]
     nsamp, nin, nout = rest[8], rest[12], rest[13]
     o = 0x18
@@ -130,6 +139,10 @@ def _ps4_reflection(rec, shdr, k, at):
         slot, size, kind, count, first, name = struct.unpack_from('<6I', rest, o)
         out['resources'].append((slot, size, kind, _cstr(rest, o + 0x14 + name)))
         o += 0x18
+    for i in range(nused):
+        _cstr(rest, o + 0x1c + struct.unpack_from('<I', rest, o + 0x1c)[0])
+        o += 0x20
+    out['elements_at'] = o
     for i in range(nel):
         t, off, size, a, m1, z, m2, n1, n2 = struct.unpack_from('<9I', rest, o)
         name = _cstr(rest, o + 0x1c + n1)

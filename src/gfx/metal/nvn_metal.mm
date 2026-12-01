@@ -24,6 +24,7 @@
 #include "host/window.h"
 
 #include <unordered_map>
+#include <vector>
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -175,11 +176,13 @@ struct ProgramState {               // Program is 0xc0 bytes
     uint32_t ps4Lights;             // bit n: Metal buffer n is CBLights, read in the PS4 layout (see LightsPs4)
     uint16_t ps4Stubs;              // bit n: texture/sampler unit n is a stand-in (see StubTexture)
     uint8_t ps4StubKind[16];        // its kind, a StubKind
+    const std::vector<uint8_t> * ps4Data;  // a table the PS4 program reads from its own address (kPs4DataBuffer), or null
     int stage;                      // 0 vertex, 1 fragment
     const void * literals;          // the shader's pool of literal constants (its c[1])
     uint32_t literalSize;
     uint64_t hash;                  // of its code: the name of its file in the shader cache
 };
+static_assert(sizeof(ProgramState) <= 0xc0, "ProgramState lives in the game's Program");
 
 struct UniformBinding { uint64_t address; size_t size; };
 struct TextureBinding { TextureState * texture; SamplerDesc * sampler; };
@@ -1168,7 +1171,11 @@ struct Ps4Info
     uint32_t lights;
     uint16_t stubs;
     uint8_t stubKind[16];
+    std::vector<uint8_t> data;      // "d3-ps4 data": bound at kPs4DataBuffer
 };
+// The Metal buffer of a table a PS4 program reads from its own address (tools/ps4shader's
+// kInlineBuffer): the noisy-deform foliage's noise, stored after its program.
+constexpr int kPs4DataBuffer = 27;
 std::unordered_map<uint64_t, Ps4Info> g_ps4Info;
 
 // Stand-ins for textures only the PS4 build has, so its shader draws as the Switch one does.
@@ -1231,6 +1238,15 @@ id<MTLFunction> Ps4FunctionFor(uint64_t hash, int stage, Ps4Info * info)
             int unit = w[3].intValue;
             info->stubs |= 1u << unit;
             info->stubKind[unit] = [w[4] isEqualToString:@"flatnormal"] ? kStubFlatNormal : kStubWhite;
+        }
+        else if (w.count >= 5 && [w[1] isEqualToString:@"d3-ps4"] && [w[2] isEqualToString:@"data"] && w[3].intValue == kPs4DataBuffer)
+        {
+            const char * hex = w[4].UTF8String;
+            for (size_t i = 0; hex[i] && hex[i + 1]; i += 2)
+            {
+                char byte[3] = {hex[i], hex[i + 1], 0};
+                info->data.push_back(static_cast<uint8_t>(strtoul(byte, nullptr, 16)));
+            }
         }
         else
         {
@@ -1312,6 +1328,7 @@ void * Ps4Function(ProgramState * p)
         p->ps4Lights = info.lights;
         p->ps4Stubs = info.stubs;
         memcpy(p->ps4StubKind, info.stubKind, sizeof(info.stubKind));
+        p->ps4Data = info.data.empty() ? nullptr : &g_ps4Info[p->hash].data;
         p->ps4Function = ps4 ? (__bridge_retained void *)ps4 : nullptr;
     }
     return p->ps4Function;
@@ -1374,6 +1391,7 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
         p->ps4Looked = 0;
         p->ps4Lights = 0;
         p->ps4Stubs = 0;
+        p->ps4Data = nullptr;
         p->literals = nullptr;
         p->literalSize = 0;
         // A PS4 program in a shader file tools/ps4shader/direct.py converted: its header names
@@ -2005,6 +2023,14 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         if (g_usePs4)
         {
             [pass setVertexBytes:kStubAttribs length:sizeof(kStubAttribs) atIndex:kStubAttribBuffer];
+            if (const std::vector<uint8_t> * data = g_draw.program[0]->ps4Data)
+            {
+                [pass setVertexBytes:data->data() length:data->size() atIndex:kPs4DataBuffer];
+            }
+            if (const std::vector<uint8_t> * data = g_draw.program[1]->ps4Data)
+            {
+                [pass setFragmentBytes:data->data() length:data->size() atIndex:kPs4DataBuffer];
+            }
         }
 
         // Constant blocks (a copy per draw), literal pools, textures.

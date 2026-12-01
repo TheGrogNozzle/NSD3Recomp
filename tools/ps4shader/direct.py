@@ -136,6 +136,7 @@ def pssl(rec):
         if kind == CBUFFER:
             q['buffers'].append((slot, size, kind, count, first, R._cstr(rest, o + 0x14 + name)))
         o += 0x18
+    o = q['elements_at']
     q['elements'] = []
     for i in range(nel):
         t, off, size, count, _, members, first_member, n1, _ = struct.unpack_from('<9I', rest, o)
@@ -178,6 +179,10 @@ def plan(stage, q):
         if unit is None:
             raise ValueError('sampler %s has no texture' % name)
         lines.append('samp %d %d' % (slot, unit))
+    if q.get('after'):
+        # The table after the program (the noisy-deform foliage's noise), which the program
+        # reads from its own address; the translator gives it to the Metal version.
+        lines.append('data ' + q['after'].hex())
     inputs = []                 # (name the game knows, location, type) of the inputs it binds
     if stage == 'vs':
         for i, (t, sem, idx, res, name) in enumerate(q['inputs']):

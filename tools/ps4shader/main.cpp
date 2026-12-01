@@ -85,6 +85,8 @@ struct Program {
     std::vector<u32> param;                       // pixel input -> vertex output
     std::vector<u32> lights;                      // Metal indices of CBLights, in the PS4 layout
     std::vector<std::pair<u32, std::string>> stubs;  // stand-in texture units and their kind
+    size_t end;                                   // the end of the program's footer, from the code's start
+    std::vector<u8> data;                         // the bytes after it (plan "data")
 };
 
 std::string ReadPlan(const fs::path& path, Program& p) {
@@ -117,6 +119,12 @@ std::string ReadPlan(const fs::path& path, Program& p) {
             std::string kind;
             in >> kind;
             p.stubs.emplace_back(a, kind);
+        } else if (what == "data") {
+            std::string hex;
+            in >> hex;
+            for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+                p.data.push_back(u8(std::stoul(hex.substr(i, 2), nullptr, 16)));
+            }
         } else if (what == "param" && in >> a >> b) {
             p.param.resize(std::max<size_t>(p.param.size(), a + 1));
             p.param[a] = b;
@@ -157,6 +165,7 @@ std::string Parse(const fs::path& path, Program& p) {
     if (code + length > k) {
         return "code not found";
     }
+    p.end = k + 0x1c - code;    // the footer is 0x1c bytes; the file's last word is not the program's
     p.code.resize(length / 4);
     std::memcpy(p.code.data(), b.data() + code, length);
 
@@ -206,6 +215,9 @@ void PutPtr(u32* at, const void* p) {
 // Stand-in descriptors carry their Gnm slot: buffers and textures in their address,
 // samplers in the (unused) border colour pointer.
 constexpr u64 kTagBase = 0x100000;
+// The Metal buffer a table the program reads from its own address goes in (the renderer's
+// kPs4DataBuffer).
+constexpr u32 kInlineBuffer = 27;
 
 void Texture(u32* at, u32 slot, u32 dim) {
     AmdGpu::Image t{};
@@ -441,6 +453,7 @@ std::string Translate(const Program& p, const fs::path& out) {
     // traced to Gnm slots through the stand-ins' tags and placed where the plan says.
     const auto model = p.pixel ? spv::ExecutionModelFragment : spv::ExecutionModelVertex;
     std::vector<spirv_cross::MSLResourceBinding> binds;
+    std::vector<u8> inline_data;    // what the program reads of the plan's data (kInlineBuffer)
     u32 unified = 0;
     for (const auto& b : info.buffers) {
         const u32 binding = unified++;
@@ -460,7 +473,27 @@ std::string Translate(const Program& p, const fs::path& out) {
         if (b.buffer_type != Shader::BufferType::Guest) {
             return "special buffer " + std::to_string(int(b.buffer_type));
         }
-        const u64 slot = b.GetSharp(info).base_address - kTagBase;
+        const auto sharp = b.GetSharp(info);
+        if (b.post_op == Shader::SharpFetchPostOp::OffsetByProgramBase) {
+            // A table the program reads from its own address (s_getpc), stored after it (the
+            // plan's data): bound at kInlineBuffer, its bytes in the .metal's header.
+            const u64 at = sharp.base_address - info.pgm_base;
+            const u64 size = sharp.stride ? u64(sharp.stride) * sharp.num_records : sharp.num_records;
+            if (at < p.end || at + size > p.end + p.data.size() || !inline_data.empty()) {
+                return "a table at " + std::to_string(at) + " the plan does not hold";
+            }
+            inline_data.assign(p.data.begin() + std::ptrdiff_t(at - p.end), p.data.begin() + std::ptrdiff_t(at - p.end + size));
+            spirv_cross::MSLResourceBinding r;
+            r.stage = model;
+            r.desc_set = 0;
+            r.binding = binding;
+            r.count = 1;
+            r.basetype = spirv_cross::SPIRType::Struct;
+            r.msl_buffer = kInlineBuffer;
+            binds.push_back(r);
+            continue;
+        }
+        const u64 slot = sharp.base_address - kTagBase;
         if (!p.cb.count(u32(slot))) {
             return "constant buffer slot " + std::to_string(slot) + " is not in the plan";
         }
@@ -542,6 +575,15 @@ std::string Translate(const Program& p, const fs::path& out) {
         }
         for (const auto& [unit, kind] : p.stubs) {
             f << "// d3-ps4 stub " << unit << " " << kind << "\n";   // the renderer binds a stand-in
+        }
+        if (!inline_data.empty()) {
+            f << "// d3-ps4 data " << kInlineBuffer << " ";      // the renderer binds these bytes
+            for (u8 c : inline_data) {
+                char h[3];
+                std::snprintf(h, sizeof h, "%02x", c);
+                f << h;
+            }
+            f << "\n";
         }
         f << src;
     } catch (const std::exception& e) {
