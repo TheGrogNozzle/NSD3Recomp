@@ -452,6 +452,8 @@ endif()
 # game's sheet of button pictures has only the Switch's; as it loads,
 # src/mods/controller_icons.cpp paints the buttons over them: the texture loader says which
 # texture is loading, and the GPU copy hands the mod the texels before they are flushed.
+# From the PS4's data (D3_NO_SWITCH) it draws nothing: the PS4's archives have Blizzard's own
+# PS4 and Xbox One sheets, and the image look-up points the prompts at the scheme's.
 # Empty leaves the Switch's buttons and layout, as without the mod.
 set(D3_MOD_CONTROLLER_ICONS "Auto" CACHE STRING "Mod: controller buttons (Auto, Xbox, PlayStation or Switch); empty for the Switch's only")
 if(D3_MOD_CONTROLLER_ICONS)
@@ -466,6 +468,10 @@ if(D3_MOD_CONTROLLER_ICONS)
     d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
         --replace "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON>"
                   "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON> { void D3ModIconsData(void *, uint32)$<SEMICOLON> D3ModIconsData(pInfo->tMemory.ptMemory, ptTexHeader->dataSize)$<SEMICOLON> }")
+    # From the PS4's data, the PS4's own Xbox One sheet: each picture looked up by name.
+    d3_patch_source("X/Client/ImageCollection.cpp"
+        --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
+                  "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { void D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> D3ModIconsImage(eCollection, hImage, tImageTexFrame)$<SEMICOLON> }")
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
     set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp" PROPERTIES COMPILE_DEFINITIONS "D3_CONTROLLER_SCHEME_DEFAULT=\"${_scheme}\"")
 endif()

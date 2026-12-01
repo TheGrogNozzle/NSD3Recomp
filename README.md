@@ -494,6 +494,9 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   paints them over the Switch's as the game loads them; the world prompts over people and
   things change too. The Options screen's drawing of the whole controller stays the
   Switch's. Empty (`-DD3_MOD_CONTROLLER_ICONS=`) keeps the Switch's buttons and layout.
+  From PS4 data alone ([docs/PS4-ONLY.md](docs/PS4-ONLY.md)) nothing is drawn: the prompts
+  use Blizzard's own pictures from the PS4's archives, the PS4's for PlayStation and the
+  Xbox One's (unused on the PS4, named in the pack's `index.txt`) for Xbox.
 - `-DD3_MOD_VENDOR=1`: Deckard Cain stands in New Tristram again, just up and to the
   left of the waypoint, in the story and in adventure mode, and trades. He sells custom
   legendary gems at their highest rank for 1,000,000 gold each. Each one is a copy of a

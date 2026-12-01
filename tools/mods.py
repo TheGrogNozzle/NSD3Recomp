@@ -705,6 +705,12 @@ def finish_ps4(values, folders):
         if not run(command) or not check_pack(pack):
             say("The pack is not complete: see the messages above.")
             return False
+    elif not (pack / "index.txt").exists():
+        # A pack made before index.txt: name the files the game's list leaves out (quick).
+        command = [sys.executable, ROOT / "tools" / "ps4" / "ps4pack.py", "--no-switch"]
+        for folder in folders:
+            command += ["--ps4", folder]
+        run(command + ["--out", pack, "--index"])
     warm_pack(pack)
     # Translations, for any program that has none yet (a new pack brings new ones).
     if not build_ps4shader():

@@ -18,8 +18,22 @@
 // Only the pictures change. The Options screen's drawing of the whole controller stays the
 // Switch's, and the scheme is picked once, when the game starts: D3_CONTROLLER_SCHEME or
 // controller.txt in the save folder (switch, xbox, playstation or auto) over the build's.
+//
+// From the PS4's data (the PS4-only build, docs/PS4-ONLY.md) nothing is drawn: the PS4's
+// archives hold Blizzard's own sheets for each console, Textures/2DUIFontIcons_PS4 and,
+// unused there, 2DUIFontIcons_XB1 (Xbox One), whose pictures carry the same names (button1,
+// l1, up...). The game finds a prompt's picture by name in its UI image list (ImageCollection
+// .cpp, which lists only the PS4 sheet); D3ModIconsImage, called on each look-up, points the
+// PS4 sheet's pictures at the Xbox One sheet's of the same name for the Xbox scheme. Two are
+// named differently: Options is the Xbox Menu button, and Share and the touch pad (which
+// open the inventory, src/host/window.cpp) are View. And as the Switch's sheet, the game
+// shows the picture named button2 for its confirm button and button1 for back
+// (AdjustUIButtonIconForSwitch, InputNX64.cpp), so those two swap: on both consoles' sheets
+// button1 is the bottom button. The PlayStation scheme keeps the PS4 sheet with that swap.
 #include "X/Client/Definitions/TextureDefinition.h"
 #include "X/Client/Gfx/GfxCommon.h"
+#include "X/Common/SNO/SNOFiles.h"
+#include "X/Common/SNO/SNOGroups.h"
 #include "X/Sigma/GfxColorFormats.h"
 
 #include <ctype.h>
@@ -29,6 +43,9 @@
 #include <string.h>
 
 #include <algorithm>
+#include <atomic>
+#include <mutex>
+#include <unordered_map>
 #include <vector>
 
 extern "C" int d3_controller_scheme(void);                      // src/host/window.h
@@ -732,6 +749,111 @@ thread_local const TextureDefinition * tpdefLoading;
 
 }  // namespace
 
+namespace {
+
+// ---------------------------------------------------------------------------------------
+// The PS4's data: its own sheets (see the top).
+
+struct ConsoleSheets
+{
+    SNO snoPs4 = SNO_NONE, snoXb1 = SNO_NONE;
+};
+
+const ConsoleSheets & Sheets()
+{
+    static const ConsoleSheets s = [] {
+        ConsoleSheets t;
+        t.snoPs4 = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4");
+        t.snoXb1 = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_XB1");
+        return t;
+    }();
+    return s;
+}
+
+// A sheet drawn by Blizzard for a console's buttons, which the PS4's data has: left as it is.
+bool ConsoleSheet(SNO sno)
+{
+    const ConsoleSheets & s = Sheets();
+    return sno != SNO_NONE && s.snoPs4 != SNO_NONE && (sno == s.snoPs4 || sno == s.snoXb1);
+}
+
+// A sheet's pictures by name: name hash -> frame. Empty until the sheet could be read.
+const std::unordered_map<uint32_t, int32> & SheetFrames(SNO sno)
+{
+    static std::mutex m;
+    static std::unordered_map<SNO, std::unordered_map<uint32_t, int32>> cache;
+    std::lock_guard<std::mutex> lock(m);
+    std::unordered_map<uint32_t, int32> & frames = cache[sno];
+    if (frames.empty())
+    {
+        ScopedTextureDefinitionLockR lock(sno);
+        const TextureDefinition * pdef = lock;
+        if (pdef && pdef->ptFrame)
+        {
+            for (uint32 i = 0; i < pdef->dwFrameCount; i++)
+            {
+                frames.emplace((uint32_t)pdef->ptFrame[i].hImageHandle, (int32)i);
+            }
+        }
+    }
+    return frames;
+}
+
+}  // namespace
+
+// Called with each picture the game looks up by name (ImageCollectionGetImageInfo): from the
+// PS4's data, a picture of the PS4 sheet becomes the scheme's (see the top).
+void D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
+{
+    const int scheme = d3_controller_scheme();
+    if (eCollection != 2 /* IMAGE_COLLECTION_UI */ || scheme == SCHEME_SWITCH || tFrame.snoTexture == SNO_NONE)
+    {
+        return;
+    }
+    const ConsoleSheets & s = Sheets();
+    if (s.snoPs4 == SNO_NONE || tFrame.snoTexture != s.snoPs4)
+    {
+        return;
+    }
+    const SNO snoTarget = scheme == SCHEME_XBOX && s.snoXb1 != SNO_NONE ? s.snoXb1 : s.snoPs4;
+    uint32_t hTarget = hImage;
+    if (hImage == NameHash("button1"))
+    {
+        hTarget = NameHash("button2");
+    }
+    else if (hImage == NameHash("button2"))
+    {
+        hTarget = NameHash("button1");
+    }
+    else if (snoTarget == s.snoXb1)
+    {
+        if (hImage == NameHash("options"))
+        {
+            hTarget = NameHash("menu");
+        }
+        else if (hImage == NameHash("share") || hImage == NameHash("touchpad_left") || hImage == NameHash("touchpad_right"))
+        {
+            hTarget = NameHash("view");
+        }
+    }
+    if (snoTarget == s.snoPs4 && hTarget == hImage)
+    {
+        return;
+    }
+    const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoTarget);
+    auto it = frames.find(hTarget);
+    if (it != frames.end())
+    {
+        static std::atomic<bool> s_said{false};
+        if (!s_said.exchange(true))
+        {
+            fprintf(stderr, "controller icons: the PS4 data's own %s buttons\n", snoTarget == s.snoXb1 ? "Xbox One" : "PlayStation 4");
+        }
+        tFrame.snoTexture = snoTarget;
+        tFrame.nFrame = it->second;
+    }
+}
+
 // Called around each texture's GFXNX64NVN::LoadAllMipLevels (TextureDefinition.cpp).
 void D3ModIconsBegin(const TextureDefinition * pdef)
 {
@@ -744,7 +866,7 @@ void D3ModIconsData(void * pTexels, uint32 dwSize)
 {
     const TextureDefinition * pdef = tpdefLoading;
     const int scheme = d3_controller_scheme();
-    if (!pdef || !pTexels || scheme == SCHEME_SWITCH)
+    if (!pdef || !pTexels || scheme == SCHEME_SWITCH || ConsoleSheet(pdef->tHeader.snoHandle))
     {
         return;
     }

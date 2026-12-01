@@ -132,7 +132,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'port10'))
 import texture as T  # noqa: E402
-from cpk import CPK  # noqa: E402
+from cpk import CPK, read_toc  # noqa: E402
 
 ARCHIVES = ['Act1', 'Act2', 'Act3', 'Act4', 'Act5', 'ClientCommon', 'Common', 'CoreCommon', 'ServerCommon']
 B = 0x10                      # the file header before the definition
@@ -619,6 +619,41 @@ def build_all_textures(arc, ps4, romfs, out, write, log, locale):
                 print('  all textures: %d' % done, flush=True)
     print('all textures: %d written, %d left out (%s)' % (
         done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
+
+# Files in the PS4's archives that its file list (CoreTOC.dat) leaves out, which the game can
+# use: the Xbox One's sheet of button pictures, which the Controller Icons mod shows for the
+# Xbox scheme (src/mods/controller_icons.cpp). The Loose Files mod adds what index.txt names
+# to the game's list.
+UNLISTED = ['Textures\\2DUIFontIcons_XB1.tex']
+TEXTURE_SNO = 44  # the decomp's SNOFiles.h
+
+
+def build_index(arc, ps4, romfs, out, write, log):
+    """index.txt: each UNLISTED file the pack has, so the game can find it by name."""
+    nx, ps = sno_files(arc, ps4, romfs)
+    if 'coretoc.dat' not in ps:
+        print('index: no CoreTOC.dat in the PS4 archives')
+        return
+    listed = {(g, sno) for g, sno, _ in read_toc(arc.read(*ps['coretoc.dat']))}
+    lines = []
+    for name in UNLISTED:
+        k = name.lower()
+        if k not in ps:
+            log.write('%s not in the archives\n' % name)
+            continue
+        p = arc.read(*ps[k])
+        sno = struct.unpack_from('<i', p, B)[0]
+        if (TEXTURE_SNO, sno) in listed:
+            continue
+        if not os.path.exists(os.path.join(out, loose_name(ps[k][1], sno))):
+            log.write('%s not in the pack (run --all-textures)\n' % name)
+            continue
+        lines.append('%d %d %s\n' % (TEXTURE_SNO, sno, os.path.splitext(name.split('\\', 1)[1])[0]))
+    if lines:
+        write('index.txt', ('# Written by tools/ps4/ps4pack.py: files the game\'s list leaves out '
+                            '(group, number, name), for the Loose Files mod\n' + ''.join(lines)).encode())
+    print('index: %d files the game\'s list leaves out' % len(lines))
+
 
 # --- data files and materials -----------------------------------------------------------
 
@@ -1519,6 +1554,9 @@ def main():
     ap.add_argument('--sound', action='store_true', help='the cutscenes\' 5.1 sound')
     ap.add_argument('--all-textures', action='store_true',
                     help='every texture, each from the PS4\'s own file, in place of --textures (PS4-only route)')
+    ap.add_argument('--index', action='store_true',
+                    help='index.txt, naming the pack\'s files the game\'s list leaves out (the Xbox One button '
+                         'pictures); written with --all-textures too (PS4-only route)')
     ap.add_argument('--fonts', action='store_true', help='the fonts\' 1080- and 2160-line glyph sets')
     ap.add_argument('--data', action='store_true', help='the data files that differ only in their header (PS4-only route)')
     ap.add_argument('--materials', action='store_true', help='the materials, with the textures the game lacks taken out (PS4-only route)')
@@ -1545,8 +1583,8 @@ def main():
     if a.remove:
         remove(out)
         return
-    if not (a.textures or a.all_textures or a.video or a.sound or a.fonts or a.strings or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
-        ap.error('choose at least one of --textures, --all-textures, --video, --sound, --fonts, --strings, --data, --ui, --materials, --particles, '
+    if not (a.textures or a.all_textures or a.index or a.video or a.sound or a.fonts or a.strings or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
+        ap.error('choose at least one of --textures, --all-textures, --index, --video, --sound, --fonts, --strings, --data, --ui, --materials, --particles, '
                  '--models, --soundbanks, --shaders')
     if (a.particles or a.models) and not os.path.exists(a.types):
         ap.error('--particles and --models need the 2.7.7 type tables, %s: run a build with D3_MOD_LOOSE_FILES=1 and '
@@ -1594,6 +1632,9 @@ def main():
         elif a.textures:
             part[0] = 'textures'
             build_textures(arc, ps4, romfs, out, write, log)
+        if NO_SWITCH and (a.all_textures or a.index):
+            part[0] = 'index'
+            build_index(arc, ps4, romfs, out, write, log)
         if a.fonts:
             part[0] = 'fonts'
             build_fonts(arc, ps4, romfs, out, write, log)
@@ -1629,7 +1670,7 @@ def main():
     # Files an earlier run of a part run again wrote and this one did not (left out this time);
     # the other parts' files stay.
     ran = set(written.values()) | {p for p, on in (
-        ('textures', a.textures or a.all_textures), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
+        ('textures', a.textures or a.all_textures), ('index', NO_SWITCH and (a.all_textures or a.index)), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
         ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
         ('cutscenes', a.video or a.sound)) if on}
     delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))

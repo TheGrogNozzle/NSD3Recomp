@@ -164,6 +164,10 @@ PS4 shader program to `/path/to/ps4programs`: a `.gnm` and a `.plan` (its layout
 program, plus the hand-written FXAA and gamma-correction shaders as `.metal` (and as `.frag`
 with a `.vk` file for the Vulkan renderer, compiled to `.spv` when `glslangValidator` is on
 `PATH` or in `D3_GLSLANG`).
+The pack's `index.txt` names files the game's own file list leaves out (the Xbox One button
+pictures), so the game can find them. A pack made before it existed gets it from a quick
+`ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/ps4pack --index` (the mods page
+runs that itself).
 `ps4pack.txt` in the pack lists everything it wrote; the build checks it for the
 `#pack<TAB>no-switch` line, which a complete `--no-switch` run writes. A later run with only
 some parts rewrites just those parts. `--remove` deletes the pack's files.
@@ -204,7 +208,11 @@ configured before `D3_NO_SWITCH` was set keeps its old size: pass
 `-DD3_MOD_RENDER_SIZE=1920x1080` there.
 
 From PS4 data the controls are the PS4's: Options pauses, and the touch pad (or Share) opens
-the inventory. The button pictures are the PS4's too.
+the inventory. With an Xbox controller (or the Controller buttons mod set to Xbox) the button
+prompts are Blizzard's own Xbox One pictures, which the PS4's archives hold unused: A, B, X,
+Y, the bumpers, triggers and sticks, Menu for Options and View for the touch pad and Share.
+With a PlayStation controller they are the PS4's. The controls screen's picture of the whole
+controller stays the PS4's.
 
 ## On Windows (Vulkan)
 
