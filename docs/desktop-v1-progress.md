@@ -1,10 +1,11 @@
 # Diablo III 2.7.7 desktop v1: no-Switch worktree checkpoint
 
-**Current status: the official PS4-only pack runs the Act I campaign
-preview. Hero creation, New Tristram, combat, and a live save/reload were
-verified. Strict desktop bootstrap still rejects 38 unresolved fixed SNO
-roles.** Preview runs use an explicitly different scratch profile and are
-not evidence of a strict build. The earlier component and oracle checks below are baselines.
+**Current status: strict no-Switch bootstrap passes.** The worktrees built
+against its validated outputs, and a strict-profile test run reached New
+Tristram from the title screen with the PS4-only pack. The current SNO list
+has 1,780 fixed registrations, 234 platform/profile exclusions, 20 documented
+optional omissions, and no unresolved required slots. The earlier hero creation,
+combat, and save/reload playtests used an explicitly marked scratch preview.
 
 Both `astra/no-switch-main` branches were based on their respective 2.7.7
 `dev` branch (Decomp `4065cf1`, Recomp `515c2de`). The normal Switch profile
@@ -180,8 +181,8 @@ visits and the same loose shader files were requested again. New Tristram
 rendered on the second visit, player movement worked, and the
 fast shader lookup logged zero fallbacks throughout the run. No
 `D3_LOAD_WORLD` shortcut was used; the test process exited normally.
-All 48 Decomp desktop tests and eight Recomp tests passed. This does not
-remove the 38-slot strict-bootstrap blocker.
+At that checkpoint all 48 Decomp desktop tests and eight Recomp tests passed;
+the strict-bootstrap SNO blocker was still open.
 
 ## Offline SNO registration audit
 
@@ -213,8 +214,8 @@ fixed bindings changed. The source-scoped profile decisions in `3628482`,
 reserved, editor, or unavailable-mode roles unregistered. They are
 reported as exclusions rather than as assets found. Console tutorial
 metadata, the supported console HUD, and Brawling registrations are
-preserved. The current result is 1,779 fixed, 217 explicit exclusions,
-38 unresolved, and 116 typed extras. The strict gate still rejects it;
+preserved. That pass ended with 1,779 fixed, 217 explicit exclusions, 38 unresolved,
+and 116 typed extras. The strict gate still rejected that profile;
 remaining gaps include active interaction effects, the Siegebreaker
 grab's intermediate actor, and two seasonal powers. Do not fill these with
 unrelated same-group assets.
@@ -222,6 +223,42 @@ unrelated same-group assets.
 generated include, without a second playtest. All 48 Decomp desktop tests
 (including the native overlay and protoc round-trip checks) and eight
 Recomp tests passed. Strict bootstrap exited 1 without writing a stamp.
+
+### Strict bootstrap and the last 38 roles
+
+Decomp `d86cd36` and Recomp `36e30b2` finish the required SNO subset.
+One registration differs from the Switch oracle: the original neutral
+Mirror Image actor is absent, so the desktop uses the PS4 male Mirror
+Image actor as a temporary clone. The original code immediately swaps to
+the victim's appearance. A desktop-only patch rejects a missing actor,
+stale target, or failed summon before attaching a pet or immobilizing the
+victim. A native fixture executed the actual patched function's success
+and failure branches. This was not tested in a live Siegebreaker encounter.
+
+Seventeen more slots were excluded as hitherto unsupported PC arena,
+editor/test, or Switch prompt roles. The PS4 Cross prompt is selected only
+for the PlayStation controller scheme, avoiding the wrong physical glyph
+on other schemes. Twenty remaining slots are explicit optional omissions
+when the typed asset is genuinely missing, not when lookup is ambiguous.
+This covers, for example, co-op sounds, vacuum pickup visuals, and two
+missing dedicated Kanai powers. The physical pickup is not disabled.
+A read-only audit checked 3,236 PS4 Power definitions and 19,377 Actor tag
+maps when assessing the unused old zombie summon and Holy death proxy;
+ordinary Triune monsters point to their own matched summon actors.
+
+The real `--no-switch` bootstrap wrote and certified 57 private outputs
+using the local PS4 metadata and protoc 2.6.0. A clean build with
+`D3_NO_SWITCH=ON` and empty `D3_SIZE_HINTS` linked with the production
+manifest gate; the Ninja graph contained no Switch extraction or Vorbis
+setup extraction. Fifty Decomp desktop tests and nine Recomp tests passed.
+
+A separate strict-profile run used the same manifest and a private copy
+of the approved hero save, with scratch-only input and telemetry. New
+Tristram rendered from the title with zero shader fast-path fallbacks.
+Switching live from theme off to Season 20 enabled the unrestricted Kanai
+attribute; Season 22 instead enabled the fourth-slot attribute; switching
+off cleared both. The test did not equip or persist a fourth-slot power.
+The process exited normally.
 
 This is separate from generating the full runtime pack on a fresh machine.
 The existing PS4 packer still takes a type-layout JSON supplied through
