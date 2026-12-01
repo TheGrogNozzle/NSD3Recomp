@@ -506,9 +506,18 @@ LPCSTR D3ModDuelWorld(LPCSTR szWorldName)
     return szArena;
 }
 
+// Running from the PS4's archives (their file list has the PS4's own button pictures,
+// Textures/2DUIFontIcons_PS4, which the Switch's lacks), controllers take the PS4's menu
+// buttons (src/host/window.cpp), as the PS4's help text and button pictures name them.
+extern "C" void d3_set_ps4_data(void) __attribute__((weak));  // src/host/window.h
+
 // Once the game's file list is read: add the files index.txt names. Returns bRead unchanged.
 BOOL D3ModLooseRegister(BOOL bRead)
 {
+    if (d3_set_ps4_data && SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4") != SNO_NONE)
+    {
+        d3_set_ps4_data();
+    }
     const char * szDump = getenv("D3_DUMP_TYPES");
     if (szDump && *szDump)
     {
