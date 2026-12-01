@@ -643,6 +643,39 @@ def build_ps4shader():
     return run(configure) and run(["cmake", "--build", PS4SHADER_BUILD])
 
 
+def warm_pack(pack):
+    """Windows: open every file of a new pack once, so the game's first start does not pay
+    for it. Each file's first open after it is written costs about 3 ms, the virus scanner's
+    check (measured with the file cache bypassed: never-opened files read at 50 MB/s, opened
+    ones at 400 MB/s); the game's first start opens thousands and took 90 s, later ones 13 s.
+    Reading one byte of each pays it, 16 at a time: about half a minute for the whole pack.
+    Done once per pack (PS4_WORK/pack-warmed.txt names the pack and when it was made)."""
+    if HOST != "windows":
+        return
+    marker = PS4_WORK / "pack-warmed.txt"
+    stamp = f"{pathlib.Path(pack).resolve()} {(pathlib.Path(pack) / 'ps4pack.txt').stat().st_mtime_ns}\n"
+    if marker.exists() and marker.read_text() == stamp:
+        return
+    from concurrent.futures import ThreadPoolExecutor
+    files = [os.path.join(d, f) for d, _, names in os.walk(pack) for f in names]
+    say(f"PS4 files: opening the pack's {len(files)} files once, so the game's first start is quick "
+        "(Windows checks each file the first time it is opened).")
+    started = time.monotonic()
+
+    def touch(path):
+        try:
+            with open(path, "rb") as f:
+                f.read(1)
+        except OSError:
+            pass
+
+    with ThreadPoolExecutor(16) as pool:
+        for _ in pool.map(touch, files, chunksize=256):
+            pass
+    marker.write_text(stamp)
+    say(f"PS4 files: done in {time.monotonic() - started:.0f} s.")
+
+
 def finish_ps4(values, folders):
     """After the first PS4-only build (which has no pack yet): the 2.7.7 data layouts the pack
     needs, written by the game itself; the shader translator; the pack; the translations of its
@@ -672,6 +705,7 @@ def finish_ps4(values, folders):
         if not run(command) or not check_pack(pack):
             say("The pack is not complete: see the messages above.")
             return False
+    warm_pack(pack)
     # Translations, for any program that has none yet (a new pack brings new ones).
     if not build_ps4shader():
         return False
