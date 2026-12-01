@@ -56,12 +56,12 @@ Measured in the decomp source (occurrences of each `nn::` area):
 |---|---:|---|
 | `os` (threads, mutexes, events, memory) | 273 | Implement on pthreads |
 | `account` (user profiles) | 152 | One fixed local user |
-| `ldn` (local wireless play) | 126 | Stub: reports unavailable |
+| `ldn` (local wireless play) | 126 | Over the LAN with the LAN co-op mod ([LAN-COOP.md](LAN-COOP.md)); otherwise reports unavailable |
 | `nfp` (amiibo) | 109 | Stub: reports unavailable |
 | `fs` (files, save data) | 77 | Implement: `game/romfs` and a save folder |
 | `hid` (controllers, touch) | 75 | Implement on the host's controller API |
 | `friends` | 67 | Stub |
-| `socket`, `nifm`, `ssl`, `nsd` (network) | 103 | Stub first; real sockets only if online play becomes a goal |
+| `socket`, `nifm`, `ssl`, `nsd` (network) | 103 | Stub: reaches nothing. The one exception is a socket bound to a LAN co-op session address |
 | `oe` (operating mode, focus, performance) | 44 | Implement minimally |
 | `settings`, `time`, `util`, `diag`, `result` | 119 | Implement |
 | `swkbd`, `web`, `err`, `vi`, `aoc`, others | ~50 | Stub or minimal |

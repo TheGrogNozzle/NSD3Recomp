@@ -1,0 +1,136 @@
+# LAN co-op
+
+The Switch version of the game can play with nearby consoles over their own wireless link
+("Local Communication"). With the **LAN co-op** mod (`-DD3_MOD_LAN=1`, the Mods page's
+Extras), the same menus work between copies of the game on one home network, or on a VPN:
+one player hosts, the others find the game and join their party, up to four players.
+
+Nothing here talks to Nintendo's, Blizzard's or anyone else's servers, and the game is not
+put online. Only the game's own local-wireless play is carried over the network.
+
+**Status: experimental.** See [What has been checked](#what-has-been-checked).
+
+## Playing
+
+Every player needs:
+
+- a build with LAN co-op on, of the same game version (2.7.7);
+- the same kind of build: a Switch build and a PS4-only build cannot play together (they
+  number the game's data differently). Each lists only games of its own kind;
+- their own hero and save folder. Saves are never shared or sent.
+
+Then:
+
+1. On every machine, open **Network Settings** (on the main menu, or the pause menu in a
+   game) and pick **Local Communication**. From then on each player hosts their own game
+   that the others can see.
+2. To join someone, open the pause menu in a game and press **R** (View Players Nearby).
+   The list shows the hosts on the network. Move into it with **Right**, pick the host and
+   choose **Join Party**. The game leaves your own game and goes to the main menu with the
+   party; **Enter Game** takes you to the host.
+3. While the host is paused, the others are told they cannot enter until the host
+   un-pauses.
+4. A guest's **Quit** in the pause menu leaves the party's game; the host and the others
+   play on.
+
+### Firewalls
+
+The host listens on the network while in Local Communication, so the system's firewall
+may ask:
+
+- **Windows** asks the first time; allow the game on **Private** networks, and check that
+  your home network is set to Private (not Public).
+- **macOS** asks only when its firewall is switched on (System Settings > Network >
+  Firewall).
+- **Linux** usually has no firewall in the way; with one (ufw, firewalld), open the ports
+  below.
+
+The ports: UDP and TCP 41750 to 41757 for finding and joining games, and one UDP port
+per player for the game's traffic (any free port unless `D3_LDN_DATA_PORT` names one).
+
+### When a game is not listed
+
+Finding games sends a message to every computer on the network (a broadcast), to each
+network adapter's own broadcast address, and to the computer itself. Some networks
+do not pass broadcasts, for example guest Wi-Fi, a VPN, or a computer with several
+adapters. Start the joining player's game with the host's address:
+
+```sh
+D3_LDN_PEERS=192.168.1.20 ./build/macos-277/d3
+```
+
+On Windows, in a Command Prompt: `set D3_LDN_PEERS=192.168.1.20` and then start the game
+from the same window. Several addresses are separated by commas; `host:port` asks one
+port only.
+
+The game prints what it does in lines starting with `ldn:` (the Mods page keeps them in
+`game.log` in the build folder):
+
+| Line | Meaning |
+|---|---|
+| `hosting 'Name' on port 41750` | this copy is in Local Communication and can be joined |
+| `scan found 1 game` | how many games the last look found |
+| `not listing 'Name' at ...: a PS4-only build cannot play with this Switch build` | a game of the other kind of build was found and left out |
+| `joined 'Name' at ... as node 1` | the join worked |
+| `the host at ... refused to let us join (...)` | the host said no, and why |
+| `cannot reach the host at ...` | a firewall, or the host left |
+
+### Settings
+
+| Variable | Default | |
+|---|---|---|
+| `D3_LDN_PEERS` | none | hosts to ask directly, `host[:port],...` |
+| `D3_LDN_PORT` | 41750 | the first of the 8 ports for finding and joining |
+| `D3_LDN_DATA_PORT` | any free port | the UDP port for this player's game traffic |
+| `D3_PLAYER_NAME` | the account's | the name others see in the list |
+
+Several copies on one computer work too, each with its own save folder
+(`D3_SAVE_DIR`): each host takes the next free port of the 8.
+
+## How it works
+
+On the Switch the game uses `nn::ldn`: one console creates a network and advertises its
+party; the others scan, connect, and each get an address on that network. The game's
+network library (DemonWare's ad hoc socket router) then sends its game traffic between
+those addresses over UDP, encrypted with a key in the advertised party data.
+
+[`src/nn/ldn/ldn.cpp`](../src/nn/ldn/ldn.cpp) does the same over the real network:
+
+- Hosting listens on the control port: UDP to answer scans, TCP for players joining. Each
+  scan reply carries the host's network information (with the game's advertised party
+  data) and the kind of build.
+- Joining connects over TCP. The host checks the kind of build, the passphrase, the
+  local-wireless version and room in the party, then gives the player a node number and
+  keeps every player told who is in the network. When the TCP connection closes, the
+  player has left.
+- Each player has an address on the session's own network (169.254.x.n), which stands for
+  one UDP socket on their computer. [`src/nn/socket/socket.cpp`](../src/nn/socket/socket.cpp)
+  joins the game's socket bound to its own session address to that real socket
+  ([`ldn_lan.h`](../src/nn/ldn/ldn_lan.h)), so the game's own encrypted traffic goes to the
+  other players and comes only from them. Every other socket stays as before: it reaches
+  nothing.
+
+Without the mod, local wireless reports that the device is unavailable, as it did before.
+
+## Safe use
+
+Use it on networks you trust: your own, or a VPN between friends.
+
+- The game's traffic is encrypted by the game itself. The finding and joining messages are
+  not, and the passphrase the host checks is the game's own fixed one.
+- Every message is checked for size and form before it is used, but this code and the
+  game's receiving code have not been tested against deliberately malformed traffic.
+- Saves stay on each computer; nothing reads or writes another player's files.
+
+## What has been checked
+
+- Two copies on one Mac (Switch builds): finding the host, joining the party, playing in
+  one game, the host's pause reaching the guest, and the guest leaving while the host
+  plays on.
+- A Mac and a Windows PC on one home network (PS4-only builds): finding each other,
+  joining, and clearing a Nephalem Rift together.
+- A Switch build and a PS4-only build leave each other's games out, and a host refuses the
+  other kind (tested against a stand-in peer).
+
+Not yet checked: a VPN, Linux, Switch builds on two computers, four players, and long
+sessions.

@@ -60,7 +60,9 @@ Not verified yet, or not working:
 - Hero names come from `D3_HERO_NAME` (or "Hero"): there is no on-screen keyboard.
 - The first run draws nothing until shaders are translated (see Setup).
 - Online features are absent by design: network calls behave like a console with
-  nothing attached, and console system dialogs do nothing.
+  nothing attached, and console system dialogs do nothing. The one exception is the
+  LAN co-op mod, which carries the game's own local wireless play over a home network
+  ([LAN-COOP.md](docs/LAN-COOP.md)).
 - Only macOS on Apple silicon so far.
 
 See the [roadmap](docs/ROADMAP.md) for the detail.
@@ -261,7 +263,11 @@ the real pointer is ignored), `D3_MOUSE_TRACE=1` (what each click hit),
 `D3_FS_TRACE=1`, `D3_TEXTURE_LIST=1`, `D3_DRAW_LOG=<frame>` and `D3_DRAW_SWEEP=<frame>,<n>`
 (list a frame's draws; leave out a different slice of them each frame, to find the
 one that draws wrongly), `D3_METAL_PIPELINES=1`, `D3_SHADER_SKIP=<hash>,...`, `D3_SOUND_STATS=1` (what was decoded and how loud the output is),
-`D3_SOUND_DUMP=<directory>` (first decoded samples as WAV), `D3_NO_SOUND=1`.
+`D3_SOUND_DUMP=<directory>` (first decoded samples as WAV), `D3_NO_SOUND=1`,
+`D3_INPUT_FILE=<file>` (press the button named on each line added to the file, while the
+game runs: `echo A >> file`; a line `SHOT` saves the next frame as `<file>-<n>.png` on
+Metal), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN co-op,
+[LAN-COOP.md](docs/LAN-COOP.md#settings)).
 
 Arguments after `d3` go to the game as its own command line, as Blizzard's tools passed
 them. `-blizzcon` starts the BlizzCon demo (use the `D3_MOD_BLIZZCON` mod instead, which
@@ -524,6 +530,16 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   `D3_PVP_TOKENS=<n>` gives the hero n tokens, `D3_PVP_WARP=1` takes the hero to Griffyth
   and `D3_PVP_TRADE=<n>` talks to him n times. `src/mods/pvp.cpp`; turn it off with
   `-DD3_MOD_PVP=`.
+- `-DD3_MOD_LAN=1`: LAN co-op (experimental). The game's Local Communication, made for
+  Switch consoles near each other, works between copies of the game on one network or a
+  VPN: every player picks Network Settings > Local Communication, and the others find the
+  host under View Players Nearby (R in the pause menu) and join their party, up to four
+  players. Switch builds and PS4-only builds cannot play together; each lists only games
+  of its own kind. Allow the game through the firewall on private networks; when broadcasts
+  do not reach the host, `D3_LDN_PEERS=<address>` names it. For trusted networks only: the
+  game's traffic is encrypted, the lobby is not. How to play, the settings and how it works
+  are in [docs/LAN-COOP.md](docs/LAN-COOP.md). `src/nn/ldn/ldn.cpp`; turn it off with
+  `-DD3_MOD_LAN=`.
 - `-DD3_MOD_EXCLUSIVES=1`: the two Reaper of Souls extras that were PlayStation's alone,
   which the Switch's files still hold. The Last of Us rift: the Nephalem Rift tables list
   a population of the infected (Stalkers, Clickers and Bloaters, with their spore clouds
