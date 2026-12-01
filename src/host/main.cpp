@@ -4,6 +4,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#ifdef D3_NO_SWITCH
+#include <fstream>
+#include <string>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -11,6 +15,32 @@ namespace fs = std::filesystem;
 extern "C" void nninitStartup();    // the game's early setup (MainNX64.cpp)
 extern "C" void nnMain();           // the game's main
 void d3_set_host_args(int argc, char ** argv);
+#endif
+
+#ifdef D3_NO_SWITCH
+// A deliberate format boundary: never initialize desktop v1 against an existing
+// console/Recomp save tree. Empty directories become desktop v1 on first use.
+static bool prepare_desktop_save()
+{
+    const char * setting = std::getenv("D3_SAVE_DIR");
+    const fs::path save = setting ? setting : D3_DEFAULT_SAVE_DIR;
+    const fs::path mark = save / ".desktop-save-v1";
+    std::error_code ec;
+    if (save.empty())
+        return false;
+    if (fs::exists(mark, ec))
+    {
+        std::ifstream file(mark);
+        std::string signature;
+        return std::getline(file, signature) && signature == "NSD3Recomp Desktop Save v1";
+    }
+    if (ec || (!fs::create_directories(save, ec) && ec) || !fs::is_empty(save, ec) || ec)
+        return false;
+    std::ofstream file(mark);
+    file << "NSD3Recomp Desktop Save v1\n";
+    file.close();
+    return static_cast<bool>(file);
+}
 #endif
 
 int main(int argc, char ** argv)
@@ -23,16 +53,34 @@ int main(int argc, char ** argv)
 
     const fs::path romfs = game / "romfs";
     std::error_code ec;
+#ifdef D3_NO_SWITCH
+    if (fs::exists(game / "exefs/main", ec) || fs::exists(romfs / "DiabloIIINX64r.nss", ec))
+    {
+        std::fputs("Desktop v1 needs a PS4-derived runtime asset tree, not a Switch game root.\n", stderr);
+        return 1;
+    }
+#endif
     if (!fs::is_directory(romfs, ec) || fs::is_empty(romfs, ec))
     {
         std::fprintf(stderr,
                      "No game data at %s\n"
-                     "Put your own dump of Diablo III 2.6.2 (Switch) there, or set D3_GAME_DIR.\n"
+#ifdef D3_NO_SWITCH
+                     "Use an isolated PS4-derived runtime asset tree, or set D3_GAME_DIR.\n"
+#else
+                     "Put your own Diablo III 2.7.7 (Switch) files there, or set D3_GAME_DIR.\n"
+#endif
                      "See README.md.\n",
                      romfs.string().c_str());
         return 1;
     }
 
+#ifdef D3_NO_SWITCH
+    if (!prepare_desktop_save())
+    {
+        std::fputs("Desktop v1 will not open an existing unmarked save directory. Set D3_SAVE_DIR to a fresh folder.\n", stderr);
+        return 1;
+    }
+#endif
 #ifdef D3_WITH_GAME
     // Arguments are passed through to the game, as the Switch's host tools do.
     d3_set_host_args(argc, argv);
