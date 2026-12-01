@@ -16,8 +16,10 @@ game reads before the archives; the rest have only an older header version, whic
 Files mod rewrites as the game reads it (D3_MOD_LOOSE_FILES).
 
 Windows lets only an administrator, or anyone with Developer Mode on, make symbolic links.
-Without that, this script makes nothing: it says how the folder must be laid out, and lists
-each archive and where it goes in OUT/ps4game-files.txt, for setting it up by hand.
+Without that, the archives are hard links instead (still nothing copied), which any user may
+make but only on the drive the archives are on; OUT/romfs/.../.ps4game-made lists them, so a
+later run replaces only its own. If that fails too, it says how the folder must be laid out,
+and lists each archive and where it goes in OUT/ps4game-files.txt, for setting it up by hand.
 """
 import argparse
 import os
@@ -51,24 +53,47 @@ def can_link(folder):
     return True
 
 
-def link_folder(sources, dst):
-    """Link every .cpk of the folders in `sources` into dst, a later folder's copy winning.
-    Returns the names linked."""
+MADE = '.ps4game-made'  # in each folder: the names of the hard links this script made there
+
+
+def link_folder(sources, dst, hard=False):
+    """Link every .cpk of the folders in `sources` into dst, a later folder's copy winning:
+    symbolic links, or hard links when `hard` (which need the archives on the same drive as
+    dst, and raise OSError if they are not). Returns the names linked."""
     os.makedirs(dst, exist_ok=True)
     chosen = choose(sources)
+    record = os.path.join(dst, MADE)
+    made = set()
+    if os.path.exists(record):
+        with open(record) as f:
+            made = {line.strip() for line in f if line.strip()}
     for name in sorted(os.listdir(dst)):
         path = os.path.join(dst, name)
-        if os.path.islink(path) and name not in chosen:
+        if (os.path.islink(path) or name in made) and name not in chosen:
             os.remove(path)
-    for name, src in chosen.items():
-        path = os.path.join(dst, name)
-        if os.path.islink(path):
-            if os.readlink(path) == src:
-                continue
-            os.remove(path)
-        elif os.path.exists(path):
-            sys.exit('%s exists and is not a link; not touching it' % path)
-        os.symlink(src, path)
+    linked = set()
+    try:
+        for name, src in chosen.items():
+            path = os.path.join(dst, name)
+            if os.path.islink(path):
+                if not hard and os.readlink(path) == src:
+                    continue
+                os.remove(path)
+            elif os.path.exists(path):
+                if hard and os.path.samefile(path, src):
+                    linked.add(name)
+                    continue
+                if name not in made:
+                    sys.exit('%s exists and is not a link this script made; not touching it' % path)
+                os.remove(path)
+            if hard:
+                os.link(src, path)
+                linked.add(name)
+            else:
+                os.symlink(src, path)
+    finally:
+        with open(record, 'w') as f:
+            f.write(''.join(n + '\n' for n in sorted(linked)))
     return sorted(chosen)
 
 
@@ -84,12 +109,14 @@ def warn_by_hand(folders, out, romfs):
             for name, src in sorted(chosen.items()):
                 f.write('%s\t%s\n' % (os.path.join(place, name), src))
     sys.stderr.write(
-        'WARNING: this user may not make symbolic links, so %s was not set up.\n'
+        'WARNING: this user may not make symbolic links, and hard links need the PS4 archives on the\n'
+        'same drive as the game folder, so %s was not set up.\n'
         'The game needs your PS4 archives laid out as:\n'
         '    %s    the base game\'s archives, each replaced by the update\'s copy where it has one\n'
         '    %s    the update\'s patches\n'
-        'Either turn on Developer Mode (Settings > System > For developers) or use an administrator\'s\n'
-        'shell, and run this again; or put the %d archives there yourself (copies or hard links):\n'
+        'Either turn on Developer Mode (Settings > System > For developers), use an administrator\'s\n'
+        'shell, or choose a game folder on the same drive as the archives, and run this again; or put\n'
+        'the %d archives there yourself (copies or hard links):\n'
         '%s lists each one and where it goes.\n'
         % (out, os.path.join(romfs, 'CPKs', '*.cpk'), os.path.join(romfs, 'Update', 'CPKs', '*.cpk'), sum(len(c) for _, c in places), listing))
 
@@ -105,12 +132,17 @@ def main():
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
     out = os.path.abspath(a.out)
     romfs = os.path.join(out, 'romfs')
-    if not can_link(out):
+    hard = not can_link(out)
+    try:
+        cpks = link_folder([os.path.join(f, 'CPKs') for f in folders], os.path.join(romfs, 'CPKs'), hard)
+        patches = link_folder([os.path.join(f, 'Update', 'CPKs') for f in folders],
+                              os.path.join(romfs, 'Update', 'CPKs'), hard)
+    except OSError as e:
+        sys.stderr.write('Could not make a hard link (%s).\n' % e)
         warn_by_hand(folders, out, romfs)
         sys.exit(1)
-    cpks = link_folder([os.path.join(f, 'CPKs') for f in folders], os.path.join(romfs, 'CPKs'))
-    patches = link_folder([os.path.join(f, 'Update', 'CPKs') for f in folders], os.path.join(romfs, 'Update', 'CPKs'))
-    print('%s: %d archives, %d patches (from %s)' % (romfs, len(cpks), len(patches), ', '.join(folders)))
+    print('%s: %d archives, %d patches, %s links (from %s)'
+          % (romfs, len(cpks), len(patches), 'hard' if hard else 'symbolic', ', '.join(folders)))
 
 
 if __name__ == '__main__':
