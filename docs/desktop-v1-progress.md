@@ -2,9 +2,9 @@
 
 **Current status: the official PS4-only pack runs the Act I campaign
 preview. Hero creation, New Tristram, combat, and a live save/reload were
-verified. Strict desktop bootstrap still rejects 351 unresolved fixed SNO
-roles.** Preview runs use an explicitly different scratch profile and are not evidence of a
-strict build. The earlier component and oracle checks below are baselines.
+verified. Strict desktop bootstrap still rejects 38 unresolved fixed SNO
+roles.** Preview runs use an explicitly different scratch profile and are
+not evidence of a strict build. The earlier component and oracle checks below are baselines.
 
 Both `astra/no-switch-main` branches were based on their respective 2.7.7
 `dev` branch (Decomp `4065cf1`, Recomp `515c2de`). The normal Switch profile
@@ -138,6 +138,32 @@ unresolved, 12 exclusions, and 116 typed extras. Sixteen SNO tests pass.
 The scratch Switch oracle matched 1,475 typed names after the first of
 those commits; the three additions in the second commit also matched.
 
+## Desktop runtime patches
+
+Recomp `c19acd1` patches build-directory copies under `D3_NO_SWITCH`;
+Decomp `00404d6` restores the original source. The desktop overlay handles
+offline Switch authentication and removes the issuer include, bounds
+achievement lookup, reports asset-version mismatches, handles uninitialized
+NVN textures at early exit, and rejects retired Lua crafter IDs. The
+existing shader-purge change in `573f75b` remains in Decomp pending the
+renderer fix. No protected Recomp source file was edited.
+
+The original hero save restores `ATTRIBUTE_SKILLKIT`; desktop v1 intentionally
+does not persist it. The normal setter interpreted an unset kit on a fresh
+actor as a change and cleared the skills already loaded from disk. The
+desktop overlay seeds the loaded hero's default kit just before the
+existing setter, so the latter skips the unnecessary reset but still
+handles new heroes and real kit changes. This preserves the v1 save format
+and avoids moving the surrounding restore steps.
+
+The desktop preview linked, and all seven affected translation units
+compiled with desktop mode off and no desktop patches. A desktop-window
+reload of a disposable copy reached New Tristram and showed Hammer of the
+Ancients assigned in the secondary slot. The equipped axe, 23 gold and
+the Captain Rumford objective were present. The test copy exited normally.
+The scratch window harness supplied input after observed frames; it was not
+committed. No new strict-profile or stock retail link is claimed.
+
 ## Offline SNO registration audit
 
 The existing static ELF decoder traced the original registration routine
@@ -158,6 +184,21 @@ byte-for-byte. All 18 focused SNO tests passed. Strict bootstrap still
 rejects 351 unresolved slots and certifies no output: 1,671 fixed slots,
 12 explicit exclusions, 116 typed extras. No game launch or new runtime
 check was performed for this change.
+
+Parallel follow-up: Decomp `7b61dd2`, `dbefe0f`, `cdd6bce` and
+`25e0881` added 108 fixed registrations. Of these, 107 matched the original
+PS4-enabled type and name, and one uses the PS4 blank banner pattern for
+nameplates rather than the absent exact variant. None of the previous
+fixed bindings changed. The source-scoped profile decisions in `3628482`,
+`81e62c8`, `f3228f7`, and `3e6b80a` left 205 additional PC-only,
+reserved, editor, or unavailable-mode roles unregistered. They are
+reported as exclusions rather than as assets found. Console tutorial
+metadata, the supported console HUD, and Brawling registrations are
+preserved. The current result is 1,779 fixed, 217 explicit exclusions,
+38 unresolved, and 116 typed extras. The strict gate still rejects it;
+remaining gaps include active interaction effects, the Siegebreaker
+grab's intermediate actor, and two seasonal powers. Do not fill these with
+unrelated same-group assets.
 
 This is separate from generating the full runtime pack on a fresh machine.
 The existing PS4 packer still takes a type-layout JSON supplied through
