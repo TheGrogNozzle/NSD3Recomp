@@ -64,12 +64,21 @@ add_compile_options(
     "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-isystem ${D3_LIBCXX_ROOT}/include/c++/v1>")
 endif()
 
+option(D3_NO_SWITCH "Build offline from desktop v1 inputs, without the Switch executable or RomFS" OFF)
+option(D3_PCM_BANKS "Do not use executable-derived FMOD Vorbis setups; use PCM banks" OFF)
 include(cmake/Decomp.cmake)
 # This branch builds game version 2.7.7 (the decomp's dev branch); the 2.6.2 branches of
 # both repositories build 2.6.2. 2.7.7 ships no debug file, so symbol names and addresses
 # come from the decomp's data/2.7.7 folder and data sizes from the 2.6.2 debug file.
 # Where the game's data is read from by default. Never inside version control.
-set(D3_GAME_DIR "${PROJECT_SOURCE_DIR}/game/2.7.7" CACHE PATH "Folder holding your own dump of the game, updated to 2.7.7")
+if(D3_NO_SWITCH)
+    set(_default_game_dir "${PROJECT_SOURCE_DIR}/game/desktop-v1")
+    set(_default_save_dir "${PROJECT_SOURCE_DIR}/save/desktop-v1")
+else()
+    set(_default_game_dir "${PROJECT_SOURCE_DIR}/game/2.7.7")
+    set(_default_save_dir "${PROJECT_SOURCE_DIR}/save/2.7.7")
+endif()
+set(D3_GAME_DIR "${_default_game_dir}" CACHE PATH "Private runtime asset directory for the selected profile")
 if(NOT EXISTS "${D3_DECOMP_ROOT}/data/2.7.7/functions.csv")
     message(FATAL_ERROR "The decomp at ${D3_DECOMP_ROOT} has no data/2.7.7: this branch builds 2.7.7, "
         "so check out the decomp's dev branch there (for 2.6.2, use the 2.6.2 branch of both repositories).")
@@ -130,7 +139,7 @@ endif()
 target_link_libraries(d3_platform PRIVATE SDL2::SDL2)
 set_source_files_properties(src/gfx/metal/nvn_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 # Where saves go until milestone 7 settles it. Ignored by git.
-set(D3_SAVE_DIR "${PROJECT_SOURCE_DIR}/save/2.7.7" CACHE PATH "Folder for save data")
+set(D3_SAVE_DIR "${_default_save_dir}" CACHE PATH "Folder for save data")
 # Translated shaders, made from the player's own game data. Ignored by git.
 set(D3_SHADER_CACHE "${PROJECT_SOURCE_DIR}/cache/shaders-2.7.7" CACHE PATH "Folder for translated shaders")
 # PS4 shaders translated by tools/ps4shader, named after the Switch shaders they replace.
@@ -141,45 +150,49 @@ target_compile_definitions(d3_platform PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DI
 # The PS4 pack (D3_PS4_PACK, cmake/DecompSources.cmake): tools/ps4/ps4pack.py writes the chosen
 # parts to the save folder's loose/ when the choice (or the tool) changes, deleting the files
 # of parts no longer chosen; with none chosen, a pack made before is removed.
-string(MD5 _ps4_key "${D3_PS4_PACK}|${D3_PS4_DIR}|${D3_SAVE_DIR}")
-set(_ps4_stamp "${CMAKE_BINARY_DIR}/ps4pack-${_ps4_key}.stamp")
-file(GLOB _ps4_old_stamps "${CMAKE_BINARY_DIR}/ps4pack-*.stamp")
-list(REMOVE_ITEM _ps4_old_stamps "${_ps4_stamp}")
-if(_ps4_old_stamps)
-    file(REMOVE ${_ps4_old_stamps})
-endif()
-if(D3_PS4_PACK)
-    set(_ps4_dir "${D3_PS4_DIR}")
-    if(NOT _ps4_dir)
-        set(_ps4_dir "${PROJECT_SOURCE_DIR}/game/ps4")
+if(D3_NO_SWITCH)
+    include(cmake/DesktopPack.cmake)
+else()
+    string(MD5 _ps4_key "${D3_PS4_PACK}|${D3_PS4_DIR}|${D3_SAVE_DIR}")
+    set(_ps4_stamp "${CMAKE_BINARY_DIR}/ps4pack-${_ps4_key}.stamp")
+    file(GLOB _ps4_old_stamps "${CMAKE_BINARY_DIR}/ps4pack-*.stamp")
+    list(REMOVE_ITEM _ps4_old_stamps "${_ps4_stamp}")
+    if(_ps4_old_stamps)
+        file(REMOVE ${_ps4_old_stamps})
     endif()
-    # Either the game folder holding CPKs/, or a folder holding the base game's and the
-    # update's side by side (ps4pack.py reads the base, then the update's archives and patches).
-    file(GLOB _ps4_games "${_ps4_dir}/*/CPKs")
-    if(NOT EXISTS "${_ps4_dir}/CPKs" AND NOT _ps4_games)
-        message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy in D3_PS4_DIR (or game/ps4): the folder holding CPKs/, or one holding the base game's and the update's folders; ${_ps4_dir} has neither")
-    endif()
-    set(_ps4_args --ps4 "${_ps4_dir}")
-    string(REPLACE "," ";" _ps4_parts "${D3_PS4_PACK}")
-    foreach(_part IN LISTS _ps4_parts)
-        string(TOLOWER "${_part}" _part)
-        if(NOT _part MATCHES "^(textures|video|sound|fonts)$")
-            message(FATAL_ERROR "D3_PS4_PACK: '${_part}' is not Textures, Video, Sound or Fonts")
+    if(D3_PS4_PACK)
+        set(_ps4_dir "${D3_PS4_DIR}")
+        if(NOT _ps4_dir)
+            set(_ps4_dir "${PROJECT_SOURCE_DIR}/game/ps4")
         endif()
-        list(APPEND _ps4_args "--${_part}")
-    endforeach()
-    message(STATUS "Mod: PS4 pack (${D3_PS4_PACK}) from ${_ps4_dir}")
-elseif(EXISTS "${D3_SAVE_DIR}/loose/ps4pack.txt")
-    set(_ps4_args --remove)
-endif()
-if(_ps4_args)
-    add_custom_command(OUTPUT "${_ps4_stamp}"
-        COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/ps4/ps4pack.py" ${_ps4_args} --out "${D3_SAVE_DIR}/loose"
-        COMMAND ${CMAKE_COMMAND} -E touch "${_ps4_stamp}"
-        DEPENDS "${PROJECT_SOURCE_DIR}/tools/ps4/ps4pack.py"
-        COMMENT "PS4 pack: ${_ps4_args}"
-        USES_TERMINAL VERBATIM)
-    add_custom_target(d3_ps4_pack ALL DEPENDS "${_ps4_stamp}")
+        # Either the game folder holding CPKs/, or a folder holding the base game's and the
+        # update's side by side (ps4pack.py reads the base, then the update's archives and patches).
+        file(GLOB _ps4_games "${_ps4_dir}/*/CPKs")
+        if(NOT EXISTS "${_ps4_dir}/CPKs" AND NOT _ps4_games)
+            message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy in D3_PS4_DIR (or game/ps4): the folder holding CPKs/, or one holding the base game's and the update's folders; ${_ps4_dir} has neither")
+        endif()
+        set(_ps4_args --ps4 "${_ps4_dir}")
+        string(REPLACE "," ";" _ps4_parts "${D3_PS4_PACK}")
+        foreach(_part IN LISTS _ps4_parts)
+            string(TOLOWER "${_part}" _part)
+            if(NOT _part MATCHES "^(textures|video|sound|fonts)$")
+                message(FATAL_ERROR "D3_PS4_PACK: '${_part}' is not Textures, Video, Sound or Fonts")
+            endif()
+            list(APPEND _ps4_args "--${_part}")
+        endforeach()
+        message(STATUS "Mod: PS4 pack (${D3_PS4_PACK}) from ${_ps4_dir}")
+    elseif(EXISTS "${D3_SAVE_DIR}/loose/ps4pack.txt")
+        set(_ps4_args --remove)
+    endif()
+    if(_ps4_args)
+        add_custom_command(OUTPUT "${_ps4_stamp}"
+            COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/ps4/ps4pack.py" ${_ps4_args} --out "${D3_SAVE_DIR}/loose"
+            COMMAND ${CMAKE_COMMAND} -E touch "${_ps4_stamp}"
+            DEPENDS "${PROJECT_SOURCE_DIR}/tools/ps4/ps4pack.py"
+            COMMENT "PS4 pack: ${_ps4_args}"
+            USES_TERMINAL VERBATIM)
+        add_custom_target(d3_ps4_pack ALL DEPENDS "${_ps4_stamp}")
+    endif()
 endif()
 set_target_properties(d3_platform PROPERTIES CXX_STANDARD 17)
 # D3_MOD_FPS=1 shows a frame-rate counter in the window's corner (src/gfx/metal/nvn_metal.mm);
@@ -239,7 +252,14 @@ if(D3_SYMBOLS_CSV)
         list(APPEND _extract_args --size-hints "${D3_SIZE_HINTS}")
     endif()
 endif()
-if(EXISTS "${D3_GAME_DIR}/exefs/main" AND (D3_SYMBOLS_CSV OR EXISTS "${D3_GAME_DIR}/romfs/DiabloIIINX64r.nss"))
+if(D3_NO_SWITCH)
+    if(D3_SIZE_HINTS)
+        message(FATAL_ERROR "D3_NO_SWITCH requires -DD3_SIZE_HINTS=")
+    endif()
+    if(EXISTS "${D3_GAME_DIR}/exefs/main" OR EXISTS "${D3_GAME_DIR}/romfs/DiabloIIINX64r.nss")
+        message(FATAL_ERROR "D3_NO_SWITCH requires a private game root without Switch inputs")
+    endif()
+elseif(EXISTS "${D3_GAME_DIR}/exefs/main" AND (D3_SYMBOLS_CSV OR EXISTS "${D3_GAME_DIR}/romfs/DiabloIIINX64r.nss"))
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_custom_command(OUTPUT "${D3_EXTRACTED}"
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/extract_data.py"
@@ -251,18 +271,23 @@ if(EXISTS "${D3_GAME_DIR}/exefs/main" AND (D3_SYMBOLS_CSV OR EXISTS "${D3_GAME_D
     # The objects of this build exactly: the object directory can also hold leftovers
     # from source files the decomp has since removed.
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/decomp_objects.txt" CONTENT "$<JOIN:$<TARGET_OBJECTS:d3_decomp>,\n>\n")
-    # The Vorbis setup packets FMOD keeps in the executable, which the game's sample
-    # banks need to be decoded (src/audio/fmod_host.cpp).
+    add_library(d3_extracted OBJECT "${D3_EXTRACTED}")
+    target_compile_options(d3_extracted PRIVATE -w)
+else()
+    message(STATUS "No game dump in ${D3_GAME_DIR}: extracted data definitions are not built")
+endif()
+
+# PCM banks do not use these FMOD Vorbis headers. Ogg streams have their own headers.
+if(D3_NO_SWITCH OR D3_PCM_BANKS)
+    add_library(d3_vorbis_setups OBJECT src/audio/vorbis_setups_pcm.c)
+elseif(TARGET d3_extracted)
     set(D3_VORBIS_SETUPS "${CMAKE_BINARY_DIR}/generated/vorbis_setups.c")
     add_custom_command(OUTPUT "${D3_VORBIS_SETUPS}"
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/extract_vorbis_setups.py"
                 "${D3_GAME_DIR}/exefs/main" "${D3_VORBIS_SETUPS}"
         DEPENDS tools/extract_vorbis_setups.py tools/extract_data.py "${D3_GAME_DIR}/exefs/main"
         COMMENT "Extracting Vorbis setup packets from the game dump")
-    add_library(d3_extracted OBJECT "${D3_EXTRACTED}" "${D3_VORBIS_SETUPS}")
-    target_compile_options(d3_extracted PRIVATE -w)
-else()
-    message(STATUS "No game dump in ${D3_GAME_DIR}: extracted data definitions are not built")
+    add_library(d3_vorbis_setups OBJECT "${D3_VORBIS_SETUPS}")
 endif()
 
 # Gap-fillers written against the decomp's own headers (src/replace/README.md).
@@ -318,9 +343,15 @@ add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
 set_source_files_properties("${D3_SOUND_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 endif()
 
+# No game assets or audio hardware: exercise the same backend with synthetic banks.
+if(APPLE AND (D3_NO_SWITCH OR D3_PCM_BANKS))
+    add_executable(d3_pcm_probe EXCLUDE_FROM_ALL tools/test_desktop_pcm.cpp
+        $<TARGET_OBJECTS:d3_sound> $<TARGET_OBJECTS:d3_vorbis_setups>)
+    target_include_directories(d3_pcm_probe PRIVATE "${D3_DECOMP_ROOT}/src")
+endif()
+
 # The program: host entry point + game + middleware + platform layer + gap-fillers
-# + data extracted from the dump. Without a dump it cannot link, so it is only
-# defined when one is present; d3_check then still reports what is missing.
+# + the selected data profile. Without a profile, only the data check is defined.
 add_executable(d3_check src/host/main.cpp)
 target_compile_definitions(d3_check PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}")
 if(WIN32)
@@ -331,13 +362,21 @@ elseif(NOT APPLE)
     target_link_options(d3_check PRIVATE -nostdlib++)
     target_link_libraries(d3_check PRIVATE "${D3_LIBCXX_LIB}/libc++.a" "${D3_LIBCXX_LIB}/libc++abi.a" pthread)
 endif()
-if(TARGET d3_extracted)
+if(D3_NO_SWITCH OR TARGET d3_extracted)
+    set(_data_objects "")
+    if(TARGET d3_extracted)
+        set(_data_objects $<TARGET_OBJECTS:d3_extracted>)
+    endif()
     # The platform layer is linked first so that its start-up code (the crash
     # reporter) runs before the game's static initialisers.
     add_executable(d3 $<TARGET_OBJECTS:d3_platform> src/host/main.cpp
         $<TARGET_OBJECTS:d3_decomp>
-        $<TARGET_OBJECTS:d3_replace> $<TARGET_OBJECTS:d3_extracted> "${D3_SOUND_OBJECT}")
+        $<TARGET_OBJECTS:d3_replace> ${_data_objects} $<TARGET_OBJECTS:d3_vorbis_setups> "${D3_SOUND_OBJECT}")
     target_compile_definitions(d3 PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_WITH_GAME)
+    if(D3_NO_SWITCH)
+        target_compile_definitions(d3 PRIVATE D3_NO_SWITCH=1 D3_DEFAULT_SAVE_DIR="${D3_SAVE_DIR}"
+            D3_DEFAULT_SNO_DIR="${D3_DESKTOP_PACK_DIR}")
+    endif()
     # Link the private C++ library and export nothing but main, so that no C++ symbol
     # of this program is shared with the system's libraries (see D3_LIBCXX_ROOT above).
     if(NOT WIN32)
