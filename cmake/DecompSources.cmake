@@ -195,6 +195,69 @@ static const bdNChar8 BD_DEFAULT_ISS_ENV_JSON[406] =
     if (!ptTexture)
         return;]=])
 
+    # Grab-to-bite summons an intermediate actor before copying the victim's
+    # appearance. A missing actor, invalid spawn point or stale target must
+    # not dereference an invalid ACD or leave a victim hidden/immobilized.
+    d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
+        [=[        SNO snoActor = GlobalSNOGet(GLOBALSNO_MONSTER_WIZARD_MIRROR_IMAGE);
+        ActorCommonData & tACDTarget = ACDGet(idACDTargetSwungAt);]=]
+        [=[        SNO snoActor = GlobalSNOGet(GLOBALSNO_MONSTER_WIZARD_MIRROR_IMAGE);
+        ActorCommonData * ptACDTarget = ACDTryToGet(idACDTargetSwungAt);
+        if (snoActor == SNO_NONE || !ptACDTarget)
+            return;
+        ActorCommonData & tACDTarget = *ptACDTarget;]=])
+    d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
+        [=[        WeaponClass eWeaponClass = tACDTarget.GetWeaponClassForAnim(NULL);
+        ActorCommonData & tACDClone = ACDGet(idACDClone);
+        tACDClone.ChangeActor(tACDTarget.GetActorSNO());]=]
+        [=[        ActorCommonData * ptACDClone = ACDTryToGet(idACDClone);
+        if (!ptACDClone)
+            return;
+        ActorCommonData & tACDClone = *ptACDClone;
+        WeaponClass eWeaponClass = tACDTarget.GetWeaponClassForAnim(NULL);
+        tACDClone.ChangeActor(tACDTarget.GetActorSNO());]=])
+
+    # The Switch-only neutral effect is not in the PS4 pack. The PS4 Cross
+    # is truthful for the PlayStation controller scheme (bottom confirms);
+    # other input schemes keep the normal tooltip without a wrong glyph.
+    d3_patch_source("X/Client/UserInterface/Interface/UIGame.cpp"
+        --replace "BOOL InputPlatformAcceptButtonIsSwapped()$<SEMICOLON>"
+                  "#include \"${PROJECT_SOURCE_DIR}/src/host/window.h\"")
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp" [=[                if (!InputPlatformAcceptButtonIsSwapped()) {
+
+
+                    idEffectGroup = EffectGroupCreateTracked(GlobalSNOGet(GLOBALSNO_EFFECT_GROUP_INTERACT_ICON), tUIRActor.GetRActor(), RACTORID_INVALID, 0, FALSE);
+
+
+
+                } else {
+
+
+                    idEffectGroup = EffectGroupCreateTracked(GlobalSNOGet(GLOBALSNO_EFFECT_GROUP_INTERACT_ICON_NEUTRAL), tUIRActor.GetRActor(), RACTORID_INVALID, 0, FALSE);
+                }]=]
+        [=[                if (d3_controller_scheme() == D3_SCHEME_PLAYSTATION) {
+                    const SNO snoPrompt = GlobalSNOGet(GLOBALSNO_EFFECT_GROUP_INTERACT_ICON);
+                    if (snoPrompt != SNO_NONE)
+                        idEffectGroup = EffectGroupCreateTracked(snoPrompt, tUIRActor.GetRActor(), RACTORID_INVALID, 0, FALSE);
+                }]=])
+
+    # The PC marker-tool world is intentionally not registered. Do not
+    # treat an unset world as that editor's special spawn location.
+    d3_patch_source_lines("X/Common/Game.cpp"
+        [=[    if (tParams.snoInitialWorld == GlobalSNOGet(GLOBALSNO_WORLD_MARKERSET_TOOL)) {]=]
+        [=[    const SNO snoMarkerTool = GlobalSNOGet(GLOBALSNO_WORLD_MARKERSET_TOOL);
+    if (snoMarkerTool != SNO_NONE && tParams.snoInitialWorld == snoMarkerTool) {]=])
+    d3_patch_source_lines("X/Server/SWorld.cpp"
+        [=[            if (ptSWorld->tWCD.snoWorld == GlobalSNOGet(GLOBALSNO_WORLD_MARKERSET_TOOL))]=]
+        [=[            const SNO snoMarkerTool = GlobalSNOGet(GLOBALSNO_WORLD_MARKERSET_TOOL);
+            if (snoMarkerTool != SNO_NONE && ptSWorld->tWCD.snoWorld == snoMarkerTool)]=])
+
+    # Don't spawn a visual proxy when the attractor effect is absent. The
+    # caller's pickup loop is separate and still collects the same items.
+    d3_patch_source_lines("X/Server/SGizmo.cpp"
+        [=[    if (ACDGetDistanceSquared(tACDItem, tACDOwner, TRUE) <= 64.0f)]=]
+        [=[    if (snoAttractorEffectGroup == SNO_NONE || ACDGetDistanceSquared(tACDItem, tACDOwner, TRUE) <= 64.0f)]=])
+
     # Desktop Lua aliases retired crafter names to INVALID.
     d3_patch_source_lines("X/Server/LuaScript/ScriptUtil.cpp" [=[#include "ScriptUtil.h"]=]
         [=[#include "ScriptUtil.h"
