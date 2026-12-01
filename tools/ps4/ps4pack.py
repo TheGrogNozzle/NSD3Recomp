@@ -67,6 +67,15 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               (tools/ps4shader/authored), written to PROGRAMS as <hash>.metal; copy them
               to METAL with the translations. A stage that cannot be converted gets an
               empty program, so what it draws is left out.
+  --no-switch reads nothing of the Switch's: no --game. Each file keeps the PS4's header,
+              which the Loose Files mod gives the game's version as it reads the folder's
+              copy; --data is not needed, as the mod does the same for the archives' files.
+              Fonts hold only the PS4's 1080- and 2160-line sets, the 1080-line ones also
+              used for smaller windows. Implies --authored; --textures, --data, --video and
+              --sound compare with the Switch's files and are refused. For the PS4-only route:
+
+                  python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --all-textures \
+                      --fonts --ui --materials --particles --models --soundbanks --shaders PROGRAMS
 
 The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
@@ -81,9 +90,11 @@ Necromancer or the Diablo 1 event; those stay the Switch's. Sound effects and mu
 sound effects are ATRAC9 at about half the Switch's bit rate, and its music files are the
 Switch's.
 
-Everything written is listed in ps4pack.txt in the output folder. A later run writes the
-parts it is given and deletes the files of parts left out this time; --remove deletes all
-of them. A file already in the folder that the pack did not write (a ported 1.0 arena's,
+Everything written is listed in ps4pack.txt in the output folder. A later run rewrites the
+parts it is given, deleting those parts' files it did not write this time, and keeps the
+other parts' files; --remove deletes all of them. A part written with --no-switch is marked
+there (#no-switch-part), and when every file listed is from such a part the file holds the
+line "#pack<TAB>no-switch", which a build with no Switch files checks for. A file already in the folder that the pack did not write (a ported 1.0 arena's,
 say) is left alone and reported.
 
     python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4 --textures --video --sound
@@ -110,6 +121,8 @@ import time
 
 import numpy as np
 
+NO_SWITCH = False   # --no-switch: nothing of the Switch's is read
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'port10'))
@@ -127,6 +140,11 @@ FORMATS = {9: (4, 8, 0x42), 10: (4, 8, 0x42), 11: (4, 16, 0x43), 12: (4, 16, 0x4
            4: (1, 2, 0x3b), 7: (1, 1, 0x01)}    # 4: 16-bit 5-5-5-1 (UI); 7: one 8-bit channel (UI)
 LEVEL_ALIGN = 0x100           # each PS4 level starts on a 256-byte boundary
 MANIFEST = 'ps4pack.txt'
+# ps4pack.txt's marks: one NO_SWITCH_PART line per part written with --no-switch, and
+# NO_SWITCH_PACK when every file listed is from such a part (what a build with no Switch
+# files checks for before it uses the folder).
+NO_SWITCH_PART = '#no-switch-part'
+NO_SWITCH_PACK = '#pack\tno-switch'
 MAX_DIFF = 8.0                # mean colour difference (0-255) above which a picture "differs"
 
 
@@ -584,7 +602,7 @@ def build_all_textures(arc, ps4, romfs, out, write, log, locale):
         if len(p) < B + 0x38 or p[:4] != b'\xef\xbe\xad\xde':
             d, why = None, 'not a texture file'
         else:
-            d, why = convert_texture_ps4(p, switch_header(arc, nx, k, 'textures\\'))
+            d, why = convert_texture_ps4(p, switch_header(arc, nx, k, 'textures\\', ps))
         log.write('%s %s\n' % (ps[k][1], why))
         if d is None:
             skipped += 1
@@ -610,12 +628,13 @@ MAT_TEXTURE = 0x20           # MaterialTextureEntry; its snoTex at 0x18
 def sno_files(arc, ps4, romfs, locale=None):
     """The Switch's and the PS4's files ({lower name: (archive, name)}), from the archives all
     languages share, and with locale also that language's (its sound banks hold the voices).
-    A language's file wins over a shared one of the same name."""
+    A language's file wins over a shared one of the same name. With --no-switch the Switch's
+    are none."""
     if not locale:
-        return (game_files(arc, [romfs], '', ARCHIVES.__contains__),
+        return ({} if NO_SWITCH else game_files(arc, [romfs], '', ARCHIVES.__contains__),
                 game_files(arc, ps4, '', ARCHIVES.__contains__))
     names = set(ARCHIVES) | {locale + '_' + a for a in ARCHIVES}
-    return (game_files(arc, [romfs], '', names.__contains__, locale),
+    return ({} if NO_SWITCH else game_files(arc, [romfs], '', names.__contains__, locale),
             game_files(arc, ps4, '', names.__contains__, locale))
 
 
@@ -626,6 +645,9 @@ def loose_name(name, sno):
 
 
 def build_data(arc, ps4, romfs, out, write, log):
+    if NO_SWITCH:
+        print('data: none with --no-switch (the Loose Files mod gives the archives\' files their version as the game reads them)')
+        return
     nx, ps = sno_files(arc, ps4, romfs)
     done = 0
     skipped = {}
@@ -657,7 +679,7 @@ def build_ui(arc, ps4, romfs, out, write, log):
         if len(b) < B + 4 or b[:4] != b'\xef\xbe\xad\xde':
             log.write('%s not a data file\n' % ps[k][1])
             continue
-        h = switch_header(arc, nx, k, 'ui\\')
+        h = switch_header(arc, nx, k, 'ui\\', ps)
         if k in nx and arc.read(*nx[k])[B:] == b[B:]:
             same += 1
         else:
@@ -683,15 +705,15 @@ def convert_material(p, textures, header):
 
 def build_materials(arc, ps4, romfs, out, write, log):
     nx, ps = sno_files(arc, ps4, romfs)
-    textures = {struct.unpack_from('<i', arc.head(*nx[k], B + 4), B)[0] for k in nx if k.startswith('textures\\')}
+    have = ps if NO_SWITCH else nx  # with --no-switch, the game's textures are the PS4's (--all-textures)
+    textures = {struct.unpack_from('<i', arc.head(*have[k], B + 4), B)[0] for k in have if k.startswith('textures\\')}
     mats = [k for k in sorted(ps) if k.startswith('material\\')]
-    some = next(k for k in sorted(nx) if k.startswith('material\\'))
-    version = arc.head(*nx[some], B)[4:8]
+    version = arc.head(*have[next(k for k in sorted(have) if k.startswith('material\\'))], B)[4:8]
     done = same = 0
     for k in mats:
         p = arc.read(*ps[k])
         n = arc.read(*nx[k]) if k in nx else None
-        header = n[:B] if n else b'\xef\xbe\xad\xde' + version + bytes(8)
+        header = p[:B] if NO_SWITCH else n[:B] if n else b'\xef\xbe\xad\xde' + version + bytes(8)
         d, gone = convert_material(p, textures, header)
         same += d == n
         log.write('%s %d textures taken out%s\n' % (ps[k][1], gone, ', the Switch\'s' if d == n else ''))
@@ -747,8 +769,11 @@ def convert_particle(p, types, header):
     return bytes(d)
 
 
-def switch_header(arc, nx, k, prefix):
-    """The Switch's header for k: its own copy's, or the group's version with no hash."""
+def switch_header(arc, nx, k, prefix, ps):
+    """The Switch's header for k: its own copy's, or the group's version with no hash. With
+    --no-switch, the PS4's own: the Loose Files mod gives it the game's version as it reads it."""
+    if NO_SWITCH:
+        return arc.head(*ps[k], B)
     if k in nx:
         return arc.head(*nx[k], B)
     some = next(n for n in sorted(nx) if n.startswith(prefix))
@@ -759,7 +784,7 @@ def build_particles(arc, ps4, romfs, out, write, log, types):
     nx, ps = sno_files(arc, ps4, romfs)
     done = same = 0
     for k in sorted(k for k in ps if k.startswith('particle\\')):
-        d = convert_particle(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'particle\\'))
+        d = convert_particle(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'particle\\', ps))
         if k in nx:
             n = arc.read(*nx[k])
             off, size = struct.unpack_from('<II', n, B + PARTICLE_QUADS + 8)
@@ -857,7 +882,7 @@ def build_models(arc, ps4, romfs, out, write, log, types):
     failed = {}
     for k in sorted(k for k in ps if k.startswith('appearance\\')):
         try:
-            d = convert_model(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'appearance\\'))
+            d = convert_model(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'appearance\\', ps))
         except (ValueError, struct.error) as e:
             log.write('%s left out: %s\n' % (ps[k][1], e))
             failed[str(e).split(' at ')[0]] = failed.get(str(e).split(' at ')[0], 0) + 1
@@ -887,7 +912,7 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
         data = arc.read(*ps[k])
         skipped = []
         try:
-            converted[k] = direct.convert(data, switch_header(arc, nx, k, 'shaders\\'), k, own, skipped)
+            converted[k] = direct.convert(data, switch_header(arc, nx, k, 'shaders\\', ps), k, own, skipped)
             for e in skipped:
                 log.write('%s: a stage is not drawn: %s\n' % (ps[k][1], e))
                 why = 'not drawn: ' + e.split(': ', 1)[-1].split(' (')[0]
@@ -920,8 +945,8 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
                     f.write('\n'.join(['# %s %s' % (ps[k][1], stage)] + lines) + '\n')
         if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
             done += 1
-    print('shaders: %d written with %d PS4 programs (in %s); %d stay the Switch\'s%s' % (
-        done, len(hashes), programs, sum(kept.values()),
+    print('shaders: %d written with %d PS4 programs (in %s); %d %s%s' % (
+        done, len(hashes), programs, sum(kept.values()), 'have a stage left out' if own else 'stay the Switch\'s',
         ' (%s)' % ', '.join('%s %d' % kv for kv in sorted(kept.items())) if kept else ''))
 
 # Sound banks: FSB5 files, one per sample of a bank (SoundBank/<bank>/<index>.fsb), and the
@@ -1045,7 +1070,7 @@ def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
     defs = 0
     for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.sbk')):
         ks = banks.get(k[:-4], [])
-        d = bytearray(switch_header(arc, nx, k, 'soundbank\\') + arc.read(*ps[k])[B:])
+        d = bytearray(switch_header(arc, nx, k, 'soundbank\\', ps) + arc.read(*ps[k])[B:])
         at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
         for f in ks:
             i = int(os.path.splitext(f.rsplit('\\', 1)[1])[0])
@@ -1067,7 +1092,15 @@ FONT_LOCALES = ('enUS', 'esMX', 'frFR')
 PS4_FONT_SETS = 0x18          # the PS4's sets: 1080 lines (1 << 3) and 2160 (1 << 4)
 
 
-def merge_font(p, n):
+def ps4_font_alone(p):
+    """The PS4's font with no glyph sets, standing in for the Switch's with --no-switch: the
+    merged font then holds only the PS4's sets, the 1080-line ones also used below 1080 lines."""
+    d = bytearray(p)
+    struct.pack_into('<2I', d, B + 0xb8, 0, 0)
+    return bytes(d)
+
+
+def merge_font(p, n, widen=False):
     """PS4 and Switch font files -> (the Switch's with the PS4's 1080- and 2160-line sets
     added, note) or (None, why).
 
@@ -1112,6 +1145,11 @@ def merge_font(p, n):
         if fmt != 23 or ds != ((w + 7) // 8) * ((h + 7) // 8) * 64:
             return None, 'an atlas not as expected (format %d, %dx%d, %d bytes)' % (fmt, w, h, ds)
         blobs += [(t, 0x10, package(23, w, h, [untile(pb[do:do + ds], w, h, 1)])), (t, 0x20, pb[fo:fo + fs])]
+    if widen:   # no Switch sets: the 1080-line ones serve every smaller height (SD, HD, PAL, 900)
+        for rec, at in [(t, 0) for t in ptex] + [(pt, 0x20) for pt in ppts]:
+            f, = struct.unpack_from('<I', rec, at)
+            if f & (1 << 3):
+                struct.pack_into('<I', rec, at, f | 0x27)
 
     def point_blobs(pt, b, shift):
         nch = struct.unpack_from('<I', pt, 0x24)[0]
@@ -1163,17 +1201,21 @@ def merge_font(p, n):
 def build_fonts(arc, ps4, romfs, out, write, log):
     """Each font, merged, for each of the PS4's languages as Font/<locale>/<sno>.fnt (the
     loose folder's copy for one language; the game's localized fonts share one number)."""
-    nx = game_files(arc, [romfs], 'font\\', ARCHIVES.__contains__)
+    nx = {} if NO_SWITCH else game_files(arc, [romfs], 'font\\', ARCHIVES.__contains__)
     done = skipped = 0
     for locale in FONT_LOCALES:
         mine = locale.lower() + '_'
         ps = game_files(arc, ps4, 'font\\', lambda a: a in ARCHIVES or a.lower().startswith(mine), locale)
         for k in sorted(ps):
-            src = nx.get('%s|%s' % (k, locale.lower())) or nx.get(k)
-            if src is None:
-                continue
-            n = arc.read(*src)
-            d, why = merge_font(arc.read(*ps[k]), n)
+            if NO_SWITCH:
+                src = ps[k]
+                n = ps4_font_alone(arc.read(*src))
+            else:
+                src = nx.get('%s|%s' % (k, locale.lower())) or nx.get(k)
+                if src is None:
+                    continue
+                n = arc.read(*src)
+            d, why = merge_font(arc.read(*ps[k]), n, NO_SWITCH)
             log.write('%s %s %s\n' % (locale, ps[k][1], why))
             if d is None:
                 skipped += 1
@@ -1307,6 +1349,14 @@ def read_manifest(out):
     return files
 
 
+def read_no_switch(out):
+    """The parts in `out` that an earlier run wrote with --no-switch."""
+    path = os.path.join(out, MANIFEST)
+    if not os.path.exists(path):
+        return set()
+    return {line.rstrip('\n').split('\t', 1)[1] for line in open(path) if line.startswith(NO_SWITCH_PART + '\t')}
+
+
 def delete(out, files):
     """Deletes those of the pack's files that are there, then the folders they leave empty."""
     gone = 0
@@ -1359,6 +1409,9 @@ def main():
     ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
                     help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
     ap.add_argument('--locale', default='enUS', help='the language of the cutscenes and the voices in --soundbanks (enUS, esMX or frFR; default enUS)')
+    ap.add_argument('--no-switch', action='store_true',
+                    help='read nothing of the Switch\'s (no --game): the PS4\'s headers are kept, which the Loose Files '
+                         'mod fixes as the game reads them; implies --authored; not with --textures, --data, --video or --sound')
     ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
     a = ap.parse_args()
     out = os.path.abspath(a.out)
@@ -1375,11 +1428,20 @@ def main():
     if not ps4:
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
     print('PS4 folders: %s' % ', '.join(ps4))
-    romfs = os.path.join(a.game, 'romfs')
-    if not os.path.isdir(os.path.join(romfs, 'CPKs')):
-        ap.error('%s has no romfs/CPKs' % a.game)
+    global NO_SWITCH
+    NO_SWITCH = a.no_switch
+    if NO_SWITCH:
+        if a.textures or a.data or a.video or a.sound:
+            ap.error('--textures, --data, --video and --sound compare with the Switch\'s files: not with --no-switch')
+        a.authored = True
+        romfs = None
+    else:
+        romfs = os.path.join(a.game, 'romfs')
+        if not os.path.isdir(os.path.join(romfs, 'CPKs')):
+            ap.error('%s has no romfs/CPKs' % a.game)
     os.makedirs(out, exist_ok=True)
     mine = read_manifest(out)
+    clean = read_no_switch(out)  # parts an earlier run wrote with --no-switch
     written = {}                # file -> part
     kept = []
     part = ['']                 # the part being written
@@ -1443,8 +1505,13 @@ def main():
     delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))
     files = {rel: p for rel, p in mine.items() if p not in ran and rel not in written}
     files.update(written)
+    clean = (clean - ran) | (ran if NO_SWITCH else set())
+    parts = set(files.values())
     with open(os.path.join(out, MANIFEST), 'w') as f:
         f.write('# Written by tools/ps4/ps4pack.py (part, tab, file); --remove deletes these.\n')
+        if files and None not in parts and parts <= clean:
+            f.write(NO_SWITCH_PACK + '\n')
+        f.writelines('%s\t%s\n' % (NO_SWITCH_PART, p) for p in sorted(clean & parts))
         f.writelines('%s\t%s\n' % (p, rel) if p else rel + '\n' for rel, p in sorted(files.items()))
     if kept:
         print('%d files already in %s were not the pack\'s and were left alone (first: %s)' % (len(kept), out, kept[0]))
