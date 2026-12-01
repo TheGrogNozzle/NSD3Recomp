@@ -5,7 +5,12 @@
 // and set up, what is sent goes nowhere, nothing ever arrives, and connecting fails
 // with "network is unreachable". (Failing socket creation itself is not an option:
 // the game's network library then does not start, and later code assumes it did.)
+//
+// The one exception is local wireless play (src/nn/ldn/ldn.cpp): a UDP socket the game
+// binds to its own address in a local-wireless session sends to, and receives from, the
+// other players in that session only (ldn_lan.h).
 #include "nn/nn_types.h"
+#include "nn/ldn/ldn_lan.h"
 
 #include <time.h>
 
@@ -39,10 +44,21 @@ struct in_addr { unsigned int s_addr; };
 
 namespace nn { namespace socket {
 
-const int kWouldBlock = 35;         // EAGAIN: nothing to read yet (the same numbers as on the Switch)
-const int kUnreachable = 51;        // ENETUNREACH
+// Error numbers as the game's network library tests them (DemonWare's
+// bdPlatformSocket::platformErrToBDErr): EAGAIN is 11.
+const int kWouldBlock = 11;         // EAGAIN: nothing to read yet
+const int kUnreachable = 101;       // ENETUNREACH
+const int kSockets = 1024;
 static thread_local int t_error;
 static int g_nextSocket = 3;
+
+// What the game's sockets are: only whether one is joined to the local-wireless session,
+// and at which port it was bound (the session's players all use the same one).
+struct SocketState {
+    bool session;
+    unsigned short port;            // network byte order, as bound
+};
+static SocketState g_sockets[kSockets];
 
 static int Fail(int error)
 {
@@ -50,10 +66,47 @@ static int Fail(int error)
     return -1;
 }
 
+// The Switch's sockaddr_in: length, family (2), port and address in network order.
+struct SwitchAddress {
+    unsigned char length;
+    unsigned char family;
+    unsigned short port;
+    unsigned int address;
+    unsigned char zero[8];
+};
+static_assert(sizeof(SwitchAddress) == 16, "sockaddr_in");
+
+static SocketState * Find(int socket)
+{
+    return socket >= 0 && socket < kSockets ? &g_sockets[socket] : nullptr;
+}
+
 int GetLastErrno() { return t_error; }
-int Socket(int, int, int) { return __atomic_fetch_add(&g_nextSocket, 1, __ATOMIC_RELAXED) & 0x3ff; }
-int Close(int) { return 0; }
-int Bind(int, const sockaddr *, unsigned int) { return 0; }
+int Socket(int, int, int)
+{
+    int socket = __atomic_fetch_add(&g_nextSocket, 1, __ATOMIC_RELAXED) & (kSockets - 1);
+    g_sockets[socket] = SocketState{};
+    return socket;
+}
+int Close(int socket)
+{
+    if (SocketState * s = Find(socket))
+    {
+        *s = SocketState{};
+    }
+    return 0;
+}
+int Bind(int socket, const sockaddr * address, unsigned int size)
+{
+    SocketState * s = Find(socket);
+    if (s && address && size >= sizeof(SwitchAddress))
+    {
+        const SwitchAddress * a = reinterpret_cast<const SwitchAddress *>(address);
+        s->session = a->family == 2 && d3_ldn_is_own_address(a->address);
+        s->port = a->port;
+    }
+    return 0;
+}
 int Connect(int, const sockaddr *, unsigned int) { return Fail(kUnreachable); }
 int Fcntl(int, int, ...) { return 0; }
 int SetSockOpt(int, int, int, const void *, unsigned int) { return 0; }
@@ -65,9 +118,41 @@ int Poll(pollfd *, unsigned long, int timeoutMs)
     return 0;
 }
 long Recv(int, void *, unsigned long, int) { return Fail(kWouldBlock); }
-long RecvFrom(int, void *, unsigned long, int, sockaddr *, unsigned int *) { return Fail(kWouldBlock); }
+long RecvFrom(int socket, void * buffer, unsigned long size, int, sockaddr * from, unsigned int * fromSize)
+{
+    SocketState * s = Find(socket);
+    if (!s || !s->session)
+    {
+        return Fail(kWouldBlock);
+    }
+    unsigned int sender = 0;
+    long n = d3_ldn_receive(buffer, size, &sender);
+    if (n < 0)
+    {
+        return Fail(kWouldBlock);
+    }
+    if (from && fromSize && *fromSize >= sizeof(SwitchAddress))
+    {
+        SwitchAddress a = {};
+        a.length = sizeof(a);
+        a.family = 2;
+        a.port = s->port;
+        a.address = sender;
+        __builtin_memcpy(from, &a, sizeof(a));
+        *fromSize = sizeof(a);
+    }
+    return n;
+}
 long Send(int, const void *, unsigned long size, int) { return static_cast<long>(size); }
-long SendTo(int, const void *, unsigned long size, int, const sockaddr *, unsigned int) { return static_cast<long>(size); }
+long SendTo(int socket, const void * data, unsigned long size, int, const sockaddr * to, unsigned int toSize)
+{
+    SocketState * s = Find(socket);
+    if (s && s->session && to && toSize >= sizeof(SwitchAddress))
+    {
+        d3_ldn_send(data, size, reinterpret_cast<const SwitchAddress *>(to)->address);
+    }
+    return static_cast<long>(size);
+}
 hostent * GetHostByName(const char *) { return nullptr; }
 int GetAddrInfo(const char *, const char *, const addrinfo *, addrinfo ** result)
 {

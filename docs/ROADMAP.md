@@ -113,6 +113,10 @@ Window mode and picture filters are kept there too.
 ## 8. Release quality
 
 - [x] Local co-op and PvP with up to four controllers
+- [ ] LAN co-op: the game's local wireless play over a network (`D3_MOD_LAN`,
+  [LAN-COOP.md](LAN-COOP.md)); a Mac and a Windows PC have cleared a rift together.
+  Still to do: test the receiving code against malformed traffic, a passphrase of the
+  players' own, and a VPN
 - [x] Resolution and frame-rate options beyond the Switch's
 - [x] Mouse and keyboard alongside the controller (Mouse mod)
 - [x] A page for choosing mods and building with them (`Mods.command`)
@@ -132,7 +136,8 @@ Window mode and picture filters are kept there too.
 ## Not goals
 
 - Online play through Battle.net, seasons online, or anything needing Blizzard's or Nintendo's servers
-- Local wireless play and amiibo (they report unavailable)
+- Amiibo (reports unavailable). Local wireless play reports unavailable too, except with
+  the LAN co-op mod
 - Distributing game data, the original program, or anything from the Nintendo SDK
 - New work on 2.6.2: its branch changes only if 2.6.2 itself needs a fix
 
