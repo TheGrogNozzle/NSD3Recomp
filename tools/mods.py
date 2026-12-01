@@ -61,6 +61,8 @@ OLD_GAME = ROOT / "game"                 # the 2.6.2 dump (2.7.7's is game/2.7.7
 # files made from the PS4 copy (all ignored by git).
 PS4_BUILD = ROOT / "build" / "ps4only"
 PS4_DECOMP = ROOT / "build" / "ps4only-decomp"
+# The decomp's cached protoc 2.6.0 (its tools/game_protoc.py), under build/game-tools.
+PROTOC = "protoc-2.6.0.exe" if os.name == "nt" else "protoc-2.6.0"
 PS4_WORK = ROOT / "game" / "ps4only"
 PS4_DEFAULT_COPY = ROOT / "game" / "ps4"
 PS4_DEFAULT_PACK = PS4_WORK / "pack"
@@ -491,7 +493,7 @@ def set_up_262():
         say("Setting up 2.6.2: generating the decomp's game data from your 2.6.2 dump.")
         command = [sys.executable, "tools/bootstrap_game_data.py", OLD_GAME]
         decomp = find_decomp()
-        protoc = decomp / "build" / "game-tools" / "protoc-2.6.0" if decomp else None
+        protoc = decomp / "build" / "game-tools" / PROTOC if decomp else None
         command += ["--protoc", protoc] if protoc and protoc.exists() else ["--build-protoc"]
         objdump = pathlib.Path("/opt/homebrew/opt/llvm/bin/llvm-objdump")
         if not shutil.which("llvm-objdump") and objdump.exists():
@@ -575,7 +577,7 @@ def set_up_ps4(values):
             staging += ["--ps4", folder]
         if not run(staging + ["--out", metadata]):
             return None
-        protoc = decomp / "build" / "game-tools" / "protoc-2.6.0"
+        protoc = decomp / "build" / "game-tools" / PROTOC
         command = [sys.executable, "tools/bootstrap_game_data.py", "--no-switch", metadata]
         command += ["--protoc", protoc] if protoc.exists() else ["--build-protoc"]
         if not run(command, cwd=PS4_DECOMP):
