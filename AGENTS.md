@@ -7,7 +7,8 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   v1 bootstrap** section for compiling source-derived inputs. Do not replace missing
   inputs with Switch-generated ones.
 - `tools/stage_desktop_metadata.py --ps4 /path/to/base --ps4 /path/to/update --out /path/to/empty-scratch`
-  reads already accessible PS4 archive metadata only and refuses protected sectors.
+  reads selected metadata from local PS4 CPKs, using the game's XOR64 packet
+  decoding for flagged zlib packets. It does not open PS4 executables or modules.
   `--allow-missing-coretoc` creates a names-only catalog for SNO previews. It is
   not a standalone runtime asset pack or a complete CoreTOC.
 - Test in a private build, for example:

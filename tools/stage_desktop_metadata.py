@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Stage selected metadata from already accessible, unencrypted PS4 CPKs."""
+"""Stage selected metadata from local PS4 CPKs."""
 import argparse
 from contextlib import closing
 from pathlib import Path
@@ -10,15 +10,11 @@ import sys
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "port10"))
-from cpk import CPK
+from cpk import CPK, decxor
 
 
-class ProtectedSector(ValueError):
-    pass
-
-
-class PlainCPK(CPK):
-    """The CPK layout is shared; refuse protected sectors rather than decoding them."""
+class MetadataCPK(CPK):
+    """Read the game's CPK packet format with checked decompressed lengths."""
 
     def comp_sector(self, index):
         if index in self.cache:
@@ -32,16 +28,18 @@ class PlainCPK(CPK):
         while len(out) < end - start:
             if cursor + 6 > len(raw):
                 raise ValueError("truncated CPK sector")
-            low, high, size = struct.unpack_from("<HHH", raw, cursor)
+            low, high, size_word = struct.unpack_from("<HHH", raw, cursor)
             cursor += 6
-            if size & 0x8000:
-                raise ProtectedSector("protected CPK sector; supply accessible metadata instead")
+            size = size_word & 0x7fff
             if not size or cursor + size > len(raw):
                 raise ValueError("invalid CPK chunk length")
             expected = low | (high << 16)
             if not expected or expected > end - start - len(out):
                 raise ValueError("invalid CPK chunk output length")
-            value = zlib.decompressobj().decompress(raw[cursor:cursor + size], expected + 1)
+            payload = raw[cursor:cursor + size]
+            if size_word & 0x8000:
+                payload = decxor(payload)
+            value = zlib.decompressobj().decompress(payload, expected + 1)
             if len(value) != expected:
                 raise ValueError("CPK chunk decompressed to an unexpected length")
             out += value
@@ -105,7 +103,7 @@ def select(folders, locale="enUS"):
         *((path, True) for path in archives(folders)),
         *((path, False) for path in locale_archives(folders, locale)),
     ]:
-        archive = PlainCPK(path)
+        archive = MetadataCPK(path)
         with closing(archive.f):
             for i, name in enumerate(archive.names):
                 name = canonical_name(name)
@@ -127,23 +125,17 @@ def stage(folders, output, allow_missing_coretoc=False, locale="enUS"):
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
         raise ValueError("metadata destination must be empty")
-    count, skipped = 0, []
     for name, (path, index) in sorted(files.items()):
-        archive = PlainCPK(path)
-        try:
-            with closing(archive.f):
-                data = archive.get(index)
-        except ProtectedSector:
-            if name == "ui/gamehudpc.ui" or (name == "coretoc.dat" and not allow_missing_coretoc):
-                raise
-            skipped.append(name)
-            continue
+        archive = MetadataCPK(path)
+        with closing(archive.f):
+            data = archive.get(index)
+            if len(data) != archive.info(index)[1]:
+                raise ValueError(f"truncated metadata file: {name}")
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
-        count += 1
     (output / "archive-catalog.txt").write_text("\n".join(sorted(catalog)) + "\n")
-    return count, skipped
+    return len(files)
 
 
 def main():
@@ -156,12 +148,10 @@ def main():
     parser.add_argument("--locale", default="enUS", help="locale archive names to include in preview catalog")
     args = parser.parse_args()
     try:
-        count, skipped = stage(args.ps4, args.out, args.allow_missing_coretoc, args.locale)
+        count = stage(args.ps4, args.out, args.allow_missing_coretoc, args.locale)
     except (OSError, AssertionError, ValueError, struct.error, zlib.error) as error:
         parser.exit(1, f"PS4 metadata staging failed: {error}\n")
     print(f"Staged {count} private metadata files.")
-    for name in skipped:
-        print(f"Not staged (protected): {name}", file=sys.stderr)
 
 
 if __name__ == "__main__":
