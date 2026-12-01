@@ -54,6 +54,16 @@ remains separate. See each worktree's Git log for the individual commits.
   scratch save inspector tested all six requested field categories on
   synthetic input; this is not a live persistence result.
 
+### Authorized fresh-profile playtest
+
+On December 1, 2026, the owner explicitly approved accepting Blizzard's
+in-game license on a new disposable desktop v1 test profile. I opened and
+read the displayed End User License Agreement screen, then selected
+**Continue** and verified the game advanced to display calibration. The
+previous test preferences were not reused. The dialog refers to Blizzard's
+full terms online; the direct website returned HTTP 403. No EULA flag or
+save file was edited to bypass the flow.
+
 ## Loose Files merge and title-screen follow-up
 
 Recomp merged `dev` at `6471e35` as `a2c3447`. The test used
