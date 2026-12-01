@@ -100,11 +100,29 @@ def ps4(rec):
     while shdr >= 3 and rec[shdr - 3:shdr] == b'Orb':
         shdr = rec.find(b'Shdr', shdr + 1)
     k = rec.find(b'OrbShdr')
-    rest = rec[k + 0x20:]
-    out = {'gnm': rec[shdr:k + 0x20], 'resources': [], 'constants': {}, 'samplers': [],
-           'inputs': [], 'outputs': []}
+    try:
+        return _ps4_reflection(rec, shdr, k, k + 0x20)
+    except (ValueError, struct.error, IndexError):
+        pass
+    # Some programs carry a table of constants after their footer (the noisy-deform foliage
+    # vertex shaders, for one); the reflection then starts after it, at the first place it
+    # reads cleanly.
+    for at in range(k + 0x24, len(rec) - 0x18, 4):
+        if rec[at:at + 4] == bytes(4) and struct.unpack_from('<I', rec, at - 4)[0] < 64:
+            try:
+                return _ps4_reflection(rec, shdr, k, at)
+            except (ValueError, struct.error, IndexError):
+                continue
+    raise ValueError('no PSSL reflection after the program')
 
-    nres = struct.unpack_from('<I', rec, k + 0x1c)[0]
+
+def _ps4_reflection(rec, shdr, k, at):
+    """The reflection at rec[at:], its resource count just before it."""
+    rest = rec[at:]
+    out = {'gnm': rec[shdr:k + 0x20], 'resources': [], 'constants': {}, 'samplers': [],
+           'inputs': [], 'outputs': [], 'reflection_at': at}
+
+    nres = struct.unpack_from('<I', rec, at - 4)[0]
     nel = struct.unpack_from('<H', rest, 4)[0]
     nsamp, nin, nout = rest[8], rest[12], rest[13]
     o = 0x18
