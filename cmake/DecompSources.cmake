@@ -332,10 +332,11 @@ set(D3_MOD_BLIZZCON "" CACHE STRING "Mod: the BlizzCon demo; 1 to turn on, empty
 set(D3_MOD_DEV_TOOLS "" CACHE STRING "Mod: developer views on F5-F7, the designer menu on F8 and a free camera on F9; 1 to turn on, empty for off")
 # D3_PS4_PACK: parts of the PS4 pack (Textures, Video, Sound, comma-separated), which the
 # build makes with tools/ps4/ps4pack.py from your own copy of the PS4 release in D3_PS4_DIR
-# (the folder holding its CPKs/; game/ps4 when empty). The Loose Files mod reads the pack, so
+# (the folder holding its CPKs/, or one holding the base game's and the update's folders;
+# game/ps4 when empty). The Loose Files mod reads the pack, so
 # it is turned on. The pack itself is made in CMakeLists.txt, once the save folder is known.
 set(D3_PS4_PACK "" CACHE STRING "Mod: the PS4 pack's parts (Textures, Video, Sound; comma-separated), from your own PS4 copy; empty for none")
-set(D3_PS4_DIR "" CACHE PATH "Your PS4 copy's folder holding CPKs/, for D3_PS4_PACK; empty for game/ps4")
+set(D3_PS4_DIR "" CACHE PATH "Your PS4 copy for D3_PS4_PACK: the folder holding CPKs/, or one holding the base game and update folders; empty for game/ps4")
 if(D3_PS4_PACK AND NOT D3_MOD_LOOSE_FILES)
     message(STATUS "Mod: the PS4 pack turns on loose game data files")
     set(D3_MOD_LOOSE_FILES 1 CACHE STRING "Mod: read game data files from <save folder>/loose before the archives; 1 to turn on, empty for off" FORCE)

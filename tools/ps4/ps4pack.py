@@ -4,20 +4,23 @@ PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242).
 
 Three parts, each on its own or together:
 
-  --textures  the PS4's larger copies of 14,000-odd textures (most are twice the Switch's
-              width and height), converted to the Switch's layout. About 2.7 GB.
+  --textures  the PS4's larger copies of 17,502 textures (most are twice the Switch's
+              width and height), converted to the Switch's layout. About 3.4 GB.
   --video     the cutscenes' 1080p picture where the Switch's is smaller (720p or
-              1280x544): 62 films, about 4.4 GB for one language.
-  --sound     the cutscenes' 5.1 sound where the Switch's is stereo: 4 films (Act I's
-              second interstitial and Acts II to IV's first). The other films' sound is
-              encoded the same on both.
+              1280x544): 82 films, about 5.6 GB for one language.
+  --sound     the cutscenes' 5.1 sound where the Switch's is stereo: 24 films. The other
+              films' sound is encoded the same on both.
+
+The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
+takes the folder holding both, reads the base game's archives, then the update's
+replacements and its patches in version order.
 
 Only films a chosen part makes better are written. A film is the PS4's as it is when
 nothing else about it differs; otherwise the parts not chosen stay the Switch's and the
-film is remuxed with ffmpeg (needed only then: those 4 films with --video or --sound
+film is remuxed with ffmpeg (needed only then: the 5.1 films with --video or --sound
 alone, and Acts II to IV's first interstitials, where the Switch's add two sound tracks
-at the end that no hero hears). The PS4 has no films for the Necromancer or the Diablo 1
-event; those stay the Switch's. Sound effects and music are not in the pack: the PS4's
+at the end that no hero hears). Without the update, the PS4 has no films for the
+Necromancer or the Diablo 1 event; those stay the Switch's. Sound effects and music are not in the pack: the PS4's
 sound effects are ATRAC9 at about half the Switch's bit rate, and its music files are the
 Switch's.
 
@@ -26,7 +29,7 @@ parts it is given and deletes the files of parts left out this time; --remove de
 of them. A file already in the folder that the pack did not write (a ported 1.0 arena's,
 say) is left alone and reported.
 
-    python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4/update --textures --video --sound
+    python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4 --textures --video --sound
 
 How the PS4's textures are stored: each one has the same definition as the Switch's (version
 66, the same formats and frames), but its image is the bare mip chain, largest first, with
@@ -90,24 +93,59 @@ class Archives:
         return c.info(c.index[name.lower()])[1]
 
 
-def switch_files(arc, romfs, prefix, archives):
-    """{lower name: (archive path, name)} for names under prefix, a patch's copy winning."""
-    out = {}
-    for a in archives:
-        p = os.path.join(romfs, 'CPKs', a + '.cpk')
-        if os.path.exists(p):
-            for n in arc.cpk(p).names:
-                if n.lower().startswith(prefix):
-                    out[n.lower()] = (p, n)
-    upd = os.path.join(romfs, 'Update', 'CPKs')
-    if os.path.isdir(upd):
-        def version(f):
-            return [int(x) if x.isdigit() else x for x in f[5:-4].replace('_', ' ').replace('a', ' a').split()]
-        for f in sorted((f for f in os.listdir(upd) if f.startswith('Patch') and f.endswith('.cpk')), key=version):
-            for n in arc.cpk(os.path.join(upd, f)).names:
-                if n.lower().startswith(prefix):
-                    out[n.lower()] = (os.path.join(upd, f), n)
+def game_folders(paths):
+    """The game folders under each path, base game first: a path holding CPKs/ is one; a path
+    without one gives each folder inside it that holds CPKs/ (a base game and its update side
+    by side), the ones holding an Update/ folder (patches) last."""
+    out = []
+    for p in paths:
+        if os.path.isdir(os.path.join(p, 'CPKs')):
+            out.append(p)
+            continue
+        subs = sorted(os.path.join(p, d) for d in os.listdir(p) if os.path.isdir(os.path.join(p, d, 'CPKs')))
+        out += sorted(subs, key=lambda d: os.path.isdir(os.path.join(d, 'Update', 'CPKs')))
     return out
+
+
+def patch_order(f):
+    """Patch2_6_10b.cpk -> ((2, 6, 10, 'b'), 0); a language's patch (enUS_Patch...) after."""
+    lang, _, rest = f[:-4].rpartition('Patch')
+    key = []
+    for x in rest.split('_'):
+        digits = x.rstrip('abcdefghijklmnopqrstuvwxyz')
+        key.append((int(digits) if digits else 0, x[len(digits):]))
+    return key, 1 if lang else 0
+
+
+def game_files(arc, folders, prefix, archive, locale=None):
+    """{lower name: (archive path, name)} for names under prefix: each base archive that
+    archive(file name) accepts, a later folder's copy of an archive replacing an earlier's
+    (an update's CPKs/), then the patches in Update/CPKs (and the language's, with locale)
+    in version order, a later one's copy of a name winning."""
+    def add(out, path):
+        for n in arc.cpk(path).names:
+            if n.lower().startswith(prefix):
+                out[n.lower()] = (path, n)
+
+    out, bases, patches = {}, {}, {}
+    for d in folders:
+        for f in os.listdir(os.path.join(d, 'CPKs')):
+            if f.endswith('.cpk') and archive(f[:-4]):
+                bases[f] = os.path.join(d, 'CPKs', f)
+        upd = os.path.join(d, 'Update', 'CPKs')
+        if os.path.isdir(upd):
+            for f in os.listdir(upd):
+                if f.endswith('.cpk') and (f.startswith('Patch') or (locale and f.lower().startswith(locale.lower() + '_patch'))):
+                    patches[f] = os.path.join(upd, f)
+    for f in sorted(bases):
+        add(out, bases[f])
+    for f in sorted(patches, key=patch_order):
+        add(out, patches[f])
+    return out
+
+
+def cutscene_archive(locale):
+    return lambda a: a.lower().startswith(locale.lower() + '_') and 'cutscene' in a.lower()
 
 
 # --- textures ---------------------------------------------------------------------------
@@ -267,19 +305,13 @@ def convert_texture(p, n):
 
 
 def build_textures(arc, ps4, romfs, out, write, log):
-    nx = switch_files(arc, romfs, 'textures\\', ARCHIVES)
-    seen = set()
+    nx = game_files(arc, [romfs], 'textures\\', ARCHIVES.__contains__)
+    ps = game_files(arc, ps4, 'textures\\', ARCHIVES.__contains__)
     done = skipped = 0
     reasons = {}
-    for a in ARCHIVES:
-        pp = os.path.join(ps4, 'CPKs', a + '.cpk')
-        if not os.path.exists(pp):
-            continue
-        for name in arc.cpk(pp).names:
-            k = name.lower()
-            if not k.startswith('textures\\') or k in seen or k not in nx:
-                continue
-            seen.add(k)
+    for k in sorted(ps):
+        if k in nx:
+            pp, name = ps[k]
             ph = arc.head(pp, name)
             nh = arc.head(*nx[k])
             pw, phh = struct.unpack_from('<2I', ph, B + 0x14)
@@ -350,15 +382,8 @@ def remux(picture_from, tracks, dst):
 
 def build_cutscenes(arc, ps4, romfs, out, write, log, locale, video, sound):
     prefix = 'data_d3\\locale\\%s\\cutscenes\\' % locale.lower()
-    nx = switch_files(arc, romfs, prefix, [f[:-4] for f in sorted(os.listdir(os.path.join(romfs, 'CPKs')))
-                                           if f.lower().startswith(locale.lower() + '_') and 'cutscene' in f.lower()])
-    ps = {}
-    for f in sorted(os.listdir(os.path.join(ps4, 'CPKs'))):
-        if f.lower().startswith(locale.lower() + '_') and 'cutscene' in f.lower():
-            p = os.path.join(ps4, 'CPKs', f)
-            for n in arc.cpk(p).names:
-                if n.lower().startswith(prefix):
-                    ps[n.lower()] = (p, n)
+    nx = game_files(arc, [romfs], prefix, cutscene_archive(locale), locale)
+    ps = game_files(arc, ps4, prefix, cutscene_archive(locale), locale)
     if not ps:
         print('cutscenes: the PS4 folder has none for %s' % locale)
         return
@@ -453,7 +478,9 @@ def remove(out):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--ps4', help='the PS4 game folder holding CPKs/ (the update\'s, or the base game\'s)')
+    ap.add_argument('--ps4', action='append', default=[],
+                    help='your PS4 copy: its game folder holding CPKs/, or a folder holding the base game\'s and '
+                         'the update\'s side by side; give it twice (base game first) for two folders elsewhere')
     ap.add_argument('--game', default=os.path.join(REPO, 'game', '2.7.7'), help='your 2.7.7 dump (default game/2.7.7)')
     ap.add_argument('--out', default=os.path.join(REPO, 'save', '2.7.7', 'loose'),
                     help='the Loose Files folder (default save/2.7.7/loose; D3_SNO_DIR if you set one)')
@@ -469,8 +496,10 @@ def main():
         return
     if not (a.textures or a.video or a.sound):
         ap.error('choose at least one of --textures, --video, --sound')
-    if not a.ps4 or not os.path.isdir(os.path.join(a.ps4, 'CPKs')):
-        ap.error('--ps4 must name a folder holding CPKs/')
+    ps4 = game_folders(a.ps4)
+    if not ps4:
+        ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
+    print('PS4 folders: %s' % ', '.join(ps4))
     romfs = os.path.join(a.game, 'romfs')
     if not os.path.isdir(os.path.join(romfs, 'CPKs')):
         ap.error('%s has no romfs/CPKs' % a.game)
@@ -495,9 +524,9 @@ def main():
     arc = Archives()
     with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
         if a.textures:
-            build_textures(arc, a.ps4, romfs, out, write, log)
+            build_textures(arc, ps4, romfs, out, write, log)
         if a.video or a.sound:
-            build_cutscenes(arc, a.ps4, romfs, out, write, log, a.locale, a.video, a.sound)
+            build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
     # Files from an earlier run that this one did not write (a part left out this time).
     delete(out, sorted(mine - written))
     with open(os.path.join(out, MANIFEST), 'w') as f:

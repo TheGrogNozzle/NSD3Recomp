@@ -803,16 +803,21 @@ it and writes them where the Loose Files mod reads them, so a build with
 
 | Part | What | Size |
 |---|---|---|
-| `--textures` | The 14,318 textures the PS4 has larger, most at twice the width and height (1024x1024 where the Switch has 512x512) | 2.7 GB |
-| `--video` | The cutscenes' picture at 1920x1080, in the 62 films where the Switch's is 1280x720 or 1280x544 | 4.4 GB (one language) |
-| `--sound` | The cutscenes' 5.1 sound, in the 4 films where the Switch's is stereo | 0.1 GB |
+| `--textures` | The 17,502 textures the PS4 has larger, most at twice the width and height (1024x1024 where the Switch has 512x512) | 3.4 GB |
+| `--video` | The cutscenes' picture at 1920x1080, in the 82 films where the Switch's is 1280x720 or 1280x544 | 5.6 GB (one language) |
+| `--sound` | The cutscenes' 5.1 sound, in the 24 films where the Switch's is stereo | the films' sound |
 
 ```bash
-python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4/update --textures --video --sound
+python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4 --textures --video --sound
 ```
 
-`--ps4` is the folder holding the PS4 game's `CPKs/` (its update's or its base game's; their
-archives are the same). The pack goes to `save/2.7.7/loose`, the Loose Files mod's folder;
+`--ps4` is your PS4 copy: a folder holding the base game's and the update's folders side by
+side (`/path/to/PS4/base_game` and `/path/to/PS4/update`, each with its `CPKs/`), or one game
+folder. The base game's archives are read first, then the update's replacements in its
+`CPKs/` and its patches in `Update/CPKs/` (`Patch2_6_0` to `Patch2_7_7`, and the language's)
+in version order, so with update 1.47 the pack is made from game 2.7.7, the Switch's version.
+For two folders in different places, give `--ps4` twice, base game first. The counts here are
+from the base game with update 1.47; the base game alone has fewer. The pack goes to `save/2.7.7/loose`, the Loose Files mod's folder;
 `--out` names another (the one in `D3_SNO_DIR`, if you set it). `--locale` picks the
 cutscenes' language (`enUS`, `esMX` or `frFR`). Run it again with other parts to change
 your choice: the files of parts left out are deleted. `--remove` deletes everything the
@@ -822,7 +827,7 @@ others (the 1.0 arenas', say). Taking one part of a film without the other needs
 
 The mods page has it under Display as "PS4 pack": tick the parts, give the PS4 folder
 (or put your copy in `game/ps4`) and build. The same as CMake options:
-`-DD3_PS4_PACK=Textures,Video,Sound` (any of the three) and `-DD3_PS4_DIR=/path/to/PS4/update`.
+`-DD3_PS4_PACK=Textures,Video,Sound` (any of the three) and `-DD3_PS4_DIR=/path/to/PS4`.
 The build then runs the tool into its save folder's `loose/` whenever the choice changes,
 turns the Loose Files mod on, and removes the pack when `D3_PS4_PACK` is set back to empty.
 The tool needs Python's numpy.
@@ -834,12 +839,13 @@ What the PS4 data holds, and what the pack leaves out:
   The pack keeps the Switch's definition and writes the PS4's levels as an NVN package. The
   Switch's usually have one level fewer and match the PS4's below it (a mean colour
   difference of about 1/255). Each texture's 64-pixel level is compared with the Switch's
-  first, and the 203 that differ are left out (baked lighting masks, mostly), with cube
-  maps, uncompressed textures and those whose format or frames differ (302 in all).
-  Another 11,000 are the same size on both.
+  first, and the 144 that differ are left out (baked lighting masks, mostly), with cube
+  maps, uncompressed textures and those whose format differs (193 in all).
 - Cutscenes: both use Theora video with Vorbis sound. The PS4 has none for the
-  Necromancer or the Diablo 1 event. Acts II to IV's first interstitials have two more
-  sound tracks on the Switch, which no hero hears; the pack keeps them.
+  Necromancer or the Diablo 1 event in the base game; update 1.47 adds them, so every
+  Switch film has a PS4 copy. 15 are no better (the same size on both). Acts II to IV's
+  first interstitials have two more sound tracks on the Switch, which no hero hears; the
+  pack keeps them.
 - Not in the pack: models (the same polygon counts in a sample of 146), sound effects (the
   PS4's are ATRAC9 at about half the Switch's bit rate), music (the same files), and the
   PS4's Spanish and French text and voices.

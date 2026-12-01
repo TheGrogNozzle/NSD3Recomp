@@ -150,8 +150,11 @@ if(D3_PS4_PACK)
     if(NOT _ps4_dir)
         set(_ps4_dir "${PROJECT_SOURCE_DIR}/game/ps4")
     endif()
-    if(NOT EXISTS "${_ps4_dir}/CPKs")
-        message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy's folder holding CPKs/ in D3_PS4_DIR (or game/ps4); ${_ps4_dir}/CPKs is not there")
+    # Either the game folder holding CPKs/, or a folder holding the base game's and the
+    # update's side by side (ps4pack.py reads the base, then the update's archives and patches).
+    file(GLOB _ps4_games "${_ps4_dir}/*/CPKs")
+    if(NOT EXISTS "${_ps4_dir}/CPKs" AND NOT _ps4_games)
+        message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy in D3_PS4_DIR (or game/ps4): the folder holding CPKs/, or one holding the base game's and the update's folders; ${_ps4_dir} has neither")
     endif()
     set(_ps4_args --ps4 "${_ps4_dir}")
     string(REPLACE "," ";" _ps4_parts "${D3_PS4_PACK}")

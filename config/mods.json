@@ -34,7 +34,7 @@
     "id": "D3_PS4_PACK",
     "title": "PS4 pack",
     "group": "Display",
-    "description": "Sharper art from your own copy of the PS4 release (Ultimate Evil Edition): its larger textures and its cutscenes' 1080p picture and 5.1 sound, made by tools/ps4/ps4pack.py when you build and read through Loose files, which it turns on. Larger textures puts in the 14,318 textures the PS4 has at twice the width and height (2.7 GB). 1080p cutscenes puts in the 62 films the Switch has at 720p or smaller (4.4 GB). 5.1 cutscene sound puts in the 4 films whose sound the Switch has in stereo. Untick one and build again to take it out; switching the pack off removes it. Taking one part of a film without the other needs ffmpeg. The PS4's sound effects and music are not better than the Switch's, so they are not used.",
+    "description": "Sharper art from your own copy of the PS4 release (Ultimate Evil Edition): its larger textures and its cutscenes' 1080p picture and 5.1 sound, made by tools/ps4/ps4pack.py when you build and read through Loose files, which it turns on. With the PS4 update 1.47 (game 2.7.7): Larger textures puts in the 17,502 textures the PS4 has at twice the width and height (3.4 GB). 1080p cutscenes puts in the 82 films the Switch has at 720p or smaller (5.6 GB). 5.1 cutscene sound puts in the 24 films whose sound the Switch has in stereo. Untick one and build again to take it out; switching the pack off removes it. Taking one part of a film without the other needs ffmpeg. The PS4's sound effects and music are not better than the Switch's, so they are not used.",
     "type": "multi",
     "default": "Textures,Video,Sound",
     "pattern": "^(Textures|Video|Sound)(,(Textures|Video|Sound))*$",
@@ -46,7 +46,7 @@
     "title": "PS4 game folder",
     "group": "Display",
     "parent": "D3_PS4_PACK",
-    "description": "The folder of your PS4 copy that holds CPKs/ (its update's or its base game's). Off: game/ps4 in this folder.",
+    "description": "Your PS4 copy: a folder holding the base game's and the update's folders side by side (the update's 2.7.7 archives and patches are read over the base game's), or one game folder holding CPKs/. Off: game/ps4 in this folder.",
     "type": "path",
     "default": "",
     "pattern": "^[^;\"\\n\\r]+$"
