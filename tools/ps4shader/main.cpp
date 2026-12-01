@@ -638,7 +638,10 @@ std::string Translate(const Program& p, const fs::path& out) {
         if (b.post_op == Shader::SharpFetchPostOp::OffsetByProgramBase) {
             // A table the program reads from its own address (s_getpc), stored after it (the
             // plan's data): bound at kInlineBuffer, its bytes in the .metal's header.
-            const u64 at = sharp.base_address - info.pgm_base;
+            // shadPS4 adds the program's address in memory to the sharp's 40-bit address
+            // field, which drops the higher bits: on Windows the program's memory often lies
+            // above 2^40. The offset is the difference within those 40 bits.
+            const u64 at = (sharp.base_address - info.pgm_base) & ((u64(1) << 40) - 1);
             const u64 size = sharp.stride ? u64(sharp.stride) * sharp.num_records : sharp.num_records;
             if (at < p.end || at + size > p.end + p.data.size() || !inline_data.empty()) {
                 return "a table at " + std::to_string(at) + " the plan does not hold";
