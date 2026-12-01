@@ -1,0 +1,33 @@
+# NSD3Recomp agent notes
+
+This branch's desktop v1 work is experimental. Do not use it with real saves.
+
+- Use separate Git worktrees, build folders and save directories. Preserve the main
+  checkouts and their existing builds. See NSDiablo3Decomp's **Experimental desktop
+  v1 bootstrap** section for compiling source-derived inputs. Do not replace missing
+  inputs with Switch-generated ones.
+- `tools/stage_desktop_metadata.py --ps4 /path/to/base --ps4 /path/to/update --out /path/to/empty-scratch`
+  reads already accessible PS4 archive metadata only and refuses protected sectors.
+  `--allow-missing-coretoc` creates a names-only catalog for SNO previews. It is
+  not a standalone runtime asset pack or a complete CoreTOC.
+- Test in a private build, for example:
+  `cmake -S . -B build/desktop-v1 -G Ninja -DD3_NO_SWITCH=ON -DD3_SIZE_HINTS= -DD3_DECOMP_DIR=/path/to/decomp-worktree -DD3_GAME_DIR=/path/to/runtime-assets -DD3_SAVE_DIR=/path/to/new-save`.
+  Require a validated PS4-derived runtime asset tree before launching. Its
+  `romfs/` directory name is a host layout convention, not permission to use Switch
+  RomFS. This branch does not supply a complete PS4-only runtime asset preparation
+  pipeline. Keep the existing pack disabled in no-Switch mode; it still compares
+  against Switch assets.
+- The no-Switch build selects the zero-setup PCM audio profile. PCM banks and
+  self-contained Ogg files do not need an executable-derived Vorbis setup;
+  FSB Vorbis banks with those setups unavailable stay silent. On Mac,
+  `cmake --build build/desktop-v1 --target d3_pcm_probe` builds a synthetic
+  audio test once configuration succeeds. This probe can also be built using
+  `-DD3_PCM_BANKS=ON` in an ordinary test configuration without game files.
+- Do not import console or legacy Recomp saves. Desktop v1 initializes a fresh
+  save directory and refuses an existing unmarked one. Never use `build/macos-277`
+  or the Mods page's Build button for worktree probes; never run two game instances
+  during a test.
+- Never track game files or generated inputs and do not open PS4 executable or
+  module files, decrypt protected content, or copy SDK headers. Do not put absolute
+  personal paths in tracked files. GPL code stays in NSD3Recomp. Follow the current
+  file-ownership boundaries for concurrent work.
