@@ -2,9 +2,8 @@
 
 **Current status: the official PS4-only pack runs the Act I campaign
 preview. Hero creation, New Tristram, combat, and a live save/reload were
-verified. Strict desktop bootstrap still rejects 401 unresolved fixed SNO
-roles.** Preview
-runs use an explicitly different scratch profile and are not evidence of a
+verified. Strict desktop bootstrap still rejects 351 unresolved fixed SNO
+roles.** Preview runs use an explicitly different scratch profile and are not evidence of a
 strict build. The earlier component and oracle checks below are baselines.
 
 Both `astra/no-switch-main` branches were based on their respective 2.7.7
@@ -37,9 +36,8 @@ remains separate. See each worktree's Git log for the individual commits.
   explicit exclusions, 116 extras, and 417 unresolved. Strict bootstrap
   exits without installing any outputs; no incomplete manifest is accepted.
   Fourteen focused SNO tests passed. The scratch Switch oracle matched 1,447
-  typed names at `99c645c` and all three additions at `5a81f28`. The menu
-  filigree actor remains unresolved: no corresponding typed PS4 asset was
-  found, and an unrelated actor was not substituted.
+  typed names at `99c645c` and all three additions at `5a81f28`. At that
+  checkpoint the menu filigree actor was still unresolved.
 - The first official-pack launch rendered the autosave and title art,
   including the first-run license dialog. A timed press inadvertently
   advanced that dialog before it was identified. The preview was stopped
@@ -131,14 +129,42 @@ observations used scratch-only instrumentation and a disposable save.
 The two changed Decomp translation units passed syntax checks with and
 without the desktop macro. Sixteen SNO and eight Recomp tests passed.
 
-The purple Bad Data highlight, some black silhouettes, and the five shader
-translation errors are still visual issues. None prevented these tests.
+The purple Bad Data highlight, some black silhouettes, and five shader
+translation errors were visible in this preview. None prevented these tests.
 
 Decomp `e27fe09` added 13 verified registrations, and `a6653fd` added three
-more. The actual strict bootstrap now reports 1,621 fixed roles, 401
+more. At that checkpoint strict bootstrap reported 1,621 fixed roles, 401
 unresolved, 12 exclusions, and 116 typed extras. Sixteen SNO tests pass.
 The scratch Switch oracle matched 1,475 typed names after the first of
 those commits; the three additions in the second commit also matched.
+
+## Offline SNO registration audit
+
+The existing static ELF decoder traced the original registration routine
+in scratch, without starting the game. Of the 401 earlier gaps, 157 had an
+original PS4-enabled typed name present in the PS4 CoreTOC. Another 24 had
+a match only under a different platform mask and were not treated as PS4
+bindings. The TOC gives type and name, but cannot recover the original
+slot assignments by itself.
+
+Decomp `3c0b385` adds 50 typed registrations via desktop rules and families,
+including menu filigree, lighting, interaction effects, and the paired
+Adventure Mode narration/subtitle slots. All 50 matched the original PS4
+enabled slot's type and name. The tracked generator reads only the PS4
+CoreTOC and tracked source; the original executable is a scratch test
+oracle, not a generator input. A preview run that forbade subprocesses
+and opens of console executables or RomFS produced the same output
+byte-for-byte. All 18 focused SNO tests passed. Strict bootstrap still
+rejects 351 unresolved slots and certifies no output: 1,671 fixed slots,
+12 explicit exclusions, 116 typed extras. No game launch or new runtime
+check was performed for this change.
+
+This is separate from generating the full runtime pack on a fresh machine.
+The existing PS4 packer still takes a type-layout JSON supplied through
+`--types`; our earlier pack obtained it from the desktop executable's
+`D3_DUMP_TYPES` startup hook. A completely offline pack setup still needs
+a source-based or build-only descriptor generator. No changes were made
+to the packer or the Loose Files hook.
 
 ## Loose Files merge and title-screen follow-up
 
