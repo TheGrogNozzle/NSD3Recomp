@@ -2,7 +2,7 @@
 """ps4pack.py: an optional PS4 pack for the Loose Files mod, built from your own copy of the
 PS4 release (Reaper of Souls - Ultimate Evil Edition, CUSA00242).
 
-Four parts, each on its own or together, and two more for the PS4-only route (below):
+Four parts, each on its own or together, and more for the PS4-only route (below):
 
   --textures  the PS4's larger copies of 17,517 textures (most are twice the Switch's
               width and height), converted to the Switch's layout. About 3.4 GB.
@@ -51,6 +51,15 @@ nothing you would see, as the files they write equal the Switch's in what the ga
               out, as the decoded sound is lined up with the Switch's once it is skipped,
               so the pack skips it too. Each bank's .sbk is written with the new file
               sizes, which the game hands FMOD as each file's length.
+  --shaders PROGRAMS
+              the shader files with the PS4's own programs in them: each program is
+              wrapped as the GLSLC output the game reads, its reflection made from the
+              PS4's, so the game sets the PS4's constant offsets (tools/ps4shader/direct.py).
+              Each program goes to PROGRAMS with its plan; translate them with
+              build/ps4shader/ps4shader METAL PROGRAMS/*.gnm and run with
+              D3_PS4_SHADERS=METAL. A file the game draws another way than the PS4 build
+              (FXAA, gamma correction) or with a program that cannot be converted stays the
+              Switch's.
 
 The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
@@ -672,6 +681,51 @@ def build_models(arc, ps4, romfs, out, write, log, types):
           ' (%s)' % ', '.join('%s %d' % kv for kv in failed.items()) if failed else ''))
 
 
+
+def build_shaders(arc, ps4, romfs, out, write, log, programs):
+    """The shader files with the PS4's programs (tools/ps4shader/direct.py), and each program
+    with its plan in `programs` for the translator. A file whose programs cannot all be
+    converted stays the Switch's."""
+    sys.path.insert(0, os.path.join(REPO, 'tools', 'ps4shader'))
+    import direct  # noqa: E402
+    nx, ps = sno_files(arc, ps4, romfs)
+    os.makedirs(programs, exist_ok=True)
+    converted = {}              # name -> (file, programs)
+    kept = {}                   # why -> count
+    switch_programs = set()     # hashes of the programs in the files of direct.OTHER_WAY
+    for k in sorted(k for k in ps if k.startswith('shaders\\') and k.endswith('.shd')):
+        data = arc.read(*ps[k])
+        try:
+            converted[k] = direct.convert(data, switch_header(arc, nx, k, 'shaders\\'), k)
+        except (ValueError, struct.error) as e:
+            log.write('%s stays the Switch\'s: %s\n' % (ps[k][1], e))
+            why = str(e).split(': ', 1)[-1].split(' (')[0]
+            kept[why] = kept.get(why, 0) + 1
+            if isinstance(e, direct.Elsewhere):
+                switch_programs |= direct.program_hashes(data)
+    # The game draws FXAA with another file's vertex shader (direct.Elsewhere): a file sharing a
+    # program with one of direct.OTHER_WAY stays the Switch's too.
+    for k in [k for k, (d, progs) in converted.items() if any(p[0] in switch_programs for p in progs)]:
+        log.write('%s stays the Switch\'s: it shares a program with a pass the game draws another way\n' % ps[k][1])
+        kept['shares a program with one of those'] = kept.get('shares a program with one of those', 0) + 1
+        del converted[k]
+    done = 0
+    hashes = set()
+    for k, (d, progs) in sorted(converted.items()):
+        for h, gnm, lines, stage in progs:
+            name = '%016x' % h
+            if name not in hashes:
+                hashes.add(name)
+                with open(os.path.join(programs, name + '.gnm'), 'wb') as f:
+                    f.write(gnm)
+                with open(os.path.join(programs, name + '.plan'), 'w') as f:
+                    f.write('\n'.join(['# %s %s' % (ps[k][1], stage)] + lines) + '\n')
+        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
+            done += 1
+    print('shaders: %d written with %d PS4 programs (in %s); %d stay the Switch\'s%s' % (
+        done, len(hashes), programs, sum(kept.values()),
+        ' (%s)' % ', '.join('%s %d' % kv for kv in sorted(kept.items())) if kept else ''))
+
 # Sound banks: FSB5 files, one per sample of a bank (SoundBank/<bank>/<index>.fsb), and the
 # bank's definition (SoundBank/<bank>.sbk), whose SoundSample list gives each file's size.
 FSB_RATES = [4000, 8000, 11000, 11025, 16000, 22050, 24000, 32000, 44100, 48000, 96000]
@@ -1087,6 +1141,9 @@ def main():
     ap.add_argument('--particles', action='store_true', help='the particle systems, in the Switch\'s layout (PS4-only route)')
     ap.add_argument('--models', action='store_true', help='the models, in the Switch\'s layout (PS4-only route)')
     ap.add_argument('--soundbanks', action='store_true', help='the sound effects, decoded from ATRAC9 to PCM with ffmpeg (PS4-only route)')
+    ap.add_argument('--shaders', metavar='PROGRAMS',
+                    help='the shader files with the PS4\'s programs, which go to PROGRAMS for tools/ps4shader to '
+                         'translate (PS4-only route)')
     ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
                     help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
     ap.add_argument('--locale', default='enUS', help='the cutscenes\' language (enUS, esMX or frFR; default enUS)')
@@ -1096,9 +1153,9 @@ def main():
     if a.remove:
         remove(out)
         return
-    if not (a.textures or a.video or a.sound or a.fonts or a.data or a.materials or a.particles or a.models or a.soundbanks):
+    if not (a.textures or a.video or a.sound or a.fonts or a.data or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
         ap.error('choose at least one of --textures, --video, --sound, --fonts, --data, --materials, --particles, '
-                 '--models, --soundbanks')
+                 '--models, --soundbanks, --shaders')
     if (a.particles or a.models) and not os.path.exists(a.types):
         ap.error('--particles and --models need the 2.7.7 type tables, %s: run a build with D3_MOD_LOOSE_FILES=1 and '
                  'D3_DUMP_TYPES=%s' % (a.types, a.types))
@@ -1143,6 +1200,8 @@ def main():
             build_particles(arc, ps4, romfs, out, write, log, types)
         if a.models:
             build_models(arc, ps4, romfs, out, write, log, types)
+        if a.shaders:
+            build_shaders(arc, ps4, romfs, out, write, log, os.path.abspath(a.shaders))
         if a.soundbanks:
             build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg')
         if a.video or a.sound:

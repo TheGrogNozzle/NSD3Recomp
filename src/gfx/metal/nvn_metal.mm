@@ -1157,8 +1157,10 @@ id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBy
 
 // PS4 shaders (tools/ps4shader): the PS4 version of a Switch shader, translated to Metal and
 // laid out like the Switch translations (same buffers, textures, attributes), named by the
-// Switch shader's hash. Varyings only match between two PS4 shaders, so a draw uses them
-// when both of its shaders have one (UsePs4).
+// Switch shader's hash (tools/ps4shader/prepare.py); or a PS4 program the game loaded itself
+// from a converted shader file, named by its own hash (tools/ps4shader/direct.py). Varyings
+// only match between two PS4 shaders, so a draw uses them when both of its shaders have one
+// (UsePs4).
 NSMutableDictionary<NSNumber *, id> * g_ps4Functions;
 // What the header lines of a PS4 shader's .metal say (tools/ps4shader/main.cpp writes them).
 struct Ps4Info
@@ -1368,6 +1370,23 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
         {
             return 1;       // the size of the code is only known from the buffer the game just made for it
         }
+        p->ps4Function = nullptr;
+        p->ps4Looked = 0;
+        p->ps4Lights = 0;
+        p->ps4Stubs = 0;
+        p->literals = nullptr;
+        p->literalSize = 0;
+        // A PS4 program in a shader file tools/ps4shader/direct.py converted: its header names
+        // its translation, which Ps4Function loads on the first draw.
+        if (size >= 0x20 && memcmp(code, "D3PS4GNM", 8) == 0)
+        {
+            uint32_t stage;
+            memcpy(&stage, static_cast<const uint8_t *>(code) + 8, 4);
+            memcpy(&p->hash, static_cast<const uint8_t *>(code) + 16, 8);
+            p->stage = stage ? 1 : 0;
+            p->function = nullptr;
+            return 1;
+        }
         size_t instructionBytes = size;
         if (shaders[0].control)
         {
@@ -1381,10 +1400,6 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
         }
         id<MTLFunction> function = FunctionFor(code, size, instructionBytes, &p->stage, &p->hash);
         p->function = function ? (__bridge_retained void *)function : nullptr;
-        p->ps4Function = nullptr;
-        p->ps4Looked = 0;
-        p->ps4Lights = 0;
-        p->ps4Stubs = 0;
         // The control block says where the shader's literal constants sit inside its code.
         if (shaders[0].control)
         {
