@@ -199,6 +199,10 @@ preserved. The current result is 1,779 fixed, 217 explicit exclusions,
 remaining gaps include active interaction effects, the Siegebreaker
 grab's intermediate actor, and two seasonal powers. Do not fill these with
 unrelated same-group assets.
+ The preview compiled and linked with the final
+generated include, without a second playtest. All 48 Decomp desktop tests
+(including the native overlay and protoc round-trip checks) and eight
+Recomp tests passed. Strict bootstrap exited 1 without writing a stamp.
 
 This is separate from generating the full runtime pack on a fresh machine.
 The existing PS4 packer still takes a type-layout JSON supplied through
