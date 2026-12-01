@@ -1,14 +1,66 @@
 # Diablo III 2.7.7 desktop v1: no-Switch worktree checkpoint
 
-**Current status: the updated PS4 CoreTOC reads correctly, and the no-Switch
-preview links on macOS. Strict bootstrap still fails on unresolved SNO roles.
-The PS4-only startup diagnostic did not reach title.** The earlier component
-and Switch-oracle comparisons below are kept as a baseline. See the follow-up
-for the current results.
+**Current status: the PS4-only macOS preview renders the title screen.
+Strict bootstrap still stops at 605 unresolved SNO roles.** No Switch
+executable or RomFS was used in the title test. The earlier component and
+oracle checks below are retained as baselines.
 
 Both `astra/no-switch-main` branches were based on their respective 2.7.7
 `dev` branch (Decomp `4065cf1`, Recomp `515c2de`). The normal Switch profile
 remains separate. See each worktree's Git log for the individual commits.
+
+## Loose Files merge and title-screen follow-up
+
+Recomp merged `dev` at `6471e35` as `a2c3447`. The test used
+`D3_NO_SWITCH=ON`, an empty `D3_SIZE_HINTS`, `D3_MOD_LOOSE_FILES=1` and
+1920x1080 rendering. Recomp `26ec539` makes that render size the default
+for this standalone PS4-font configuration. A scratch diagnostic CMake
+copy identified the inputs as a preview; the production strict bootstrap
+and its CMake gate were not relaxed.
+
+Observed startup sequence:
+
+| Launch | Blocker and outcome |
+|---|---|
+| Raw PS4 CPKs, with the merged hook | The hook accepted Anim 130 as 129; the previous `HealthGlyph_heart_idle_0` error did not recur. Unconverted appearance assets `Water_surface` (17479) and `Default_Character_Looks` (14257) were version 305 vs expected 306. Fallback dereferenced a null archive handle. |
+| Partial converted pack | Another unconverted appearance, `x1_monk_dashingStrike_barrage_fxModel` (365111), had the same mismatch. The first categorized trap was the `Global` sound bank (36843), PS4 50 vs expected 46. |
+| Prioritized conversions | Preload advanced through the converted files and uncovered further banks in order: `Combat` (36828), `UI_Console` (269774), and `Character_Global` (59443). |
+| Complete PS4-only scratch conversion | No asset-version failure or crash logged. Captured the autosave notice, then the rendered Diablo III Eternal Collection title with `PRESS ANY BUTTON` and version `C2.7.7.92380` at frame 600. Stopped the diagnostic at 35 seconds. The preceding autosave notice still showed a missing Switch-specific string key; it did not block progression. No button was pressed and gameplay/save reload was not verified. |
+
+The scratch build was generated and linked from the two isolated branches.
+`ps4game.py` created 50 base/update CPK links and 85 patch links. The merged
+`D3_DUMP_TYPES` mode exported descriptors from this compiled host preview.
+A scratch-only adapter invoked the checked-in PS4 converters with explicit
+host group versions from tracked Decomp source, not from a Switch donor.
+It supplied a PS4-only texture set for materials and an empty font seed
+to convert the PS4 glyph atlases without merging Switch fonts. It staged
+33,710 textures, 424 UI layouts, 3,823 materials, 22,117 particles,
+11,494 models, five enUS fonts, 1,566 shader files, 4,542 sound-bank
+definitions and 60,080 sample files. There were 1,373 successful PS4 shader
+translations and five failures; the authored FXAA/gamma sources were also
+staged. This verifies title, not complete shader or audio coverage.
+Screenshots, the type export, extracted/converted files, and the temporary
+adapter and startup runner stayed in scratch.
+
+Decomp commits `d3bb089`, `2e258db`, and `8f93044` resolve 362 more fixed
+roles. The real 2.7.7 PS4 TOC now yields **1,417 / 2,034 fixed**, 12
+explicitly excluded, 605 unresolved (568 no match under known spellings,
+36 untyped, one ambiguous), and 116 extras. No audited startup role is
+missing. The scratch NX oracle shows 1,287 same typed names, 36 authored
+same-group alternates, 94 desktop-only and 431 reference-only, with no
+group mismatches. The actual strict invocation still exits before writing
+a manifest. Nine focused SNO tests and the generated C++ registration probe
+passed.
+
+**Handoff:** The existing pack CLI in `tools/ps4/ps4pack.py` still treats
+`--game` as a Switch donor for versions, texture membership and fonts;
+pointing it at the PS4 tree does not replace that dependency. Add an
+explicit standalone PS4 mode that takes host group versions from source
+or the built host, validates them for each conversion, uses the converted
+PS4 texture set for materials, and emits native PS4-only font atlases.
+No changes to the merged header hook, FS or Metal were needed to reach
+title. Track untranslated shaders and the autosave string separately.
+No protected paths were edited outside the requested merge.
 
 ## Updated PS4 archive and link follow-up
 
