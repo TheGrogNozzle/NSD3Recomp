@@ -19,7 +19,7 @@ passes on a clean checkout, not before. Last reviewed 2026-11-30.
 | 6 | Sound | Music, effects and voice play | Done, without effects such as reverb |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
 | 8 | Release quality | A full act played without a crash; packaged as an app | In progress |
-| 9 | More platforms | Linux, then Windows | Not started |
+| 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux builds and draws, not yet on a GPU |
 
 ## 0. Foundations
 
@@ -123,9 +123,10 @@ Window mode and picture filters are kept there too.
 
 ## 9. More platforms
 
-- [ ] Linux on ARM64 and x86-64
-- [ ] Windows x86-64
-- [ ] A graphics driver for each (the Metal one is macOS only)
+- [ ] Linux on ARM64 and x86-64: builds, and draws the title through Mesa's software Vulkan in a
+  container; not yet run on a GPU or a Steam Deck ([LINUX.md](LINUX.md))
+- [x] Windows x86-64 (llvm-mingw, `windows` preset)
+- [x] A graphics driver for each: Vulkan (`src/gfx/vulkan/`) on Windows and Linux, Metal on macOS
 - [ ] Remove assumptions found to be specific to ARM or macOS
 
 ## Not goals
@@ -142,7 +143,7 @@ Window mode and picture filters are kept there too.
 | How the decomp is pinned | Milestone 0 | Submodule at a fixed commit |
 | Where the 286 extracted data definitions come from | Milestone 2 | Write them in the decomp where the debug info gives their type |
 | Where shader translation runs | Milestone 4 | Inside the program, with the on-disk cache |
-| Graphics on Linux and Windows | Milestone 9 | Not decided |
+| Graphics on Linux and Windows | Milestone 9 | Decided: the NVN driver interface on Vulkan 1.3 |
 | Audio | Milestone 6 | Decided: a replacement for the FMOD functions, written here |
 | Graphics on macOS | Milestone 4 | Decided: the NVN driver interface on Metal |
 | Shaders | Milestone 4 | Decided: translated from the Switch GPU's code ([findings](SHADERS.md)) |

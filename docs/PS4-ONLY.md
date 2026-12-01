@@ -40,7 +40,7 @@ films and fonts on top of the Switch data.
 - **Space**: about 30 GB for the converted pack, plus build folders.
 - **A Mac** (the Metal renderer): install CMake 3.24+, Ninja, the Xcode command line tools,
   SDL2 and LLVM (`brew install cmake ninja sdl2 llvm`). Windows, with the Vulkan renderer, is
-  [below](#on-windows-vulkan) and not yet tested on a Windows machine.
+  [below](#on-windows-vulkan); Linux and the Steam Deck are in [LINUX.md](LINUX.md).
 - **ffmpeg** with its ATRAC9 decoder (`brew install ffmpeg`). The PS4's sound effects are
   ATRAC9; the pack decodes them to PCM.
 - **Python 3** with numpy: `python3 -m pip install -r requirements.txt` in this repository
@@ -263,6 +263,12 @@ On macOS, from the PS4 data alone:
   errors from Khronos's validation layer.
 - Leaving a game and starting another (shaders are reloaded after a game ends).
 
+On Windows: the PS4-only route was built and run on a Windows machine, and it worked.
+
+On Linux: ARM64 and x86-64 builds in an Ubuntu 24.04 container, drawing with Mesa's software Vulkan
+driver, drew the first screens (the ARM64 one up to the title) with the PS4 shaders and Blizzard's Xbox One button pictures
+([LINUX.md](LINUX.md)).
+
 ## Known gaps
 
 - **Five rare effects**, now translated but never seen on screen: the Crusader's slash buff,
@@ -277,7 +283,6 @@ On macOS, from the PS4 data alone:
   - Spanish and French.
   - The Quests page itself.
   - A real PS4 controller (only scripted input has been tested).
-  - Windows itself: building the game and the translator there, and NVIDIA, AMD or Intel
-    drivers.
+  - AMD and Intel drivers on Windows.
   - Seasons 20 and 22 beyond their Kanai's Cube settings.
   - The live Siegebreaker fight.

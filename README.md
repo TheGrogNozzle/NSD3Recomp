@@ -133,7 +133,7 @@ decompiled game source also stays in its own repository and is referenced by pat
 | `cmake/` | Build helpers, including how the decomp is located and how mods patch it |
 | `config/` | Data symbols to extract from the dump; the list of mods |
 | `tools/` | Shader translator, mods page, data extraction, progress meters, the 1.0 arena porter (`port10/`), the PS4 pack (`ps4/`), the showcase capture scripts (`showcase/`) |
-| `docs/` | [Roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [shaders](docs/SHADERS.md) |
+| `docs/` | [Roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [shaders](docs/SHADERS.md), [PS4 only](docs/PS4-ONLY.md), [Linux and Steam Deck](docs/LINUX.md) |
 | `game/` | **Ignored by git.** Your game dump |
 | `save/`, `cache/` | **Ignored by git.** Save files; captured and translated shaders |
 | `build/` | **Ignored by git.** Build output |
@@ -141,7 +141,7 @@ decompiled game source also stays in its own repository and is referenced by pat
 ## Getting the game files
 
 No Switch dump? [docs/PS4-ONLY.md](docs/PS4-ONLY.md) builds and runs the game from your own
-PS4 copy alone (experimental).
+PS4 copy alone (experimental). For Linux and the Steam Deck, see [docs/LINUX.md](docs/LINUX.md).
 
 Nothing from the game is in this repository or the decomp, and nobody can give it to
 you. You make it yourself from a copy you own:
