@@ -342,6 +342,13 @@ add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
 set_source_files_properties("${D3_SOUND_OBJECT}" PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 endif()
 
+# No game assets or audio hardware: exercise the same backend with synthetic banks.
+if(APPLE AND (D3_NO_SWITCH OR D3_PCM_BANKS))
+    add_executable(d3_pcm_probe EXCLUDE_FROM_ALL tools/test_desktop_pcm.cpp
+        $<TARGET_OBJECTS:d3_sound> $<TARGET_OBJECTS:d3_vorbis_setups>)
+    target_include_directories(d3_pcm_probe PRIVATE "${D3_DECOMP_ROOT}/src")
+endif()
+
 # The program: host entry point + game + middleware + platform layer + gap-fillers
 # + the selected data profile. Without a profile, only the data check is defined.
 add_executable(d3_check src/host/main.cpp)
