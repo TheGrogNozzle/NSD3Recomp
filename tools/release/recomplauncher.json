@@ -7,7 +7,7 @@
     {
       "id": "game",
       "label": "Your dumped PS4 game folder of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242).",
-      "help": "The folder holding eboot.bin and CPKs. The game is built from it on your PC, which takes a while the first time and about 40 GB.",
+      "help": "The folder holding eboot.bin and CPKs. The game is built from it on your PC, which takes a while the first time and about 40 GB. The game reads its archives where they are, so keep it there after setup.",
       "formats": [{ "type": "folder" }],
       "check": { "file": "eboot.bin", "ids": ["CUSA00242"] }
     },
@@ -22,7 +22,7 @@
   ],
   "start": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],
-    "args": ["--data={data}"]
+    "args": ["--data={data}", "--game={input:game}", "--update={input:update}"]
   },
   "prepare": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],

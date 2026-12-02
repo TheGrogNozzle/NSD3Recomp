@@ -82,8 +82,8 @@ RecompLauncher installs and starts recompiled games. If you use it:
 3. Press **Set Up**, and wait for it to finish.
 4. Press **Play**.
 
-RecompLauncher keeps the setup's files in its own data folder rather than in `recompdata`
-beside the program.
+RecompLauncher keeps the setup's files in the same `recompdata` folder beside the program,
+and asks for your PS4 folders again if they have moved.
 
 ### Without RecompLauncher: a shortcut
 
