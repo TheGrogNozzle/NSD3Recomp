@@ -287,6 +287,15 @@ def prepare(args):
     progress.stage(0.05, 0.10, "Reading the game data from your copy")
     game_data(mp.PS4_DECOMP, folders)
 
+    # A new release builds afresh. Its files keep the zip's fixed date (make_release.py), older
+    # than the last build's objects, so Ninja would not see what changed.
+    release_mark = mp.PS4_BUILD / ".release"
+    if mp.PS4_BUILD.exists() and not (release_mark.exists() and release_mark.read_text() == release_text() + "\n"):
+        say(f"A new release: building afresh in {mp.PS4_BUILD}.")
+        shutil.rmtree(mp.PS4_BUILD)
+    mp.PS4_BUILD.mkdir(parents=True, exist_ok=True)
+    release_mark.write_text(release_text() + "\n")
+
     values = cmake_values()
     pack = mp.PS4_DEFAULT_PACK
     if not mp.check_pack(pack):

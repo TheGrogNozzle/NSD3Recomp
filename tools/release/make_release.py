@@ -184,11 +184,22 @@ def licenses_in(folder, limit=12):
     return found[:limit]
 
 
+# Every file in the zips carries this date. A zip stores local times with no time zone, so the
+# runner's times (UTC) would unzip as times in the future west of UTC, and Ninja would keep
+# re-running CMake. A date long past has no such problem; tools/release.py builds afresh for
+# each release, so the old date never hides a changed file from Ninja.
+ZIP_DATE = (2020, 1, 1, 0, 0, 0)
+
+
 def zip_folder(folder, out, top):
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for path in sorted(folder.rglob("*")):
             if path.is_file():
-                z.write(path, f"{top}/{path.relative_to(folder).as_posix()}")
+                info = zipfile.ZipInfo(f"{top}/{path.relative_to(folder).as_posix()}", ZIP_DATE)
+                info.compress_type = zipfile.ZIP_DEFLATED
+                info.external_attr = (path.stat().st_mode & 0xFFFF) << 16
+                with open(path, "rb") as src, z.open(info, "w") as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
 
 
 def main():
