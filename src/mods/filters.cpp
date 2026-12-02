@@ -186,8 +186,17 @@ void sUpdate()
     }
     struct stat st;
     const bool bExists = stat(szEnv, &st) == 0;
+#if defined(__APPLE__)
     const time_t tNow = bExists ? st.st_mtimespec.tv_sec : 0;
     const long nNowNs = bExists ? st.st_mtimespec.tv_nsec : 0;
+#elif defined(_WIN32)
+    // Windows' stat has whole seconds only; the size changes with nearly every edit too.
+    const time_t tNow = bExists ? st.st_mtime : 0;
+    const long nNowNs = bExists ? static_cast<long>(st.st_size) : 0;
+#else
+    const time_t tNow = bExists ? st.st_mtim.tv_sec : 0;
+    const long nNowNs = bExists ? st.st_mtim.tv_nsec : 0;
+#endif
     if (tNow == s_tLast && nNowNs == s_nLastNs)
     {
         return;

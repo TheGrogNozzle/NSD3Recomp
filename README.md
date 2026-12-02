@@ -228,6 +228,29 @@ you. You make it yourself from a copy you own:
 
 ## Setup
 
+### Windows release (PS4 copy)
+
+Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) has a portable
+`NSD3Recomp-<version>-windows-x64.zip`. It holds no game files and no built game: it holds this
+repository's and the decomp's source, every tool the build needs (compiler, CMake, Python,
+FFmpeg, the shader translator; THIRD-PARTY.txt lists them and their licences), and one program,
+`NSD3Recomp.exe`. Its setup step builds the game from your own dumped PS4 copy (the game folder,
+`CUSA00242`, and its update to 2.7.7) on your PC, and from then on the same program starts the game.
+Nothing needs installing, and nothing is downloaded while it sets up.
+
+- **With [RecompLauncher](https://recomplauncher.com)**: the zip carries its
+  `recomplauncher.json`, so the launcher asks for your two folders, runs the setup step and
+  plays.
+- **By itself**: unzip it, then in a command prompt there run
+  `start /wait NSD3Recomp.exe --prepare --game="D:\PS4\CUSA00242" --update="D:\PS4\CUSA00242-patch"`,
+  and double-click `NSD3Recomp.exe` to play.
+
+The first setup converts your copy (about 30 GB) and compiles the game: minutes on a fast PC, an
+hour or more on a slow one. Everything it makes is in `recompdata\` (saves in
+`recompdata\saves`, the game's output in `recompdata\logs`). `tools/release/` makes the zip
+(`make_release.py`, run by `.github/workflows/release.yml` for each `v*` tag), and
+`tools/release.py` is the setup step.
+
 ### The easy way
 
 Get your game files first ([Getting the game files](#getting-the-game-files); the 2.7.7
@@ -258,7 +281,7 @@ game from. Mods are chosen in the game (the pause menu's **Mods**). The page's c
 kept in `build/installer.json`, and `tools/installer.py` is the program behind it.
 
 Built for macOS first. On Windows and Linux the page checks the tools and does every
-other step, but you install the tools yourself (Linux: [LINUX.md](docs/LINUX.md)).
+other step, but you install the tools yourself ([Windows tools](#windows-tools); Linux: [LINUX.md](docs/LINUX.md)).
 
 ### By hand
 
@@ -302,6 +325,34 @@ python3 tools/shader_translate.py --cache cache/shaders-2.7.7
 ```
 
 and run it again. Repeat when a new area shows missing objects.
+
+### Windows tools
+
+The [Windows release](#windows-release-ps4-copy) carries all of these. To build from a checkout
+(with the page or by hand), put them in `build\win-tools\`, which git ignores. The page, the Mods
+page and CMake look there; the same tools on `PATH` work too. These are the versions the release
+ships:
+
+| Folder in `build\win-tools\` | What to download | What is used |
+|---|---|---|
+| `llvm-mingw\` | [llvm-mingw 20261117](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261117), `llvm-mingw-20261117-ucrt-x86_64.zip` | the compiler: `llvm-mingw\llvm-mingw-20261117-ucrt-x86_64\bin` |
+| `sdl2\` | [SDL 2.32.10](https://github.com/libsdl-org/SDL/releases/tag/release-2.32.10), `SDL2-devel-2.32.10-mingw.zip` | `sdl2\SDL2-2.32.10\cmake` |
+| `vulkan-headers\` | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers/tags) (vulkan-sdk-1.4.363.0), the source zip | `vulkan-headers\Vulkan-Headers-vulkan-sdk-1.4.363.0\include` |
+| `glslang\` | [glslang 16.7.0](https://github.com/KhronosGroup/glslang/releases/tag/16.7.0), `glslang-16.7.0-windows-x86_64-release.zip` | `glslang\bin\glslang.exe` |
+| `venv\` | made with Python, below: CMake, Ninja and numpy | `venv\Scripts` |
+
+Unzip each into its folder as it comes (the first three keep their own top folder; glslang's zip
+has `bin\` at its top). Then, in this folder, with [Python 3](https://www.python.org/downloads/)
+installed:
+
+```bat
+py -3 -m venv build\win-tools\venv
+build\win-tools\venv\Scripts\python.exe -m pip install "cmake<4" ninja -r requirements.txt
+```
+
+For PS4 files also install FFmpeg (the pack's sound conversion needs its ATRAC9 decoder), for
+example `winget install Gyan.FFmpeg`, then start the page again so it sees the new `PATH`. The
+Vulkan driver comes with your graphics card's driver: it needs Vulkan 1.3.
 
 ## Controls
 

@@ -18,8 +18,9 @@ Files mod rewrites as the game reads it (D3_MOD_LOOSE_FILES).
 Windows lets only an administrator, or anyone with Developer Mode on, make symbolic links.
 Without that, the archives are hard links instead (still nothing copied), which any user may
 make but only on the drive the archives are on; OUT/romfs/.../.ps4game-made lists them, so a
-later run replaces only its own. If that fails too, it says how the folder must be laid out,
-and lists each archive and where it goes in OUT/ps4game-files.txt, for setting it up by hand.
+later run replaces only its own. If that fails too (the archives are on another drive), each
+archive and where it goes is listed in OUT/ps4game-files.txt, and the game reads the archives
+from where they are (src/nn/fs/fs.cpp follows that list).
 """
 import argparse
 import os
@@ -97,28 +98,23 @@ def link_folder(sources, dst, hard=False):
     return sorted(chosen)
 
 
-def warn_by_hand(folders, out, romfs):
-    """No symbolic links allowed (Windows): say how to lay the folder out, and list each archive
-    and where it goes in OUT/ps4game-files.txt."""
+LISTED = 'ps4game-files.txt'
+
+
+def list_in_place(folders, out, romfs):
+    """No links allowed: list each archive and where it goes in OUT/ps4game-files.txt, which the
+    game follows (it opens the archive where it is), and make the folders it lists them in."""
     places = [(os.path.join('romfs', 'CPKs'), choose([os.path.join(f, 'CPKs') for f in folders])),
               (os.path.join('romfs', 'Update', 'CPKs'), choose([os.path.join(f, 'Update', 'CPKs') for f in folders]))]
-    listing = os.path.join(out, 'ps4game-files.txt')
-    with open(listing, 'w') as f:
-        f.write('# Each line: where the archive goes (under %s), a tab, the archive to put there.\n' % out)
+    for place, _ in places:
+        os.makedirs(os.path.join(out, place), exist_ok=True)
+    with open(os.path.join(out, LISTED), 'w') as f:
+        f.write('# Each line: where the archive goes (under %s), a tab, the archive. The game reads\n'
+                '# each archive from where it is (src/nn/fs/fs.cpp).\n' % out)
         for place, chosen in places:
             for name, src in sorted(chosen.items()):
-                f.write('%s\t%s\n' % (os.path.join(place, name), src))
-    sys.stderr.write(
-        'WARNING: this user may not make symbolic links, and hard links need the PS4 archives on the\n'
-        'same drive as the game folder, so %s was not set up.\n'
-        'The game needs your PS4 archives laid out as:\n'
-        '    %s    the base game\'s archives, each replaced by the update\'s copy where it has one\n'
-        '    %s    the update\'s patches\n'
-        'Either turn on Developer Mode (Settings > System > For developers), use an administrator\'s\n'
-        'shell, or choose a game folder on the same drive as the archives, and run this again; or put\n'
-        'the %d archives there yourself (copies or hard links):\n'
-        '%s lists each one and where it goes.\n'
-        % (out, os.path.join(romfs, 'CPKs', '*.cpk'), os.path.join(romfs, 'Update', 'CPKs', '*.cpk'), sum(len(c) for _, c in places), listing))
+                f.write('%s\t%s\n' % (os.path.join(place, name).replace(os.sep, '/'), src))
+    return sum(len(c) for _, c in places)
 
 
 def main():
@@ -138,9 +134,12 @@ def main():
         patches = link_folder([os.path.join(f, 'Update', 'CPKs') for f in folders],
                               os.path.join(romfs, 'Update', 'CPKs'), hard)
     except OSError as e:
-        sys.stderr.write('Could not make a hard link (%s).\n' % e)
-        warn_by_hand(folders, out, romfs)
-        sys.exit(1)
+        n = list_in_place(folders, out, romfs)
+        print('%s: no links allowed here (%s); the game reads the %d archives from where they are (%s)'
+              % (out, e.strerror or e, n, os.path.join(out, LISTED)))
+        return
+    if os.path.exists(os.path.join(out, LISTED)):
+        os.remove(os.path.join(out, LISTED))
     print('%s: %d archives, %d patches, %s links (from %s)'
           % (romfs, len(cpks), len(patches), 'hard' if hard else 'symbolic', ', '.join(folders)))
 

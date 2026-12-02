@@ -47,8 +47,28 @@
 
 #include <chrono>
 #include <map>
+#include <mutex>
+#include <random>
 #include <string>
 #include <vector>
+
+namespace {
+
+// A uniform random number below n (0 when n is 0 or 1), as arc4random_uniform, which only
+// macOS and the BSDs have.
+uint32_t D3CorruptRandom(uint32_t n)
+{
+    static std::mutex s_mutex;
+    static std::mt19937 s_rng{std::random_device{}()};
+    if (n <= 1)
+    {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(s_mutex);
+    return std::uniform_int_distribution<uint32_t>(0, n - 1)(s_rng);
+}
+
+}  // namespace
 
 BOOL ACDInventorySlotIsEquippable(InventorySlotType eSlot);  // X/Common/ActorInventory.cpp
 BOOL ItemIsEquippableByPlayerOrHireling(GBID gbidItem);      // X/Common/Items.cpp
@@ -536,10 +556,10 @@ BOOL D3ModCorruptItem(Player & tPlayer, const ACDID * arItems, int32 nItems, ACD
         return FALSE;
     }
     int nOld = SkillOf(*ptItem);
-    int nSkill = (int)arc4random_uniform((uint32)kSkillCount);
+    int nSkill = (int)D3CorruptRandom((uint32)kSkillCount);
     if (kSkillCount > 1 && nSkill == nOld)
     {
-        nSkill = (nSkill + 1 + (int)arc4random_uniform((uint32)kSkillCount - 1)) % kSkillCount;
+        nSkill = (nSkill + 1 + (int)D3CorruptRandom((uint32)kSkillCount - 1)) % kSkillCount;
     }
 
     D3::Items::Generator tGenerator;
@@ -647,7 +667,7 @@ void D3ModCorruptOnHit(ActorCommonData & tAttacker, ActorCommonData & tTarget, f
             continue;
         }
         float flChance = kProcChance * (flProcScalar > 0.0f ? flProcScalar : 1.0f);
-        if (arc4random_uniform(10000) >= (uint32)(flChance * 10000.0f))
+        if (D3CorruptRandom(10000) >= (uint32)(flChance * 10000.0f))
         {
             continue;
         }

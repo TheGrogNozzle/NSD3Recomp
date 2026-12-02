@@ -23,6 +23,11 @@
 #include <stdlib.h>
 #include <time.h>
 
+// MinGW's and glibc's math.h define M_PI only outside strict C++ (this project's -std=c++17).
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
 extern "C" int d3_hotkeys_take_mask(int mask);  // src/host/window.h
 Angle ACDGetYaw(ACDID idACD);                   // X/Common/ActorCommonData.cpp
 

@@ -83,6 +83,54 @@ void MakeDirs(const std::string & path)
     }
 }
 
+// Archives the game folder names but does not hold. Where Windows lets the player make no
+// links (symbolic links need Developer Mode, hard links the same drive), tools/ps4/ps4game.py
+// leaves the PS4 copy's archives where they are and lists them in <game>/ps4game-files.txt:
+// "romfs/CPKs/Act1.cpk<tab>D:/PS4/CUSA00242/CPKs/Act1.cpk", one a line. Opening a listed path
+// opens the archive, and a listing of its folder shows it. Keys and lookups use '/'.
+std::string Slashes(std::string s)
+{
+    for (char & c : s)
+    {
+        if (c == '\\')
+        {
+            c = '/';
+        }
+    }
+    return s;
+}
+
+const std::map<std::string, std::string> & Listed()
+{
+    static const std::map<std::string, std::string> * listed = [] {
+        auto * m = new std::map<std::string, std::string>;
+        std::string root = Slashes(GameRoot());
+        if (FILE * f = fopen((root + "/ps4game-files.txt").c_str(), "r"))
+        {
+            char line[2048];
+            while (fgets(line, sizeof line, f))
+            {
+                char * tab = strchr(line, '\t');
+                if (line[0] == '#' || !tab)
+                {
+                    continue;
+                }
+                *tab = 0;
+                std::string src = tab + 1;
+                while (!src.empty() && (src.back() == '\n' || src.back() == '\r'))
+                {
+                    src.pop_back();
+                }
+                (*m)[root + "/" + Slashes(line)] = src;
+            }
+            fclose(f);
+            fprintf(stderr, "fs: %zu archives read from where they are (ps4game-files.txt)\n", m->size());
+        }
+        return m;
+    }();
+    return *listed;
+}
+
 // "data:/a/b" -> "<folder of data>/a/b". False if the mount name is unknown.
 bool Resolve(const char * path, std::string * out)
 {
@@ -108,6 +156,14 @@ bool Resolve(const char * path, std::string * out)
         rest++;
     }
     *out = it->second + "/" + rest;
+    if (!Listed().empty())
+    {
+        auto found = Listed().find(Slashes(*out));
+        if (found != Listed().end())
+        {
+            *out = found->second;
+        }
+    }
     return true;
 }
 
@@ -478,6 +534,34 @@ Result OpenDirectory(DirectoryHandle * out, const char * path, int mode)
         }
     }
     closedir(dir);
+    // The archives ps4game-files.txt lists in this folder (see Listed()).
+    if ((mode & 2) && !Listed().empty())
+    {
+        std::string prefix = Slashes(host);
+        while (!prefix.empty() && prefix.back() == '/')
+        {
+            prefix.pop_back();
+        }
+        prefix += "/";
+        for (const auto & kv : Listed())
+        {
+            struct stat st;
+            if (kv.first.compare(0, prefix.size(), prefix) == 0 && kv.first.find('/', prefix.size()) == std::string::npos
+                && stat(kv.second.c_str(), &st) == 0)
+            {
+                std::string name = kv.first.substr(prefix.size());
+                bool have = false;
+                for (const auto & e : d->entries)
+                {
+                    have = have || e.first == name;
+                }
+                if (!have)
+                {
+                    d->entries.emplace_back(name, static_cast<int64_t>(st.st_size));
+                }
+            }
+        }
+    }
     out->handle = d;
     return ResultSuccess();
 }

@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// NSD3Recomp.exe: the one program the Windows release ships (tools/release/make_release.py).
+//
+//   NSD3Recomp.exe --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
+//       builds the game from the player's copy: runs tools/release.py with the release's
+//       Python, passing its output through, and exits with its exit code.
+//   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
+//       starts the built game, <data>/build/d3.exe, with its folders set from <data>, its
+//       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log), and
+//       exits with its exit code.
+//
+// <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata
+// beside this program. It is a window program, so playing opens no console. Run from a
+// console, the setup step writes to it.
+//
+// Built with llvm-mingw: clang -O2 -municode -mwindows launcher.c -o NSD3Recomp.exe
+#define WIN32_LEAN_AND_MEAN
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef _UNICODE
+#define _UNICODE
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <wchar.h>
+
+#define LONG_PATH 4096
+
+static wchar_t g_here[LONG_PATH];     // this program's folder
+static wchar_t g_data[LONG_PATH];
+
+static void Message(const wchar_t * text)
+{
+    MessageBoxW(NULL, text, L"Diablo III (NSD3Recomp)", MB_OK | MB_ICONINFORMATION);
+}
+
+static int StartsWith(const wchar_t * s, const wchar_t * prefix)
+{
+    return wcsncmp(s, prefix, wcslen(prefix)) == 0;
+}
+
+// Appends one argument to a command line, quoted the way CommandLineToArgvW reads it.
+static void AppendArg(wchar_t * line, size_t size, const wchar_t * arg)
+{
+    size_t n = wcslen(line);
+    if (n && n + 1 < size)
+    {
+        line[n++] = L' ';
+    }
+    if (*arg && !wcspbrk(arg, L" \t\"") && n + wcslen(arg) < size)
+    {
+        wcscpy(line + n, arg);
+        return;
+    }
+    if (n + 1 < size)
+    {
+        line[n++] = L'"';
+    }
+    for (const wchar_t * p = arg;; p++)
+    {
+        size_t slashes = 0;
+        while (*p == L'\\')
+        {
+            p++;
+            slashes++;
+        }
+        size_t copies = !*p ? slashes * 2 : *p == L'"' ? slashes * 2 + 1 : slashes;
+        for (size_t i = 0; i < copies && n + 1 < size; i++)
+        {
+            line[n++] = L'\\';
+        }
+        if (!*p)
+        {
+            break;
+        }
+        if (n + 1 < size)
+        {
+            line[n++] = *p;
+        }
+    }
+    if (n + 1 < size)
+    {
+        line[n++] = L'"';
+    }
+    line[n] = 0;
+}
+
+static DWORD Run(const wchar_t * program, wchar_t * line, const wchar_t * cwd, HANDLE out, HANDLE err)
+{
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    ZeroMemory(&si, sizeof si);
+    si.cb = sizeof si;
+    DWORD flags = CREATE_UNICODE_ENVIRONMENT;
+    if (out || err)
+    {
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = out;
+        si.hStdError = err;
+    }
+    // No console window for a console program (Python) when this one has none to share.
+    if (!GetConsoleWindow())
+    {
+        flags |= CREATE_NO_WINDOW;
+    }
+    if (!CreateProcessW(program, line, NULL, NULL, TRUE, flags, NULL, cwd, &si, &pi))
+    {
+        return (DWORD)-1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
+static int Prepare(int argc, wchar_t ** argv)
+{
+    // Started from a console: write there. Started by a launcher: its pipes are inherited.
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (!out || out == INVALID_HANDLE_VALUE)
+    {
+        if (AttachConsole(ATTACH_PARENT_PROCESS))
+        {
+            out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            SetHandleInformation(out, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        }
+    }
+    HANDLE err = GetStdHandle(STD_ERROR_HANDLE);
+    if (!err || err == INVALID_HANDLE_VALUE)
+    {
+        err = out;
+    }
+    static wchar_t python[LONG_PATH], script[LONG_PATH], line[32768];
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\release.py", g_here);
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, L"-u");
+    AppendArg(line, 32768, script);
+    int hasData = 0;
+    for (int i = 1; i < argc; i++)
+    {
+        AppendArg(line, 32768, argv[i]);
+        hasData |= StartsWith(argv[i], L"--data=");
+    }
+    if (!hasData)
+    {
+        static wchar_t data[LONG_PATH + 8];
+        _snwprintf(data, LONG_PATH + 8, L"--data=%ls", g_data);
+        AppendArg(line, 32768, data);
+    }
+    if (GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES)
+    {
+        const char * text = "This release's Python is missing (toolchain\\python): download the release again.\n";
+        DWORD written;
+        if (out && out != INVALID_HANDLE_VALUE)
+        {
+            WriteFile(out, text, (DWORD)strlen(text), &written, NULL);
+        }
+        return 1;
+    }
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    DWORD code = Run(python, line, g_here, out, err);
+    return code == (DWORD)-1 ? 1 : (int)code;
+}
+
+// Sets a variable only when the player has not set it.
+static void Default(const wchar_t * name, const wchar_t * sub)
+{
+    if (GetEnvironmentVariableW(name, NULL, 0))
+    {
+        return;
+    }
+    wchar_t value[LONG_PATH];
+    _snwprintf(value, LONG_PATH, L"%ls\\%ls", g_data, sub);
+    SetEnvironmentVariableW(name, value);
+}
+
+static int Play(int argc, wchar_t ** argv)
+{
+    static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
+    _snwprintf(exe, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES)
+    {
+        wchar_t text[LONG_PATH + 512];
+        _snwprintf(text, LONG_PATH + 512,
+                   L"The game is not built yet (no %ls).\n\n"
+                   L"Set it up from RecompLauncher with your PS4 copy, or run:\n"
+                   L"NSD3Recomp.exe --prepare --game=<your PS4 game folder> --update=<its update folder>\n\n"
+                   L"The README says more.", exe);
+        Message(text);
+        return 1;
+    }
+    Default(L"D3_GAME_DIR", L"work\\game");
+    Default(L"D3_SAVE_DIR", L"saves");
+    Default(L"D3_SNO_DIR", L"pack");
+    Default(L"D3_PS4_SHADERS", L"work\\shaders");
+
+    // The last four runs' output.
+    _snwprintf(logs, LONG_PATH, L"%ls\\logs", g_data);
+    CreateDirectoryW(logs, NULL);
+    for (int i = 3; i >= 1; i--)
+    {
+        _snwprintf(newer, LONG_PATH, i == 1 ? L"%ls\\d3.log" : L"%ls\\d3-%d.log", logs, i - 1);
+        _snwprintf(older, LONG_PATH, L"%ls\\d3-%d.log", logs, i);
+        MoveFileExW(newer, older, MOVEFILE_REPLACE_EXISTING);
+    }
+    _snwprintf(log, LONG_PATH, L"%ls\\d3.log", logs);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE out = CreateFileW(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+
+    line[0] = 0;
+    AppendArg(line, 32768, exe);
+    for (int i = 1; i < argc; i++)
+    {
+        if (!StartsWith(argv[i], L"--data="))
+        {
+            AppendArg(line, 32768, argv[i]);
+        }
+    }
+    DWORD code = Run(exe, line, g_data, out == INVALID_HANDLE_VALUE ? NULL : out,
+                     out == INVALID_HANDLE_VALUE ? NULL : out);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(out);
+    }
+    if (code == (DWORD)-1)
+    {
+        Message(L"The game could not be started.");
+        return 1;
+    }
+    return (int)code;
+}
+
+int wmain(int argc, wchar_t ** argv)
+{
+    GetModuleFileNameW(NULL, g_here, LONG_PATH);
+    wchar_t * slash = wcsrchr(g_here, L'\\');
+    if (slash)
+    {
+        *slash = 0;
+    }
+    int prepare = 0;
+    g_data[0] = 0;
+    for (int i = 1; i < argc; i++)
+    {
+        if (wcscmp(argv[i], L"--prepare") == 0)
+        {
+            prepare = 1;
+        }
+        else if (StartsWith(argv[i], L"--data="))
+        {
+            wcsncpy(g_data, argv[i] + 7, LONG_PATH - 1);
+        }
+    }
+    if (!g_data[0] && !GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", g_data, LONG_PATH))
+    {
+        _snwprintf(g_data, LONG_PATH, L"%ls\\recompdata", g_here);
+    }
+    return prepare ? Prepare(argc, argv) : Play(argc, argv);
+}
+
+// -mwindows with -municode wants wWinMain; hand over to wmain with the parsed arguments.
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR command, int show)
+{
+    (void)instance;
+    (void)previous;
+    (void)command;
+    (void)show;
+    int argc = 0;
+    wchar_t ** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    return wmain(argc, argv);
+}

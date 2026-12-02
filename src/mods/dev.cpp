@@ -267,6 +267,11 @@ LightID LightAdd(const uint32 dwFlags, const SNO sno, const PRTransform & transf
 
 #include <math.h>
 #include <sys/stat.h>
+
+// MinGW's and glibc's math.h define M_PI only outside strict C++ (this project's -std=c++17).
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 #include <time.h>
 #include <unistd.h>
 

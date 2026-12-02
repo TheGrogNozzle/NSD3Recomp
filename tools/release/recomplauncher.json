@@ -1,0 +1,41 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "NSD3Recomp",
+  "repo": "loremipsum1077/NSD3Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your dumped PS4 game folder of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242).",
+      "help": "The folder holding eboot.bin and CPKs. The game is built from it on your PC, which takes a while the first time and about 40 GB.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "eboot.bin", "ids": ["CUSA00242"] }
+    },
+    {
+      "id": "update",
+      "label": "Its dumped update folder: PS4 update 1.47, game version 2.7.7.",
+      "help": "Leave it out only if your game folder already has the update in it.",
+      "role": "update",
+      "optional": true,
+      "formats": [{ "type": "folder" }]
+    }
+  ],
+  "start": {
+    "program": ["NSD3Recomp.exe"],
+    "args": ["--data={data}"]
+  },
+  "prepare": {
+    "program": ["NSD3Recomp.exe"],
+    "args": ["--prepare", "--game={input:game}", "--update={input:update}", "--data={data}"],
+    "label": "Building the game from your PS4 copy",
+    "done": ["{data}/build/d3.exe", "{data}/built.txt"]
+  },
+  "saves": ["{data}/saves"],
+  "folders": {
+    "saves": [{ "path": "{data}/saves" }],
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } }
+  }
+}

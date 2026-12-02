@@ -94,8 +94,11 @@ def brew_has(*names):
 
 
 def cmake_version():
+    env = mp.tool_env()
+    # Windows looks a program up on this program's own PATH, not the one handed over.
+    cmake = shutil.which("cmake", path=env.get("PATH")) or "cmake"
     try:
-        out = subprocess.run(["cmake", "--version"], capture_output=True, text=True, env=mp.tool_env()).stdout
+        out = subprocess.run([cmake, "--version"], capture_output=True, text=True, env=env).stdout
     except OSError:
         return None
     found = re.search(r"(\d+)\.(\d+)", out)
@@ -120,9 +123,11 @@ def tools_check(source):
         checks += [("clang", have("clang"), None), ("make (for protoc)", have("make"), None),
                    ("SDL2", subprocess.run(["sh", "-c", "pkg-config --exists sdl2 || sdl2-config --version"],
                                            capture_output=True).returncode == 0, None),
-                   ("glslangValidator", have("glslangValidator"), None)]
+                   ("glslang", have("glslangValidator") or have("glslang"), None)]
     else:
-        checks += [("clang (llvm-mingw)", have("clang"), None), ("glslangValidator", have("glslangValidator"), None)]
+        # Recent glslang releases call the program glslang; shader_translate.py takes either.
+        checks += [("clang (llvm-mingw)", have("clang"), None),
+                   ("glslang", have("glslangValidator") or have("glslang"), None)]
     if source == "ps4":
         checks.append(("ffmpeg (for the PS4's sounds)", have("ffmpeg"), "ffmpeg"))
         checks.append(("numpy (Python)", not mp.missing_packages(), None))
@@ -140,7 +145,8 @@ def tools_hint(missing):
         return "Press Install to get them with Homebrew."
     if HOST == "linux":
         return "Install them with your package manager: docs/LINUX.md lists the packages."
-    return "Install llvm-mingw, CMake, Ninja, glslang and SDL2 (the README's Windows notes), then press Check again."
+    return ("Put llvm-mingw, SDL2, the Vulkan headers, glslang, CMake and Ninja in build\\win-tools: the README's "
+            "\"Windows tools\" section lists each download and where it goes. Then press Check again.")
 
 
 def install_tools(source):

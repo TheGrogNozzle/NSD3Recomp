@@ -223,10 +223,11 @@ from a Windows shell with `python` in place of `python3`, and with:
 - **The Windows build**: the `windows` CMake preset (llvm-mingw's clang), SDL2, the Vulkan
   headers, and a GPU driver with Vulkan 1.3. Add the options of steps 3 and 7 to its
   configure command.
-- **Symbolic links**: `ps4game.py` makes them, which Windows allows only with Developer Mode
-  on (Settings > System > For developers) or from an administrator's shell. Otherwise it sets
-  nothing up: it warns, shows the layout the game needs, and lists each archive and where it
-  goes in `ps4game-files.txt`, so you can put copies (or hard links) there yourself.
+- **Links**: `ps4game.py` makes symbolic links, which Windows allows only with Developer Mode
+  on (Settings > System > For developers) or from an administrator's shell. Otherwise it makes
+  hard links, which need the archives on the same drive as the game folder. Failing both, it
+  lists each archive and where it goes in `ps4game-files.txt`, and the game reads them from where
+  they are.
 - **glslangValidator** (in the Vulkan SDK) on `PATH` when building the pack, for the two
   hand-written shaders. Without it the pack prints the command to compile each `.frag`.
 

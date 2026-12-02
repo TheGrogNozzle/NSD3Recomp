@@ -1,0 +1,355 @@
+#!/usr/bin/env python3
+"""The release's setup step: builds the game from the player's own PS4 copy, with no window.
+
+The release (tools/release/make_release.py) ships this repository's and the decomp's source,
+every tool the build needs, and one program, NSD3Recomp.exe (tools/release/launcher.c). That
+program runs this file for its setup step and starts the built game otherwise:
+
+    NSD3Recomp.exe --prepare --game=<PS4 game folder> [--update=<PS4 update folder>] [--data=<folder>]
+
+which runs
+
+    <release>/toolchain/python/python.exe <release>/src/recomp/tools/release.py --prepare ...
+
+It does every step of docs/PS4-ONLY.md, as the Mods page's PS4 build does (tools/mods.py's
+build("ps4")), with everything it makes in the data folder: RecompLauncher's {data}
+(RECOMPLAUNCHER_DATA), else `recompdata` beside the program.
+
+    decomp/    a copy of the release's decomp, with the game data generated from your copy
+    work/      the game folder (links to your archives), the metadata, the shader programs
+               and their translations
+    pack/      the files converted from your copy (about 30 GB)
+    build/     the build; build/d3.exe is the game
+    saves/     the game's saves and mods.txt
+    logs/      the game's output (NSD3Recomp.exe writes it)
+    built.txt  written last: the release and the copy the game was built from
+
+It follows RecompLauncher's rules for a setup step (its docs/DEVELOPERS.md, "prepare"): it asks
+nothing, prints `progress <0..1> <text>` lines, prints `wrong-input <id> <reason>` for a folder
+that is not the game, ends with the reason when it fails, and exits 0 when the game is built.
+Run again with the same release and copy, it prints `progress 1 Already built`; each step it
+does is skipped once done, so a run that was cut short goes on where it stopped.
+
+It runs on macOS and Linux too (with the tools installed there), which is how it is tested
+without a Windows machine.
+"""
+import argparse
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / "ps4"))
+import mods as mp  # noqa: E402  the PS4 build's steps
+
+ROOT = mp.ROOT                        # <release>/src/recomp, or a checkout
+RELEASE = ROOT.parent.parent          # <release>, when this is one
+TOOLCHAIN = RELEASE / "toolchain"
+IN_RELEASE = (RELEASE / "release.txt").is_file()
+PACK_SPACE = 40 << 30                 # free space the pack's conversion wants
+
+
+# --- what is printed ---------------------------------------------------------------------
+
+class Progress:
+    """`progress` lines for the launcher: each stage has a share of 0..1, and a build's
+    `[n/N]` lines move it along within that share."""
+
+    def __init__(self):
+        self.low, self.high, self.text, self.shown = 0.0, 0.0, "", -1.0
+
+    def stage(self, low, high, text):
+        self.low, self.high, self.text = low, high, text
+        self.show(low)
+
+    def show(self, value):
+        if value - self.shown >= 0.005 or value in (self.low, 1.0):
+            self.shown = value
+            number = f"{value:.3f}".rstrip("0").rstrip(".")
+            print(f"progress {number} {self.text}", flush=True)
+
+    def line(self, line):
+        found = re.match(r"\[(\d+)/(\d+)\]", line)
+        if found and int(found[2]):
+            self.show(self.low + (self.high - self.low) * int(found[1]) / int(found[2]))
+
+
+progress = Progress()
+
+
+def say(line):
+    line = line.rstrip("\n")
+    print(line, flush=True)
+    progress.line(line)
+
+
+mp.say = say      # the PS4 steps in tools/mods.py print through mp.say
+
+
+class Stop(Exception):
+    """Ends the step: the message is printed last, for the player."""
+
+
+def wrong_input(input_id, reason):
+    print(f"wrong-input {input_id} {reason}", flush=True)
+    raise Stop(reason)
+
+
+# --- the tools -----------------------------------------------------------------------------
+
+def tool_dirs():
+    """The release's own tools, first on PATH. In a checkout there are none: the ones installed
+    on this computer are used, as the Mods page does."""
+    t = TOOLCHAIN
+    dirs = [t / "llvm-mingw" / "bin", t / "cmake" / "bin", t / "ninja", t / "python", t / "python" / "Scripts",
+            t / "glslang" / "bin", t / "ffmpeg" / "bin", t / "protoc" / "bin"]
+    return [d for d in dirs if d.is_dir()]
+
+
+def tool_env():
+    env = dict(os.environ) if IN_RELEASE else mp_tool_env()
+    if IN_RELEASE:
+        env["PATH"] = os.pathsep.join([str(d) for d in tool_dirs()] + [env.get("PATH", "")])
+        sdl = TOOLCHAIN / "sdl2" / "cmake"
+        if sdl.is_dir():
+            env["SDL2_DIR"] = str(sdl)
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
+mp_tool_env = mp.tool_env
+mp.tool_env = tool_env
+
+
+def protoc():
+    """protoc 2.6.0: the release's own, else the decomp's cached one (game_protoc.py)."""
+    own = TOOLCHAIN / "protoc" / "bin" / mp.PROTOC
+    if own.exists():
+        return own
+    for decomp in (mp.find_decomp(), mp.PS4_DECOMP):
+        if decomp and (decomp / "build" / "game-tools" / mp.PROTOC).exists():
+            return decomp / "build" / "game-tools" / mp.PROTOC
+    return None
+
+
+def cmake_values():
+    """Configure values beyond the PS4 build's own (tools/mods.py's ps4_configure)."""
+    values = {"Python3_EXECUTABLE": sys.executable}
+    headers = TOOLCHAIN / "vulkan-headers" / "include"
+    if headers.is_dir():
+        values["D3_VULKAN_INCLUDE"] = str(headers)
+    return values
+
+
+def missing_tools():
+    path = tool_env()["PATH"]
+    wanted = ["cmake", "ninja", "ffmpeg"] + (["clang"] if mp.HOST != "macos" else [])
+    missing = [t for t in wanted if not shutil.which(t, path=path)]
+    if mp.HOST != "macos" and not (shutil.which("glslangValidator", path=path) or shutil.which("glslang", path=path)):
+        missing.append("glslang")
+    if mp.missing_packages():
+        missing.append("numpy (Python)")
+    if not protoc():
+        missing.append("protoc 2.6.0")
+    if IN_RELEASE and not mp.ps4shader_exe().exists():
+        missing.append("the shader translator")
+    return missing
+
+
+# --- the player's copy ---------------------------------------------------------------------
+
+def copy_folders(game, update):
+    """The PS4 copy's folders, base game first, the update (with Update/CPKs) last."""
+    from ps4pack import game_folders
+    if not game or not os.path.isdir(game):
+        wrong_input("game", "Choose your PS4 game folder (CUSA00242), the one holding eboot.bin and CPKs.")
+    found = game_folders([game])
+    if not found:
+        wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder (CUSA00242) itself.")
+    if update:
+        if not os.path.isdir(update) or not os.path.isdir(os.path.join(update, "CPKs")):
+            wrong_input("update", f"No CPKs folder in {update}. Choose the dumped update folder itself.")
+        found = [f for f in found if os.path.abspath(f) != os.path.abspath(update)] + [update]
+    if not any(os.path.isdir(os.path.join(f, "Update", "CPKs")) for f in found):
+        wrong_input("update", "Your copy has no update. The game needs the PS4 update to game version 2.7.7 "
+                              "(update 1.47): choose its dumped folder.")
+    return [os.path.abspath(f) for f in found]
+
+
+# --- the steps -----------------------------------------------------------------------------
+
+def release_text():
+    if IN_RELEASE:
+        return (RELEASE / "release.txt").read_text().strip()
+    head = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return f"checkout {head}"
+
+
+def stamp(folders):
+    return json.dumps({"release": release_text(), "copy": folders}, indent=2) + "\n"
+
+
+def decomp_source():
+    if IN_RELEASE:
+        return RELEASE / "src" / "decomp"
+    found = mp.find_decomp()
+    if not found:
+        raise Stop("No NSDiablo3Decomp checkout found (next to this one, or D3_DECOMP_DIR).")
+    return found
+
+
+def copy_decomp(data):
+    """The decomp, copied into the data folder once per release: its game data is generated
+    inside it, and the release's own folder is replaced by each update."""
+    target = data / "decomp"
+    marker = target / ".release"
+    if marker.exists() and marker.read_text() == release_text() + "\n":
+        return target
+    source = decomp_source()
+    say(f"Copying the decomp from {source} to {target}.")
+    if target.exists():
+        shutil.rmtree(target)
+    if (source / ".git").exists():
+        # A checkout: its tracked files only, as the release has them (no generated data).
+        listed = subprocess.run(["git", "-C", source, "ls-files", "-z"], capture_output=True, check=True).stdout
+        for name in filter(None, listed.decode().split("\0")):
+            if (source / name).is_file():
+                (target / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source / name, target / name)
+    else:
+        shutil.copytree(source, target, symlinks=True)
+    marker.write_text(release_text() + "\n")
+    return target
+
+
+def game_data(decomp, folders):
+    """The decomp's game data from the PS4 copy's metadata (as tools/mods.py's set_up_ps4)."""
+    if (decomp / "src" / "X" / "Common" / "generated-game-data" / ".desktop-v1").exists():
+        return
+    metadata = mp.PS4_WORK / "metadata"
+    if metadata.exists():
+        shutil.rmtree(metadata)
+    staging = [sys.executable, ROOT / "tools" / "stage_desktop_metadata.py"]
+    for folder in folders:
+        staging += ["--ps4", folder]
+    if not mp.run(staging + ["--out", metadata]):
+        raise Stop("Could not read your copy's metadata: the lines above say why. Check that the update is the "
+                   "one to game version 2.7.7.")
+    if not mp.run([sys.executable, "tools/bootstrap_game_data.py", "--no-switch", metadata, "--protoc", protoc()],
+                  cwd=decomp):
+        raise Stop("Could not make the game data from your copy: the lines above say why.")
+
+
+def prepare(args):
+    data = pathlib.Path(args.data).resolve()
+    data.mkdir(parents=True, exist_ok=True)
+    progress.stage(0.0, 0.01, "Checking your PS4 copy")
+    folders = copy_folders(args.game, args.update)
+    built = data / "built.txt"
+    exe = data / "build" / mp.EXE
+    if built.exists() and exe.exists() and built.read_text() == stamp(folders):
+        progress.stage(1.0, 1.0, "Already built")
+        return
+
+    # Where tools/mods.py's PS4 steps put things: all in the data folder.
+    mp.PS4_BUILD = data / "build"
+    mp.PS4_WORK = data / "work"
+    mp.PS4_SAVE = data / "saves"
+    mp.PS4_DEFAULT_PACK = data / "pack"
+    if IN_RELEASE:
+        mp.PS4SHADER_BUILD = TOOLCHAIN / "ps4shader"
+    if built.exists():
+        built.unlink()
+
+    missing = missing_tools()
+    if missing:
+        raise Stop("Missing: " + ", ".join(missing) + ". " + (
+            "The release is incomplete: download it again." if IN_RELEASE else "Install them, then run this again."))
+
+    progress.stage(0.01, 0.03, "Copying the game's source")
+    mp.PS4_DECOMP = copy_decomp(data)
+
+    progress.stage(0.03, 0.05, "Linking your archives")
+    mp.PS4_WORK.mkdir(parents=True, exist_ok=True)
+    linking = [sys.executable, ROOT / "tools" / "ps4" / "ps4game.py"]
+    for folder in folders:
+        linking += ["--ps4", folder]
+    if not mp.run(linking + ["--out", mp.PS4_WORK / "game"]):
+        raise Stop("Could not set up the game folder: the lines above say why.")
+
+    progress.stage(0.05, 0.10, "Reading the game data from your copy")
+    game_data(mp.PS4_DECOMP, folders)
+
+    values = cmake_values()
+    pack = mp.PS4_DEFAULT_PACK
+    if not mp.check_pack(pack):
+        progress.stage(0.10, 0.40, "Building the game (first pass)")
+        if not (mp.run(mp.ps4_configure(values, False, pack)) and mp.run(["cmake", "--build", mp.PS4_BUILD])):
+            raise Stop("The build failed: the lines above say why.")
+        free = shutil.disk_usage(data).free
+        if free < PACK_SPACE:
+            raise Stop(f"Converting your copy needs about {PACK_SPACE >> 30} GB free on the game's drive; "
+                       f"it has {free >> 30} GB. Free some space, then set up again.")
+        progress.stage(0.40, 0.85, "Converting your copy (about 30 GB; this takes a while)")
+    else:
+        progress.stage(0.40, 0.85, "Your converted copy is already there")
+    # finish_ps4: the data layouts, the pack, the shaders' translations and the final build.
+    # Its own steps are skipped once done; the final build's [n/N] lines go to 0.85..1.
+    original_run = mp.run
+
+    def run(command, *a, **k):
+        if command[:2] == ["cmake", "--build"]:
+            progress.stage(0.85, 0.99, "Building the game")
+        elif command and str(command[0]).endswith(("ps4shader", "ps4shader.exe")):
+            progress.stage(0.80, 0.85, "Translating the shaders")
+        return original_run(command, *a, **k)
+
+    mp.run = run
+    try:
+        ok = mp.finish_ps4({**values, "D3_SNO_DIR": str(pack)}, folders)
+    finally:
+        mp.run = original_run
+    if not ok or not exe.exists():
+        raise Stop("The setup stopped: the lines above say why.")
+    built.write_text(stamp(folders))
+    progress.stage(1.0, 1.0, "Ready to play")
+
+
+def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--prepare", action="store_true", help="build the game (the only thing this does)")
+    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242)")
+    ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
+    ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
+                                   "recompdata beside the program)")
+    args = ap.parse_args()
+    if not args.prepare:
+        ap.error("only --prepare is handled here; NSD3Recomp.exe starts the game")
+    args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
+    started = time.monotonic()
+    try:
+        prepare(args)
+    except Stop as e:
+        print(str(e), flush=True)
+        return 1
+    except Exception:
+        traceback.print_exc(file=sys.stdout)
+        print("The setup stopped with the error above.", flush=True)
+        return 1
+    minutes = (time.monotonic() - started) / 60
+    print(f"Done in {minutes:.0f} minutes." if minutes >= 1 else "Done in under a minute.", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

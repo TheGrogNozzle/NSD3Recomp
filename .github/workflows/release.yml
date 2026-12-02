@@ -1,0 +1,83 @@
+# The Windows release (tools/release/make_release.py): a portable zip with both repositories'
+# source, every build tool and NSD3Recomp.exe, which builds the game from the player's PS4 copy.
+# No game files are used or shipped. Pushing a tag v* makes a draft GitHub release with the zip
+# and the toolchain's source; publish the draft by hand. Run by hand, it only uploads the files
+# as the run's artifacts.
+name: Windows release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      decomp_ref:
+        description: "NSDiablo3Decomp branch, tag or commit to ship (default: the same tag, else dev)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: NSD3Recomp
+
+      - name: Check out the decomp
+        shell: bash
+        run: |
+          ref="${{ inputs.decomp_ref }}"
+          if [ -z "$ref" ]; then
+            ref="${GITHUB_REF_NAME}"
+            git ls-remote --exit-code --tags https://github.com/loremipsum1077/NSDiablo3Decomp "refs/tags/$ref" >/dev/null || ref=dev
+          fi
+          echo "Shipping NSDiablo3Decomp $ref"
+          git config --global core.longpaths true
+          git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
+          git -C NSDiablo3Decomp checkout --detach "$ref"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Make the release
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME}"
+          case "$version" in v*) ;; *) version="v0.0.0-${GITHUB_SHA::7}" ;; esac
+          python NSD3Recomp/tools/release/make_release.py --version "$version" \
+            --decomp NSDiablo3Decomp --out dist --work build
+
+      - name: Check the setup step refuses a folder that is not the game
+        shell: bash
+        run: |
+          top=$(ls -d build/NSD3Recomp-*/ | head -1)
+          set +e
+          out=$("$top/toolchain/python/python.exe" "$top/src/recomp/tools/release.py" --prepare --game="$RUNNER_TEMP" --data="$RUNNER_TEMP/data" 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/*
+          retention-days: 14
+
+      - name: Draft the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
+                 --notes "Windows release: unzip, or install with RecompLauncher, and set it up from your own PS4 copy. See README.txt."
+          gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
