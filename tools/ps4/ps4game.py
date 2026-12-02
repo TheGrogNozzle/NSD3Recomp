@@ -21,6 +21,12 @@ make but only on the drive the archives are on; OUT/romfs/.../.ps4game-made list
 later run replaces only its own. If that fails too (the archives are on another drive), each
 archive and where it goes is listed in OUT/ps4game-files.txt, and the game reads the archives
 from where they are (src/nn/fs/fs.cpp follows that list).
+
+With --list it makes that list and no links, and takes away the links an earlier run made.
+RecompLauncher's setup and Play use it (tools/release.py, tools/release/launcher.c and
+NSD3Recomp.sh): Play writes the list again from the copy the launcher passes, so a copy the
+player moved and picked again is read from its new place, and moving the game copies no
+archives (hard links would be copied in full).
 """
 import argparse
 import os
@@ -101,6 +107,23 @@ def link_folder(sources, dst, hard=False):
 LISTED = 'ps4game-files.txt'
 
 
+def unlink_folder(dst):
+    """Takes away the links an earlier run made in dst: the symbolic ones, and the hard links
+    .ps4game-made names. Never what they point at."""
+    if not os.path.isdir(dst):
+        return
+    record = os.path.join(dst, MADE)
+    made = set()
+    if os.path.exists(record):
+        with open(record) as f:
+            made = {line.strip() for line in f if line.strip()}
+        os.remove(record)
+    for name in os.listdir(dst):
+        path = os.path.join(dst, name)
+        if os.path.islink(path) or name in made:
+            os.remove(path)
+
+
 def list_in_place(folders, out, romfs):
     """No links allowed: list each archive and where it goes in OUT/ps4game-files.txt, which the
     game follows (it opens the archive where it is), and make the folders it lists them in."""
@@ -122,12 +145,22 @@ def main():
     ap.add_argument('--ps4', action='append', default=[], required=True,
                     help='your PS4 copy (as for ps4pack.py): the base game and the update')
     ap.add_argument('--out', required=True, help='the game folder to make (set D3_GAME_DIR to it)')
+    ap.add_argument('--list', action='store_true',
+                    help='make no links: list the archives in OUT/%s, taking away links an earlier run '
+                         'made (RecompLauncher: a moved copy is then read from its new place, and moving '
+                         'the game copies no archives)' % LISTED)
     a = ap.parse_args()
     folders = game_folders(a.ps4)
     if not folders:
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
     out = os.path.abspath(a.out)
     romfs = os.path.join(out, 'romfs')
+    if a.list:
+        unlink_folder(os.path.join(romfs, 'CPKs'))
+        unlink_folder(os.path.join(romfs, 'Update', 'CPKs'))
+        n = list_in_place(folders, out, romfs)
+        print('%s: the game reads the %d archives from where they are (%s)' % (out, n, os.path.join(out, LISTED)))
+        return
     hard = not can_link(out)
     try:
         cpks = link_folder([os.path.join(f, 'CPKs') for f in folders], os.path.join(romfs, 'CPKs'), hard)

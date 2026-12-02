@@ -19,8 +19,8 @@ build("ps4")), with everything it makes in the data folder: RecompLauncher's {da
 (RECOMPLAUNCHER_DATA), else `recompdata` beside the program.
 
     decomp/    a copy of the release's decomp, with the game data generated from your copy
-    work/      the game folder (links to your archives), the metadata, the shader programs
-               and their translations
+    work/      the game folder (links to your archives; under RecompLauncher, a list of
+               their paths), the metadata, the shader programs and their translations
     pack/      the files converted from your copy (about 30 GB)
     build/     the build; build/d3.exe is the game
     saves/     the game's saves and mods.txt
@@ -316,6 +316,10 @@ def prepare(args):
     linking = [sys.executable, ROOT / "tools" / "ps4" / "ps4game.py"]
     for folder in folders:
         linking += ["--ps4", folder]
+    # Under RecompLauncher, a list of the archives' paths and no links: Play writes it again
+    # from the copy the launcher passes (tools/release/launcher.c, NSD3Recomp.sh).
+    if os.environ.get("RECOMPLAUNCHER_DATA"):
+        linking.append("--list")
     if not mp.run(linking + ["--out", mp.PS4_WORK / "game"]):
         raise Stop("Could not set up the game folder: the lines above say why.")
 
