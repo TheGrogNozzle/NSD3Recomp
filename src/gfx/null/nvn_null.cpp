@@ -1,5 +1,6 @@
 // The do-nothing graphics driver: the loader the game calls, and the few entry
 // points that have to do more than nothing for the game to keep going.
+#include "compat/d3_mod_settings.h"
 #include "nvn_null.h"
 
 #include "host/window.h"
@@ -243,46 +244,36 @@ static void CommandBufferSignalEvent(void * commandBuffer, const EventState * ev
 // On the Switch, presenting a frame waits for the display, which is what paces the
 // game. With nothing to display, wait here instead: 60 frames a second (the Switch's
 // rate) divided by the interval the game asked for.
-// D3_MOD_FPS_CAP=N paces at N frames a second instead, and 0 not at all; D3_FPS_CAP=N
-// when starting the game does the same whatever the build says. The game's own limit
+// The Mods menu's fps_cap setting (D3_MOD_FPS_CAP) paces at N frames a second instead, and
+// 0 not at all; D3_FPS_CAP=N when starting the game does the same whatever the setting. The game's own limit
 // (MaxForegroundFPS, 150) still applies without a cap here. Game time is measured, not
 // counted in frames, so the game plays at the same speed at any rate.
 
-// D3_MOD_VSYNC=1 (or D3_VSYNC=1 at launch; 0 turns it off) has the Metal renderer present
+// The vsync setting (D3_MOD_VSYNC; D3_VSYNC=1 or 0 at launch overrides it) has the renderer present
 // in step with the display, which then paces the game at its refresh rate (up to 120 on a
 // ProMotion display) without tearing; with it, no cap is set here unless one is asked for.
 
-#ifndef D3_MOD_FPS_CAP
-#define D3_MOD_FPS_CAP -1
-#endif
-#ifndef D3_MOD_VSYNC
-#define D3_MOD_VSYNC 0
-#endif
 
 static int g_presentInterval = 1;
 
 extern "C" int d3_vsync(void)
 {
-    static int vsync = -1;
-    if (vsync < 0)
-    {
-        const char * env = getenv("D3_VSYNC");
-        vsync = env && *env ? atoi(env) != 0 : D3_MOD_VSYNC;
-    }
-    return vsync;
+    static const char * env = getenv("D3_VSYNC");
+    return env && *env ? atoi(env) != 0 : d3_mod_on("vsync");
 }
 
 static int FpsCap()
 {
-    static int cap = -1;
+    static const char * env = getenv("D3_FPS_CAP");
+    static int last = -2;
+    int cap = env && *env ? atoi(env) : d3_mod_int("fps_cap", -1);
     if (cap < 0)
     {
-        const char * env = getenv("D3_FPS_CAP");
-        cap = env && *env ? atoi(env) : D3_MOD_FPS_CAP;
-        if (cap < 0)
-        {
-            cap = d3_vsync() ? 0 : 60;  // the display paces, or the Switch's 60
-        }
+        cap = d3_vsync() ? 0 : 60;  // the display paces, or the Switch's 60
+    }
+    if (cap != last)
+    {
+        last = cap;
         if (cap)
         {
             fprintf(stderr, "present: paced at %d frames a second\n", cap);

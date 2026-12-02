@@ -8,8 +8,8 @@
 // chain, reading the picture and the scene's depth buffer (the last depth target the game
 // drew with, which the HUD pass only clears later), with the main camera's projection.
 //
-// The filters can be changed while the game runs. <save>/filters.txt, written by the Mods
-// page's Filters tab (tools/mods.py), holds one setting per line, "name value":
+// The filters can be changed while the game runs, from the Mods menu's Picture page: each is
+// a setting (src/compat/d3_mod_settings.h) named filter_<name>:
 //   look       none, vivid, gritty, noir, sepia, warm, cold or bleach (a colour grade)
 //   strength   how much of the look, 0 to 1
 //   vignette, grain, fringe (colour fringing at the edges), crt (scanlines)   0 to 1
@@ -21,7 +21,7 @@
 //   outline    0 to 1: dark lines where the depth jumps, a cel-shaded look
 //   retro      1: the Darkening of Tristram's Diablo 1 look everywhere (see below)
 //   upscale    1: Apple's MetalFX upscaler from the game's picture to the window's size
-// Missing names are off. The file is read again within a second of changing.
+// Unset ones are off.
 //
 // retro: 2.7.7 still has the 2017 anniversary event's filter, which the Darkening of
 // Tristram dungeon switches on through its weather (its colour grading's fRetro): low
@@ -74,47 +74,38 @@ float sClamp(float f, float lo, float hi)
     return f < lo ? lo : f > hi ? hi : f;
 }
 
-void sRead(const char * szPath)
+const char * const kNames[] = {"look", "strength", "vignette", "grain", "fringe", "crt", "pixel", "tiltshift", "ao", "fog",
+                               "outline", "retro", "upscale"};
+
+void sSet(D3SceneFilters & t, bool & bRetro, const char * szName, const char * szValue)
 {
-    D3SceneFilters t = {};
-    t.strength = 1.0f;
-    bool bRetro = false;
-    if (FILE * ptFile = fopen(szPath, "rb"))
+    const float f = static_cast<float>(atof(szValue));
+    if (strcmp(szName, "look") == 0)
     {
-        char szLine[128];
-        while (fgets(szLine, sizeof szLine, ptFile))
+        for (int i = 0; i < 8; i++)
         {
-            char szName[32], szValue[32];
-            if (sscanf(szLine, "%31s %31s", szName, szValue) != 2)
+            if (strcmp(szValue, kLooks[i]) == 0)
             {
-                continue;
+                t.look = i;
             }
-            const float f = static_cast<float>(atof(szValue));
-            if (strcmp(szName, "look") == 0)
-            {
-                for (int i = 0; i < 8; i++)
-                {
-                    if (strcmp(szValue, kLooks[i]) == 0)
-                    {
-                        t.look = i;
-                    }
-                }
-            }
-            else if (strcmp(szName, "strength") == 0) t.strength = sClamp(f, 0, 1);
-            else if (strcmp(szName, "vignette") == 0) t.vignette = sClamp(f, 0, 1);
-            else if (strcmp(szName, "grain") == 0) t.grain = sClamp(f, 0, 1);
-            else if (strcmp(szName, "fringe") == 0) t.fringe = sClamp(f, 0, 1);
-            else if (strcmp(szName, "crt") == 0) t.crt = sClamp(f, 0, 1);
-            else if (strcmp(szName, "pixel") == 0) t.pixel = f >= 2 ? sClamp(f, 2, 8) : 0;
-            else if (strcmp(szName, "tiltshift") == 0) t.tiltshift = sClamp(f, 0, 1);
-            else if (strcmp(szName, "ao") == 0) t.ao = sClamp(f, 0, 1);
-            else if (strcmp(szName, "fog") == 0) t.fog = sClamp(f, 0, 1);
-            else if (strcmp(szName, "outline") == 0) t.outline = sClamp(f, 0, 1);
-            else if (strcmp(szName, "retro") == 0) bRetro = f != 0;
-            else if (strcmp(szName, "upscale") == 0) t.upscale = f != 0;
         }
-        fclose(ptFile);
     }
+    else if (strcmp(szName, "strength") == 0) t.strength = *szValue ? sClamp(f, 0, 1) : 1.0f;
+    else if (strcmp(szName, "vignette") == 0) t.vignette = sClamp(f, 0, 1);
+    else if (strcmp(szName, "grain") == 0) t.grain = sClamp(f, 0, 1);
+    else if (strcmp(szName, "fringe") == 0) t.fringe = sClamp(f, 0, 1);
+    else if (strcmp(szName, "crt") == 0) t.crt = sClamp(f, 0, 1);
+    else if (strcmp(szName, "pixel") == 0) t.pixel = f >= 2 ? sClamp(f, 2, 8) : 0;
+    else if (strcmp(szName, "tiltshift") == 0) t.tiltshift = sClamp(f, 0, 1);
+    else if (strcmp(szName, "ao") == 0) t.ao = sClamp(f, 0, 1);
+    else if (strcmp(szName, "fog") == 0) t.fog = sClamp(f, 0, 1);
+    else if (strcmp(szName, "outline") == 0) t.outline = sClamp(f, 0, 1);
+    else if (strcmp(szName, "retro") == 0) bRetro = f != 0;
+    else if (strcmp(szName, "upscale") == 0) t.upscale = f != 0;
+}
+
+void sTake(const D3SceneFilters & t, bool bRetro)
+{
     const bool bChanged = memcmp(&t, &sgtFilters, sizeof t) != 0 || bRetro != sgbRetro;
     sgtFilters = t;
     sgbRetro = bRetro;
@@ -126,28 +117,75 @@ void sRead(const char * szPath)
                         "tilt-shift %.2f, ao %.2f, fog %.2f, outline %.2f, retro %s, upscale %s\n",
                 kLooks[t.look], t.strength, t.vignette, t.grain, t.fringe, t.crt, t.pixel, t.tiltshift, t.ao, t.fog,
                 t.outline, bRetro ? "on" : "off", t.upscale ? "on" : "off");
+        if (d3_set_upscale)
+        {
+            d3_set_upscale(t.upscale);
+        }
     }
 }
 
-// Reads filters.txt when it has changed (checked twice a second); D3_FILTERS, when set at
-// start-up, names another file to read instead (for captures).
+// The filter_<name> settings.
+void sReadSettings()
+{
+    D3SceneFilters t = {};
+    t.strength = 1.0f;
+    bool bRetro = false;
+    for (const char * szName : kNames)
+    {
+        char szKey[32];
+        snprintf(szKey, sizeof szKey, "filter_%s", szName);
+        sSet(t, bRetro, szName, d3_mod_str(szKey));
+    }
+    sTake(t, bRetro);
+}
+
+// A file of "name value" lines (D3_FILTERS, for captures).
+void sReadFile(const char * szPath)
+{
+    D3SceneFilters t = {};
+    t.strength = 1.0f;
+    bool bRetro = false;
+    if (FILE * ptFile = fopen(szPath, "rb"))
+    {
+        char szLine[128];
+        while (fgets(szLine, sizeof szLine, ptFile))
+        {
+            char szName[32], szValue[32];
+            if (sscanf(szLine, "%31s %31s", szName, szValue) == 2)
+            {
+                sSet(t, bRetro, szName, szValue);
+            }
+        }
+        fclose(ptFile);
+    }
+    sTake(t, bRetro);
+}
+
+// Reads the settings when they have changed; D3_FILTERS, when set at start-up, names a file
+// to read instead (for captures), read again when it changes (checked twice a second).
 void sUpdate()
 {
     static unsigned s_nCalls;
-    static std::string s_sPath;
+    static const char * szEnv = getenv("D3_FILTERS");
+    if (!szEnv || !*szEnv)
+    {
+        static unsigned s_nGeneration = ~0u;
+        const unsigned nGeneration = d3_mod_generation();
+        if (nGeneration != s_nGeneration)
+        {
+            s_nGeneration = nGeneration;
+            sReadSettings();
+        }
+        return;
+    }
     static time_t s_tLast = -1;
     static long s_nLastNs = -1;
-    if (s_sPath.empty())
-    {
-        const char * szEnv = getenv("D3_FILTERS");
-        s_sPath = szEnv && *szEnv ? szEnv : std::string(d3_save_dir()) + "/filters.txt";
-    }
     if (s_nCalls++ % 30 != 0)
     {
         return;
     }
     struct stat st;
-    const bool bExists = stat(s_sPath.c_str(), &st) == 0;
+    const bool bExists = stat(szEnv, &st) == 0;
     const time_t tNow = bExists ? st.st_mtimespec.tv_sec : 0;
     const long nNowNs = bExists ? st.st_mtimespec.tv_nsec : 0;
     if (tNow == s_tLast && nNowNs == s_nLastNs)
@@ -156,11 +194,7 @@ void sUpdate()
     }
     s_tLast = tNow;
     s_nLastNs = nNowNs;
-    sRead(s_sPath.c_str());
-    if (d3_set_upscale)
-    {
-        d3_set_upscale(sgtFilters.upscale);
-    }
+    sReadFile(szEnv);
 }
 
 // The Darkening of Tristram dungeon's weather (p43_AD_Cathedral_Level_01's): its colour

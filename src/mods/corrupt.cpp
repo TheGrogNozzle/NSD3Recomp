@@ -476,6 +476,10 @@ BOOL D3ModCorruptItem(Player & tPlayer, const ACDID * arItems, int32 nItems, ACD
 
 void D3ModCorruptExtendTable(GameBalanceDefinition * pdefGB, int32 & nCount, void *& pTable)
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return;
+    }
     if (pdefGB->eGameBalanceType == GB_AFFIXES_TYPE && !gAffixes)
     {
         AddAffixes(pdefGB, nCount, pTable);
@@ -490,6 +494,10 @@ void D3ModCorruptExtendTable(GameBalanceDefinition * pdefGB, int32 & nCount, voi
 // game has no name for: "[symbol not found]". Only the corrupt recipe has such an action.
 const char * D3ModCorruptString(SNO snoStringList, const char * szLabel)
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return NULL;
+    }
     if (!szLabel || szLabel[0] != '[' || strncmp(szLabel, "[symbol not found]", 18) != 0)
     {
         return NULL;
@@ -509,6 +517,10 @@ const char * D3ModCorruptString(SNO snoStringList, const char * szLabel)
 
 BOOL D3ModCorruptItem(Player & tPlayer, const ACDID * arItems, int32 nItems, ACDID & idKeep, ACDID & idNew, GameError & eError)
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return FALSE;
+    }
     ActorCommonData * ptItem = NULL;
     for (int32 i = 0; i < nItems && !ptItem; i++)
     {
@@ -613,6 +625,10 @@ void TestItem(Player & tPlayer, ActorCommonData & tHero)
 
 void D3ModCorruptOnHit(ActorCommonData & tAttacker, ActorCommonData & tTarget, float flProcScalar, SNO snoPower)
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return;
+    }
     static bool busy = false;
     if (busy || gWorn.empty() || !tTarget.IsMonster() || !tTarget.IsAlive() || IsBossPower(snoPower))
     {
@@ -649,6 +665,10 @@ void D3ModCorruptOnHit(ActorCommonData & tAttacker, ActorCommonData & tTarget, f
 // One orange line under the item's properties: which boss's skill it carries.
 void D3ModCorruptTooltip(const ActorCommonData & tItem, CRefString & sText)
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return;
+    }
     int i = SkillOf(tItem);
     if (i < 0)
     {
@@ -665,6 +685,10 @@ void D3ModCorruptTooltip(const ActorCommonData & tItem, CRefString & sText)
 namespace UIInventory { namespace Console {
 void D3ModCorruptTooltip(const ActorCommonData & tItem, CRefString & sText)
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return;
+    }
     ::D3ModCorruptTooltip(tItem, sText);
 }
 } }
@@ -780,6 +804,10 @@ void TestTransmute(Player & tPlayer, ActorCommonData & tHero)
 
 void D3ModCorruptUpdate()
 {
+    if (!d3_mod_start_on("corrupt"))
+    {
+        return;
+    }
     FindWorn();
     if (!*TestMode())
     {

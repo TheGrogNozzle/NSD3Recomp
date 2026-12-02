@@ -115,7 +115,7 @@ up to 43 played at once.
 
 Done. Each user's save folder (`save/2.7.7/<user>/`) holds the account, profile,
 settings (`prefs.dat`) and one file per hero, and they load back in on the next start.
-Window mode and picture filters are kept there too.
+Window mode and the mods' settings (`mods.txt`) are kept there too.
 
 - [ ] Decide whether Switch save files can be imported
 
@@ -128,7 +128,7 @@ Window mode and picture filters are kept there too.
   players' own, and a VPN
 - [x] Resolution and frame-rate options beyond the Switch's
 - [x] Mouse and keyboard alongside the controller (Mouse mod)
-- [x] A page for choosing mods and building with them (`Mods.command`)
+- [x] Mods switched in the game, from a Mods menu on the pause menu (F8), and saved per save folder; the `Mods.command` page that chose them at build time is deprecated
 - [ ] A full act played without a crash, recorded
 - [ ] Crash reports written to a local file (today they go to the terminal)
 - [ ] macOS app bundle; first-run screen that asks for the game folder

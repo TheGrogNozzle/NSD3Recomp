@@ -92,6 +92,7 @@ include(cmake/DecompSources.cmake)
 file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/audio.cpp
+    src/host/mod_settings.cpp
     src/gfx/*.mm)
 # The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the
 # Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
@@ -199,61 +200,53 @@ else()
     endif()
 endif()
 set_target_properties(d3_platform PROPERTIES CXX_STANDARD 17)
-# D3_MOD_FPS=1 shows a frame-rate counter in the window's corner (src/gfx/metal/nvn_metal.mm);
-# D3_FPS=1 or 0 when starting the game shows or hides it whatever the build says.
+# Mods of the platform layer. As with the game's mods (cmake/DecompSources.cmake), each
+# D3_MOD_* option is only its setting's starting value; the game's Mods menu changes it.
+# D3_MOD_FPS=1 (setting fps) shows a frame-rate counter in the window's corner
+# (src/gfx/metal/nvn_metal.mm); D3_FPS=1 or 0 when starting the game shows or hides it.
 set(D3_MOD_FPS "" CACHE STRING "Mod: frame-rate counter; 1 to turn on, empty for off")
-if(D3_MOD_FPS)
-    message(STATUS "Mod: frame-rate counter")
-    target_compile_definitions(d3_platform PRIVATE D3_MOD_FPS=1)
-endif()
-# D3_MOD_FPS_CAP=N paces presenting at N frames a second instead of the Switch's 60
-# (src/gfx/null/nvn_null.cpp); 0 leaves only the game's own limit of 150. D3_FPS_CAP=N when
-# starting the game overrides it.
+# D3_MOD_FPS_CAP=N (setting fps_cap) paces presenting at N frames a second instead of the
+# Switch's 60 (src/gfx/null/nvn_null.cpp); 0 leaves only the game's own limit of 150.
+# D3_FPS_CAP=N when starting the game overrides it.
 set(D3_MOD_FPS_CAP "" CACHE STRING "Mod: frame-rate cap; empty for the Switch's 60, 0 for none")
-if(D3_MOD_FPS_CAP MATCHES "^[0-9]+$")
-    message(STATUS "Mod: frame-rate cap ${D3_MOD_FPS_CAP}")
-    target_compile_definitions(d3_platform PRIVATE D3_MOD_FPS_CAP=${D3_MOD_FPS_CAP})
-elseif(D3_MOD_FPS_CAP)
+if(D3_MOD_FPS_CAP AND NOT D3_MOD_FPS_CAP MATCHES "^[0-9]+$")
     message(FATAL_ERROR "D3_MOD_FPS_CAP must be a number")
 endif()
-# D3_MOD_LAN=1 turns on the game's local wireless play (Network Settings > Local
-# Communication) between copies of the game on one LAN or VPN (src/nn/ldn/ldn.cpp); off,
-# local wireless stays unavailable. D3_LDN_PEERS names hosts a scan cannot reach by
-# broadcast.
+# D3_MOD_LAN=1 (setting lan, at the next start) turns on the game's local wireless play
+# (Network Settings > Local Communication) between copies of the game on one LAN or VPN
+# (src/nn/ldn/ldn.cpp); off, local wireless stays unavailable. D3_LDN_PEERS names hosts a
+# scan cannot reach by broadcast.
 set(D3_MOD_LAN "" CACHE STRING "Mod: local co-op over the LAN; 1 to turn on, empty for off")
-if(D3_MOD_LAN)
-    message(STATUS "Mod: local co-op over the LAN")
-    target_compile_definitions(d3_platform PRIVATE D3_MOD_LAN=1)
-endif()
 # Local co-op tells Switch builds and PS4-only builds apart (they number the game's data
 # differently and cannot play together).
 if(D3_NO_SWITCH)
     target_compile_definitions(d3_platform PRIVATE D3_NO_SWITCH=1)
 endif()
-# D3_MOD_VSYNC=1 presents in step with the display (src/gfx/metal/nvn_metal.mm), which then
-# paces the game at its refresh rate; D3_VSYNC=1 or 0 when starting the game overrides it.
+# D3_MOD_VSYNC=1 (setting vsync) presents in step with the display (src/gfx/metal/nvn_metal.mm),
+# which then paces the game at its refresh rate; D3_VSYNC=1 or 0 when starting the game
+# overrides it.
 set(D3_MOD_VSYNC "" CACHE STRING "Mod: vsync; 1 to turn on, empty for off")
-if(D3_MOD_VSYNC)
-    message(STATUS "Mod: vsync")
-    target_compile_definitions(d3_platform PRIVATE D3_MOD_VSYNC=1)
-endif()
-# D3_MOD_GRAPHICS (set in cmake/DecompSources.cmake): the choices the Metal renderer
-# (src/gfx/metal/nvn_metal.mm) draws:
+# D3_MOD_GRAPHICS (set in cmake/DecompSources.cmake): the choices the renderer draws:
 #   Anisotropic    16x anisotropic filtering, so slanted textures such as the floor stay sharp;
 #   TextureDetail  textures use a sharper mip level (a bias of -0.5);
 #   Sharpen        a sharpening filter on the finished picture.
-if(D3_MOD_GRAPHICS)
-    message(STATUS "Mod: graphics ${D3_MOD_GRAPHICS}")
-    if("Anisotropic" IN_LIST _gfx_options)
-        target_compile_definitions(d3_platform PRIVATE D3_MOD_GFX_ANISOTROPY=16)
-    endif()
-    if("TextureDetail" IN_LIST _gfx_options)
-        target_compile_definitions(d3_platform PRIVATE D3_MOD_GFX_MIP_BIAS=-0.5f)
-    endif()
-    if("Sharpen" IN_LIST _gfx_options)
-        target_compile_definitions(d3_platform PRIVATE D3_MOD_GFX_SHARPEN=0.6f)
-    endif()
-endif()
+# The first two apply at the next start, Sharpen at once.
+
+# The mods' settings start from the D3_MOD_* options' values (src/host/mod_settings.cpp);
+# the game's Mods menu changes them from there, in <save>/mods.txt.
+set(_mod_defaults "")
+foreach(_name RUN_SPEED RENDER_SIZE FILTERS GRAPHICS CAMERA_DISTANCE CHASE_CAMERA SEASON
+        CONTROLLER_ICONS CHEATS LOAD_WORLD BLIZZCON DEV_TOOLS MOUSE VENDOR EXCLUSIVES PVP CORRUPT
+        EVENTS WORLD_BOSS_MINUTES THEME CHALLENGE QOL ANCIENTS ITEM_LEVEL LOOT FPS FPS_CAP LAN VSYNC)
+    string(TOLOWER "${_name}" _key)
+    set(_value "${D3_MOD_${_name}}")
+    string(REPLACE "\\" "\\\\" _value "${_value}")
+    string(REPLACE "\"" "\\\"" _value "${_value}")
+    string(APPEND _mod_defaults "    {\"${_key}\", \"${_value}\"},\n")
+endforeach()
+file(WRITE "${CMAKE_BINARY_DIR}/generated/mod_defaults.inc.new" "${_mod_defaults}")
+configure_file("${CMAKE_BINARY_DIR}/generated/mod_defaults.inc.new" "${CMAKE_BINARY_DIR}/generated/mod_defaults.inc" COPYONLY)
+set_property(SOURCE src/host/mod_settings.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${CMAKE_BINARY_DIR}/generated")
 
 # Data that exists in the original program but that the decomp does not define yet,
 # written out as C from the player's own dump. The output is game content and stays

@@ -26,6 +26,7 @@
 // player hosts. The game's own traffic is encrypted by DemonWare (DTLS with a key in the
 // advertised party data); the control messages here are not, so this is for networks the
 // players trust. Every message is checked for size and form before it is used.
+#include "compat/d3_mod_settings.h"
 #include "nn/nn_types.h"
 #include "ldn_lan.h"
 
@@ -1083,10 +1084,12 @@ bool operator==(Ipv4Address left, Ipv4Address right)
 
 Result Initialize()
 {
-#ifndef D3_MOD_LAN
-    // Without the mod (D3_MOD_LAN) local wireless stays unavailable, as before.
-    return Unavailable();
-#endif
+    // Without the mod (the lan setting, as the game started) local wireless stays
+    // unavailable, as before.
+    if (!d3_mod_start_on("lan"))
+    {
+        return Unavailable();
+    }
     if (!StartSockets())
     {
         return Unavailable();

@@ -25,6 +25,10 @@ BOOL SItemCrafting_TryUnlockSecondaryTransmogs(GBID gbidTransmog, Player & tPlay
 // DecompSources.cmake).
 void D3ModExclusivesOnJoin(Player & tPlayer)
 {
+    if (!d3_mod_on("exclusives"))
+    {
+        return;
+    }
     const GBID gbidPlan = StringToGBID("X1_PromoTransmogPlan_03");
     if (gbidPlan == GBID_NONE)
     {

@@ -18,6 +18,7 @@
 //
 // The entry points keep the Metal driver's names (d3_nvn_metal_overrides, ..._start),
 // which the do-nothing driver (../null/nvn_null.cpp) looks for.
+#include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
 #include "host/window.h"
 
@@ -998,12 +999,9 @@ void ClearDepthStencil(void * cb, float depth, int depthMask, int stencil, int s
 
 // ---- samplers and the tables that number textures and samplers ----
 
-#ifndef D3_MOD_GFX_ANISOTROPY
-#define D3_MOD_GFX_ANISOTROPY 0
-#endif
-#ifndef D3_MOD_GFX_MIP_BIAS
-#define D3_MOD_GFX_MIP_BIAS 0.0f
-#endif
+// The Graphics mod's choices as the game started (the graphics setting).
+#define D3_MOD_GFX_ANISOTROPY (d3_mod_start_has("graphics", "Anisotropic") ? 16 : 0)
+#define D3_MOD_GFX_MIP_BIAS (d3_mod_start_has("graphics", "TextureDetail") ? -0.5f : 0.0f)
 
 void SamplerBuilderSetDefaults(SamplerDesc * b)
 {

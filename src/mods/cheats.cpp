@@ -1,13 +1,13 @@
-// The Cheats mod (D3_MOD_CHEATS): level the hero, add paragon levels and give items, for
-// testing. Compiled into the game only when the mod is on; the decomp's SGame.cpp is
-// patched to call D3ModCheatsUpdate() once per server update, right after the game's own
-// Lua scripts run, so everything here happens on the server's thread through the same
-// functions quest scripts use (ExperienceGrantDirectly, ItemGiveToPlayer).
+// The Cheats mod: level the hero, add paragon levels and give items, for testing. The
+// decomp's SGame.cpp is patched to call D3ModCheatsUpdate() once per server update, right
+// after the game's own Lua scripts run, so everything here happens on the server's thread
+// through the same functions quest scripts use (ExperienceGrantDirectly, ItemGiveToPlayer).
 //
-// Requests come from two places:
+// Requests come from three places:
 //   F1 / F2 / F3 in the game window level to the cap / add 100 paragon levels / add 10
-//                                   million gold
-//   <save>/cheats/commands.txt      written by the Mods page (tools/mods.py), one per line:
+//                                   million gold, with the cheats setting on (D3_MOD_CHEATS)
+//   the Mods menu's Cheats page     (src/mods/designer_menu.inc, D3ModCheatsQueue)
+//   <save>/cheats/commands.txt      for scripts and tests, one per line:
 //       level <n>          raise the hero to level n (at most the level cap)
 //       paragon <n>        add n paragon levels (needs the level cap)
 //       item <name> [n]    give n (default 1) of the item with that GameBalance name
@@ -33,11 +33,8 @@
 //                          put the hero next to the nearest living monster it has not
 //                          been sent to yet, once or every so many seconds (a tour of a
 //                          level's monsters, for pictures)
-//       armory <1-5> [equip]
-//                          fill that armory slot from the page's loadout (armory.inc)
-//       armory list        list the hero's armory again
 // The game answers in <save>/cheats/status.json and lists every item, with its in-game
-// name, in <save>/cheats/items.json for the page's item picker.
+// name, in <save>/cheats/items.json.
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/Definitions/GameBalanceDefinition.h"
 #include "X/Common/Items.h"
@@ -94,12 +91,6 @@ BOOL ScenesCommonNavMeshNodeFromPlace(const WorldPlace & tPlace, NavMeshHandle *
 void ACDsIntersectSphere(const WorldPlace & tPlace, const WorldDistance wdRadius, const ACDID idACDIgnore, XPooledDataIDList & listACDs, uint32 dwSphereTreeFlags);  // X/Common/Actors/ActorCollision.cpp
 BOOL ACDWarpToACD(ActorCommonData & tACDToWarp, const ActorCommonData & tACDTarget, const PlayerWarpReason eReason, float flMinWarpRadius);  // X/Server/AI/ActorAI.cpp
 
-// The armory (armory.inc).
-void SPlayerLoadout_Equip(Player & tPlayer, int32 nLoadoutIndex);                                  // X/Server/SPlayer.cpp
-void PlayerSendHeroStateLoadoutToClient(Player & tPlayer, int32 nLoadoutIndex, BOOL bOnSave);     // X/Server/SPlayer.cpp
-void PlayerLoadoutItemUpdate(LoadoutItemData & tLoadoutItem, const ActorCommonData & tACDItem);     // X/Common/Player.cpp
-void PlayerLoadoutPotionUpdate(LoadoutPotionData & tLoadoutPotion, const ActorCommonData & tACDItem);  // X/Common/Player.cpp
-BOOL PlayerLoadoutItemIsInValidInventorySlot(const ActorCommonData & tACDItem, ACDID idACDPlayer);  // X/Common/Player.cpp
 BOOL ItemMeetsOwnerClassRestrictions(const GBID gbidItem, const PlayerClass ePlayerClass, BOOL bCheckLegendaryClassDropWeight);  // X/Common/Items.cpp
 BOOL ItemCanExtractLegendaryPower(GBID gbidItem);           // X/Common/Items.cpp
 LegendaryPowerSlotType ItemGetLegendaryPowerSlot(GBID gbidItem);  // X/Common/Items.cpp
@@ -544,7 +535,6 @@ void Fight(ActorCommonData & tHero, const char * szA, const char * szB, float fl
     fprintf(stderr, "cheats: fight %s (%d) against %s (%d)\n", szA, (int)idA, szB, (int)idB);
 }
 
-#include "armory.inc"
 
 // goto: put the hero next to the nearest living monster within 600 yards that it has not
 // been sent to yet (so a repeated goto tours a level's monsters); false when there is none.
@@ -612,15 +602,6 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     {
         gGotoEvery = (unsigned)nValue * 60;
         Goto(tACD);
-    }
-    else if (strcmp(szLine, "armory list") == 0)
-    {
-        WriteLoadouts(tPlayer, tACD);
-        Say("listed the hero's armory");
-    }
-    else if (sscanf(szLine, "armory %d %15s", &nValue, szWord) >= 1)
-    {
-        ApplyLoadout(tPlayer, tACD, nValue, strcmp(szWord, "equip") == 0);
     }
     else if (sscanf(szLine, "cache %d %d", &nAct, &nValue) >= 1)
     {
@@ -858,9 +839,6 @@ unsigned long long D3ModRulesApply(unsigned long long uFlags)
     return (uFlags | gRulesOn.load(std::memory_order_relaxed)) & ~gRulesOff.load(std::memory_order_relaxed);
 }
 
-// The designer menu (designer_menu.inc) asks whether the cheats are built in.
-bool D3ModCheatsOn() { return true; }
-
 // Any thread: run a command line at the next server update.
 void D3ModCheatsQueue(const char * szLine)
 {
@@ -876,7 +854,6 @@ void D3ModCheatsUpdate()
     {
         listed = true;
         WriteItemList();
-        WriteArmoryList();
     }
 
     if (updates % 30 == 0)
@@ -903,15 +880,12 @@ void D3ModCheatsUpdate()
         gGotoEvery = 0;
     }
 
-    static ACDID idListedHero = ACDID_INVALID;
-    if (idListedHero != ptACD->id)
-    {
-        idListedHero = ptACD->id;
-        WriteLoadouts(*ptPlayer, *ptACD);
-    }
-
     bool changed = false;
     int hotkeys = d3_hotkeys_take();
+    if (!d3_mod_on("cheats"))
+    {
+        hotkeys = 0;  // the keys are the cheats setting's; the Mods menu works either way
+    }
     if (hotkeys & D3_HOTKEY_LEVEL_MAX)
     {
         RaiseLevel(*ptACD, 70);

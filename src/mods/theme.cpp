@@ -1,4 +1,4 @@
-// Season themes offline (D3_MOD_THEME). On the Switch, 2.7.7's season themes are
+// Season themes offline (the theme setting, D3_MOD_THEME). On the Switch, 2.7.7's season themes are
 // "community buffs": Blizzard's lobby served a Config.txt with keys such as
 // CommunityBuffSoulShards "1" and an event window, and the game (X/Common/CommunityBuffs.cpp)
 // read them into its buff table, stored them in the Perk cvars, and the server put the
@@ -7,21 +7,20 @@
 // them, as LobbyService::Idle does when an event window opens, and gives the buffs to the
 // heroes already in the game (the game gives them to a hero when it joins).
 //
-// D3_MOD_THEME_KEYS is the comma-separated list of buff names (the part after
-// "CommunityBuff"), e.g. "ShadowClones,FourthKanaisCubeSlot". The name "Season" stands for
-// the theme of season D3_MOD_THEME_SEASON (the season mod's number), from the table below;
-// "Pick" starts with no theme. The buffs apply to every hero, not only seasonal ones. In
+// The theme setting is a season number (14 to 37), "off", or the comma-separated list of
+// buff names (the part after "CommunityBuff"), e.g. "ShadowClones,FourthKanaisCubeSlot".
+// The name "Season" stands for the theme of the season the season mod made active, from
+// the table below; "Pick" is no theme. The events setting's DoubleBloodShards and
+// DoubleRiftKeystones are buffs too, and come with every theme. The buffs apply to every hero, not only seasonal ones. In
 // 2.7.7, Dark Alchemy (the Altar of Rites) and Nesting Portals are always on while any
 // community event runs, so they come with every theme.
 //
-// The theme can be changed while the game runs. A request is a season number (14 to 37),
-// "off", "default" (the build's theme) or buff names as above, and comes from:
-//   <save>/theme/request.txt   written by the Mods page's Season theme tab (tools/mods.py)
-//   D3ModThemeRequest()        the designer menu's Game page (src/mods/designer_menu.inc)
-// A switch takes the old theme's powers off every hero and puts the new ones on, through
-// the server's own SPlayerApplyPerkBuffs. The choice is kept in <save>/theme/theme.txt and
-// comes back at the next start; "default" forgets it. The game lists the themes in
-// <save>/theme/themes.json and answers in <save>/theme/status.json.
+// The theme can be changed while the game runs, from the Mods menu (src/mods/designer_menu.inc),
+// which sets the theme setting; "default" goes back to the build's. (A request in
+// <save>/theme/request.txt, as the old Mods page wrote, sets it too.) A switch takes the old
+// theme's powers off every hero and puts the new ones on, through the server's own
+// SPlayerApplyPerkBuffs. The game lists the themes in <save>/theme/themes.json and answers in
+// <save>/theme/status.json.
 #include "X/Common/CommunityBuffs.h"
 #include "X/Client/Definitions/PreferencesDefinition.h"
 #include "X/Common/ActorCommonData.h"
@@ -41,15 +40,8 @@
 #include <mutex>
 #include <string>
 
-#ifndef D3_MOD_THEME_KEYS
-#define D3_MOD_THEME_KEYS ""
-#endif
-#ifndef D3_MOD_THEME_EVENT_KEYS
-#define D3_MOD_THEME_EVENT_KEYS ""  // the events mod's buffs (DoubleBloodShards...), on with every theme
-#endif
-#ifndef D3_MOD_THEME_SEASON
-#define D3_MOD_THEME_SEASON 0
-#endif
+// The season the season mod made active (0 for none).
+#define D3_MOD_THEME_SEASON d3_mod_start_int("season", 0)
 
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 void SPlayerApplyPerkBuffs(ActorCommonData & tACDPlayer);  // X/Server/SPlayer.cpp
@@ -117,8 +109,6 @@ const GlobalSNO sareThemePowers[] = {
     GLOBALSNO_UNK_1560, GLOBALSNO_UNK_1561, GLOBALSNO_UNK_1562, GLOBALSNO_UNK_1563,
 };
 
-std::mutex sgLock;
-std::string sgsQueued;        // from D3ModThemeRequest, any thread
 std::string sgsCurrent;       // the request in force, as asked for
 std::string sgsCurrentKeys;   // and its buff names
 
@@ -165,14 +155,24 @@ std::string sTrim(const std::string & s)
     return nStart == std::string::npos ? std::string() : s.substr(nStart, nEnd - nStart + 1);
 }
 
+// The events setting's community buffs, which come with every theme.
+std::string sEventKeys()
+{
+    std::string s;
+    for (const char * szName : {"DoubleBloodShards", "DoubleRiftKeystones"})
+    {
+        if (d3_mod_has("events", szName))
+        {
+            s += (s.empty() ? "" : ",") + std::string(szName);
+        }
+    }
+    return s;
+}
+
 // A request's buff names, or false when it is not one this understands.
 bool sResolve(const std::string & sRequest, std::string & sKeys)
 {
     std::string s = sTrim(sRequest);
-    if (s == "default")
-    {
-        s = D3_MOD_THEME_KEYS;
-    }
     if (s.empty() || s == "off" || s == "Off" || s == "Pick")
     {
         sKeys.clear();
@@ -268,7 +268,6 @@ void sWriteStatus(const std::string & sMessage)
                         ",\n  \"request\": " + sJson(sRequest) +
                         ",\n  \"season\": " + std::to_string(!sRequest.empty() && isdigit((unsigned char)sRequest[0]) ? atoi(sRequest.c_str()) : 0) +
                         ",\n  \"buffs\": " + sJson(sgsCurrentKeys) +
-                        ",\n  \"default\": " + sJson(D3_MOD_THEME_KEYS) +
                         ",\n  \"message\": " + sJson(sMessage) + "\n}\n";
     sWriteFile(sFolder() + "/status.json", sText);
 }
@@ -305,7 +304,8 @@ void sApply(const std::string & sKeys)
 
     // The text Config.txt would hold: one 'key "value"' line per buff.
     std::string sConfig;
-    std::string sAll = sKeys + "," + D3_MOD_THEME_EVENT_KEYS;
+    const std::string sEvents = sEventKeys();
+    std::string sAll = sKeys + "," + sEvents;
     size_t nAt = 0;
     while (nAt < sAll.size())
     {
@@ -342,12 +342,12 @@ void sApply(const std::string & sKeys)
         }
     }
     fprintf(stderr, "theme: community buffs on: %s%s%s (event %s)\n", sKeys.empty() ? "none" : sKeys.c_str(),
-            *D3_MOD_THEME_EVENT_KEYS ? ", events " : "", D3_MOD_THEME_EVENT_KEYS,
+            sEvents.empty() ? "" : ", events ", sEvents.c_str(),
             bEvent ? "active" : "inactive");
 }
 
-// Switches to a request; bKeep stores it for the next start.
-void sSwitch(const std::string & sRequest, bool bKeep)
+// Switches to a request (the theme setting's value).
+void sSwitch(const std::string & sRequest)
 {
     std::string sKeys;
     if (!sResolve(sRequest, sKeys))
@@ -357,39 +357,21 @@ void sSwitch(const std::string & sRequest, bool bKeep)
         return;
     }
     sApply(sKeys);
-    sgsCurrent = sTrim(sRequest) == "default" ? std::string(D3_MOD_THEME_KEYS) : sTrim(sRequest);
+    sgsCurrent = sTrim(sRequest);
     sgsCurrentKeys = sKeys;
     std::string sName = sDescribe(sgsCurrent == "Season" && D3_MOD_THEME_SEASON ? std::to_string(D3_MOD_THEME_SEASON) : sgsCurrent, sKeys);
     fprintf(stderr, "theme: now %s\n", sName.c_str());
-    if (bKeep)
-    {
-        std::string sPath = sFolder() + "/theme.txt";
-        if (sTrim(sRequest) == "default")
-        {
-            remove(sPath.c_str());
-        }
-        else
-        {
-            sWriteFile(sPath, sgsCurrent + "\n");
-        }
-    }
     sWriteStatus("Theme: " + sName + ".");
 }
 
 }  // namespace
 
-// The designer menu (designer_menu.inc) asks whether the theme mod is built in.
-bool D3ModThemeOn() { return true; }
-
-// The designer menu's requests (any thread); the next server update applies them.
+// The Mods menu's requests (any thread): the setting changes, and the next server update
+// applies it.
 void D3ModThemeRequest(const char * szRequest)
 {
-    std::lock_guard<std::mutex> tLock(sgLock);
-    sgsQueued = szRequest ? szRequest : "";
-    if (sgsQueued.empty())
-    {
-        sgsQueued = "off";
-    }
+    std::string s = sTrim(szRequest ? szRequest : "");
+    d3_mod_set("theme", s == "default" ? "" : s.empty() ? "off" : s.c_str());
 }
 
 // Once per server player update (src/mods/hooks.cpp).
@@ -397,34 +379,19 @@ void D3ModThemeUpdate()
 {
     static bool bStarted = false;
     static int nLogIn = 2;  // updates until the hero is described
+    static std::string sApplied = "\x01";  // the theme and event buffs last applied
     if (!bStarted)
     {
         bStarted = true;
         sWriteThemes();
-        // The theme picked last time, else the build's.
-        std::string sKept = sReadLine(sFolder() + "/theme.txt");
-        std::string sKeys;
-        if (!sKept.empty() && sResolve(sKept, sKeys))
+        if (D3_MOD_THEME_SEASON)
         {
-            fprintf(stderr, "theme: keeping the theme picked last time, %s\n", sKept.c_str());
-            sSwitch(sKept, false);
-        }
-        else
-        {
-            if (D3_MOD_THEME_SEASON)
-            {
-                const SeasonTheme * ptTheme = sFindSeason(D3_MOD_THEME_SEASON);
-                fprintf(stderr, "theme: season %d's theme is %s\n", D3_MOD_THEME_SEASON, ptTheme ? ptTheme->szKeys : "none");
-            }
-            sSwitch("default", false);
+            const SeasonTheme * ptTheme = sFindSeason(D3_MOD_THEME_SEASON);
+            fprintf(stderr, "theme: season %d's theme is %s\n", D3_MOD_THEME_SEASON, ptTheme ? ptTheme->szKeys : "none");
         }
     }
 
     std::string sRequest;
-    {
-        std::lock_guard<std::mutex> tLock(sgLock);
-        sRequest.swap(sgsQueued);
-    }
     std::string sPath = sFolder() + "/request.txt";
     std::string sTaken = sPath + ".taken";
     if (rename(sPath.c_str(), sTaken.c_str()) == 0)
@@ -438,7 +405,13 @@ void D3ModThemeUpdate()
     }
     if (!sRequest.empty())
     {
-        sSwitch(sRequest, true);
+        D3ModThemeRequest(sRequest.c_str());
+    }
+    const std::string sWanted = std::string(d3_mod_str("theme")) + "|" + sEventKeys();
+    if (sWanted != sApplied)
+    {
+        sApplied = sWanted;
+        sSwitch(d3_mod_str("theme"));
         nLogIn = 2;
     }
 

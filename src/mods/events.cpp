@@ -1,4 +1,4 @@
-// Events offline (D3_MOD_EVENTS). On the Switch, Blizzard's lobby switched these on by
+// Events offline (the events setting, D3_MOD_EVENTS). On the Switch, Blizzard's lobby switched these on by
 // setting the game's "Perk" and "AnniversaryEvent" cvars; offline they keep their
 // defaults, so CMake changes the defaults instead (cmake/DecompSources.cmake):
 //
@@ -46,10 +46,14 @@ void D3ModEventsUpdate()
             (int)GameFlagIsSet("TotallyNotACowLevel"));
 }
 
-#if D3_MOD_SECRET_AREAS
 // Called from CustomLuaLoader (X/Server/LuaScript/LuaScript.cpp) before a script is loaded.
+// A script changed stays changed until the game is started again.
 void D3ModEventsScript(const ScriptDefinition * ptScriptDef)
 {
+    if (!d3_mod_has("events", "SecretAreas"))
+    {
+        return;
+    }
     const SNO snoDevHell = 222710;   // Script dev_hell_percent
     const SNO snoQAWell = 230287;    // Script QA_well_percent
     const SNO sno = ptScriptDef->tHeader.snoHandle;
@@ -85,4 +89,3 @@ void D3ModEventsScript(const ScriptDefinition * ptScriptDef)
     fprintf(stderr, "events: %s now always keeps its entrance (in adventure mode)\n",
             sno == snoDevHell ? "Development Hell" : "the Quality Well");
 }
-#endif

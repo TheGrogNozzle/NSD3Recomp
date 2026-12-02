@@ -38,9 +38,8 @@
 #ifndef D3_MOD_CHALLENGE_DIR
 #define D3_MOD_CHALLENGE_DIR "rift_data"
 #endif
-#ifndef D3_MOD_CHALLENGE_PICK
-#define D3_MOD_CHALLENGE_PICK "rotate"
-#endif
+// The challenge setting: "rotate", or the number of one file (any other value rotates).
+#define D3_MOD_CHALLENGE_PICK d3_mod_str("challenge")
 
 namespace {
 
@@ -113,7 +112,7 @@ void D3ModChallengeGetData(int32 nUserIndex, OnlineService::Callback<void (Stora
     uint32 uNumber = uLastReward + 1;
 
     std::string sFile;
-    if (strcmp(D3_MOD_CHALLENGE_PICK, "rotate") == 0)
+    if (atoi(D3_MOD_CHALLENGE_PICK) <= 0)
     {
         std::vector<std::string> arFiles = sChallengeFiles(sDir);
         if (!arFiles.empty())

@@ -74,7 +74,13 @@ void D3ModChaseCamera(CameraState & csThis)
         const char * sz = getenv("D3_CHASE_CAMERA");
         sgbOn = sz && atoi(sz) != 0;
     }
-    if (d3_hotkeys_take_mask(kHotkeyChaseCamera))
+    const bool bPressed = d3_hotkeys_take_mask(kHotkeyChaseCamera) != 0;
+    if (!d3_mod_on("chase_camera"))
+    {
+        sgbOn = false;  // the Mods menu turned the mod off
+        return;
+    }
+    if (bPressed)
     {
         sgbOn = !sgbOn;
         sgflLastTime = 0.0;  // start again behind the hero

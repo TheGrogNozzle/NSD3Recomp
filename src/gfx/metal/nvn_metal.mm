@@ -20,6 +20,7 @@
 //
 // Not done: stencil-cull criteria, scissor, 3D and array textures, texture views,
 // draws that are not indexed. D3_METAL_STATS=1 prints what was drawn and skipped.
+#include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
 #include "host/window.h"
 
@@ -820,16 +821,12 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
 
 // ---- samplers, and the tables that give textures and samplers their numbers ----
 
-// The Graphics mod (D3_MOD_GRAPHICS in CMakeLists.txt).
-#ifndef D3_MOD_GFX_ANISOTROPY
-#define D3_MOD_GFX_ANISOTROPY 0     // Anisotropic: 16
-#endif
-#ifndef D3_MOD_GFX_SHARPEN
-#define D3_MOD_GFX_SHARPEN 0.0f     // Sharpen: 0.6
-#endif
-#ifndef D3_MOD_GFX_MIP_BIAS
-#define D3_MOD_GFX_MIP_BIAS 0.0f    // TextureDetail: below 0 picks sharper mip levels
-#endif
+// The Graphics mod (the graphics setting, D3_MOD_GRAPHICS in cmake/DecompSources.cmake):
+// Anisotropic 16x and TextureDetail (below 0 picks sharper mip levels) as the game started,
+// Sharpen as it is now.
+#define D3_MOD_GFX_ANISOTROPY (d3_mod_start_has("graphics", "Anisotropic") ? 16 : 0)
+#define D3_MOD_GFX_SHARPEN (d3_mod_has("graphics", "Sharpen") ? 0.6f : 0.0f)
+#define D3_MOD_GFX_MIP_BIAS (d3_mod_start_has("graphics", "TextureDetail") ? -0.5f : 0.0f)
 
 void SamplerBuilderSetDefaults(SamplerDesc * b)
 {
@@ -2579,12 +2576,9 @@ const char * kPresentSource =
     "    return float4(c, 1.0);\n"
     "}\n";
 
-// D3_MOD_FPS (or D3_FPS=1 when starting the game; D3_FPS=0 hides it): frames per second,
+// The fps setting (D3_MOD_FPS; D3_FPS=1 or 0 when starting the game overrides it): frames per second,
 // the time per frame, and how much of it the game's own work (CPU) and the GPU took,
 // averaged over half a second. Also printed every ten seconds.
-#ifndef D3_MOD_FPS
-#define D3_MOD_FPS 0
-#endif
 struct FpsOverlay
 {
     uint32_t count;
@@ -2603,13 +2597,8 @@ double NowSeconds()
 
 bool FpsShown()
 {
-    static int shown = -1;
-    if (shown < 0)
-    {
-        const char * env = getenv("D3_FPS");
-        shown = env ? atoi(env) != 0 : D3_MOD_FPS;
-    }
-    return shown != 0;
+    static const char * env = getenv("D3_FPS");
+    return env ? atoi(env) != 0 : d3_mod_on("fps") != 0;
 }
 
 // Times one frame: called as the frame is presented (cpu: seconds since the last frame's
@@ -2913,6 +2902,14 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             [pass setViewport:(MTLViewport){static_cast<double>(fx), static_cast<double>(fy), static_cast<double>(fw), static_cast<double>(fh), 0.0, 1.0}];
             [pass setRenderPipelineState:g_presentPipeline];
             [pass setFragmentTexture:shown atIndex:0];
+            // The vsync setting can change while the game runs.
+            static BOOL s_bSync = g_layer.displaySyncEnabled;
+            if ((d3_vsync() ? YES : NO) != s_bSync)
+            {
+                s_bSync = d3_vsync() ? YES : NO;
+                g_layer.displaySyncEnabled = s_bSync;
+                fprintf(stderr, "metal: vsync %s\n", s_bSync ? "on" : "off");
+            }
             FpsOverlay overlay = {};
             if (FpsShown())
             {

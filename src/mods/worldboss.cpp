@@ -22,7 +22,7 @@
 //   the text     DisplayGameMessageForAllPlayers and its chat twin, with labels whose text
 //                D3ModWorldBossString supplies (through the shared string hook).
 //
-// D3_MOD_WORLD_BOSS_MINUTES (CMake) sets the time between bosses; D3_WORLD_BOSS_SECONDS
+// The world_boss_minutes setting (D3_MOD_WORLD_BOSS_MINUTES) sets the time between bosses; D3_WORLD_BOSS_SECONDS
 // overrides it when starting the game, for testing, D3_WORLD_BOSS_TEST=1 puts the boss in
 // the hero's own zone (even a town), and D3_WORLD_BOSS_NEAR=1 also puts the spot close to the hero so the boss wakes at
 // once, and D3_WORLD_BOSS_SPOT=x,y picks the spot. Each step is logged as "worldboss: ..."; D3_WORLD_BOSS_TRACE=1 also logs each time
@@ -67,9 +67,6 @@ struct CachedWaypoint {  // size 0x2c
 typedef blz::vector<CachedWaypoint, blz::allocator<CachedWaypoint> > CachedWaypointArray;
 const CachedWaypointArray & ActGetCachedWaypointArray();  // Act.cpp
 
-#ifndef D3_MOD_WORLD_BOSS_MINUTES
-#define D3_MOD_WORLD_BOSS_MINUTES 10
-#endif
 
 namespace {
 
@@ -110,13 +107,13 @@ bool Trace()
 
 int IntervalSeconds()
 {
-    static int nSeconds = -1;
-    if (nSeconds < 0)
+    static const char * szEnv = getenv("D3_WORLD_BOSS_SECONDS");
+    if (szEnv && atoi(szEnv) > 0)
     {
-        const char * szEnv = getenv("D3_WORLD_BOSS_SECONDS");
-        nSeconds = szEnv && atoi(szEnv) > 0 ? atoi(szEnv) : D3_MOD_WORLD_BOSS_MINUTES * 60;
+        return atoi(szEnv);
     }
-    return nSeconds;
+    const int nMinutes = d3_mod_int("world_boss_minutes", 10);
+    return (nMinutes > 0 ? nMinutes : 10) * 60;
 }
 
 float Distance(const WorldPlace & tA, const WorldPlace & tB)
@@ -436,7 +433,7 @@ void D3ModWorldBossUpdate()
     Player * ptPlayer = PlayerGetFirstInGame();
     ActorCommonData * ptHero = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
     time_t tNow = time(NULL);
-    if (!ptHero)
+    if (!ptHero || !d3_mod_has("events", "WorldBoss"))
     {
         gState = STATE_WAITING;
         gNext = 0;

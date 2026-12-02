@@ -294,6 +294,10 @@ std::vector<ItemDefinition> * gTable;
 // the table that holds the first base gem.
 void D3ModVendorExtendItems(GameBalanceDefinition * pdefGB, int32 & nCount, void *& pTable)
 {
+    if (!d3_mod_start_on("vendor"))
+    {
+        return;
+    }
     if (gTable || pdefGB->eGameBalanceType != GB_ITEMS)
     {
         return;
@@ -344,6 +348,10 @@ void D3ModVendorExtendItems(GameBalanceDefinition * pdefGB, int32 & nCount, void
 // own string list under the item's name.
 const char * D3ModVendorString(SNO snoStringList, const char * szLabel)
 {
+    if (!d3_mod_start_on("vendor"))
+    {
+        return NULL;
+    }
     if (!szLabel || strncmp(szLabel, "D3Mod_", 6) != 0)
     {
         return NULL;
@@ -362,6 +370,10 @@ const char * D3ModVendorString(SNO snoStringList, const char * szLabel)
 // and the client's copies of him ask, so this goes by who and where he is, not his id.
 BOOL D3ModVendorIsVendor(const ActorCommonData & tACD)
 {
+    if (!d3_mod_start_on("vendor"))
+    {
+        return FALSE;
+    }
     return tACD.snoActor == CainSNO() && InTown(tACD);
 }
 
@@ -369,6 +381,10 @@ BOOL D3ModVendorIsVendor(const ActorCommonData & tACD)
 // inventory, which only matters for the one in town.
 BOOL D3ModVendorIsMerchantActor(const ActorCommonData & tACD)
 {
+    if (!d3_mod_start_on("vendor"))
+    {
+        return FALSE;
+    }
     return tACD.snoActor == CainSNO();
 }
 
@@ -439,6 +455,10 @@ void Test(ActorCommonData & tHero)
 // Each kill counts for every custom gem the killer wears; every so many, its power fires.
 void D3ModVendorOnKill(ACDID idACDVictim, ACDID idACDKiller)
 {
+    if (!d3_mod_start_on("vendor"))
+    {
+        return;
+    }
     ActorCommonData * ptVictim = ACDTryToGet(idACDVictim);
     ActorCommonData * ptHero = ACDTryToGet(idACDKiller);
     if (!ptVictim || !ptVictim->IsMonster() || !ptHero || !ACDIsPlayer(ptHero->id))
@@ -476,6 +496,10 @@ void D3ModVendorOnKill(ACDID idACDVictim, ACDID idACDKiller)
 
 void D3ModVendorUpdate()
 {
+    if (!d3_mod_start_on("vendor"))
+    {
+        return;
+    }
     Player * ptPlayer = PlayerGetFirstInGame();
     ActorCommonData * ptHero = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
     if (!ptHero)

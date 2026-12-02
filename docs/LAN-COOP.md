@@ -1,8 +1,8 @@
 # LAN co-op
 
 The Switch version of the game can play with nearby consoles over their own wireless link
-("Local Communication"). With the **LAN co-op** mod (`-DD3_MOD_LAN=1`, the Mods page's
-Extras), the same menus work between copies of the game on one home network, or on a VPN:
+("Local Communication"). With the **LAN co-op** mod (the Mods menu's Picture page, taking
+effect at the next start, or `-DD3_MOD_LAN=1`), the same menus work between copies of the game on one home network, or on a VPN:
 one player hosts, the others find the game and join their party, up to four players.
 
 Nothing here talks to Nintendo's, Blizzard's or anyone else's servers, and the game is not
@@ -63,8 +63,8 @@ On Windows, in a Command Prompt: `set D3_LDN_PEERS=192.168.1.20` and then start 
 from the same window. Several addresses are separated by commas; `host:port` asks one
 port only.
 
-The game prints what it does in lines starting with `ldn:` (the Mods page keeps them in
-`game.log` in the build folder):
+The game prints what it does in lines starting with `ldn:` (on the terminal; the deprecated
+Mods page keeps them in `game.log` in the build folder):
 
 | Line | Meaning |
 |---|---|

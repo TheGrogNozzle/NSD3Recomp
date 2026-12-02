@@ -146,6 +146,10 @@ int gLastCount = -1;
 // Every server update of a PvP game type, after the game's own.
 void D3ModPvpUpdate()
 {
+    if (!d3_mod_on("pvp"))
+    {
+        return;
+    }
     if (!GameTypeIsPvP())
     {
         return;
@@ -202,6 +206,10 @@ void D3ModPvpUpdate()
 // After a hero is killed in a PvP game type, and the killer's streak counted.
 void D3ModPvpOnKill(ACDID idACDKiller, ACDID idACDVictim)
 {
+    if (!d3_mod_on("pvp"))
+    {
+        return;
+    }
     Player * ptKiller = PlayerGetByACD(idACDKiller);
     ActorCommonData * ptACD = ACDTryToGet(idACDKiller);
     if (!ptKiller || !ptACD)
@@ -224,6 +232,10 @@ void D3ModPvpOnKill(ACDID idACDKiller, ACDID idACDVictim)
 // As the match ends, once its result is known: what the 1.0 script's AssignRewards gave.
 void D3ModPvpMatchEnd()
 {
+    if (!d3_mod_on("pvp"))
+    {
+        return;
+    }
     if (GlobalSNOGet(GLOBALSNO_SCRIPT_PVPARENA) != SNO_NONE)
     {
         return;  // the game has its own script after all
@@ -392,6 +404,10 @@ ActorCommonData * Griffyth(ActorCommonData & tHero)
 // About once a second, on the server's thread (hooks.cpp).
 void D3ModPvpServerUpdate()
 {
+    if (!d3_mod_on("pvp"))
+    {
+        return;
+    }
     Player * ptPlayer = PlayerGetFirstInGame();
     ActorCommonData * ptHero = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
     if (!ptHero || GameTypeIsPvP())
@@ -502,6 +518,10 @@ void D3ModPvpServerUpdate()
 // A hero talks to an NPC, after its important conversations: Griffyth trades tokens.
 BOOL D3ModPvpVendorOperate(ActorCommonData & tACDNPC, ActorCommonData & tACDPlayer)
 {
+    if (!d3_mod_on("pvp"))
+    {
+        return FALSE;
+    }
     if (tACDNPC.snoActor != GriffythSNO() || GriffythSNO() == SNO_NONE)
     {
         return FALSE;
@@ -567,6 +587,10 @@ BOOL D3ModPvpVendorOperate(ActorCommonData & tACDNPC, ActorCommonData & tACDPlay
 // The mod's text, under its own labels in the PvP string list.
 const char * D3ModPvpString(SNO snoStringList, const char * szLabel)
 {
+    if (!d3_mod_on("pvp"))
+    {
+        return NULL;
+    }
     if (!szLabel)
     {
         return NULL;

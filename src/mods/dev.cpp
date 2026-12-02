@@ -54,15 +54,9 @@
 #include <string.h>
 #include <strings.h>
 
-#ifndef D3_MOD_LOAD_WORLD
-#define D3_MOD_LOAD_WORLD ""
-#endif
-#ifndef D3_MOD_BLIZZCON
-#define D3_MOD_BLIZZCON 0
-#endif
-#ifndef D3_MOD_DEV_TOOLS
-#define D3_MOD_DEV_TOOLS 0
-#endif
+// The settings (src/compat/d3_mod_settings.h) as the game started.
+#define D3_MOD_LOAD_WORLD d3_mod_start_str("load_world")
+#define D3_MOD_BLIZZCON d3_mod_start_on("blizzcon")
 
 void D3ModDevStartup(CmdLineParams & tParams)
 {
@@ -254,7 +248,6 @@ unsigned int D3ModSceneSwap(unsigned int snoScene)
     return snoResult;
 }
 
-#if D3_MOD_DEV_TOOLS
 #include "X/Client/CGame.h"
 #include "X/Common/Game.h"
 #include "X/Client/CPlayer.h"
@@ -289,6 +282,7 @@ void ToggleControllerDebugView();   // X/Client/Debug/ControllerDebugView.cpp
 namespace UIConsoleDesignerMenu {
 void D3ModToggle(int32 nControllerIndex);  // src/mods/designer_menu.inc
 }
+void D3ModMenuUpdate();  // src/mods/designer_menu.inc
 
 extern "C" {
 // src/host/window.h
@@ -1004,7 +998,14 @@ void CutscenePlayActCutscene(const Act eAct, const BOOL fUseNoLogoVersion, void 
 
 void D3ModDevToolsUpdate()
 {
-    // In a game only; a key pressed before then waits.
+    // F8, the Mods menu, opens anywhere.
+    if (d3_hotkeys_take_mask(D3_HOTKEY_DESIGNER))
+    {
+        UIConsoleDesignerMenu::D3ModToggle(0);
+    }
+    D3ModMenuUpdate();
+    // The rest in a game only, with the dev_tools setting on; a key pressed before a game
+    // waits for one.
     ActorCommonData * ptACD = CGameIsValid() ? ACDTryToGet(LocalPlayerACDGet()) : NULL;
     // D3_CUTSCENE=<act, 1 to 5> plays that act's cinematic once the hero is first in a game
     // (for checking cutscenes at other frame rates). Only the act the hero is in works: each
@@ -1032,8 +1033,15 @@ void D3ModDevToolsUpdate()
         }
         return;
     }
-    int keys = d3_hotkeys_take_mask(D3_HOTKEY_CAMERA | D3_HOTKEY_TARGET_NAME | D3_HOTKEY_STICK_VIEW | D3_HOTKEY_DESIGNER |
-                                    D3_HOTKEY_FREECAM);
+    int keys = d3_hotkeys_take_mask(D3_HOTKEY_CAMERA | D3_HOTKEY_TARGET_NAME | D3_HOTKEY_STICK_VIEW | D3_HOTKEY_FREECAM);
+    if (!d3_mod_on("dev_tools"))
+    {
+        keys = 0;
+        if (stFree.bOn)
+        {
+            sFreeCameraStop();  // the Mods menu turned the tools off
+        }
+    }
     if (keys & D3_HOTKEY_FREECAM)
     {
         if (!stFree.bOn)
@@ -1081,9 +1089,4 @@ void D3ModDevToolsUpdate()
         Console::ToggleControllerDebugView();
         fprintf(stderr, "dev: controller view toggled\n");
     }
-    if (keys & D3_HOTKEY_DESIGNER)
-    {
-        UIConsoleDesignerMenu::D3ModToggle(0);
-    }
 }
-#endif

@@ -51,11 +51,25 @@
 extern "C" int d3_controller_scheme(void);                      // src/host/window.h
 extern "C" void d3_controller_scheme_default(const char * scheme);  // src/host/window.h
 
-#ifndef D3_CONTROLLER_SCHEME_DEFAULT
-#define D3_CONTROLLER_SCHEME_DEFAULT "auto"
-#endif
-// The build's scheme (DecompSources.cmake), given to the host before the window opens.
-static const int s_schemeDefault = (d3_controller_scheme_default(D3_CONTROLLER_SCHEME_DEFAULT), 0);
+// The controller_icons setting as the game starts (Auto, Xbox, PlayStation or Switch; unset is
+// the Switch's), given to the host before the window opens.
+static const char * sSchemeDefault()
+{
+    static char s_szScheme[16];
+    const char * sz = d3_mod_start_str("controller_icons");
+    if (!*sz || strcmp(sz, "-") == 0)
+    {
+        sz = "switch";
+    }
+    size_t i = 0;
+    for (; sz[i] && i + 1 < sizeof s_szScheme; i++)
+    {
+        s_szScheme[i] = static_cast<char>(tolower(static_cast<unsigned char>(sz[i])));
+    }
+    s_szScheme[i] = 0;
+    return s_szScheme;
+}
+static const int s_schemeDefault = (d3_controller_scheme_default(sSchemeDefault()), 0);
 enum { SCHEME_SWITCH = 0, SCHEME_XBOX = 1, SCHEME_PLAYSTATION = 2 };
 
 namespace {

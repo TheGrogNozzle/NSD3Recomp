@@ -3,6 +3,9 @@
 // game's source depends on the difference. Keep it small: each entry says why.
 #pragma once
 
+// The mods' settings (d3_mod_*), so a mod's patched line can ask for one without declaring it.
+#include "d3_mod_settings.h"
+
 // 64-bit integer types. On the Switch (and Linux) int64_t is `long`; macOS makes it
 // `long long`. Both are 64 bits, but they are different types to the compiler, and
 // the game's source relies on uint64 and `unsigned long` being the same type

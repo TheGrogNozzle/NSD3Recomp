@@ -48,9 +48,9 @@ one by one yet ([Status](#status)).
 - From a PS4 copy alone, with no Switch files at all (experimental:
   [PS4-ONLY.md](docs/PS4-ONLY.md)).
 
-**Mods**, chosen on a page in your browser that builds and starts the game
-(`Mods.command` or `python3 tools/mods.py`). All are off until you pick them; [Mods](#mods)
-has the detail.
+**Mods**, switched in the game itself: the **Mods** entry on the pause menu (or F8) opens
+a menu of them, and most change at once, while you play. All are off until you pick them;
+[Mods](#mods) has the detail.
 - Picture: render at up to 4K, frame rates beyond 60, vsync, anisotropic filtering,
   sharper textures and shadows, a frame-rate counter, and live filters (colour looks,
   ambient occlusion, fog, outlines, Diablo 1's retro look, MetalFX upscaling). The
@@ -64,8 +64,8 @@ has the detail.
 - New content: Deckard Cain selling custom legendary gems, Kanai's Cube corrupting
   legendaries with boss skills, the PlayStation-only Last of Us rift, and 1.0's PvP
   arenas, announcer and token merchant brought back into 2.7.7.
-- Tools: cheats, an armory designer and rules for games (the Mods page's tabs),
-  Blizzard's developer views and test worlds, and the BlizzCon demo.
+- Tools: cheats, rules for games, Blizzard's developer views and test worlds, and the
+  BlizzCon demo.
 
 **Changeable at the source.** The whole game is readable C++ from
 [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp), so any system can be
@@ -333,7 +333,9 @@ one that draws wrongly), `D3_METAL_PIPELINES=1`, `D3_SHADER_SKIP=<hash>,...`, `D
 `D3_INPUT_FILE=<file>` (press the button named on each line added to the file, while the
 game runs: `echo A >> file`; a line `SHOT` saves the next frame as `<file>-<n>.png` on
 Metal; while the name field is open, `TYPE <text>` types and `KEY BACKSPACE` (or `DELETE`,
-`LEFT`, `RIGHT`, `HOME`, `END`, `RETURN`, `ESCAPE`) presses that key), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN co-op,
+`LEFT`, `RIGHT`, `HOME`, `END`, `RETURN`, `ESCAPE`) presses that key; `F1`-`F9` press those
+hotkeys), `D3_WINDOW_HIDDEN=1` (a window that is never shown, so a test driven by
+`D3_INPUT_FILE` and its screenshots runs without taking over the screen), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN co-op,
 [LAN-COOP.md](docs/LAN-COOP.md#settings)).
 
 Arguments after `d3` go to the game as its own command line, as Blizzard's tools passed
@@ -346,26 +348,52 @@ name worlds, areas and quests that were left out of the Switch build.
 ## Mods
 
 A deliberate change to the game is made here, never in the decomp, which has to stay
-identical to the original. A mod is a build option that compiles a patched copy of
-one decomp source file in place of the original (`cmake/DecompSources.cmake`,
-`tools/patch_source.py`). All mods are off by default.
+identical to the original. A mod is a patched copy of one decomp source file compiled in
+place of the original (`cmake/DecompSources.cmake`, `tools/patch_source.py`). Every build
+has every mod's patch; each patched line asks the mod's setting whether to act
+(`src/compat/d3_mod_settings.h`), so mods are switched in the game, not by rebuilding.
+All are off by default.
 
-The easy way to choose them: double-click `Mods.command` (or run
-`python3 tools/mods.py`). It opens a page in your browser, served from this computer
-only. Its Game version choice builds 2.7.7 (this checkout, in `build/macos`, or
-`build/macos-277` when `build/macos` holds another build) or 2.6.2. The first 2.6.2
-build sets up the 2.6.2 branches of both repositories as git worktrees in
-`build/2.6.2/`, generates the decomp's game data there from your 2.6.2 dump in `game/`,
-and builds with this checkout's `game/`, `save/` and `cache/shaders/`; 2.6.2 has fewer
-mods. `python3 tools/mods.py --version 2.6.2` selects it at start. The page has a
-switch for each mod grouped by kind, a side panel with what is switched
-on, a Build button and a Start game button, and tabs for the Cheats tools, the Armory and
-the controls. The mods it offers are listed in `config/mods.json`: `group` is the heading
-a mod sits under, `parent` puts an option inside another mod's card (the world boss
-timer under Events), and `follows` hides an option the page sets itself: Seasons lists
-only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
+**The Mods menu.** In a game, choose **Mods** on the pause menu (Minus), above Quit, or
+press F8. Its pages:
 
-<img src="docs/images/mods-page.png" alt="The Mods page: higher resolution, pulled-back camera, faster heroes and offline seasons, with Build and Start game buttons" width="600">
+- **Gameplay**: run speed, camera distance, the chase camera, the mouse, the quality-of-life
+  changes one by one, how ancients roll, the level world drops roll at, the loot rules,
+  Challenge Rifts, the PlayStation exclusives, PvP, Deckard Cain's gems, Kanai's Cube
+  corruption and the developer keys.
+- **Picture**: the frame counter, frame cap, vsync, the filters, render size, anisotropic
+  filtering, sharper textures and shadows, reflections, the controller's button pictures
+  and LAN co-op.
+- **World and events**: the season, the events and the world boss on the left; the season
+  themes on the right, the one in use marked `[on]`.
+- **Cheats**, **Quests** and **Music**: the cheats (with the Cheat keys row on), and the
+  developer pages described under `D3_MOD_DEV_TOOLS`.
+
+| | |
+|---|---|
+| ![The pause menu, with Mods above Quit](docs/images/mods-menu-pause.jpg) | ![The Mods menu's pages: Cheats, Quests, Gameplay, Picture, World and events, Music](docs/images/mods-menu-pages.jpg) |
+| ![The Gameplay page: run speed, camera distance, the chase camera, the mouse and the quality-of-life changes](docs/images/mods-menu-gameplay.jpg) | ![The Picture page: frame counter, frame cap, vsync, sharpen and the filters](docs/images/mods-menu-picture.jpg) |
+| ![The World and events page: the season and events on the left, the season themes on the right](docs/images/mods-menu-world.jpg) | |
+
+The page headings are still the designer menu's own ("Game specific console commands",
+"Quick options"): they are in the game's layout data, not its code.
+
+A press on a row steps it to its next value, and the row shows the value. Most take effect
+at once. A row that the game only reads as it starts (render size, the season, LAN co-op,
+the sharper textures and shadows, among others) says "at the next start" once changed.
+Deckard Cain's gems and the cube corruption make items that only load with the mod on, so
+turning either off asks for a second press within five seconds.
+
+The choices are saved in `<save>/mods.txt`, one `name value` line each, and kept for later
+starts; a setting not in the file takes the build's value. The `-DD3_MOD_*` options below
+are those build values: what a new save starts with, so a build can ship with mods already
+on. The game reads `mods.txt` again within a second of it changing, so it can also be
+edited by hand while the game runs.
+
+**The Mods page is deprecated.** `Mods.command` (`python3 tools/mods.py`) still builds and
+starts the game, and its PS4 pack and 1.0 arena tools still work, but its mod switches only
+set the build values above, and its Armory tab is gone: the game has its own armory beside
+the stash. Choose mods in the game.
 
 - `-DD3_MOD_RENDER_SIZE=2560x1440`: draw the game at that size instead of the
   Switch's docked 1600x900. The game's memory budget for screen-sized buffers is
@@ -383,8 +411,8 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   on water. Ambient occlusion is not offered: the game can be made to draw it, but
   the Switch's material shaders never read it. The game's clutter and physics detail
   are already at their highest. Turn it off with `-DD3_MOD_GRAPHICS=`.
-- `-DD3_MOD_FILTERS=1`: picture filters, switched while the game runs from the Mods page's
-  Filters tab (it writes `<save>/filters.txt`; see `src/mods/filters.cpp`). Colour looks
+- Picture filters, switched while the game runs from the Mods menu's Picture page (the
+  `filter_*` settings; see `src/mods/filters.cpp`). Colour looks
   (vivid, gritty, noir, sepia, warm, cold, bleach bypass), vignette, film grain, colour
   fringing, scanlines, pixel art, tilt-shift, and three that read the depth buffer:
   ambient occlusion (worked out by the Metal renderer itself, since the game's own SSAO
@@ -405,7 +433,7 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
 - `-DD3_MOD_SEASON=1`: make that season number active without the online service,
   so the Season Journey and seasonal heroes are available. The game's data holds 12 sets
   of seasonal content that repeat, so 1 to 12 already cover every Season Journey; 14 to 37
-  also give that season's theme with `-DD3_MOD_THEME=Season` (the Mods page offers only
+  also give that season's theme with `-DD3_MOD_THEME=Season` (the Mods menu offers only
   these). Seasonal heroes belong to the season they were made in, so changing the number
   turns them into normal heroes, as when a season ended online. Leaderboards and the
   other online parts of seasons stay unavailable. Turn it off with `-DD3_MOD_SEASON=`.
@@ -426,12 +454,10 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
 
   **Switching themes while you play.** With the mod on (`Pick` builds it with no theme at
   the start), any season's theme can be put on at any time, on every hero in the game:
-  from the Mods page's **Season theme** tab, which lists seasons 14 to 37 with a Use button
-  each, or from the designer menu's Game page (F8, with `D3_MOD_DEV_TOOLS`). The page
-  writes the request to `<save>/theme/request.txt`; the game takes the old theme's powers
-  off and puts the new ones on within a second, through the server's own perk code. The
-  choice is kept in `<save>/theme/theme.txt` for the next start; "The build's theme" goes
-  back to the `D3_MOD_THEME` value. Buffs from `D3_MOD_EVENTS` stay on whatever the theme.
+  from the Mods menu's World and events page, which lists seasons 14 to 37. The game takes
+  the old theme's powers off and puts the new ones on within a second, through the
+  server's own perk code. The choice is kept as the `theme` setting in `<save>/mods.txt`;
+  "The build's theme" goes back to the `D3_MOD_THEME` value. Buffs from `D3_MOD_EVENTS` stay on whatever the theme.
 - `-DD3_MOD_EVENTS=Anniversary`: events Blizzard's servers ran, comma-separated.
   `Anniversary` opens the Darkening of Tristram (its portal is in New Tristram) and gives
   the anniversary buff; without it the dungeon still opens every January, from the game's
@@ -536,18 +562,8 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   monsters, no durability loss, gold for every kill, vendors that restock on talk, no
   experience, no Area Damage, and turning off town portals, headstones and the like. The
   page writes them to `cheats/rules.txt` in the save folder and they stay for later games;
-  rules that would lose saves are not offered. The page's **Armory** tab designs full
-  loadouts for the in-game armory, five per class as the game has: gear for each body slot
-  with the gems for its sockets, the potion, six skills with runes, four passives, the four
-  Kanai's Cube powers, the slot's name and tab icon, and whether new gear rolls normal,
-  ancient or primal ancient. Send to game fills that armory slot of the hero being played
-  (`armory 1` to `armory 5`; `armory 2 equip` also puts it on, as the armory's Equip
-  button does): gear and gems the hero owns are used, the rest is made in the stash, with
-  every socket the gear can have when it was given gems and new legendary gems raised to
-  the chosen rank. Equip it at the armory beside the stash. Copy from game brings a slot of
-  the hero's armory into the page. The game lists the classes' skills, the gear by slot and
-  class, gems, potions and cube powers in `cheats/armory.json`, and the page keeps its
-  designs in `cheats/armory/` (`src/mods/armory.inc`). Turn it off with `-DD3_MOD_CHEATS=`.
+  rules that would lose saves are not offered. Turn it off
+  with `-DD3_MOD_CHEATS=`.
 - `-DD3_MOD_MOUSE=1`: a mouse or trackpad alongside the controller. The Switch's menus
   only follow the controller, so the pointer drives them the same way: pointing at a
   menu entry selects it, a left click chooses it (A), and a click on a dialog's
@@ -664,8 +680,8 @@ only the themed seasons, 14 to 37, and turns on `D3_MOD_THEME=Season` with them.
   front, for screenshots (the game's own, unsent, screenshot view); F5 again goes back.
   F6 shows the name of what the primary skill would hit at the top of the screen (the
   release build has no names, so it shows a code). F7 shows the left stick's position,
-  magnitude and dead zone. F8 opens the designer menu, a developer menu whose layout,
-  screen and button code the release still has: Character, Quest, Game, Console, Quick
+  magnitude and dead zone. The Mods menu (F8, with or without this mod) is the designer
+  menu, a developer menu whose layout, screen and button code the release still has: Character, Quest, Game, Console, Quick
   Options and Music pages. Its entry lists and every command they ran were dropped, so
   the entries are new: with `D3_MOD_CHEATS` they run cheats-page commands (level 70,
   +100 paragon, gold, the cube, caches, spawning Rime), and the quick options switch the

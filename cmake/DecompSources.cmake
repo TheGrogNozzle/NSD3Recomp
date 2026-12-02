@@ -269,58 +269,58 @@ static const bdNChar8 BD_DEFAULT_ISS_ENV_JSON[406] =
         return;]=])
 endif()
 
-# D3_MOD_RUN_SPEED=2 makes heroes walk, run and sprint at twice the game's speed.
-set(D3_MOD_RUN_SPEED "" CACHE STRING "Mod: multiply the heroes' movement speed by this number (empty: unchanged)")
-if(D3_MOD_RUN_SPEED)
-    message(STATUS "Mod: hero movement speed x${D3_MOD_RUN_SPEED}")
-    d3_patch_source("X/Server/SHero.cpp"
-        --replace "pHero->flAttributesWalkSpeed);" "pHero->flAttributesWalkSpeed * ${D3_MOD_RUN_SPEED}f);"
-        --replace "pHero->flAttributesRunSpeed);" "pHero->flAttributesRunSpeed * ${D3_MOD_RUN_SPEED}f);"
-        --replace "pHero->flAttributesSprintSpeed);" "pHero->flAttributesSprintSpeed * ${D3_MOD_RUN_SPEED}f);")
-endif()
+# Every mod below is built in. Its D3_MOD_* option is only where its setting starts: the
+# game's Mods menu (F8, or Mods on the main menu) changes the settings while the game runs,
+# keeping them in <save>/mods.txt (src/host/mod_settings.cpp). A patched line asks for its
+# setting each time it runs, with d3_mod_on/d3_mod_has/d3_mod_float (src/compat/d3_mod_settings.h),
+# or, for what the game sets up only as it starts, the d3_mod_start_* value.
 
-set(_gfx_budget 390070272)  # GRAPHICS_PERSISTENT_MEMORY_SIZE; mods below may raise it
-# D3_MOD_RENDER_SIZE=2560x1440 draws the game at that size instead of the Switch's
-# docked 1600x900. The window shows whatever size is drawn, scaled to fit.
+# D3_MOD_RUN_SPEED=2 makes heroes walk, run and sprint at twice the game's speed (setting
+# run_speed; a hero takes it on entering a game).
+set(D3_MOD_RUN_SPEED "" CACHE STRING "Mod: multiply the heroes' movement speed by this number (empty: unchanged)")
+if(D3_MOD_RUN_SPEED AND NOT D3_MOD_RUN_SPEED MATCHES "^[0-9]+(\\.[0-9]+)?$")
+    message(FATAL_ERROR "D3_MOD_RUN_SPEED must be a number, got '${D3_MOD_RUN_SPEED}'")
+endif()
+d3_patch_source("X/Server/SHero.cpp"
+    --replace "pHero->flAttributesWalkSpeed);" "pHero->flAttributesWalkSpeed * d3_mod_float(\"run_speed\", 1.0f));"
+    --replace "pHero->flAttributesRunSpeed);" "pHero->flAttributesRunSpeed * d3_mod_float(\"run_speed\", 1.0f));"
+    --replace "pHero->flAttributesSprintSpeed);" "pHero->flAttributesSprintSpeed * d3_mod_float(\"run_speed\", 1.0f));")
+
+# D3_MOD_RENDER_SIZE=2560x1440 draws the game at that size instead of the Switch's docked
+# 1600x900 (setting render_size, at the next start). The window shows whatever size is
+# drawn, scaled to fit. The game gives its screen-sized buffers a fixed budget, sized for
+# 1600x900; src/mods/settings_game.cpp raises it in proportion to the pixels (and for the
+# Shadows option below).
 set(_default_render_size "")
 if(D3_NO_SWITCH AND D3_MOD_LOOSE_FILES)
     # The PS4-only font pack supplies a 1080-line set, not the Switch's 900-line set.
     set(_default_render_size "1920x1080")
 endif()
 set(D3_MOD_RENDER_SIZE "${_default_render_size}" CACHE STRING "Mod: the size the game draws at, as WIDTHxHEIGHT (empty: 1600x900)")
-if(D3_MOD_RENDER_SIZE)
-    if(NOT D3_MOD_RENDER_SIZE MATCHES "^([0-9]+)x([0-9]+)$")
-        message(FATAL_ERROR "D3_MOD_RENDER_SIZE must look like 2560x1440")
-    endif()
-    message(STATUS "Mod: render size ${CMAKE_MATCH_1} by ${CMAKE_MATCH_2}")
-    d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
-        --replace "globals.dwDeviceWidth = 1600;" "globals.dwDeviceWidth = ${CMAKE_MATCH_1};"
-        --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = ${CMAKE_MATCH_2};")
-    # The game gives its screen-sized buffers a fixed budget, sized for 1600x900. It
-    # is raised in proportion to the number of pixels (never lowered, and kept under
-    # 2 GB, which is as far as the heap's 32-bit sizes are known to be safe).
-    math(EXPR _budget "390070272 * ${CMAKE_MATCH_1} * ${CMAKE_MATCH_2} / 1440000")
-    if(_budget LESS 390070272)
-        set(_budget 390070272)
-    elseif(_budget GREATER 2013265920)
-        set(_budget 2013265920)
-    endif()
-    math(EXPR _gfx_budget "${_budget} / 1048576 * 1048576")
-    # Text is drawn from ready-made font sets, one per display height. The Switch's
-    # data holds the 900-line set (and a 720-line one) but none for 1080 or 2160
-    # lines, so above 1080 lines no text would appear: keep the 900-line set. The PS4
-    # pack's Fonts part (D3_PS4_PACK below) adds the PS4's 1080- and 2160-line sets,
-    # so with it the game picks its own.
-    string(TOLOWER "${D3_PS4_PACK}" _ps4_parts_lower)
-    if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(^|,)fonts(,|$)")
-        d3_patch_source("X/Client/Definitions/FontDefinition.cpp"
-            --replace "dwResolutionFlags = 1 << FCR_2160P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;"
-            --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << FCR_900P_BIT;")
-    endif()
+if(D3_MOD_RENDER_SIZE AND NOT D3_MOD_RENDER_SIZE MATCHES "^([0-9]+)x([0-9]+)$")
+    message(FATAL_ERROR "D3_MOD_RENDER_SIZE must look like 2560x1440")
+endif()
+d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
+    --replace "globals.dwDeviceWidth = 1600;" "globals.dwDeviceWidth = d3_mod_start_dim(\"render_size\", 0, 1600);"
+    --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = d3_mod_start_dim(\"render_size\", 1, 900);")
+d3_patch_source("X/Sigma/Memory/SigmaMemory.cpp"
+    --replace "static const size_t GRAPHICS_PERSISTENT_MEMORY_SIZE = 0x17400000$<SEMICOLON>"
+              "size_t D3ModGraphicsBudget()$<SEMICOLON>@D3_PATCH_NEWLINE@#define GRAPHICS_PERSISTENT_MEMORY_SIZE D3ModGraphicsBudget()")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/settings_game.cpp")
+# Text is drawn from ready-made font sets, one per display height. The Switch's data holds
+# the 900-line set (and a 720-line one) but none for 1080 or 2160 lines, so at another size
+# no text would appear: keep the 900-line set. The PS4 pack's Fonts part (D3_PS4_PACK
+# below) adds the PS4's 1080- and 2160-line sets, so with it the game picks its own.
+string(TOLOWER "${D3_PS4_PACK}" _ps4_parts_lower)
+if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(^|,)fonts(,|$)")
+    d3_patch_source("X/Client/Definitions/FontDefinition.cpp"
+        --replace "dwResolutionFlags = 1 << FCR_2160P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_2160P_BIT);"
+        --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_1080P_BIT);")
 endif()
 
-# D3_MOD_GRAPHICS: picture improvements, comma-separated. Anisotropic and TextureDetail are
-# the Metal renderer's (CMakeLists.txt); these change the game:
+# D3_MOD_GRAPHICS (setting graphics): picture improvements, comma-separated. Anisotropic,
+# TextureDetail and Sharpen are the renderer's (src/gfx/metal/nvn_metal.mm); these change
+# the game, at the next start:
 #   Shadows      the shadow map is 2048 texels a side instead of the Switch's 1024, so
 #                shadows have sharper edges (the shader's size constant keeps its ratio).
 #                4096 would need over 300 MB: the Switch's shadows use two 16-bit
@@ -329,100 +329,75 @@ endif()
 #                is on, as on PC (water reflecting the scene). Not yet seen on water.
 # Ambient occlusion (SSAO) is not offered: the game can be made to draw it, but the
 # Switch's material shaders were built without reading it, so nothing changes.
-# D3_MOD_FILTERS=1: picture filters (colour looks, vignette, grain, colour fringing,
-# scanlines, pixel art, tilt-shift, ambient occlusion, fog, outlines, the Darkening of
-# Tristram's retro look, MetalFX upscaling), switched while the game runs from the Mods page's
-# Filters tab (<save>/filters.txt). src/mods/filters.cpp is called once the 3D picture is in
-# the swap chain and before the HUD is drawn, and the Metal renderer draws the filters.
-set(D3_MOD_FILTERS "" CACHE STRING "Mod: picture filters, switched from the Mods page; 1 to turn on, empty for off")
-if(D3_MOD_FILTERS)
-    message(STATUS "Mod: picture filters")
-    d3_patch_source("X/Client/CGame.cpp"
-        --replace "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON>"
-                  "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON> { void D3ModSceneFilters(RWindow &, const IRect2D &)$<SEMICOLON> D3ModSceneFilters(tRWindow, rectViewport3D)$<SEMICOLON> }")
-    d3_patch_source("X/Client/Weather.cpp"
-        --replace "void Weather::Update("
-                  "SNO D3ModFiltersWeather(SNO)$<SEMICOLON> void Weather::Update("
-        --replace "    SNO snoWeatherToUse = GetWeatherToUse(tRWindow)$<SEMICOLON>"
-                  "    SNO snoWeatherToUse = D3ModFiltersWeather(GetWeatherToUse(tRWindow))$<SEMICOLON>")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/filters.cpp")
-endif()
-
 set(D3_MOD_GRAPHICS "" CACHE STRING "Mod: picture improvements (Anisotropic, TextureDetail, Sharpen, Shadows, Reflections; comma-separated); empty for off")
 string(REPLACE "," ";" _gfx_options "${D3_MOD_GRAPHICS}")
-if("Shadows" IN_LIST _gfx_options)
-    # Two placements of 1024 (one per shadow technique); after the first patch the
-    # indented one is the only 1024 left.
-    d3_patch_source("X/Client/SubObjectGfx.cpp"
-        --replace "            ptSubObjectGlobals->nShadowMapTexWidth = 1024$<SEMICOLON>"
-                  "            ptSubObjectGlobals->nShadowMapTexWidth = 2048$<SEMICOLON>"
-        --replace "        ptSubObjectGlobals->nShadowMapTexWidth = 1024$<SEMICOLON>"
-                  "        ptSubObjectGlobals->nShadowMapTexWidth = 2048$<SEMICOLON>")
-    d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
-        --replace "    case SHADOWPREF_HIGH_SOFT:" "    case SHADOWPREF_HIGH_SOFT: return 4096$<SEMICOLON>")
-    # Two colour targets (32 MB each) and a depth target (16 MB): 60 MB more than at
-    # 1024. The budget gets 128 MB more.
-    math(EXPR _gfx_budget "${_gfx_budget} + 134217728")
-endif()
-if("Reflections" IN_LIST _gfx_options)
-    d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
-        --replace "int32 VideoPrefs::GetReflectionQuality() const {"
-                  "int32 VideoPrefs::GetReflectionQuality() const { return REFLECTION_QUALITY_MAX$<SEMICOLON>")
-endif()
-if(NOT _gfx_budget EQUAL 390070272)
-    d3_patch_source("X/Sigma/Memory/SigmaMemory.cpp"
-        --replace "GRAPHICS_PERSISTENT_MEMORY_SIZE = 0x17400000;" "GRAPHICS_PERSISTENT_MEMORY_SIZE = ${_gfx_budget};")
-endif()
+# Two placements of 1024 (one per shadow technique); after the first patch the indented
+# one is the only 1024 left.
+d3_patch_source("X/Client/SubObjectGfx.cpp"
+    --replace "            ptSubObjectGlobals->nShadowMapTexWidth = 1024$<SEMICOLON>"
+              "            ptSubObjectGlobals->nShadowMapTexWidth = d3_mod_start_has(\"graphics\", \"Shadows\") ? 2048 : 1024$<SEMICOLON>"
+    --replace "        ptSubObjectGlobals->nShadowMapTexWidth = 1024$<SEMICOLON>"
+              "        ptSubObjectGlobals->nShadowMapTexWidth = d3_mod_start_has(\"graphics\", \"Shadows\") ? 2048 : 1024$<SEMICOLON>")
+d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
+    --replace "    case SHADOWPREF_HIGH_SOFT:" "    case SHADOWPREF_HIGH_SOFT: if (d3_mod_start_has(\"graphics\", \"Shadows\")) return 4096$<SEMICOLON>"
+    --replace "int32 VideoPrefs::GetReflectionQuality() const {"
+              "int32 VideoPrefs::GetReflectionQuality() const { if (d3_mod_start_has(\"graphics\", \"Reflections\")) return REFLECTION_QUALITY_MAX$<SEMICOLON>")
 
-# D3_MOD_CAMERA_DISTANCE=1.5 pulls the in-game camera back to that multiple of its
-# normal distance from the hero, along the same line of sight. Only the view is
-# moved: the camera position the game keeps for its own follow logic is unchanged.
+# D3_MOD_FILTERS: picture filters (colour looks, vignette, grain, colour fringing, scanlines,
+# pixel art, tilt-shift, ambient occlusion, fog, outlines, the Darkening of Tristram's retro
+# look, MetalFX upscaling), chosen in the Mods menu (the filter_* settings). src/mods/filters.cpp
+# is called once the 3D picture is in the swap chain and before the HUD is drawn, and the
+# Metal renderer draws the filters.
+set(D3_MOD_FILTERS "" CACHE STRING "Mod: picture filters (unused: they are chosen in the game's Mods menu)")
+d3_patch_source("X/Client/CGame.cpp"
+    --replace "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON>"
+              "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON> { void D3ModSceneFilters(RWindow &, const IRect2D &)$<SEMICOLON> D3ModSceneFilters(tRWindow, rectViewport3D)$<SEMICOLON> }")
+d3_patch_source("X/Client/Weather.cpp"
+    --replace "void Weather::Update("
+              "SNO D3ModFiltersWeather(SNO)$<SEMICOLON> void Weather::Update("
+    --replace "    SNO snoWeatherToUse = GetWeatherToUse(tRWindow)$<SEMICOLON>"
+              "    SNO snoWeatherToUse = D3ModFiltersWeather(GetWeatherToUse(tRWindow))$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/filters.cpp")
+
+# D3_MOD_CAMERA_DISTANCE=1.5 (setting camera_distance) pulls the in-game camera back to that
+# multiple of its normal distance from the hero, along the same line of sight. Only the
+# view is moved: the camera position the game keeps for its own follow logic is unchanged.
 set(D3_MOD_CAMERA_DISTANCE "" CACHE STRING "Mod: multiply the camera's distance from the hero by this number (empty: unchanged)")
-if(D3_MOD_CAMERA_DISTANCE)
-    message(STATUS "Mod: camera distance x${D3_MOD_CAMERA_DISTANCE}")
-    set(_k "${D3_MOD_CAMERA_DISTANCE}f")
-    # $<SEMICOLON> because a plain semicolon would split the text into separate arguments.
-    d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
-        --replace "csThis.transform.Set(csThis.wvLookFrom, csThis.wvLookAt, cgwvZAxis);"
-                  "Vector3D wvModFrom = csThis.wvLookFrom$<SEMICOLON> wvModFrom.x = csThis.wvLookAt.x + (csThis.wvLookFrom.x - csThis.wvLookAt.x) * ${_k}$<SEMICOLON> wvModFrom.y = csThis.wvLookAt.y + (csThis.wvLookFrom.y - csThis.wvLookAt.y) * ${_k}$<SEMICOLON> wvModFrom.z = csThis.wvLookAt.z + (csThis.wvLookFrom.z - csThis.wvLookAt.z) * ${_k}$<SEMICOLON> csThis.transform.Set(wvModFrom, csThis.wvLookAt, cgwvZAxis)$<SEMICOLON>")
-endif()
+d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
+    --replace "csThis.transform.Set(csThis.wvLookFrom, csThis.wvLookAt, cgwvZAxis);"
+              "{ const float flModK = d3_mod_float(\"camera_distance\", 1.0f)$<SEMICOLON> Vector3D wvModFrom = csThis.wvLookFrom$<SEMICOLON> wvModFrom.x = csThis.wvLookAt.x + (csThis.wvLookFrom.x - csThis.wvLookAt.x) * flModK$<SEMICOLON> wvModFrom.y = csThis.wvLookAt.y + (csThis.wvLookFrom.y - csThis.wvLookAt.y) * flModK$<SEMICOLON> wvModFrom.z = csThis.wvLookAt.z + (csThis.wvLookFrom.z - csThis.wvLookAt.z) * flModK$<SEMICOLON> csThis.transform.Set(wvModFrom, csThis.wvLookAt, cgwvZAxis)$<SEMICOLON> }")
 
-# D3_MOD_CHASE_CAMERA=1: F4 switches to a camera behind and above the hero (a third-person
-# chase view) and back. src/mods/chase_camera.cpp replaces the console camera's view once
-# ConsoleViewController has made it; the game's own camera state is left alone.
+# D3_MOD_CHASE_CAMERA=1 (setting chase_camera): F4 switches to a camera behind and above the
+# hero (a third-person chase view) and back. src/mods/chase_camera.cpp replaces the console
+# camera's view once ConsoleViewController has made it; the game's own camera state is left alone.
 set(D3_MOD_CHASE_CAMERA "" CACHE STRING "Mod: a chase camera behind the hero on F4; 1 to turn on, empty for off")
-if(D3_MOD_CHASE_CAMERA)
-    message(STATUS "Mod: chase camera")
-    d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
-        --replace "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON>"
-                  "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON> { void D3ModChaseCamera(CameraState &)$<SEMICOLON> D3ModChaseCamera(csThis)$<SEMICOLON> }")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/chase_camera.cpp")
-endif()
+d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
+    --replace "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON>"
+              "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON> { void D3ModChaseCamera(CameraState &)$<SEMICOLON> D3ModChaseCamera(csThis)$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/chase_camera.cpp")
 
-# D3_MOD_SEASON=1 makes a season active without the online service. Normally the
-# season's number and state arrive from the servers; here they start out as "season
-# <number>, active", the game is told the season data has arrived, and the check made
-# with the server when a seasonal hero is created answers yes.
+# D3_MOD_SEASON=<n> (setting season, at the next start) makes a season active without the
+# online service. Normally the season's number and state arrive from the servers; here they
+# start out as "season <number>, active", the game is told the season data has arrived, and
+# the check made with the server when a seasonal hero is created answers yes.
 # Seasonal content repeats every 12 seasons in this version's data (the season cycle
 # length in the achievements file); 14 to 37 also pick that season's theme (D3_MOD_THEME=Season).
 set(D3_MOD_SEASON "" CACHE STRING "Mod: make this season number active offline (empty: no season)")
-if(D3_MOD_SEASON)
-    if(NOT D3_MOD_SEASON MATCHES "^[0-9]+$")
-        message(FATAL_ERROR "D3_MOD_SEASON must be a season number")
-    endif()
-    message(STATUS "Mod: season ${D3_MOD_SEASON} active offline")
-    d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
-        --replace "DEFAULT_SEASON_NUM = 1$<SEMICOLON>" "DEFAULT_SEASON_NUM = ${D3_MOD_SEASON}$<SEMICOLON>"
-        --replace "DEFAULT_SEASON_STATE = 0$<SEMICOLON>" "DEFAULT_SEASON_STATE = 1$<SEMICOLON>")
-    d3_patch_source("X/Client/Console/LobbyService.cpp"
-        --replace "blz::atomic_bool sbSeasonsInitialized(false)$<SEMICOLON>" "blz::atomic_bool sbSeasonsInitialized(true)$<SEMICOLON>"
-        --replace "::execute>(pfnCallback, FALSE))$<SEMICOLON>" "::execute>(pfnCallback, TRUE))$<SEMICOLON>")
-    # Starting a seasonal game warns that players not signed in online miss the
-    # leaderboards; offline there are none, so the check is skipped.
-    d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
-        --replace "                !sVerifyAllLocalPlayersSignedInOnline(nProfileUserIdx))"
-                  "                false)")
+if(D3_MOD_SEASON AND NOT D3_MOD_SEASON MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "D3_MOD_SEASON must be a season number")
 endif()
+set(_season "d3_mod_start_int(\"season\", 0)")
+d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
+    --replace "DEFAULT_SEASON_NUM = 1$<SEMICOLON>" "DEFAULT_SEASON_NUM = ${_season} > 0 ? ${_season} : 1$<SEMICOLON>"
+    --replace "DEFAULT_SEASON_STATE = 0$<SEMICOLON>" "DEFAULT_SEASON_STATE = ${_season} > 0 ? 1 : 0$<SEMICOLON>")
+d3_patch_source("X/Client/Console/LobbyService.cpp"
+    --replace "blz::atomic_bool sbSeasonsInitialized(false)$<SEMICOLON>" "blz::atomic_bool sbSeasonsInitialized(${_season} > 0)$<SEMICOLON>"
+    --replace "::execute>(pfnCallback, FALSE))$<SEMICOLON>" "::execute>(pfnCallback, ${_season} > 0 ? TRUE : FALSE))$<SEMICOLON>")
+# Starting a seasonal game warns that players not signed in online miss the leaderboards;
+# offline there are none, so the check is skipped.
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
+    --replace "                !sVerifyAllLocalPlayersSignedInOnline(nProfileUserIdx))"
+              "                ${_season} <= 0 && !sVerifyAllLocalPlayersSignedInOnline(nProfileUserIdx))")
 
 # D3_MOD_EXIT_GAME (on unless set OFF) adds Exit Game to the bottom of the main menu, so
 # the game can be left from full screen. The Switch build has an unused entry for this,
@@ -443,6 +418,28 @@ if(D3_MOD_EXIT_GAME)
         --replace "    ::Console::Screens::OpenToScreen(29, FALSE, nControllerIndex, FALSE)$<SEMICOLON>"
                   "    D3ModRequestExit()$<SEMICOLON>")
 endif()
+
+# The Mods menu (src/mods/designer_menu.inc) is on the main menu as "Mods", above Exit Game: the
+# console menu's unused Help entry (OPTION_HELP), shown at the top level and moved before the
+# demo's Quit entry, opens it, when the menu can open there. F8 opens it too, in a game.
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
+    --replace "    case OPTION_HELP: return StringListFetch(\"Console:Help\")$<SEMICOLON>"
+              "    case OPTION_HELP: return \"Mods\"$<SEMICOLON>"
+    --replace "    case OPTION_QUIT_DEMO:@D3_PATCH_NEWLINE@    case OPTION_HELP:@D3_PATCH_NEWLINE@"
+              "    case OPTION_QUIT_DEMO:@D3_PATCH_NEWLINE@"
+    --replace "    case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@    case OPTION_IMPORT_SAVE:"
+              "    case OPTION_HELP: return eMenuLevel == MenuLevel::MAIN && d3_mod_menu_ready()$<SEMICOLON>@D3_PATCH_NEWLINE@    case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@    case OPTION_IMPORT_SAVE:"
+    --replace "        if (ItemShouldBeVisible(eMenuLevel, nItem))"
+              "        if (nItem == OPTION_QUIT_DEMO && ItemShouldBeVisible(eMenuLevel, OPTION_HELP)) m_menuItems.push_back((int)OPTION_HELP)$<SEMICOLON> if (nItem != OPTION_HELP && ItemShouldBeVisible(eMenuLevel, nItem))"
+    --replace "        case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@        case OPTION_HELP:@D3_PATCH_NEWLINE@"
+              "        case OPTION_HELP: { d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON> }@D3_PATCH_NEWLINE@        case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@")
+
+# And on the in-game pause menu, above Quit: the pause menu's unused Help entry (HELP).
+d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
+    --replace "    pauseOption.eId = QUIT$<SEMICOLON>"
+              "    pauseOption.eId = HELP$<SEMICOLON> pauseOption.sDisplayText = \"Mods\"$<SEMICOLON> pauseOption.bShowLeaf = FALSE$<SEMICOLON> m_menuItems.push_back(pauseOption)$<SEMICOLON>@D3_PATCH_NEWLINE@    pauseOption.eId = QUIT$<SEMICOLON>"
+    --replace "        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>"
+              "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
 # D3_MOD_NAME_ENTRY (on unless set OFF): hero names are typed in the game, as on the PC,
 # in place of the Switch's on-screen keyboard (src/mods/name_entry.cpp). The game's request
@@ -467,83 +464,76 @@ if(D3_MOD_NAME_ENTRY)
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/name_entry.cpp")
 endif()
 
-# D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (Auto unless set empty) picks the
-# controller scheme and shows Xbox or PlayStation buttons in the game's prompts for those.
-# Auto follows the first pad attached at start; D3_CONTROLLER_SCHEME or controller.txt in
-# the save folder (switch, xbox, playstation, auto) overrides it when the game starts. The
-# Xbox and PlayStation schemes confirm with the bottom button (src/host/window.cpp). The
-# game's sheet of button pictures has only the Switch's; as it loads,
-# src/mods/controller_icons.cpp paints the buttons over them: the texture loader says which
-# texture is loading, and the GPU copy hands the mod the texels before they are flushed.
-# From the PS4's data (D3_NO_SWITCH) it draws nothing: the PS4's archives have Blizzard's own
-# PS4 and Xbox One sheets, and the image look-up points the prompts at the scheme's.
-# Empty leaves the Switch's buttons and layout, as without the mod.
+
+# D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (setting controller_icons, at the
+# next start; Auto unless set empty) picks the controller scheme and shows Xbox or
+# PlayStation buttons in the game's prompts for those. Auto follows the first pad attached
+# at start; D3_CONTROLLER_SCHEME or controller.txt in the save folder (switch, xbox,
+# playstation, auto) overrides it when the game starts. The Xbox and PlayStation schemes
+# confirm with the bottom button (src/host/window.cpp). The game's sheet of button pictures
+# has only the Switch's; as it loads, src/mods/controller_icons.cpp paints the buttons over
+# them: the texture loader says which texture is loading, and the GPU copy hands the mod the
+# texels before they are flushed. From the PS4's data (D3_NO_SWITCH) it draws nothing: the
+# PS4's archives have Blizzard's own PS4 and Xbox One sheets, and the image look-up points
+# the prompts at the scheme's. Empty leaves the Switch's buttons and layout.
 set(D3_MOD_CONTROLLER_ICONS "Auto" CACHE STRING "Mod: controller buttons (Auto, Xbox, PlayStation or Switch); empty for the Switch's only")
-if(D3_MOD_CONTROLLER_ICONS)
-    if(NOT D3_MOD_CONTROLLER_ICONS MATCHES "^(Auto|Xbox|PlayStation|Switch)$")
-        message(FATAL_ERROR "D3_MOD_CONTROLLER_ICONS must be Auto, Xbox, PlayStation or Switch")
-    endif()
-    string(TOLOWER "${D3_MOD_CONTROLLER_ICONS}" _scheme)
-    message(STATUS "Mod: controller buttons ${D3_MOD_CONTROLLER_ICONS}")
-    d3_patch_source("X/Client/Definitions/TextureDefinition.cpp"
-        --replace "    gptGFXAPI->LoadAllMipLevels(ptSNOElement, ptSNOData, dwSNODataDeltaOffset, pdefTexture->tTexData.htex, pdefTexture->serTex[0][0])$<SEMICOLON>"
-                  "    void D3ModIconsBegin(const TextureDefinition *)$<SEMICOLON> D3ModIconsBegin(pdefTexture)$<SEMICOLON> gptGFXAPI->LoadAllMipLevels(ptSNOElement, ptSNOData, dwSNODataDeltaOffset, pdefTexture->tTexData.htex, pdefTexture->serTex[0][0])$<SEMICOLON> D3ModIconsBegin(NULL)$<SEMICOLON>")
-    d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
-        --replace "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON>"
-                  "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON> { void D3ModIconsData(void *, uint32)$<SEMICOLON> D3ModIconsData(pInfo->tMemory.ptMemory, ptTexHeader->dataSize)$<SEMICOLON> }")
-    # From the PS4's data, the PS4's own Xbox One sheet: each picture looked up by name.
-    d3_patch_source("X/Client/ImageCollection.cpp"
-        --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
-                  "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { void D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> D3ModIconsImage(eCollection, hImage, tImageTexFrame)$<SEMICOLON> }")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp" PROPERTIES COMPILE_DEFINITIONS "D3_CONTROLLER_SCHEME_DEFAULT=\"${_scheme}\"")
+if(D3_MOD_CONTROLLER_ICONS AND NOT D3_MOD_CONTROLLER_ICONS MATCHES "^(Auto|Xbox|PlayStation|Switch)$")
+    message(FATAL_ERROR "D3_MOD_CONTROLLER_ICONS must be Auto, Xbox, PlayStation or Switch")
 endif()
+d3_patch_source("X/Client/Definitions/TextureDefinition.cpp"
+    --replace "    gptGFXAPI->LoadAllMipLevels(ptSNOElement, ptSNOData, dwSNODataDeltaOffset, pdefTexture->tTexData.htex, pdefTexture->serTex[0][0])$<SEMICOLON>"
+              "    void D3ModIconsBegin(const TextureDefinition *)$<SEMICOLON> D3ModIconsBegin(pdefTexture)$<SEMICOLON> gptGFXAPI->LoadAllMipLevels(ptSNOElement, ptSNOData, dwSNODataDeltaOffset, pdefTexture->tTexData.htex, pdefTexture->serTex[0][0])$<SEMICOLON> D3ModIconsBegin(NULL)$<SEMICOLON>")
+d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
+    --replace "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON>"
+              "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON> { void D3ModIconsData(void *, uint32)$<SEMICOLON> D3ModIconsData(pInfo->tMemory.ptMemory, ptTexHeader->dataSize)$<SEMICOLON> }")
+# From the PS4's data, the PS4's own Xbox One sheet: each picture looked up by name.
+d3_patch_source("X/Client/ImageCollection.cpp"
+    --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
+              "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { void D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> D3ModIconsImage(eCollection, hImage, tImageTexFrame)$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
 
-# D3_MOD_CHEATS=1 adds testing cheats: F1 raises the hero to the level cap, F2 adds 100
-# paragon levels, and the Mods page can do either or give any item while the game runs
-# (src/mods/cheats.cpp). The server's update calls it once per update, right after the
-# game's own Lua scripts, so it runs on the server's thread like a quest script.
-set(D3_MOD_CHEATS "" CACHE STRING "Mod: testing cheats (level, paragon, items); 1 to turn on, empty for off")
-if(D3_MOD_CHEATS)
-    message(STATUS "Mod: cheats (F1 level cap, F2 +100 paragon, Mods page for items)")
-    # The call's own block declares it, so the patch adds no line before the original's.
-    d3_patch_source("X/Server/SGame.cpp"
-        --replace "        LuaScriptUpdate()$<SEMICOLON>"
-                  "        LuaScriptUpdate()$<SEMICOLON> { void D3ModCheatsUpdate()$<SEMICOLON> D3ModCheatsUpdate()$<SEMICOLON> }")
-    # The Mods page's game rules turn a game type's GameParamFlags on or off.
-    d3_patch_source("X/Common/Game.cpp"
-        --replace "    return (tGCD.tTemplate.uFlags >> eFlag) & 1$<SEMICOLON>"
-                  "    { unsigned long long D3ModRulesApply(unsigned long long)$<SEMICOLON> return (D3ModRulesApply(tGCD.tTemplate.uFlags) >> eFlag) & 1$<SEMICOLON> }")
-    # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
-    # server also sends the hero every scene of it, as for a world flagged to be treated
-    # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
-    # can then fly over all of it.
-    d3_patch_source("X/Server/Network/KnownList.cpp"
-        --replace "    BOOL bTreatAsOneScene = WorldTreatAsOneScene(idSWorld)$<SEMICOLON>"
-                  "    BOOL bTreatAsOneScene = WorldTreatAsOneScene(idSWorld) || GameIsParamFlagSet(GPF_KEEP_ALL_SCENES_ACTIVE)$<SEMICOLON>")
-    # The client draws at most 2560 scene sub-objects a frame and stops the game past that;
-    # a camera looking over a whole loaded world sees far more, so the list (moved off the
-    # stack, as it is now ~4 MB) holds 32768.
-    d3_patch_source("X/Client/Scene.cpp"
-        --replace "    ThreadedSubObjectInfo arThreadedSubObjectInfo[2560]$<SEMICOLON>"
-                  "    static ThreadedSubObjectInfo arThreadedSubObjectInfo[32768]$<SEMICOLON>"
-        --replace "        if (nVisibleSubObjectCount >= 2560)"
-                  "        if (nVisibleSubObjectCount >= 32768)")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheats.cpp")
-endif()
+# D3_MOD_CHEATS=1 (setting cheats) puts F1 (the hero to the level cap) and F2 (100 paragon
+# levels) on the keyboard. The Mods menu's Cheats page works either way (src/mods/cheats.cpp).
+# The server's update calls it once per update, right after the game's own Lua scripts, so
+# it runs on the server's thread like a quest script.
+set(D3_MOD_CHEATS "" CACHE STRING "Mod: the cheat keys F1 (level cap) and F2 (+100 paragon); 1 to turn on, empty for off")
+# The call's own block declares it, so the patch adds no line before the original's.
+d3_patch_source("X/Server/SGame.cpp"
+    --replace "        LuaScriptUpdate()$<SEMICOLON>"
+              "        LuaScriptUpdate()$<SEMICOLON> { void D3ModCheatsUpdate()$<SEMICOLON> D3ModCheatsUpdate()$<SEMICOLON> }")
+# The cheats' game rules turn a game type's GameParamFlags on or off.
+d3_patch_source("X/Common/Game.cpp"
+    --replace "    return (tGCD.tTemplate.uFlags >> eFlag) & 1$<SEMICOLON>"
+              "    { unsigned long long D3ModRulesApply(unsigned long long)$<SEMICOLON> return (D3ModRulesApply(tGCD.tTemplate.uFlags) >> eFlag) & 1$<SEMICOLON> }")
+# With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
+# server also sends the hero every scene of it, as for a world flagged to be treated
+# as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
+# can then fly over all of it.
+d3_patch_source("X/Server/Network/KnownList.cpp"
+    --replace "    BOOL bTreatAsOneScene = WorldTreatAsOneScene(idSWorld)$<SEMICOLON>"
+              "    BOOL bTreatAsOneScene = WorldTreatAsOneScene(idSWorld) || GameIsParamFlagSet(GPF_KEEP_ALL_SCENES_ACTIVE)$<SEMICOLON>")
+# The client draws at most 2560 scene sub-objects a frame and stops the game past that;
+# a camera looking over a whole loaded world sees far more, so the list (moved off the
+# stack, as it is now ~4 MB) holds 32768.
+d3_patch_source("X/Client/Scene.cpp"
+    --replace "    ThreadedSubObjectInfo arThreadedSubObjectInfo[2560]$<SEMICOLON>"
+              "    static ThreadedSubObjectInfo arThreadedSubObjectInfo[32768]$<SEMICOLON>"
+    --replace "        if (nVisibleSubObjectCount >= 2560)"
+              "        if (nVisibleSubObjectCount >= 32768)")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheats.cpp")
 
-# Developer starts (src/mods/dev.cpp), which the release still has the code for:
-# D3_MOD_LOAD_WORLD=<world name> skips the menus and starts a local game in that world with a
-# developer account, as Blizzard's developer builds could; D3_MOD_BLIZZCON=1 starts the
-# BlizzCon demo (level-70 demo heroes, straight into a Greater Rift), as -blizzcon does. The
-# demo's title screen loads fewer UI files than 2.7.7's game screens need, so it is given
-# the usual set.
+# Developer starts (src/mods/dev.cpp), which the release still has the code for, at the
+# next start: D3_MOD_LOAD_WORLD=<world name> (setting load_world) skips the menus and starts a
+# local game in that world with a developer account, as Blizzard's developer builds could;
+# D3_MOD_BLIZZCON=1 (setting blizzcon) starts the BlizzCon demo (level-70 demo heroes,
+# straight into a Greater Rift), as -blizzcon does. The demo's title screen loads fewer UI
+# files than 2.7.7's game screens need, so it is given the usual set.
 set(D3_MOD_LOAD_WORLD "" CACHE STRING "Mod: start straight into this world (an SNO name); empty for the menus")
 set(D3_MOD_BLIZZCON "" CACHE STRING "Mod: the BlizzCon demo; 1 to turn on, empty for off")
-# D3_MOD_DEV_TOOLS=1: F5 the screenshot camera, F6 the target's internal name, F7 the
-# controller view, developer views the game still draws once switched on; F8 the designer
-# menu (src/mods/designer_menu.inc); F9 a free camera.
-set(D3_MOD_DEV_TOOLS "" CACHE STRING "Mod: developer views on F5-F7, the designer menu on F8 and a free camera on F9; 1 to turn on, empty for off")
+# D3_MOD_DEV_TOOLS=1 (setting dev_tools): F5 the screenshot camera, F6 the target's internal
+# name, F7 the controller view, developer views the game still draws once switched on; F9 a
+# free camera. F8 opens the Mods menu either way.
+set(D3_MOD_DEV_TOOLS "" CACHE STRING "Mod: developer views on F5-F7 and a free camera on F9; 1 to turn on, empty for off")
 # D3_PS4_PACK: parts of the PS4 pack (Textures, Video, Sound, Fonts, comma-separated), which the
 # build makes with tools/ps4/ps4pack.py from your own copy of the PS4 release in D3_PS4_DIR
 # (the folder holding its CPKs/, or one holding the base game's and the update's folders;
@@ -555,45 +545,32 @@ if(D3_PS4_PACK AND NOT D3_MOD_LOOSE_FILES)
     message(STATUS "Mod: the PS4 pack turns on loose game data files")
     set(D3_MOD_LOOSE_FILES 1 CACHE STRING "Mod: read game data files from <save folder>/loose before the archives; 1 to turn on, empty for off" FORCE)
 endif()
-# The Loose Files mod (below) brings these patches too, so D3_LOAD_WORLD can start a ported
-# world.
-if(D3_MOD_LOAD_WORLD OR D3_MOD_BLIZZCON OR D3_MOD_DEV_TOOLS OR D3_MOD_LOOSE_FILES)
-    set(_dev_defs "D3_MOD_LOAD_WORLD=\"${D3_MOD_LOAD_WORLD}\"")
-    if(D3_MOD_LOAD_WORLD)
-        message(STATUS "Mod: start in world ${D3_MOD_LOAD_WORLD}")
-    endif()
-    if(D3_MOD_BLIZZCON)
-        message(STATUS "Mod: BlizzCon demo")
-        list(APPEND _dev_defs "D3_MOD_BLIZZCON=1")
-        d3_patch_source("X/Client/UserInterface/UI.cpp"
-            --replace "        if (CmdLineGetParams()->tBitArray.Test(CMDLINE_BLIZZCON_BIT))"
-                      "        if (false)")
-    endif()
-    if(D3_MOD_DEV_TOOLS)
-        message(STATUS "Mod: developer views on F5-F7, designer menu on F8, free camera on F9")
-        list(APPEND _dev_defs "D3_MOD_DEV_TOOLS=1")
-        d3_patch_source("X/Client/Input/InputNX64.cpp"
-            --replace "    if ( sgtNX64Globals.bWasControllerAppShown )"
-                      "    { void D3ModDevToolsUpdate()$<SEMICOLON> D3ModDevToolsUpdate()$<SEMICOLON> } if ( sgtNX64Globals.bWasControllerAppShown )")
-        # Photo mode's pictures are stitched from tiles, so the colour-correction pass, whose
-        # saturation texture darkens the edges of the screen, is skipped while one is taken,
-        # as Blizzard's own tiled screenshots skipped it (APP_DRAW_HIGH_RES_SCREENSHOT_BIT).
-        d3_patch_source("X/Client/PostFX.cpp"
-            --replace "enum { POSTFX_ENABLE_HDR_BIT = 0, POSTFX_ENABLE_COLOR_CORRECTION_BIT = 1 }$<SEMICOLON>"
-                      "enum { POSTFX_ENABLE_HDR_BIT = 0, POSTFX_ENABLE_COLOR_CORRECTION_BIT = 1 }$<SEMICOLON> bool D3ModPhotoPlainColor()$<SEMICOLON>"
-            --replace "                if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT))"
-                      "                if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())"
-            --replace "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT))"
-                      "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())")
-        # F8 the designer menu: the release dropped its setup and list code, and runs none of
-        # its entries' commands; src/mods/designer_menu.inc supplies both.
-        d3_patch_source("X/Client/UserInterface/Console/UIConsoleDesignerMenu.cpp"
-            --replace "DesignerMenuGlobals * sgptDesignerMenuGlobals$<SEMICOLON>"
-                      "DesignerMenuGlobals * sgptDesignerMenuGlobals$<SEMICOLON> static void D3ModDesignerCommand(LPCSTR)$<SEMICOLON>"
-            --replace "        puszCurrentCommand += strlen(puszCurrentCommand)$<SEMICOLON>"
-                      "        D3ModDesignerCommand(puszCurrentCommand)$<SEMICOLON> puszCurrentCommand += strlen(puszCurrentCommand)$<SEMICOLON>"
-            --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/designer_menu.inc\"")
-    endif()
+if(TRUE)
+    d3_patch_source("X/Client/UserInterface/UI.cpp"
+        --replace "        if (CmdLineGetParams()->tBitArray.Test(CMDLINE_BLIZZCON_BIT))"
+                  "        if (!d3_mod_start_on(\"blizzcon\") && CmdLineGetParams()->tBitArray.Test(CMDLINE_BLIZZCON_BIT))")
+    d3_patch_source("X/Client/Input/InputNX64.cpp"
+        --replace "    if ( sgtNX64Globals.bWasControllerAppShown )"
+                  "    { void D3ModDevToolsUpdate()$<SEMICOLON> D3ModDevToolsUpdate()$<SEMICOLON> } if ( sgtNX64Globals.bWasControllerAppShown )")
+    # Photo mode's pictures are stitched from tiles, so the colour-correction pass, whose
+    # saturation texture darkens the edges of the screen, is skipped while one is taken,
+    # as Blizzard's own tiled screenshots skipped it (APP_DRAW_HIGH_RES_SCREENSHOT_BIT).
+    d3_patch_source("X/Client/PostFX.cpp"
+        --replace "enum { POSTFX_ENABLE_HDR_BIT = 0, POSTFX_ENABLE_COLOR_CORRECTION_BIT = 1 }$<SEMICOLON>"
+                  "enum { POSTFX_ENABLE_HDR_BIT = 0, POSTFX_ENABLE_COLOR_CORRECTION_BIT = 1 }$<SEMICOLON> bool D3ModPhotoPlainColor()$<SEMICOLON>"
+        --replace "                if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT))"
+                  "                if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())"
+        --replace "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT))"
+                  "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())")
+    # The Mods menu is the developer "designer menu" (F8): the release dropped its setup and
+    # list code, and runs none of its entries' commands; src/mods/designer_menu.inc supplies
+    # both, with the mods' settings as its entries.
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleDesignerMenu.cpp"
+        --replace "DesignerMenuGlobals * sgptDesignerMenuGlobals$<SEMICOLON>"
+                  "DesignerMenuGlobals * sgptDesignerMenuGlobals$<SEMICOLON> static void D3ModDesignerCommand(LPCSTR)$<SEMICOLON>"
+        --replace "        puszCurrentCommand += strlen(puszCurrentCommand)$<SEMICOLON>"
+                  "        D3ModDesignerCommand(puszCurrentCommand)$<SEMICOLON> puszCurrentCommand += strlen(puszCurrentCommand)$<SEMICOLON>"
+        --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/designer_menu.inc\"")
     # Starting a game in the dueling world (D3_LOAD_WORLD=PvP_Duel_Small) gave the hero the
     # arena's ghost buff before the hero's actor existed; it is skipped until there is one.
     d3_patch_source("X/Server/SWorld.cpp"
@@ -664,7 +641,6 @@ if(D3_MOD_LOAD_WORLD OR D3_MOD_BLIZZCON OR D3_MOD_DEV_TOOLS OR D3_MOD_LOOSE_FILE
         --replace "    if (gtCmdLineParams.eTestType != TESTTYPE_NONE)"
                   "    { void D3ModDevStartup(CmdLineParams &)$<SEMICOLON> D3ModDevStartup(gtCmdLineParams)$<SEMICOLON> } if (gtCmdLineParams.eTestType != TESTTYPE_NONE)")
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dev.cpp")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/dev.cpp" PROPERTIES COMPILE_DEFINITIONS "${_dev_defs}")
 endif()
 
 # D3_MOD_LOOSE_FILES=1 reads game data files from <save folder>/loose (or D3_SNO_DIR) before
@@ -719,210 +695,157 @@ if(D3_MOD_LOOSE_FILES)
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/loose_files.cpp")
 endif()
 
-# D3_MOD_MOUSE=1 lets the mouse play alongside the controller (src/mods/mouse.cpp): it
-# selects and presses menu entries and dialog buttons, and walks the hero toward the
-# pointer. Each input update first hands the window's mouse events to the mod.
+# D3_MOD_MOUSE=1 (setting mouse) lets the mouse play alongside the controller
+# (src/mods/mouse.cpp): it selects and presses menu entries and dialog buttons, and walks the
+# hero toward the pointer. Each input update first hands the window's mouse events to the mod.
 set(D3_MOD_MOUSE "" CACHE STRING "Mod: mouse input alongside the controller; 1 to turn on, empty for off")
-if(D3_MOD_MOUSE)
-    message(STATUS "Mod: mouse")
-    d3_patch_source("X/Client/Input/InputNX64.cpp"
-        --replace "    if ( sCSAIsActive() )"
-                  "    { void D3ModMouseUpdate()$<SEMICOLON> D3ModMouseUpdate()$<SEMICOLON> } if ( sCSAIsActive() )")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/mouse.cpp")
-endif()
+d3_patch_source("X/Client/Input/InputNX64.cpp"
+    --replace "    if ( sCSAIsActive() )"
+              "    { void D3ModMouseUpdate()$<SEMICOLON> D3ModMouseUpdate()$<SEMICOLON> } if ( sCSAIsActive() )")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/mouse.cpp")
 
 # Mods that use the shared hooks (src/mods/hooks.cpp) add their name to this list.
-set(D3_SHARED_HOOKS)
+set(D3_SHARED_HOOKS VENDOR CORRUPT THEME EVENTS WORLDBOSS PVP)
 if(D3_MOD_LOOSE_FILES)
     list(APPEND D3_SHARED_HOOKS LOOSE)  # strings: the ported arenas' names
 endif()
 
-# D3_MOD_VENDOR=1 puts Deckard Cain back in New Tristram as a vendor of custom legendary
-# gems, each with an extra power that fires every so many kills (src/mods/vendor.cpp).
-# Heroes holding those gems need the mod on to load.
+# D3_MOD_VENDOR=1 (setting vendor, at the next start) puts Deckard Cain back in New Tristram
+# as a vendor of custom legendary gems, each with an extra power that fires every so many
+# kills (src/mods/vendor.cpp). Heroes holding those gems need the mod on to load.
 set(D3_MOD_VENDOR "" CACHE STRING "Mod: Deckard Cain sells custom gems in New Tristram; 1 to turn on, empty for off")
-if(D3_MOD_VENDOR)
-    message(STATUS "Mod: Cain's custom gems")
-    list(APPEND D3_SHARED_HOOKS VENDOR)  # update, item table, strings (see "shared hooks")
-    d3_patch_source("X/Common/NPC.cpp"
-        --replace "    return ActorDefinitionGetTagMapValueInt(TAG_ACTOR_NPC_TRADE, tACD.snoActor)$<SEMICOLON>"
-                  "    { BOOL D3ModVendorIsVendor(const ActorCommonData &)$<SEMICOLON> if (D3ModVendorIsVendor(tACD)) return TRUE$<SEMICOLON> } return ActorDefinitionGetTagMapValueInt(TAG_ACTOR_NPC_TRADE, tACD.snoActor)$<SEMICOLON>")
-    d3_patch_source("X/Server/LuaScript/ScriptEvent.cpp"
-        --replace "    ScriptEventDispatchEvent(EVENT_ACTOR_KILLED, &tEventDefParams, NULL, NULL, 0.0f, ACDID_INVALID)$<SEMICOLON>"
-                  "    { void D3ModVendorOnKill(ACDID, ACDID)$<SEMICOLON> D3ModVendorOnKill(idACDActor, ACDGetControllingActor(idACDKiller))$<SEMICOLON> } ScriptEventDispatchEvent(EVENT_ACTOR_KILLED, &tEventDefParams, NULL, NULL, 0.0f, ACDID_INVALID)$<SEMICOLON>")
-    d3_patch_source("X/Common/ActorInventory.cpp"
-        --replace "    if (bNPC && bMerchant)"
-                  "    BOOL D3ModVendorIsMerchantActor(const ActorCommonData &)$<SEMICOLON> if ((bNPC && bMerchant) || D3ModVendorIsMerchantActor(tACD))")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/vendor.cpp")
-    # 2.7.7's jewel upgrade takes the item's owner as well; 2.6.2's does not.
-    file(READ "${_src}/X/Server/SItems.cpp" _sitems)
-    string(FIND "${_sitems}" "SItemUpgradeJewel(ActorCommonData & tACDItem, int32 nUpgradeRanks, ActorCommonData & tACDOwner)" _owner)
-    if(_owner GREATER -1)
-        set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/vendor.cpp" PROPERTIES COMPILE_DEFINITIONS D3_VENDOR_UPGRADE_HAS_OWNER=1)
-    endif()
+d3_patch_source("X/Common/NPC.cpp"
+    --replace "    return ActorDefinitionGetTagMapValueInt(TAG_ACTOR_NPC_TRADE, tACD.snoActor)$<SEMICOLON>"
+              "    { BOOL D3ModVendorIsVendor(const ActorCommonData &)$<SEMICOLON> if (D3ModVendorIsVendor(tACD)) return TRUE$<SEMICOLON> } return ActorDefinitionGetTagMapValueInt(TAG_ACTOR_NPC_TRADE, tACD.snoActor)$<SEMICOLON>")
+d3_patch_source("X/Server/LuaScript/ScriptEvent.cpp"
+    --replace "    ScriptEventDispatchEvent(EVENT_ACTOR_KILLED, &tEventDefParams, NULL, NULL, 0.0f, ACDID_INVALID)$<SEMICOLON>"
+              "    { void D3ModVendorOnKill(ACDID, ACDID)$<SEMICOLON> D3ModVendorOnKill(idACDActor, ACDGetControllingActor(idACDKiller))$<SEMICOLON> } ScriptEventDispatchEvent(EVENT_ACTOR_KILLED, &tEventDefParams, NULL, NULL, 0.0f, ACDID_INVALID)$<SEMICOLON>")
+d3_patch_source("X/Common/ActorInventory.cpp"
+    --replace "    if (bNPC && bMerchant)"
+              "    BOOL D3ModVendorIsMerchantActor(const ActorCommonData &)$<SEMICOLON> if ((bNPC && bMerchant) || D3ModVendorIsMerchantActor(tACD))")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/vendor.cpp")
+# 2.7.7's jewel upgrade takes the item's owner as well; 2.6.2's does not.
+file(READ "${_src}/X/Server/SItems.cpp" _sitems)
+string(FIND "${_sitems}" "SItemUpgradeJewel(ActorCommonData & tACDItem, int32 nUpgradeRanks, ActorCommonData & tACDOwner)" _owner)
+if(_owner GREATER -1)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/vendor.cpp" PROPERTIES COMPILE_DEFINITIONS D3_VENDOR_UPGRADE_HAS_OWNER=1)
 endif()
 
-# D3_MOD_EXCLUSIVES=1 turns on the two PlayStation-only Reaper of Souls extras the Switch
-# data still holds (src/mods/exclusives.cpp): the Last of Us rift population joins the
-# Nephalem Rift roll, and Guise of the Colossi is unlocked for transmog.
+# D3_MOD_EXCLUSIVES=1 (setting exclusives) turns on the two PlayStation-only Reaper of Souls
+# extras the Switch data still holds (src/mods/exclusives.cpp): the Last of Us rift population
+# joins the Nephalem Rift roll, and Guise of the Colossi is unlocked for transmog.
 set(D3_MOD_EXCLUSIVES "" CACHE STRING "Mod: PlayStation exclusives (the Last of Us rift, Guise of the Colossi); 1 to turn on, empty for off")
-if(D3_MOD_EXCLUSIVES)
-    message(STATUS "Mod: PlayStation exclusives")
-    d3_patch_source("X/Server/Definitions/DungeonFinderDefinition.cpp"
-        --replace "    BOOL bExcludePlaystationPopulations = TRUE$<SEMICOLON>"
-                  "    BOOL bExcludePlaystationPopulations = FALSE$<SEMICOLON>"
-        --replace "if (tWeightedPopulation.bPlaystationOnly != FALSE || tWeightedPopulation.bExcludeFromTieredRift != FALSE)"
-                  "if (tWeightedPopulation.bExcludeFromTieredRift != FALSE)")
-    d3_patch_source("X/Server/SHero.cpp"
-        --replace "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON>"
-                  "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
-endif()
+d3_patch_source("X/Server/Definitions/DungeonFinderDefinition.cpp"
+    --replace "    BOOL bExcludePlaystationPopulations = TRUE$<SEMICOLON>"
+              "    BOOL bExcludePlaystationPopulations = d3_mod_on(\"exclusives\") ? FALSE : TRUE$<SEMICOLON>"
+    --replace "if (tWeightedPopulation.bPlaystationOnly != FALSE || tWeightedPopulation.bExcludeFromTieredRift != FALSE)"
+              "if ((tWeightedPopulation.bPlaystationOnly != FALSE && !d3_mod_on(\"exclusives\")) || tWeightedPopulation.bExcludeFromTieredRift != FALSE)")
+d3_patch_source("X/Server/SHero.cpp"
+    --replace "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON>"
+              "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
 
-# D3_MOD_PVP=1 stands in for the arena script 2.7.7 no longer ships (src/mods/pvp.cpp): the
-# announcer's callouts and the rewards of a PvP game type's match, and Griffyth the
-# Warmaster in New Tristram's inn, who trades 100 arena tokens for his treasure class.
+# D3_MOD_PVP=1 (setting pvp) stands in for the arena script 2.7.7 no longer ships
+# (src/mods/pvp.cpp): the announcer's callouts and the rewards of a PvP game type's match, and
+# Griffyth the Warmaster in New Tristram's inn, who trades 100 arena tokens for his treasure class.
 set(D3_MOD_PVP "" CACHE STRING "Mod: PvP match announcer, rewards and Griffyth's token trade; 1 to turn on, empty for off")
-if(D3_MOD_PVP)
-    message(STATUS "Mod: PvP matches")
-    list(APPEND D3_SHARED_HOOKS PVP)  # update, strings (see "shared hooks")
-    d3_patch_source("X/Server/PVP.cpp"
-        --replace "void PVPUpdate()"
-                  "void D3ModPvpUpdate()$<SEMICOLON> static void sD3PVPUpdateGame()$<SEMICOLON> void PVPUpdate() { sD3PVPUpdateGame()$<SEMICOLON> D3ModPvpUpdate()$<SEMICOLON> } static void sD3PVPUpdateGame()"
-        --replace "    sPVPDetermineGameResult()$<SEMICOLON>"
-                  "    sPVPDetermineGameResult()$<SEMICOLON> { void D3ModPvpMatchEnd()$<SEMICOLON> D3ModPvpMatchEnd()$<SEMICOLON> }"
-        --replace "SMSG_PVP_KILL, &tKillMessage, sizeof(tKillMessage))$<SEMICOLON>"
-                  "SMSG_PVP_KILL, &tKillMessage, sizeof(tKillMessage))$<SEMICOLON> { void D3ModPvpOnKill(ACDID, ACDID)$<SEMICOLON> D3ModPvpOnKill(ptPlayerKiller->idPlayerACD, idACDVictim)$<SEMICOLON> }")
-    d3_patch_source("X/Server/SNPC.cpp"
-        --replace "    sHandleNPCMenu(tACDNPC, tACDPlayer, ePreferredMenu, bSkipAllConversations)$<SEMICOLON>"
-                  "    { BOOL D3ModPvpVendorOperate(ActorCommonData &, ActorCommonData &)$<SEMICOLON> if (D3ModPvpVendorOperate(tACDNPC, tACDPlayer)) return$<SEMICOLON> } sHandleNPCMenu(tACDNPC, tACDPlayer, ePreferredMenu, bSkipAllConversations)$<SEMICOLON>")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/pvp.cpp")
-endif()
+d3_patch_source("X/Server/PVP.cpp"
+    --replace "void PVPUpdate()"
+              "void D3ModPvpUpdate()$<SEMICOLON> static void sD3PVPUpdateGame()$<SEMICOLON> void PVPUpdate() { sD3PVPUpdateGame()$<SEMICOLON> D3ModPvpUpdate()$<SEMICOLON> } static void sD3PVPUpdateGame()"
+    --replace "    sPVPDetermineGameResult()$<SEMICOLON>"
+              "    sPVPDetermineGameResult()$<SEMICOLON> { void D3ModPvpMatchEnd()$<SEMICOLON> D3ModPvpMatchEnd()$<SEMICOLON> }"
+    --replace "SMSG_PVP_KILL, &tKillMessage, sizeof(tKillMessage))$<SEMICOLON>"
+              "SMSG_PVP_KILL, &tKillMessage, sizeof(tKillMessage))$<SEMICOLON> { void D3ModPvpOnKill(ACDID, ACDID)$<SEMICOLON> D3ModPvpOnKill(ptPlayerKiller->idPlayerACD, idACDVictim)$<SEMICOLON> }")
+d3_patch_source("X/Server/SNPC.cpp"
+    --replace "    sHandleNPCMenu(tACDNPC, tACDPlayer, ePreferredMenu, bSkipAllConversations)$<SEMICOLON>"
+              "    { BOOL D3ModPvpVendorOperate(ActorCommonData &, ActorCommonData &)$<SEMICOLON> if (D3ModPvpVendorOperate(tACDNPC, tACDPlayer)) return$<SEMICOLON> } sHandleNPCMenu(tACDNPC, tACDPlayer, ePreferredMenu, bSkipAllConversations)$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/pvp.cpp")
 
-# D3_MOD_CORRUPT=1 adds a "Corrupt" recipe to Kanai's Cube (src/mods/corrupt.cpp): a
-# legendary item comes out carrying a random boss's skill, which it casts now and then
-# when the hero hits something. The corruption is saved as an affix, so heroes holding
-# corrupted items need the mod on to load.
+# D3_MOD_CORRUPT=1 (setting corrupt, at the next start) adds a "Corrupt" recipe to Kanai's
+# Cube (src/mods/corrupt.cpp): a legendary item comes out carrying a random boss's skill,
+# which it casts now and then when the hero hits something. The corruption is saved as an
+# affix, so heroes holding corrupted items need the mod on to load.
 set(D3_MOD_CORRUPT "" CACHE STRING "Mod: Kanai's Cube corrupts items with boss skills; 1 to turn on, empty for off")
-if(D3_MOD_CORRUPT)
-    message(STATUS "Mod: Kanai's Cube corruption")
-    list(APPEND D3_SHARED_HOOKS CORRUPT)  # update, affix and recipe tables, strings
-    # The new recipe's action (40; the game's run to 18) is handled before the switch.
-    d3_patch_source("X/Server/Crafting/SItemCrafting.cpp"
-        --replace "    eFailureError = GAMEERROR_NONE$<SEMICOLON>"
-                  "    eFailureError = GAMEERROR_NONE$<SEMICOLON> if (eAction == 40) { BOOL D3ModCorruptItem(Player &, const ACDID *, int32, ACDID &, ACDID &, GameError &)$<SEMICOLON> ACDID idKeep = ACDID_INVALID, idNew = ACDID_INVALID$<SEMICOLON> if (!D3ModCorruptItem(tPlayer, aridACDItems.data(), nItemsCount, idKeep, idNew, eFailureError)) return FALSE$<SEMICOLON> tResultsMessage.annItem = ANNFromACD(idNew)$<SEMICOLON> sTransmuteConsumeItems(tPlayer, tTransmuteInventoryFinal, idKeep)$<SEMICOLON> return TRUE$<SEMICOLON> }")
-    # Every hit that can proc (the same place the game rolls its own on-hit effects).
-    d3_patch_source("X/Server/Powers/PowerAPI.cpp"
-        --replace "                sPowerAPI_CheckForOnHitProcs(*ptPower, *ptACDMainActor, tACDTarget, tPowerDamage.eKnockBack, tPayload.flProcScalar, flDamageDone, flHitPointDamage, &tPayload, NULL, tPowerDamage.bCriticalHit)$<SEMICOLON>"
-                  "                sPowerAPI_CheckForOnHitProcs(*ptPower, *ptACDMainActor, tACDTarget, tPowerDamage.eKnockBack, tPayload.flProcScalar, flDamageDone, flHitPointDamage, &tPayload, NULL, tPowerDamage.bCriticalHit)$<SEMICOLON> { void D3ModCorruptOnHit(ActorCommonData &, ActorCommonData &, float, SNO)$<SEMICOLON> D3ModCorruptOnHit(*ptACDMainActor, tACDTarget, tPayload.flProcScalar, ptPower->snoPower)$<SEMICOLON> }")
-    # Item tooltips (console): a line for the corruption, after the item's properties.
-    # (Patch text is one line: CMake drops newlines in a custom command's arguments.)
-    d3_patch_source("X/Client/UserInterface/Console/UIConsoleInventoryViewUtilities.cpp"
-        --replace "        sTextSections[nCurrentSection] += sAffixes$<SEMICOLON>"
-                  "        sTextSections[nCurrentSection] += sAffixes$<SEMICOLON> { void D3ModCorruptTooltip(const ActorCommonData &, CRefString &)$<SEMICOLON> D3ModCorruptTooltip(*ptACDItem, sTextSections[nCurrentSection])$<SEMICOLON> }")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/corrupt.cpp")
-endif()
+# The new recipe's action (40; the game's run to 18) is handled before the switch.
+d3_patch_source("X/Server/Crafting/SItemCrafting.cpp"
+    --replace "    eFailureError = GAMEERROR_NONE$<SEMICOLON>"
+              "    eFailureError = GAMEERROR_NONE$<SEMICOLON> if (eAction == 40) { BOOL D3ModCorruptItem(Player &, const ACDID *, int32, ACDID &, ACDID &, GameError &)$<SEMICOLON> ACDID idKeep = ACDID_INVALID, idNew = ACDID_INVALID$<SEMICOLON> if (!D3ModCorruptItem(tPlayer, aridACDItems.data(), nItemsCount, idKeep, idNew, eFailureError)) return FALSE$<SEMICOLON> tResultsMessage.annItem = ANNFromACD(idNew)$<SEMICOLON> sTransmuteConsumeItems(tPlayer, tTransmuteInventoryFinal, idKeep)$<SEMICOLON> return TRUE$<SEMICOLON> }")
+# Every hit that can proc (the same place the game rolls its own on-hit effects).
+d3_patch_source("X/Server/Powers/PowerAPI.cpp"
+    --replace "                sPowerAPI_CheckForOnHitProcs(*ptPower, *ptACDMainActor, tACDTarget, tPowerDamage.eKnockBack, tPayload.flProcScalar, flDamageDone, flHitPointDamage, &tPayload, NULL, tPowerDamage.bCriticalHit)$<SEMICOLON>"
+              "                sPowerAPI_CheckForOnHitProcs(*ptPower, *ptACDMainActor, tACDTarget, tPowerDamage.eKnockBack, tPayload.flProcScalar, flDamageDone, flHitPointDamage, &tPayload, NULL, tPowerDamage.bCriticalHit)$<SEMICOLON> { void D3ModCorruptOnHit(ActorCommonData &, ActorCommonData &, float, SNO)$<SEMICOLON> D3ModCorruptOnHit(*ptACDMainActor, tACDTarget, tPayload.flProcScalar, ptPower->snoPower)$<SEMICOLON> }")
+# Item tooltips (console): a line for the corruption, after the item's properties.
+# (Patch text is one line: CMake drops newlines in a custom command's arguments.)
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleInventoryViewUtilities.cpp"
+    --replace "        sTextSections[nCurrentSection] += sAffixes$<SEMICOLON>"
+              "        sTextSections[nCurrentSection] += sAffixes$<SEMICOLON> { void D3ModCorruptTooltip(const ActorCommonData &, CRefString &)$<SEMICOLON> D3ModCorruptTooltip(*ptACDItem, sTextSections[nCurrentSection])$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/corrupt.cpp")
 
-# D3_MOD_EVENTS turns on events Blizzard's servers ran, comma-separated (src/mods/events.cpp):
-# Anniversary (the Darkening of Tristram and the anniversary buff), CowLevel, and the
-# DoubleBloodShards and DoubleRiftKeystones community buffs, SecretAreas (Development Hell and
-# the Quality Well, two developer joke areas the data never spawns), and WorldBoss, our own event
-# (src/mods/worldboss.cpp): every D3_MOD_WORLD_BOSS_MINUTES a rift guardian is announced and
-# its spot in the hero's area marked on the minimap; it appears when the hero gets there. The first two change the
-# defaults of the cvars the lobby would have set; the buffs go to the season theme mod.
+# D3_MOD_EVENTS (setting events) turns on events Blizzard's servers ran, comma-separated
+# (src/mods/events.cpp): Anniversary (the Darkening of Tristram and the anniversary buff) and
+# CowLevel at the next start (they change the defaults of the cvars the lobby would have
+# set), the DoubleBloodShards and DoubleRiftKeystones community buffs (through the season
+# theme mod), SecretAreas (Development Hell and the Quality Well, two developer joke areas the
+# data never spawns), and WorldBoss, our own event (src/mods/worldboss.cpp): every
+# D3_MOD_WORLD_BOSS_MINUTES (setting world_boss_minutes) a rift guardian is announced and its
+# spot in the hero's area marked on the minimap; it appears when the hero gets there.
 set(D3_MOD_EVENTS "" CACHE STRING "Mod: events (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, SecretAreas, WorldBoss; comma-separated); empty for off")
 set(D3_MOD_WORLD_BOSS_MINUTES "10" CACHE STRING "Mod: minutes between world bosses (with D3_MOD_EVENTS=WorldBoss)")
-set(_theme_event_keys "")  # the events' buffs, kept on whatever the theme
-set(_events_secret_areas "")
-if(D3_MOD_EVENTS)
-    string(REPLACE "," ";" _events "${D3_MOD_EVENTS}")
-    foreach(_event IN LISTS _events)
-        if(_event STREQUAL "Anniversary")
-            d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
-                --replace "DEFAULT_ANNIVERSARY_EVENT_STATUS = -1$<SEMICOLON>" "DEFAULT_ANNIVERSARY_EVENT_STATUS = 1$<SEMICOLON>")
-            d3_patch_source("X/Common/CommunityBuffs.cpp"
-                --replace "\"AnniversaryEnabled\", false)" "\"AnniversaryEnabled\", true)")
-        elseif(_event STREQUAL "CowLevel")
-            d3_patch_source("X/Common/CommunityBuffs.cpp"
-                --replace "\"EasterEggWorldEnabled\", false)" "\"EasterEggWorldEnabled\", true)")
-        elseif(_event STREQUAL "SecretAreas")
-            # Development Hell and the Quality Well: their entrance scripts' 0.0 chance
-            # becomes 2.0 as the script loads (src/mods/events.cpp, D3ModEventsScript).
-            d3_patch_source("X/Server/LuaScript/LuaScript.cpp"
-                --replace "    int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>"
-                          "    { void D3ModEventsScript(const ScriptDefinition *)$<SEMICOLON> D3ModEventsScript(ptScriptDef)$<SEMICOLON> } int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>")
-            set(_events_secret_areas 1)
-        elseif(_event MATCHES "^(DoubleBloodShards|DoubleRiftKeystones)$")
-            list(APPEND _theme_event_keys "${_event}")
-        elseif(_event STREQUAL "WorldBoss")
-            if(NOT D3_MOD_WORLD_BOSS_MINUTES MATCHES "^[1-9][0-9]*$")
-                message(FATAL_ERROR "D3_MOD_WORLD_BOSS_MINUTES must be a whole number of minutes, got '${D3_MOD_WORLD_BOSS_MINUTES}'")
-            endif()
-            list(APPEND D3_SHARED_HOOKS WORLDBOSS)  # strings, update
-            list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/worldboss.cpp")
-            set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/worldboss.cpp" PROPERTIES COMPILE_DEFINITIONS
-                "D3_MOD_WORLD_BOSS_MINUTES=${D3_MOD_WORLD_BOSS_MINUTES}")
-        else()
-            message(FATAL_ERROR "D3_MOD_EVENTS: unknown event '${_event}' (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, SecretAreas, WorldBoss)")
-        endif()
-    endforeach()
-    message(STATUS "Mod: events ${D3_MOD_EVENTS}")
-    list(APPEND D3_SHARED_HOOKS EVENTS)  # update
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/events.cpp")
-    if(_events_secret_areas)
-        set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/events.cpp" PROPERTIES COMPILE_DEFINITIONS "D3_MOD_SECRET_AREAS=1")
+string(REPLACE "," ";" _events "${D3_MOD_EVENTS}")
+foreach(_event IN LISTS _events)
+    if(NOT _event MATCHES "^(Anniversary|CowLevel|DoubleBloodShards|DoubleRiftKeystones|SecretAreas|WorldBoss)$")
+        message(FATAL_ERROR "D3_MOD_EVENTS: unknown event '${_event}' (Anniversary, CowLevel, DoubleBloodShards, DoubleRiftKeystones, SecretAreas, WorldBoss)")
     endif()
+endforeach()
+if(D3_MOD_WORLD_BOSS_MINUTES AND NOT D3_MOD_WORLD_BOSS_MINUTES MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "D3_MOD_WORLD_BOSS_MINUTES must be a whole number of minutes, got '${D3_MOD_WORLD_BOSS_MINUTES}'")
 endif()
+d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
+    --replace "DEFAULT_ANNIVERSARY_EVENT_STATUS = -1$<SEMICOLON>"
+              "DEFAULT_ANNIVERSARY_EVENT_STATUS = d3_mod_start_has(\"events\", \"Anniversary\") ? 1 : -1$<SEMICOLON>")
+d3_patch_source("X/Common/CommunityBuffs.cpp"
+    --replace "\"AnniversaryEnabled\", false)" "\"AnniversaryEnabled\", d3_mod_start_has(\"events\", \"Anniversary\") != 0)"
+    --replace "\"EasterEggWorldEnabled\", false)" "\"EasterEggWorldEnabled\", d3_mod_start_has(\"events\", \"CowLevel\") != 0)")
+# SecretAreas: Development Hell and the Quality Well's entrance scripts' 0.0 chance becomes
+# 2.0 as the script loads (src/mods/events.cpp, D3ModEventsScript).
+d3_patch_source("X/Server/LuaScript/LuaScript.cpp"
+    --replace "    int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>"
+              "    { void D3ModEventsScript(const ScriptDefinition *)$<SEMICOLON> D3ModEventsScript(ptScriptDef)$<SEMICOLON> } int32 nError = lua_load(ptLuaState, sLuaReader, &tLuaReader, sFileName.str())$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/events.cpp" "${PROJECT_SOURCE_DIR}/src/mods/worldboss.cpp")
 
-# D3_MOD_THEME turns on a season theme offline (src/mods/theme.cpp). 2.7.7's themes are
-# community buffs that Blizzard's lobby switched on from its Config.txt; the value is the
-# list of buff names it would have sent (CommunityBuff<Name> "1"), comma-separated, e.g.
+# D3_MOD_THEME (setting theme) turns on a season theme offline (src/mods/theme.cpp). 2.7.7's
+# themes are community buffs that Blizzard's lobby switched on from its Config.txt; the value
+# is the list of buff names it would have sent (CommunityBuff<Name> "1"), comma-separated, e.g.
 # "SoulShards" or "ShadowClones,FourthKanaisCubeSlot". "Season" stands for the theme of the
 # season D3_MOD_SEASON makes active (a table in theme.cpp); "Pick" starts with none. The
-# buffs apply to every hero. With the mod on, the theme can also be switched while the game
-# runs, from the Mods page's Season theme tab or the designer menu (F8), to any season's.
+# buffs apply to every hero. The Mods menu switches it while the game runs, to any season's.
 set(D3_MOD_THEME "" CACHE STRING "Mod: season theme (community buff names, comma-separated, Season, or Pick); empty for off")
-if(D3_MOD_THEME OR _theme_event_keys)
-    if(D3_MOD_THEME AND NOT D3_MOD_THEME MATCHES "^[A-Za-z]+(,[A-Za-z]+)*$")
-        message(FATAL_ERROR "D3_MOD_THEME must be buff names separated by commas, got '${D3_MOD_THEME}'")
-    endif()
-    set(_theme_keys "${D3_MOD_THEME}")
-    string(REPLACE ";" "," _theme_event_keys "${_theme_event_keys}")
-    set(_theme_season 0)
-    if(D3_MOD_SEASON)
-        set(_theme_season ${D3_MOD_SEASON})
-    endif()
-    message(STATUS "Mod: season theme ${_theme_keys} ${_theme_event_keys}")
-    list(APPEND D3_SHARED_HOOKS THEME)  # update
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/theme.cpp")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/theme.cpp" PROPERTIES COMPILE_DEFINITIONS
-        "D3_MOD_THEME_KEYS=\"${_theme_keys}\";D3_MOD_THEME_EVENT_KEYS=\"${_theme_event_keys}\";D3_MOD_THEME_SEASON=${_theme_season}")
+if(D3_MOD_THEME AND NOT D3_MOD_THEME MATCHES "^[A-Za-z0-9]+(,[A-Za-z0-9]+)*$")
+    message(FATAL_ERROR "D3_MOD_THEME must be buff names separated by commas, got '${D3_MOD_THEME}'")
 endif()
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/theme.cpp")
 
-# D3_MOD_CHALLENGE turns on challenge rifts offline (src/mods/challenge.cpp). The game
-# fetched each week's challenge from Blizzard's storage as two files; this reads them from
-# a folder instead: $D3_CHALLENGE_DIR, else <game folder>/rift_data. The value is "rotate"
+# D3_MOD_CHALLENGE (setting challenge) turns on challenge rifts offline (src/mods/challenge.cpp).
+# The game fetched each week's challenge from Blizzard's storage as two files; this reads them
+# from a folder instead: $D3_CHALLENGE_DIR, else <game folder>/rift_data. The value is "rotate"
 # (each challenge in the folder in turn, moving on when one is completed) or the number of
 # one challengerift_NN.dat to always play. Rewards earned offline are tagged with the
 # season, as they are online, so seasonal heroes find the reward chest.
 set(D3_MOD_CHALLENGE "" CACHE STRING "Mod: challenge rifts offline from files: rotate, or a file number; empty for off")
-if(D3_MOD_CHALLENGE)
-    if(NOT D3_MOD_CHALLENGE MATCHES "^(rotate|[0-9]+)$")
-        message(FATAL_ERROR "D3_MOD_CHALLENGE must be rotate or a file number, got '${D3_MOD_CHALLENGE}'")
-    endif()
-    message(STATUS "Mod: challenge rifts offline (${D3_MOD_CHALLENGE})")
-    d3_patch_source("X/Client/Console/LobbyService.cpp"
-        --replace "    GetChallengeRiftConfig(nUserIndex,"
-                  "    { void D3ModChallengeGetData(int32, OnlineService::Callback<void (StorageResult, const D3::ChallengeRifts::ChallengeData &, const D3::Leaderboard::WeeklyChallengeData &)>)$<SEMICOLON> D3ModChallengeGetData(nUserIndex, pfnCallback)$<SEMICOLON> return$<SEMICOLON> } GetChallengeRiftConfig(nUserIndex,")
-    d3_patch_source("X/Client/CHero.cpp"
-        --replace "if (Console::Online::LobbyIsConnected(nUserIndex) &&"
-                  "if ((Console::Online::LobbyIsConnected(nUserIndex) || true) &&")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp")
-    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp" PROPERTIES COMPILE_DEFINITIONS
-        "D3_MOD_CHALLENGE_DIR=\"${D3_GAME_DIR}/rift_data\";D3_MOD_CHALLENGE_PICK=\"${D3_MOD_CHALLENGE}\"")
+if(D3_MOD_CHALLENGE AND NOT D3_MOD_CHALLENGE MATCHES "^(rotate|[0-9]+)$")
+    message(FATAL_ERROR "D3_MOD_CHALLENGE must be rotate or a file number, got '${D3_MOD_CHALLENGE}'")
 endif()
+d3_patch_source("X/Client/Console/LobbyService.cpp"
+    --replace "    GetChallengeRiftConfig(nUserIndex,"
+              "    if (d3_mod_on(\"challenge\")) { void D3ModChallengeGetData(int32, OnlineService::Callback<void (StorageResult, const D3::ChallengeRifts::ChallengeData &, const D3::Leaderboard::WeeklyChallengeData &)>)$<SEMICOLON> D3ModChallengeGetData(nUserIndex, pfnCallback)$<SEMICOLON> return$<SEMICOLON> } GetChallengeRiftConfig(nUserIndex,")
+d3_patch_source("X/Client/CHero.cpp"
+    --replace "if (Console::Online::LobbyIsConnected(nUserIndex) &&"
+              "if ((Console::Online::LobbyIsConnected(nUserIndex) || d3_mod_on(\"challenge\")) &&")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp")
+set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp" PROPERTIES COMPILE_DEFINITIONS
+    "D3_MOD_CHALLENGE_DIR=\"${D3_GAME_DIR}/rift_data\"")
 
-# D3_MOD_QOL: quality-of-life tweaks for offline play, comma-separated:
+# D3_MOD_QOL (setting qol): quality-of-life tweaks for offline play, comma-separated:
 #   InstantPortal  Town Portal skips its 3-second channel;
 #   InstantIdentify  identifying an item, and the Book of Cain, take no time;
 #   InstantCraft   the blacksmith, the Mystic and Kanai's Cube skip their wait;
@@ -940,214 +863,172 @@ endif()
 #   NoAutosaveNotice  the start-up notice about autosaving is not shown; the game goes on
 #                  as soon as the loading it covered is done, instead of after 10 seconds.
 set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice; comma-separated); empty for off")
-if(D3_MOD_QOL)
-    set(_ui "X/Client/UserInterface/Console")
-    set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
-    string(REPLACE "," ";" _options "${D3_MOD_QOL}")
-    foreach(_option IN LISTS _options)
-        if(_option STREQUAL "InstantPortal")
-            # The channel is a timer on the Hearth power; 0 ticks fires on the next update.
-            d3_patch_source("X/Server/Powers/SpellEffect.cpp"
-                --replace "    int32 uTicks = Math::FloatRoundToInt(flTime * 60.0f)$<SEMICOLON>"
-                          "    int32 uTicks = 0$<SEMICOLON> (void)flTime$<SEMICOLON>")
-        elseif(_option STREQUAL "InstantIdentify")
-            # Single items: the client's progress bar (1, not 0: it divides by it). The
-            # Book of Cain: identify at once, then stop the power on the next update.
-            d3_patch_source("${_ui}/UIConsoleInventoryView.cpp"
-                --replace "const uint32 UIInventoryView::IDENTIFYING_DURATION = 150$<SEMICOLON>"
-                          "const uint32 UIInventoryView::IDENTIFYING_DURATION = 1$<SEMICOLON>")
-            d3_patch_source("${_ui}/UIConsoleJewelUpgrade.cpp"
-                --replace "static const uint32 IDENTIFYING_DURATION = 150$<SEMICOLON>"
-                          "static const uint32 IDENTIFYING_DURATION = 1$<SEMICOLON>")
-            d3_patch_source("X/Server/Powers/SpellEffect.cpp"
-                --replace "    PowerSetStoredInt(ptPower, \"idRopeLeft\", -1)$<SEMICOLON>"
-                          "    PowerSetStoredInt(ptPower, \"idRopeLeft\", -1)$<SEMICOLON> sSpellEffect_IdentifyAll(idPower, NULL)$<SEMICOLON> PowerTriggerAddTimerTrigger(idPower, 0, [](const PowerID id, void *) { PowerForceStop(id, TRUE)$<SEMICOLON> }, NULL)$<SEMICOLON>")
-        elseif(_option STREQUAL "InstantCraft")
-            # All client-side waits; the server crafts as soon as it is asked.
-            d3_patch_source("${_ui}/UIConsoleBlacksmith.cpp"
-                --replace "const uint32 PlayerBlacksmithScreen::CRAFTING_DURATION = 150$<SEMICOLON>"
-                          "const uint32 PlayerBlacksmithScreen::CRAFTING_DURATION = 0$<SEMICOLON>")
-            d3_patch_source("${_ui}/UIConsoleEnchantView.cpp"
-                --replace "static const uint32 REPLACEMENT_LIST_REVEAL_DURATION = 120$<SEMICOLON>"
-                          "static const uint32 REPLACEMENT_LIST_REVEAL_DURATION = 1$<SEMICOLON>")
-            d3_patch_source("${_ui}/UIConsoleTransmute.cpp"
-                --replace "static const uint32 FX_DURATION = 120$<SEMICOLON>" "static const uint32 FX_DURATION = 2$<SEMICOLON>"
-                --replace "static const uint32 FX_UBER_DURATION = 240$<SEMICOLON>" "static const uint32 FX_UBER_DURATION = 2$<SEMICOLON>"
-                --replace "static const uint32 FX_COVERAGE_TIME = 60$<SEMICOLON>" "static const uint32 FX_COVERAGE_TIME = 1$<SEMICOLON>"
-                --replace "static const uint32 FX_UBER_COVERAGE_TIME = 180$<SEMICOLON>" "static const uint32 FX_UBER_COVERAGE_TIME = 1$<SEMICOLON>")
-        elseif(_option STREQUAL "FreeCube")
-            # 2.7.7's materials (and gold) are currencies; items given to a recipe are
-            # still removed, or the cube would copy the item it changes.
-            d3_patch_source("${_crafting}"
-                --replace "                ptACDPlayer->ModifyCurrencyAmount(-nDeleteCount, eCurrency, GMR_CUBE_RECIPE, FALSE)$<SEMICOLON>"
-                          "                (void)nDeleteCount$<SEMICOLON>")
-        elseif(_option STREQUAL "GemUpgrade")
-            if(NOT D3_MOD_QOL MATCHES "GemMax")
-                d3_patch_source("${_crafting}"
-                    --replace "            nUpgradeRanks = (flRandChance <= flUpgradeChance) ? 1 : 0$<SEMICOLON>"
-                              "            nUpgradeRanks = 1$<SEMICOLON> (void)flRandChance$<SEMICOLON>")
-            endif()
-            # The Urshi shows 100%, from the same function the server uses.
-            d3_patch_source("X/Common/Crafting/ItemCrafting.cpp"
-                --replace "    if (nRiftLevel < 0 || nJewelRank >= 150)"
-                          "    if (nRiftLevel >= 0 && nJewelRank < 150) { return 1.0f$<SEMICOLON> } else")
-        elseif(_option STREQUAL "GemMax")
-            # SItemUpgradeJewel adds each rank's stats and unlocks rank 25's effect.
-            d3_patch_source("${_crafting}"
-                --replace "            nUpgradeRanks = (flRandChance <= flUpgradeChance) ? 1 : 0$<SEMICOLON>"
-                          "            nUpgradeRanks = Math::Max(150 - tACDItem.AttributesGetInt(ATTRIBUTE_JEWEL_RANK), 0)$<SEMICOLON> (void)flRandChance$<SEMICOLON>")
-        elseif(_option STREQUAL "AnySocket")
-            # Any gem in any socket. A normal gem whose effects table has no row for the
-            # item gives no bonus there, instead of stopping the game.
-            d3_patch_source("X/Common/Items.cpp"
-                --replace "    if (ItemIsJewel(tACDItemToSocket))"
-                        "    fFound = TRUE$<SEMICOLON> if (ItemIsJewel(tACDItemToSocket))"
-                --replace "BOOL ItemRemoveSocketedItemAttributes(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
-                        "static BOOL sD3ModGemHasEffect(GBID gbidGem, GBHandle hgbInto) { GBHandleList lstEffects(GBGetHandlePool())$<SEMICOLON> GBEnumerate(GB_SOCKETED_EFFECTS, lstEffects)$<SEMICOLON> BOOL bFound = FALSE$<SEMICOLON> POS pos = lstEffects.GetHeadPosition()$<SEMICOLON> while (pos && !bFound) { const GBHandle & hGB = lstEffects.GetNext(pos)$<SEMICOLON> const GameBalanceDefinition * pdefGB$<SEMICOLON> SocketedEffectsTableEntry * ptEffectDef = (SocketedEffectsTableEntry *)GBLockR(hGB, pdefGB, TRUE)$<SEMICOLON> bFound = ptEffectDef->gbidItemBeingSocketed == gbidGem && (ptEffectDef->gbidItemTypeSocketedInto == StringToGBID(\"All\") || ItemIsOfType(hgbInto, ptEffectDef->gbidItemTypeSocketedInto))$<SEMICOLON> GBUnlockR(pdefGB)$<SEMICOLON> } return bFound$<SEMICOLON> } static BOOL sD3ModRemoveSocketed(ActorCommonData &, const ActorCommonData &)$<SEMICOLON> BOOL ItemRemoveSocketedItemAttributes(ActorCommonData & a, const ActorCommonData & b) { if (ItemIsGem(a.hGB.gbid) && !ItemIsJewel(a.hGB.gbid) && !sD3ModGemHasEffect(a.hGB.gbid, b.hGB)) { return TRUE$<SEMICOLON> } return sD3ModRemoveSocketed(a, b)$<SEMICOLON> } static BOOL sD3ModRemoveSocketed(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
-                --replace "BOOL ItemAddSocketedItemAttributes(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
-                        "static BOOL sD3ModAddSocketed(ActorCommonData &, const ActorCommonData &)$<SEMICOLON> BOOL ItemAddSocketedItemAttributes(ActorCommonData & a, const ActorCommonData & b) { if (ItemIsGem(a.hGB.gbid) && !ItemIsJewel(a.hGB.gbid) && !sD3ModGemHasEffect(a.hGB.gbid, b.hGB)) { return TRUE$<SEMICOLON> } return sD3ModAddSocketed(a, b)$<SEMICOLON> } static BOOL sD3ModAddSocketed(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)")
-        elseif(_option STREQUAL "NoAchievementPopups")
-            # The client's handler for an awarded achievement: the banner (fanfare) and its
-            # console unlock note are skipped; the profile award above it still happens.
-            d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
-                --replace "                        if (!(ptDef->m_flags & 0x500))"
-                          "                        if (false && !(ptDef->m_flags & 0x500))")
-        elseif(_option STREQUAL "NoAutosaveNotice")
-            # The last start-up screen drops its 600-tick (10-second) minimum: it closes as
-            # soon as the priority loading it covers is done (about half a second). Its
-            # window must still open, as its update is what moves the start-up on, but its
-            # contents (the text and the spinning save icon) are hidden.
-            d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
-                --replace "    tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
-                          "    UI_GetWindowFromID(UIIDCreate(\"Root.NormalLayer.Console_AutosaveWarning.LayoutRoot\")).SetActive(FALSE)$<SEMICOLON>"
-                --replace "    ::Console::UISaveIcon::ForceDraw(&vecIconCenter)$<SEMICOLON>"
-                          "    (void)vecIconCenter$<SEMICOLON>"
-                --replace "    if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&"
-                          "    if (sgtStartupFlowData.eStartupFlowScreen == AUTOSAVEWARNING_SCREEN) { dwDelay = 0$<SEMICOLON> } if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&")
-        elseif(_option STREQUAL "AnySlot")
-            # Armour and jewellery in any armour or jewellery slot (not the hands).
-            d3_patch_source("X/Common/ActorInventory.cpp"
-                --replace "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef))"
-                        "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef) && !(tInvLoc.eSlot >= SLOT_PLAYER_BODYSLOT_START && tInvLoc.eSlot < SLOT_PLAYER_BODYSLOT_END && tInvLoc.eSlot != SLOT_PLAYER_RIGHT_HAND && tInvLoc.eSlot != SLOT_PLAYER_LEFT_HAND && pItemTypeDef->eBodySlot1 >= SLOT_PLAYER_BODYSLOT_START && pItemTypeDef->eBodySlot1 < SLOT_PLAYER_BODYSLOT_END && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_RIGHT_HAND && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_LEFT_HAND))")
-            d3_patch_source("${_ui}/UIConsoleInventoryFilters.cpp"
-                --replace "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot)) return FALSE$<SEMICOLON>"
-                        "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot) && !(eSlot >= SLOT_PLAYER_BODYSLOT_START && eSlot < SLOT_PLAYER_BODYSLOT_END && eSlot != SLOT_PLAYER_RIGHT_HAND && eSlot != SLOT_PLAYER_LEFT_HAND && [&]() { for (int32 s = SLOT_PLAYER_BODYSLOT_START$<SEMICOLON> s < SLOT_PLAYER_BODYSLOT_END$<SEMICOLON> s++) { if (s != SLOT_PLAYER_RIGHT_HAND && s != SLOT_PLAYER_LEFT_HAND && ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, (InventorySlotType)s)) { return true$<SEMICOLON> } } return false$<SEMICOLON> }())) return FALSE$<SEMICOLON>")
-        elseif(_option STREQUAL "NoUniqueEquip")
-            # Wear more than one of a unique-equipped legendary, such as two of a ring.
-            d3_patch_source("X/Common/ActorInventory.cpp"
-                --replace "    if (ItemIsUniqueEquipped(tACDItem))"
-                        "    if (FALSE && ItemIsUniqueEquipped(tACDItem))"
-                --replace "        if (ItemIsUniqueEquipped(gbidItem))"
-                        "        if (FALSE && ItemIsUniqueEquipped(gbidItem))"
-                --replace "                (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
-                        "                FALSE)")
-        elseif(_option STREQUAL "AutoPickup")
-            # Walking over legendary and set items picks them up, like gold. Items the hero
-            # drops are marked so they stay on the ground.
-            d3_patch_source("X/Common/ActorCommonData.cpp"
-                --replace "            ItemIsAutoPickup(*ptACDItem) &&"
-                        "            (ItemIsAutoPickup(*ptACDItem) || (!ptACDItem->AttributesGetInt(ATTRIBUTE_NO_AUTO_PICKUP) && (ItemIsLegendary(ptACDItem->hGB.gbid) || ItemIsSetItem(ptACDItem->hGB.gbid)))) &&")
-            d3_patch_source("X/Common/ActorInventory.cpp"
-                --replace "        if (ItemIsAutoPickup(tACDItem))"
-                        "        if (ItemIsAutoPickup(tACDItem) || ItemIsLegendary(tACDItem.hGB.gbid) || ItemIsSetItem(tACDItem.hGB.gbid))")
-        else()
-            message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice)")
-        endif()
-    endforeach()
-    message(STATUS "Mod: quality of life ${D3_MOD_QOL}")
-endif()
+string(REPLACE "," ";" _options "${D3_MOD_QOL}")
+foreach(_option IN LISTS _options)
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice)")
+    endif()
+endforeach()
+set(_ui "X/Client/UserInterface/Console")
+set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
+# Each tweak's test, as patched-in C++.
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups NoAutosaveNotice)
+    set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
+endforeach()
+# InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
+d3_patch_source("X/Server/Powers/SpellEffect.cpp"
+    --replace "    int32 uTicks = Math::FloatRoundToInt(flTime * 60.0f)$<SEMICOLON>"
+              "    int32 uTicks = ${_qol_InstantPortal} ? 0 : Math::FloatRoundToInt(flTime * 60.0f)$<SEMICOLON>"
+    # InstantIdentify, the Book of Cain: identify at once, then stop the power on the next update.
+    --replace "    PowerSetStoredInt(ptPower, \"idRopeLeft\", -1)$<SEMICOLON>"
+              "    PowerSetStoredInt(ptPower, \"idRopeLeft\", -1)$<SEMICOLON> if (${_qol_InstantIdentify}) { sSpellEffect_IdentifyAll(idPower, NULL)$<SEMICOLON> PowerTriggerAddTimerTrigger(idPower, 0, [](const PowerID id, void *) { PowerForceStop(id, TRUE)$<SEMICOLON> }, NULL)$<SEMICOLON> }")
+# InstantIdentify, single items: the client's progress bar (1, not 0: it divides by it). The
+# durations are constants, so each becomes a macro asking the setting (after the constant's
+# own definition, which the class still declares).
+d3_patch_source("${_ui}/UIConsoleInventoryView.cpp"
+    --replace "const uint32 UIInventoryView::IDENTIFYING_DURATION = 150$<SEMICOLON>"
+              "const uint32 UIInventoryView::IDENTIFYING_DURATION = 150$<SEMICOLON>@D3_PATCH_NEWLINE@#define IDENTIFYING_DURATION (${_qol_InstantIdentify} ? 1u : 150u)")
+d3_patch_source("${_ui}/UIConsoleJewelUpgrade.cpp"
+    --replace "static const uint32 IDENTIFYING_DURATION = 150$<SEMICOLON>"
+              "#define IDENTIFYING_DURATION (${_qol_InstantIdentify} ? 1u : 150u)")
+# InstantCraft: all client-side waits; the server crafts as soon as it is asked.
+d3_patch_source("${_ui}/UIConsoleBlacksmith.cpp"
+    --replace "const uint32 PlayerBlacksmithScreen::CRAFTING_DURATION = 150$<SEMICOLON>"
+              "const uint32 PlayerBlacksmithScreen::CRAFTING_DURATION = 150$<SEMICOLON>@D3_PATCH_NEWLINE@#define CRAFTING_DURATION (${_qol_InstantCraft} ? 0u : 150u)")
+d3_patch_source("${_ui}/UIConsoleEnchantView.cpp"
+    --replace "static const uint32 REPLACEMENT_LIST_REVEAL_DURATION = 120$<SEMICOLON>"
+              "#define REPLACEMENT_LIST_REVEAL_DURATION (${_qol_InstantCraft} ? 1u : 120u)")
+d3_patch_source("${_ui}/UIConsoleTransmute.cpp"
+    --replace "static const uint32 FX_DURATION = 120$<SEMICOLON>" "#define FX_DURATION (${_qol_InstantCraft} ? 2u : 120u)"
+    --replace "static const uint32 FX_UBER_DURATION = 240$<SEMICOLON>" "#define FX_UBER_DURATION (${_qol_InstantCraft} ? 2u : 240u)"
+    --replace "static const uint32 FX_COVERAGE_TIME = 60$<SEMICOLON>" "#define FX_COVERAGE_TIME (${_qol_InstantCraft} ? 1u : 60u)"
+    --replace "static const uint32 FX_UBER_COVERAGE_TIME = 180$<SEMICOLON>" "#define FX_UBER_COVERAGE_TIME (${_qol_InstantCraft} ? 1u : 180u)")
+# FreeCube: 2.7.7's materials (and gold) are currencies; items given to a recipe are still
+# removed, or the cube would copy the item it changes.
+# GemUpgrade, GemMax: SItemUpgradeJewel adds each rank's stats and unlocks rank 25's effect.
+d3_patch_source("${_crafting}"
+    --replace "                ptACDPlayer->ModifyCurrencyAmount(-nDeleteCount, eCurrency, GMR_CUBE_RECIPE, FALSE)$<SEMICOLON>"
+              "                if (!${_qol_FreeCube}) ptACDPlayer->ModifyCurrencyAmount(-nDeleteCount, eCurrency, GMR_CUBE_RECIPE, FALSE)$<SEMICOLON>"
+    --replace "            nUpgradeRanks = (flRandChance <= flUpgradeChance) ? 1 : 0$<SEMICOLON>"
+              "            nUpgradeRanks = ${_qol_GemMax} ? Math::Max(150 - tACDItem.AttributesGetInt(ATTRIBUTE_JEWEL_RANK), 0) : (${_qol_GemUpgrade} || flRandChance <= flUpgradeChance) ? 1 : 0$<SEMICOLON>")
+# GemUpgrade: the Urshi shows 100%, from the same function the server uses.
+d3_patch_source("X/Common/Crafting/ItemCrafting.cpp"
+    --replace "    if (nRiftLevel < 0 || nJewelRank >= 150)"
+              "    if (${_qol_GemUpgrade} && nRiftLevel >= 0 && nJewelRank < 150) { return 1.0f$<SEMICOLON> } else if (nRiftLevel < 0 || nJewelRank >= 150)")
+# AnySocket: any gem in any socket. A normal gem whose effects table has no row for the item
+# gives no bonus there, instead of stopping the game (kept whatever the setting, for gems
+# socketed while it was on).
+d3_patch_source("X/Common/Items.cpp"
+    --replace "    if (ItemIsJewel(tACDItemToSocket))"
+              "    if (${_qol_AnySocket}) fFound = TRUE$<SEMICOLON> if (ItemIsJewel(tACDItemToSocket))"
+    --replace "BOOL ItemRemoveSocketedItemAttributes(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
+              "static BOOL sD3ModGemHasEffect(GBID gbidGem, GBHandle hgbInto) { GBHandleList lstEffects(GBGetHandlePool())$<SEMICOLON> GBEnumerate(GB_SOCKETED_EFFECTS, lstEffects)$<SEMICOLON> BOOL bFound = FALSE$<SEMICOLON> POS pos = lstEffects.GetHeadPosition()$<SEMICOLON> while (pos && !bFound) { const GBHandle & hGB = lstEffects.GetNext(pos)$<SEMICOLON> const GameBalanceDefinition * pdefGB$<SEMICOLON> SocketedEffectsTableEntry * ptEffectDef = (SocketedEffectsTableEntry *)GBLockR(hGB, pdefGB, TRUE)$<SEMICOLON> bFound = ptEffectDef->gbidItemBeingSocketed == gbidGem && (ptEffectDef->gbidItemTypeSocketedInto == StringToGBID(\"All\") || ItemIsOfType(hgbInto, ptEffectDef->gbidItemTypeSocketedInto))$<SEMICOLON> GBUnlockR(pdefGB)$<SEMICOLON> } return bFound$<SEMICOLON> } static BOOL sD3ModRemoveSocketed(ActorCommonData &, const ActorCommonData &)$<SEMICOLON> BOOL ItemRemoveSocketedItemAttributes(ActorCommonData & a, const ActorCommonData & b) { if (ItemIsGem(a.hGB.gbid) && !ItemIsJewel(a.hGB.gbid) && !sD3ModGemHasEffect(a.hGB.gbid, b.hGB)) { return TRUE$<SEMICOLON> } return sD3ModRemoveSocketed(a, b)$<SEMICOLON> } static BOOL sD3ModRemoveSocketed(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
+    --replace "BOOL ItemAddSocketedItemAttributes(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
+              "static BOOL sD3ModAddSocketed(ActorCommonData &, const ActorCommonData &)$<SEMICOLON> BOOL ItemAddSocketedItemAttributes(ActorCommonData & a, const ActorCommonData & b) { if (ItemIsGem(a.hGB.gbid) && !ItemIsJewel(a.hGB.gbid) && !sD3ModGemHasEffect(a.hGB.gbid, b.hGB)) { return TRUE$<SEMICOLON> } return sD3ModAddSocketed(a, b)$<SEMICOLON> } static BOOL sD3ModAddSocketed(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)")
+# NoAchievementPopups: the client's handler for an awarded achievement: the banner (fanfare)
+# and its console unlock note are skipped; the profile award above it still happens.
+d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
+    --replace "                        if (!(ptDef->m_flags & 0x500))"
+              "                        if (!${_qol_NoAchievementPopups} && !(ptDef->m_flags & 0x500))")
+# NoAutosaveNotice: the last start-up screen drops its 600-tick (10-second) minimum: it closes
+# as soon as the priority loading it covers is done (about half a second). Its window must
+# still open, as its update is what moves the start-up on, but its contents (the text and
+# the spinning save icon) are hidden.
+d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
+    --replace "    tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
+              "    if (${_qol_NoAutosaveNotice}) UI_GetWindowFromID(UIIDCreate(\"Root.NormalLayer.Console_AutosaveWarning.LayoutRoot\")).SetActive(FALSE)$<SEMICOLON> else tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
+    --replace "    ::Console::UISaveIcon::ForceDraw(&vecIconCenter)$<SEMICOLON>"
+              "    if (!${_qol_NoAutosaveNotice}) ::Console::UISaveIcon::ForceDraw(&vecIconCenter)$<SEMICOLON>"
+    --replace "    if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&"
+              "    if (${_qol_NoAutosaveNotice} && sgtStartupFlowData.eStartupFlowScreen == AUTOSAVEWARNING_SCREEN) { dwDelay = 0$<SEMICOLON> } if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&")
+# AnySlot: armour and jewellery in any armour or jewellery slot (not the hands).
+# NoUniqueEquip: wear more than one of a unique-equipped legendary, such as two of a ring.
+# AutoPickup: walking over legendary and set items picks them up, like gold. Items the hero
+# drops are marked so they stay on the ground.
+d3_patch_source("X/Common/ActorInventory.cpp"
+    --replace "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef))"
+              "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef) && !(${_qol_AnySlot} && tInvLoc.eSlot >= SLOT_PLAYER_BODYSLOT_START && tInvLoc.eSlot < SLOT_PLAYER_BODYSLOT_END && tInvLoc.eSlot != SLOT_PLAYER_RIGHT_HAND && tInvLoc.eSlot != SLOT_PLAYER_LEFT_HAND && pItemTypeDef->eBodySlot1 >= SLOT_PLAYER_BODYSLOT_START && pItemTypeDef->eBodySlot1 < SLOT_PLAYER_BODYSLOT_END && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_RIGHT_HAND && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_LEFT_HAND))"
+    --replace "    if (ItemIsUniqueEquipped(tACDItem))"
+              "    if (!${_qol_NoUniqueEquip} && ItemIsUniqueEquipped(tACDItem))"
+    --replace "        if (ItemIsUniqueEquipped(gbidItem))"
+              "        if (!${_qol_NoUniqueEquip} && ItemIsUniqueEquipped(gbidItem))"
+    --replace "                (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
+              "                !${_qol_NoUniqueEquip} && (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
+    --replace "        if (ItemIsAutoPickup(tACDItem))"
+              "        if (ItemIsAutoPickup(tACDItem) || (${_qol_AutoPickup} && (ItemIsLegendary(tACDItem.hGB.gbid) || ItemIsSetItem(tACDItem.hGB.gbid))))")
+d3_patch_source("${_ui}/UIConsoleInventoryFilters.cpp"
+    --replace "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot)) return FALSE$<SEMICOLON>"
+              "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot) && !(${_qol_AnySlot} && eSlot >= SLOT_PLAYER_BODYSLOT_START && eSlot < SLOT_PLAYER_BODYSLOT_END && eSlot != SLOT_PLAYER_RIGHT_HAND && eSlot != SLOT_PLAYER_LEFT_HAND && [&]() { for (int32 s = SLOT_PLAYER_BODYSLOT_START$<SEMICOLON> s < SLOT_PLAYER_BODYSLOT_END$<SEMICOLON> s++) { if (s != SLOT_PLAYER_RIGHT_HAND && s != SLOT_PLAYER_LEFT_HAND && ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, (InventorySlotType)s)) { return true$<SEMICOLON> } } return false$<SEMICOLON> }())) return FALSE$<SEMICOLON>")
+d3_patch_source("X/Common/ActorCommonData.cpp"
+    --replace "            ItemIsAutoPickup(*ptACDItem) &&"
+              "            (ItemIsAutoPickup(*ptACDItem) || (${_qol_AutoPickup} && !ptACDItem->AttributesGetInt(ATTRIBUTE_NO_AUTO_PICKUP) && (ItemIsLegendary(ptACDItem->hGB.gbid) || ItemIsSetItem(ptACDItem->hGB.gbid)))) &&")
 
-# D3_MOD_ANCIENTS changes how legendary and set items roll ancient. All of the game's
-# rolls (drops, Kadala, crafting, the cube) go through LootRollForAncientLegendary:
+# D3_MOD_ANCIENTS (setting ancients) changes how legendary and set items roll ancient. All of
+# the game's rolls (drops, Kadala, crafting, the cube) go through LootRollForAncientLegendary:
 #   NoPrimals  ancients as normal, never primal ancient;
 #   None       no ancients (so no primals either);
 #   Ancient    every level-70 legendary and set item is ancient;
 #   Primal     every level-70 legendary and set item is primal ancient.
 set(D3_MOD_ANCIENTS "" CACHE STRING "Mod: ancient rolls (NoPrimals, None, Ancient, Primal); empty: the game's own")
-if(D3_MOD_ANCIENTS)
-    set(_loot "X/Server/Loot/Loot.cpp")
-    if(D3_MOD_ANCIENTS STREQUAL "NoPrimals")
-        d3_patch_source("${_loot}"
-            --replace "        if (idACDLooter != ACDID_INVALID && !tSpecifier.tLooteeParams.bDisablePrimalAncientDrops)"
-                      "        if (false && idACDLooter != ACDID_INVALID && !tSpecifier.tLooteeParams.bDisablePrimalAncientDrops)"
-            --replace "    if (GameIsSeasonal() && tSpecifier.tLooteeParams.nTieredLootRunLevel > 0 && NephalemRiftManager::RiftPlayerCount() == 1)"
-                      "    if (false && GameIsSeasonal() && tSpecifier.tLooteeParams.nTieredLootRunLevel > 0 && NephalemRiftManager::RiftPlayerCount() == 1)")
-    elseif(D3_MOD_ANCIENTS STREQUAL "None")
-        d3_patch_source("${_loot}"
-            --replace "    if (tSpecifier.tLooteeParams.bDisableAncientDrops)"
-                      "    if (true || tSpecifier.tLooteeParams.bDisableAncientDrops)")
-    elseif(D3_MOD_ANCIENTS MATCHES "^(Ancient|Primal)$")
-        if(D3_MOD_ANCIENTS STREQUAL "Ancient")
-            set(_rank ANCIENT_RANK_ANCIENT)
-        else()
-            set(_rank ANCIENT_RANK_PRIMAL_ANCIENT)
-        endif()
-        # After the level-70 and legendary checks, before the ethereal and chance rolls.
-        d3_patch_source("${_loot}"
-            --replace "    if (sub_710050e910(tSpecifier.hGBItem.gbid))"
-                      "    if (ItemIsEquippableByPlayerOrHireling(tSpecifier.hGBItem.gbid) || sub_710050e910(tSpecifier.hGBItem.gbid)) { tSpecifier.eAncientRank = ${_rank}$<SEMICOLON> return$<SEMICOLON> } if (sub_710050e910(tSpecifier.hGBItem.gbid))")
-    else()
-        message(FATAL_ERROR "D3_MOD_ANCIENTS must be NoPrimals, None, Ancient or Primal, got '${D3_MOD_ANCIENTS}'")
-    endif()
-    message(STATUS "Mod: ancients ${D3_MOD_ANCIENTS}")
+if(D3_MOD_ANCIENTS AND NOT D3_MOD_ANCIENTS MATCHES "^(NoPrimals|None|Ancient|Primal)$")
+    message(FATAL_ERROR "D3_MOD_ANCIENTS must be NoPrimals, None, Ancient or Primal, got '${D3_MOD_ANCIENTS}'")
 endif()
-
-# D3_MOD_ITEM_LEVEL=70 makes monsters, chests and other world drops roll as if the area
-# were that level (1 to 70): which items can drop, their stats and their level. Kadala,
-# crafting and the cube keep their own levels.
+# D3_MOD_ITEM_LEVEL=70 (setting item_level) makes monsters, chests and other world drops roll
+# as if the area were that level (1 to 70): which items can drop, their stats and their level.
+# Kadala, crafting and the cube keep their own levels.
 set(D3_MOD_ITEM_LEVEL "" CACHE STRING "Mod: the level world drops roll at, 1 to 70 (empty: the area's level)")
-if(D3_MOD_ITEM_LEVEL)
-    if(NOT D3_MOD_ITEM_LEVEL MATCHES "^[0-9]+$" OR D3_MOD_ITEM_LEVEL LESS 1 OR D3_MOD_ITEM_LEVEL GREATER 70)
-        message(FATAL_ERROR "D3_MOD_ITEM_LEVEL must be a level from 1 to 70, got '${D3_MOD_ITEM_LEVEL}'")
-    endif()
-    message(STATUS "Mod: world drops roll at level ${D3_MOD_ITEM_LEVEL}")
-    d3_patch_source("X/Server/Loot/Loot.cpp"
-        --replace "    if (tLooteeParams.nLevel <= 0)"
-                  "    tLooteeParams.nLevel = ${D3_MOD_ITEM_LEVEL}$<SEMICOLON> if (tLooteeParams.nLevel <= 0)"
-        # The game raises legendaries rolled at 61 to 63 to 64; a chosen level stays.
-        --replace "            if (tLootee.tLooteeParams.nLevel >= 61 && tLootee.tLooteeParams.nLevel <= 63)"
-                  "            if (false && tLootee.tLooteeParams.nLevel >= 61 && tLootee.tLooteeParams.nLevel <= 63)"
-        --replace "        if (tLooteeParams.nLevel >= 61 && tLooteeParams.nLevel <= 63)"
-                  "        if (false && tLooteeParams.nLevel >= 61 && tLooteeParams.nLevel <= 63)")
+if(D3_MOD_ITEM_LEVEL AND (NOT D3_MOD_ITEM_LEVEL MATCHES "^[0-9]+$" OR D3_MOD_ITEM_LEVEL LESS 1 OR D3_MOD_ITEM_LEVEL GREATER 70))
+    message(FATAL_ERROR "D3_MOD_ITEM_LEVEL must be a level from 1 to 70, got '${D3_MOD_ITEM_LEVEL}'")
 endif()
-
-# D3_MOD_LOOT loosens the drop rules, comma-separated:
+# D3_MOD_LOOT (setting loot) loosens the drop rules, comma-separated:
 #   NoTormentGate      items marked Torment-only drop on every difficulty;
 #   NoRestrictions     items kept for later acts, rifts, hardcore heroes or season unlocks
 #                      drop anywhere;
 #   KadalaLegendaries  every Kadala purchase is a legendary or set item.
 set(D3_MOD_LOOT "" CACHE STRING "Mod: drop rules (NoTormentGate, NoRestrictions, KadalaLegendaries; comma-separated); empty for off")
-if(D3_MOD_LOOT)
-    set(_loot "X/Server/Loot/Loot.cpp")
-    string(REPLACE "," ";" _options "${D3_MOD_LOOT}")
-    foreach(_option IN LISTS _options)
-        if(_option STREQUAL "NoTormentGate")
-            d3_patch_source("${_loot}"
-                --replace "    if (!bDisableTormentCheck && (tItem.dwFlags & (1 << ITEM_TORMENT_ONLY_BIT)))"
-                          "    if (false && !bDisableTormentCheck && (tItem.dwFlags & (1 << ITEM_TORMENT_ONLY_BIT)))")
-        elseif(_option STREQUAL "NoRestrictions")
-            d3_patch_source("${_loot}"
-                --replace "    if (tItem.eMinAct != ACT_INVALID && eCurrentAct != ACT_INVALID && tItem.eMinAct > eCurrentAct)"
-                          "    if (false && tItem.eMinAct != ACT_INVALID && eCurrentAct != ACT_INVALID && tItem.eMinAct > eCurrentAct)"
-                --replace "    if (tItem.dwFlags & (1 << ITEM_TIERED_LOOT_RUN_ONLY_BIT))"
-                          "    if (false && (tItem.dwFlags & (1 << ITEM_TIERED_LOOT_RUN_ONLY_BIT)))"
-                --replace "    if (!bIgnoreSeason && !sub_7100897970(tItem.gbid, ACDTryToGet(idACDLooter)))"
-                          "    if (false && !bIgnoreSeason && !sub_7100897970(tItem.gbid, ACDTryToGet(idACDLooter)))"
-                --replace "    BOOL bHardcore = FALSE$<SEMICOLON>" "    BOOL bHardcore = TRUE$<SEMICOLON>")
-        elseif(_option STREQUAL "KadalaLegendaries")
-            # Only Kadala's purchases set bIgnoreClassLegendaryDropWeight. Her treasure
-            # classes may pick one entry or roll each; both rolls are covered.
-            d3_patch_source("${_loot}"
-                --replace "                            float flChance = flNaturalChance$<SEMICOLON>"
-                          "                            float flChance = tLootee.tLooteeParams.bIgnoreClassLegendaryDropWeight ? 1.0f : flNaturalChance$<SEMICOLON>"
-                --replace "    BOOL bIsLegendary = sLootModifierIsLegendary(tLootDropModifier)$<SEMICOLON>"
-                          "    BOOL bIsLegendary = sLootModifierIsLegendary(tLootDropModifier)$<SEMICOLON> if (bIsLegendary && tLootee.tLooteeParams.bIgnoreClassLegendaryDropWeight) { flChance = 1.0f$<SEMICOLON> }")
-        else()
-            message(FATAL_ERROR "D3_MOD_LOOT: unknown option '${_option}' (NoTormentGate, NoRestrictions, KadalaLegendaries)")
-        endif()
-    endforeach()
-    message(STATUS "Mod: loot ${D3_MOD_LOOT}")
-endif()
+string(REPLACE "," ";" _options "${D3_MOD_LOOT}")
+foreach(_option IN LISTS _options)
+    if(NOT _option MATCHES "^(NoTormentGate|NoRestrictions|KadalaLegendaries)$")
+        message(FATAL_ERROR "D3_MOD_LOOT: unknown option '${_option}' (NoTormentGate, NoRestrictions, KadalaLegendaries)")
+    endif()
+endforeach()
+set(_item_level "d3_mod_int(\"item_level\", 0)")
+set(_no_restrictions "d3_mod_has(\"loot\", \"NoRestrictions\")")
+set(_kadala "d3_mod_has(\"loot\", \"KadalaLegendaries\")")
+d3_patch_source("X/Server/Loot/Loot.cpp"
+    # Ancients. Ancient and Primal: after the level-70 and legendary checks, before the
+    # ethereal and chance rolls.
+    --replace "        if (idACDLooter != ACDID_INVALID && !tSpecifier.tLooteeParams.bDisablePrimalAncientDrops)"
+              "        if (!d3_mod_has(\"ancients\", \"NoPrimals\") && idACDLooter != ACDID_INVALID && !tSpecifier.tLooteeParams.bDisablePrimalAncientDrops)"
+    --replace "    if (GameIsSeasonal() && tSpecifier.tLooteeParams.nTieredLootRunLevel > 0 && NephalemRiftManager::RiftPlayerCount() == 1)"
+              "    if (!d3_mod_has(\"ancients\", \"NoPrimals\") && GameIsSeasonal() && tSpecifier.tLooteeParams.nTieredLootRunLevel > 0 && NephalemRiftManager::RiftPlayerCount() == 1)"
+    --replace "    if (tSpecifier.tLooteeParams.bDisableAncientDrops)"
+              "    if (d3_mod_has(\"ancients\", \"None\") || tSpecifier.tLooteeParams.bDisableAncientDrops)"
+    --replace "    if (sub_710050e910(tSpecifier.hGBItem.gbid))"
+              "    if ((d3_mod_has(\"ancients\", \"Ancient\") || d3_mod_has(\"ancients\", \"Primal\")) && (ItemIsEquippableByPlayerOrHireling(tSpecifier.hGBItem.gbid) || sub_710050e910(tSpecifier.hGBItem.gbid))) { tSpecifier.eAncientRank = d3_mod_has(\"ancients\", \"Primal\") ? ANCIENT_RANK_PRIMAL_ANCIENT : ANCIENT_RANK_ANCIENT$<SEMICOLON> return$<SEMICOLON> } if (sub_710050e910(tSpecifier.hGBItem.gbid))"
+    # Item level. The game raises legendaries rolled at 61 to 63 to 64; a chosen level stays.
+    --replace "    if (tLooteeParams.nLevel <= 0)"
+              "    if (${_item_level} > 0) tLooteeParams.nLevel = ${_item_level}$<SEMICOLON> if (tLooteeParams.nLevel <= 0)"
+    --replace "            if (tLootee.tLooteeParams.nLevel >= 61 && tLootee.tLooteeParams.nLevel <= 63)"
+              "            if (${_item_level} <= 0 && tLootee.tLooteeParams.nLevel >= 61 && tLootee.tLooteeParams.nLevel <= 63)"
+    --replace "        if (tLooteeParams.nLevel >= 61 && tLooteeParams.nLevel <= 63)"
+              "        if (${_item_level} <= 0 && tLooteeParams.nLevel >= 61 && tLooteeParams.nLevel <= 63)"
+    # Loot rules.
+    --replace "    if (!bDisableTormentCheck && (tItem.dwFlags & (1 << ITEM_TORMENT_ONLY_BIT)))"
+              "    if (!d3_mod_has(\"loot\", \"NoTormentGate\") && !bDisableTormentCheck && (tItem.dwFlags & (1 << ITEM_TORMENT_ONLY_BIT)))"
+    --replace "    if (tItem.eMinAct != ACT_INVALID && eCurrentAct != ACT_INVALID && tItem.eMinAct > eCurrentAct)"
+              "    if (!${_no_restrictions} && tItem.eMinAct != ACT_INVALID && eCurrentAct != ACT_INVALID && tItem.eMinAct > eCurrentAct)"
+    --replace "    if (tItem.dwFlags & (1 << ITEM_TIERED_LOOT_RUN_ONLY_BIT))"
+              "    if (!${_no_restrictions} && (tItem.dwFlags & (1 << ITEM_TIERED_LOOT_RUN_ONLY_BIT)))"
+    --replace "    if (!bIgnoreSeason && !sub_7100897970(tItem.gbid, ACDTryToGet(idACDLooter)))"
+              "    if (!${_no_restrictions} && !bIgnoreSeason && !sub_7100897970(tItem.gbid, ACDTryToGet(idACDLooter)))"
+    --replace "    BOOL bHardcore = FALSE$<SEMICOLON>" "    BOOL bHardcore = ${_no_restrictions} ? TRUE : FALSE$<SEMICOLON>"
+    # KadalaLegendaries: only Kadala's purchases set bIgnoreClassLegendaryDropWeight. Her
+    # treasure classes may pick one entry or roll each; both rolls are covered.
+    --replace "                            float flChance = flNaturalChance$<SEMICOLON>"
+              "                            float flChance = (${_kadala} && tLootee.tLooteeParams.bIgnoreClassLegendaryDropWeight) ? 1.0f : flNaturalChance$<SEMICOLON>"
+    --replace "    BOOL bIsLegendary = sLootModifierIsLegendary(tLootDropModifier)$<SEMICOLON>"
+              "    BOOL bIsLegendary = sLootModifierIsLegendary(tLootDropModifier)$<SEMICOLON> if (bIsLegendary && ${_kadala} && tLootee.tLooteeParams.bIgnoreClassLegendaryDropWeight) { flChance = 1.0f$<SEMICOLON> }")
 
 # Shared hooks: decomp files that more than one mod needs are patched once here, to
 # call src/mods/hooks.cpp, which calls each mod in D3_SHARED_HOOKS.

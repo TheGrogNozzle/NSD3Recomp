@@ -289,6 +289,10 @@ void Walk()
 
 void D3ModMouseUpdate()
 {
+    if (!d3_mod_on("mouse"))
+    {
+        return;
+    }
     int width = 0, height = 0;
     if (d3_present_size)
     {

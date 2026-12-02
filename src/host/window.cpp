@@ -337,6 +337,16 @@ uint64_t FileButtons()
                 pressed = 1ull << n.button;
             }
         }
+        // F1 to F9: the hotkeys, as in D3_INPUT_SCRIPT.
+        if (line[0] == 'F' && line[1] >= '1' && line[1] <= '9' && line[2] == 0)
+        {
+            static const int kFileKeys[] = {D3_HOTKEY_LEVEL_MAX, D3_HOTKEY_PARAGON, D3_HOTKEY_GOLD, D3_HOTKEY_CHASE_CAMERA,
+                                            D3_HOTKEY_CAMERA, D3_HOTKEY_TARGET_NAME, D3_HOTKEY_STICK_VIEW, D3_HOTKEY_DESIGNER,
+                                            D3_HOTKEY_FREECAM};
+            pthread_mutex_lock(&g_lock);
+            g_hotkeys |= kFileKeys[line[1] - '1'];
+            pthread_mutex_unlock(&g_lock);
+        }
         pressUntil = now + 100;
         releaseUntil = now + 350;
     }
@@ -728,9 +738,12 @@ void d3_window_create(void)
         return;
     }
     g_started = true;
+    // D3_WINDOW_HIDDEN=1 keeps the window off the screen (tests that drive the game with
+    // D3_INPUT_FILE and read its screenshots).
+    const bool hidden = getenv("D3_WINDOW_HIDDEN") && atoi(getenv("D3_WINDOW_HIDDEN")) != 0;
     g_window = SDL_CreateWindow("Diablo III", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER |
-                                    (StartFullScreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+                                    (hidden ? SDL_WINDOW_HIDDEN : StartFullScreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
     if (!g_window)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
