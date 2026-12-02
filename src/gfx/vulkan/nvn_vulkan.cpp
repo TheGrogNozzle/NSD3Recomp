@@ -2580,6 +2580,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             VkClearColorValue black = {};
             VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
             vkCmdClearColorImage(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+            SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);  // then the copy
             int fx, fy, fw, fh;
             d3_fit_picture(source->width, source->height, static_cast<int>(g_swapExtent.width), static_cast<int>(g_swapExtent.height),
                            &fx, &fy, &fw, &fh);
@@ -2821,11 +2822,15 @@ bool Start()
     D3_VK_DEVICE(D3_VK_LOAD_DEVICE)
     vkGetDeviceQueue(g_device, g_queueFamily, 0, &g_queue);
 
-    // 24-bit depth with stencil where the GPU has it (AMD lacks it), 32-bit otherwise.
+    // 24-bit depth with stencil where the GPU has it (AMD and Apple lack it), 32-bit
+    // otherwise; D3_VULKAN_DEPTH=32 asks for 32-bit everywhere.
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(g_gpu, VK_FORMAT_D24_UNORM_S8_UINT, &fp);
-    g_depthStencilFormat = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ? VK_FORMAT_D24_UNORM_S8_UINT
-                                                                                                     : VK_FORMAT_D32_SFLOAT_S8_UINT;
+    const char * depthBits = getenv("D3_VULKAN_DEPTH");
+    g_depthStencilFormat = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) && !(depthBits && atoi(depthBits) == 32)
+                               ? VK_FORMAT_D24_UNORM_S8_UINT
+                               : VK_FORMAT_D32_SFLOAT_S8_UINT;
+    fprintf(stderr, "vulkan: depth %s\n", g_depthStencilFormat == VK_FORMAT_D24_UNORM_S8_UINT ? "24-bit" : "32-bit float");
 
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     cpi.queueFamilyIndex = g_queueFamily;
