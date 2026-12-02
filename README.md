@@ -1,5 +1,7 @@
 # NSD3Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A native port of **Diablo III 2.7.7 (Nintendo Switch)**, the game's last update, built
 by recompiling the decompiled source from
 [NSDiablo3Decomp](https://github.com/loremipsum1077/NSDiablo3Decomp) for desktop
