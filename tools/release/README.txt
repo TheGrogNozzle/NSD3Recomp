@@ -38,6 +38,9 @@ folder):
     recompdata\logs\    the game's output, for bug reports
     recompdata\pack\    the files converted from your copy (about 30 GB)
     recompdata\build\   the built game
+    recompdata\cache\   the game's translated shaders, made as it plays
+
+Deleting recompdata\ resets the install: the next setup starts from the beginning.
 
 Links
 -----

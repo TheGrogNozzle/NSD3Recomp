@@ -54,31 +54,58 @@ RELEASE = ROOT.parent.parent          # <release>, when this is one
 TOOLCHAIN = RELEASE / "toolchain"
 IN_RELEASE = (RELEASE / "release.txt").is_file()
 PACK_SPACE = 40 << 30                 # free space the pack's conversion wants
+# The conversion's sections (tools/ps4/ps4pack.py's `[n/N] name` lines), in the order they
+# run, with a rough share of its time each and what the progress text calls them.
+CONVERSION = [("textures", 30, "textures"), ("ui", 1, "the menus"), ("materials", 3, "materials"),
+              ("particles", 10, "effects"), ("models", 12, "models"), ("shaders", 6, "shaders"),
+              ("sound banks", 38, "sounds")]
 
 
 # --- what is printed ---------------------------------------------------------------------
 
 class Progress:
     """`progress` lines for the launcher: each stage has a share of 0..1, and a build's
-    `[n/N]` lines move it along within that share."""
+    `[n/N]` lines move it along within that share. A stage may be split into sections, by
+    name: the converter's `[n/N] textures` lines (tools/ps4/ps4pack.py) move it along within
+    that section's part and name it in the text."""
 
     def __init__(self):
         self.low, self.high, self.text, self.shown = 0.0, 0.0, "", -1.0
+        self.sections = {}
 
-    def stage(self, low, high, text):
+    def stage(self, low, high, text, sections=None):
+        """`sections`: [(name, weight, what the text calls it)], in the order they run."""
         self.low, self.high, self.text = low, high, text
-        self.show(low)
+        self.sections = {}
+        total = sum(weight for _, weight, _ in sections or [])
+        at = low
+        for name, weight, label in sections or []:
+            share = (high - low) * weight / total
+            self.sections[name] = (at, at + share, label)
+            at += share
+        self.show(low, force=True)
 
-    def show(self, value):
-        if value - self.shown >= 0.005 or value in (self.low, 1.0):
+    def show(self, value, force=False):
+        if force or value - self.shown >= 0.005 or value == 1.0:
             self.shown = value
             number = f"{value:.3f}".rstrip("0").rstrip(".")
             print(f"progress {number} {self.text}", flush=True)
 
     def line(self, line):
-        found = re.match(r"\[(\d+)/(\d+)\]", line)
-        if found and int(found[2]):
-            self.show(self.low + (self.high - self.low) * int(found[1]) / int(found[2]))
+        found = re.match(r"\[(\d+)/(\d+)\]\s*(.*)", line)
+        if not found or not int(found[2]):
+            return
+        done, total = int(found[1]), int(found[2])
+        if self.sections:
+            if found[3] not in self.sections:
+                return
+            low, high, label = self.sections[found[3]]
+            text = f"Converting {label} ({done:,} of {total:,})"
+            new_section = not self.text.startswith(f"Converting {label} ")
+            self.text = text
+            self.show(low + (high - low) * done / total, force=new_section)
+            return
+        self.show(self.low + (self.high - self.low) * done / total)
 
 
 progress = Progress()
@@ -141,7 +168,8 @@ def protoc():
 
 def cmake_values():
     """Configure values beyond the PS4 build's own (tools/mods.py's ps4_configure)."""
-    values = {"Python3_EXECUTABLE": sys.executable}
+    # The shader cache with everything else the game makes, in the data folder (PS4_BUILD's).
+    values = {"Python3_EXECUTABLE": sys.executable, "D3_SHADER_CACHE": str(mp.PS4_BUILD.parent / "cache" / "shaders")}
     headers = TOOLCHAIN / "vulkan-headers" / "include"
     if headers.is_dir():
         values["D3_VULKAN_INCLUDE"] = str(headers)
@@ -306,7 +334,7 @@ def prepare(args):
         if free < PACK_SPACE:
             raise Stop(f"Converting your copy needs about {PACK_SPACE >> 30} GB free on the game's drive; "
                        f"it has {free >> 30} GB. Free some space, then set up again.")
-        progress.stage(0.40, 0.85, "Converting your copy (about 30 GB; this takes a while)")
+        progress.stage(0.40, 0.80, "Converting your copy (about 30 GB; this takes a while)", CONVERSION)
     else:
         progress.stage(0.40, 0.85, "Your converted copy is already there")
     # finish_ps4: the data layouts, the pack, the shaders' translations and the final build.

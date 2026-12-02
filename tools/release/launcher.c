@@ -5,7 +5,7 @@
 //       builds the game from the player's copy: runs tools/release.py with the release's
 //       Python, passing its output through, and exits with its exit code.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
-//       starts the built game, <data>/build/d3.exe, with its folders set from <data>, its
+//       starts the built game, <data>/build/d3.exe, with its folders (and shader cache) set from <data>, its
 //       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log), and
 //       exits with its exit code.
 //
@@ -121,13 +121,23 @@ static DWORD Run(const wchar_t * program, wchar_t * line, const wchar_t * cwd, H
 
 static int Prepare(int argc, wchar_t ** argv)
 {
-    // Started from a console: write there. Started by a launcher: its pipes are inherited.
+    // Started by a launcher: its pipes are inherited. Started from a console: write there.
+    // Started any other way (a double-click, a shortcut): a console window of its own, kept
+    // open at the end until Enter is pressed, so the setup can be followed.
     HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    int ownConsole = 0;
     if (!out || out == INVALID_HANDLE_VALUE)
     {
-        if (AttachConsole(ATTACH_PARENT_PROCESS))
+        int attached = AttachConsole(ATTACH_PARENT_PROCESS);
+        if (!attached && AllocConsole())
         {
-            out = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+            attached = ownConsole = 1;
+            SetConsoleTitleW(L"Diablo III (NSD3Recomp) setup");
+        }
+        if (attached)
+        {
+            out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                              OPEN_EXISTING, 0, NULL);
             SetHandleInformation(out, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
         }
     }
@@ -168,6 +178,23 @@ static int Prepare(int argc, wchar_t ** argv)
     SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
     SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
     DWORD code = Run(python, line, g_here, out, err);
+    if (ownConsole)
+    {
+        const char * text = code == 0 ? "\nDone. Press Enter to close this window.\n"
+                                      : "\nThe setup stopped (the lines above say why). Press Enter to close this window.\n";
+        DWORD written;
+        WriteFile(out, text, (DWORD)strlen(text), &written, NULL);
+        HANDLE in = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                OPEN_EXISTING, 0, NULL);
+        char c;
+        DWORD got;
+        if (in != INVALID_HANDLE_VALUE)
+        {
+            FlushConsoleInputBuffer(in);
+            ReadFile(in, &c, 1, &got, NULL);
+            CloseHandle(in);
+        }
+    }
     return code == (DWORD)-1 ? 1 : (int)code;
 }
 
@@ -202,6 +229,7 @@ static int Play(int argc, wchar_t ** argv)
     Default(L"D3_SAVE_DIR", L"saves");
     Default(L"D3_SNO_DIR", L"pack");
     Default(L"D3_PS4_SHADERS", L"work\\shaders");
+    Default(L"D3_SHADER_CACHE", L"cache\\shaders");
 
     // The last four runs' output.
     _snwprintf(logs, LONG_PATH, L"%ls\\logs", g_data);

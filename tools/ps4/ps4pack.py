@@ -153,6 +153,20 @@ NO_SWITCH_PACK = '#pack\tno-switch'
 MAX_DIFF = 8.0                # mean colour difference (0-255) above which a picture "differs"
 
 
+def counter(name, total):
+    """Progress lines `[n/N] name` (tools/release.py moves its bar on them): one at the start
+    and about one a percent after it. Returns tick(n), n the number of files looked at."""
+    step = max(1, total // 100)
+    last = [0]
+    print('[0/%d] %s' % (total, name), flush=True)
+
+    def tick(n):
+        if n - last[0] >= step or (n == total and last[0] != n):
+            last[0] = n
+            print('[%d/%d] %s' % (n, total, name), flush=True)
+    return tick
+
+
 # --- archives ---------------------------------------------------------------------------
 
 class Archives:
@@ -602,7 +616,10 @@ def build_all_textures(arc, ps4, romfs, out, write, log, locale):
     nx, ps = sno_files(arc, ps4, romfs, locale)
     done = skipped = 0
     reasons = {}
-    for k in sorted(k for k in ps if k.startswith('textures\\')):
+    keys = sorted(k for k in ps if k.startswith('textures\\'))
+    tick = counter('textures', len(keys))
+    for i, k in enumerate(keys, 1):
+        tick(i)
         p = arc.read(*ps[k])
         if len(p) < B + 0x38 or p[:4] != b'\xef\xbe\xad\xde':
             d, why = None, 'not a texture file'
@@ -615,8 +632,6 @@ def build_all_textures(arc, ps4, romfs, out, write, log, locale):
             continue
         if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
             done += 1
-            if done % 5000 == 0:
-                print('  all textures: %d' % done, flush=True)
     print('all textures: %d written, %d left out (%s)' % (
         done, skipped, ', '.join('%s %d' % kv for kv in sorted(reasons.items(), key=lambda kv: -kv[1]))))
 
@@ -714,7 +729,10 @@ def build_ui(arc, ps4, romfs, out, write, log):
     are kept where they differ (its buttons, menus and screens of its own)."""
     nx, ps = sno_files(arc, ps4, romfs)
     done = same = 0
-    for k in sorted(k for k in ps if k.startswith('ui\\')):
+    keys = sorted(k for k in ps if k.startswith('ui\\'))
+    tick = counter('ui', len(keys))
+    for i, k in enumerate(keys, 1):
+        tick(i)
         b = arc.read(*ps[k])
         if len(b) < B + 4 or b[:4] != b'\xef\xbe\xad\xde':
             log.write('%s not a data file\n' % ps[k][1])
@@ -750,7 +768,9 @@ def build_materials(arc, ps4, romfs, out, write, log):
     mats = [k for k in sorted(ps) if k.startswith('material\\')]
     version = arc.head(*have[next(k for k in sorted(have) if k.startswith('material\\'))], B)[4:8]
     done = same = 0
-    for k in mats:
+    tick = counter('materials', len(mats))
+    for i, k in enumerate(mats, 1):
+        tick(i)
         p = arc.read(*ps[k])
         n = arc.read(*nx[k]) if k in nx else None
         header = p[:B] if NO_SWITCH else n[:B] if n else b'\xef\xbe\xad\xde' + version + bytes(8)
@@ -848,7 +868,10 @@ def switch_header(arc, nx, k, prefix, ps):
 def build_particles(arc, ps4, romfs, out, write, log, types):
     nx, ps = sno_files(arc, ps4, romfs)
     done = same = 0
-    for k in sorted(k for k in ps if k.startswith('particle\\')):
+    keys = sorted(k for k in ps if k.startswith('particle\\'))
+    tick = counter('particles', len(keys))
+    for i, k in enumerate(keys, 1):
+        tick(i)
         d = convert_particle(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'particle\\', ps))
         if k in nx:
             n = arc.read(*nx[k])
@@ -945,7 +968,10 @@ def build_models(arc, ps4, romfs, out, write, log, types):
     nx, ps = sno_files(arc, ps4, romfs)
     done = 0
     failed = {}
-    for k in sorted(k for k in ps if k.startswith('appearance\\')):
+    keys = sorted(k for k in ps if k.startswith('appearance\\'))
+    tick = counter('models', len(keys))
+    for i, k in enumerate(keys, 1):
+        tick(i)
         try:
             d = convert_model(arc.read(*ps[k]), types, switch_header(arc, nx, k, 'appearance\\', ps))
         except (ValueError, struct.error) as e:
@@ -954,8 +980,6 @@ def build_models(arc, ps4, romfs, out, write, log, types):
             continue
         if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
             done += 1
-            if done % 2000 == 0:
-                print('  models: %d' % done, flush=True)
     print('models: %d written, %d left out%s' % (done, sum(failed.values()),
           ' (%s)' % ', '.join('%s %d' % kv for kv in failed.items()) if failed else ''))
 
@@ -991,7 +1015,10 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
     converted = {}              # name -> (file, programs)
     kept = {}                   # why -> count
     switch_programs = set()     # hashes of the programs in the files of direct.OTHER_WAY
-    for k in sorted(k for k in ps if k.startswith('shaders\\') and k.endswith('.shd')):
+    keys = sorted(k for k in ps if k.startswith('shaders\\') and k.endswith('.shd'))
+    tick = counter('shaders', len(keys))
+    for i, k in enumerate(keys, 1):
+        tick(i)
         data = arc.read(*ps[k])
         skipped = []
         try:
@@ -1145,6 +1172,7 @@ def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
     # The archives are read here (their reads seek a shared file); ffmpeg runs in the pool,
     # a batch at a time so the decoded banks do not pile up in memory.
     todo = [k for ks in banks.values() for k in ks]
+    tick = counter('sound banks', len(todo))
     with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 4) - 1)) as pool:
         for at in range(0, len(todo), 256):
             batch = [(k, arc.read(*ps[k])) for k in todo[at:at + 256]]
@@ -1156,7 +1184,7 @@ def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
                 if write(ps[k][1].replace('\\', '/'), d):
                     done += 1
                     sizes[k] = len(d)
-            print('  sound banks: %d' % (at + len(batch)), flush=True)
+            tick(at + len(batch))
     # Each bank's definition, with the sizes of the files written. Every bank's: those whose
     # samples are Ogg files (music, ambience; played as they are) or that have none need only
     # the Switch's header.

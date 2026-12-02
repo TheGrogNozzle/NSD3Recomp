@@ -26,6 +26,7 @@
 #ifdef __APPLE__
 #define VK_ENABLE_BETA_EXTENSIONS   // VK_KHR_portability_subset, for MoltenVK (D3_MAC_VULKAN)
 #endif
+#include <filesystem>
 #include <vulkan/vulkan.h>
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -1226,11 +1227,8 @@ std::string CacheFolder()
     {
         const char * env = getenv("D3_SHADER_CACHE");
         folder = env ? env : D3_DEFAULT_SHADER_CACHE;
-#ifdef _WIN32
-        mkdir(folder.c_str(), 0755);
-#else
-        mkdir(folder.c_str(), 0755);
-#endif
+        std::error_code ignored;
+        std::filesystem::create_directories(folder, ignored);  // with the folders above it
     }
     return folder;
 }
@@ -1469,7 +1467,13 @@ Shader * Ps4ShaderFor(uint64_t hash, int stage)
     std::string base = folder + "/" + name;
     Shader * s = nullptr;
     std::vector<char> spv, vk;
-    if (ReadFile(base + ".spv", spv) && spv.size() >= 4 && ReadFile(base + ".vk", vk))
+    if (!ReadFile(base + ".spv", spv) || spv.size() < 4 || !ReadFile(base + ".vk", vk))
+    {
+        // The hand-written gamma and FXAA shaders are compiled by the setup step (ps4pack
+        // with glslang); without them those passes are not drawn.
+        fprintf(stderr, "vulkan: no PS4 shader %s.spv/.vk in %s; its draws are left out\n", name, folder.c_str());
+    }
+    else
     {
         s = new Shader;
         s->stage = stage;
@@ -2449,13 +2453,25 @@ bool MakeSwapchain()
     vkGetPhysicalDeviceSurfaceFormatsKHR(g_gpu, g_surface, &n, formats.data());
     VkSurfaceFormatKHR chosen = formats.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}
                                                 : formats[0];
+    // An 8-bit UNORM image in the standard (sRGB) colour space: the game's picture is
+    // already gamma-encoded, and the present copies it across unchanged. A driver may list
+    // the same format again in another colour space (HDR or extended linear, with Windows
+    // HDR on), which would show the picture with the wrong curve.
     for (const VkSurfaceFormatKHR & f : formats)
     {
-        if (f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM)
+        if ((f.format == VK_FORMAT_B8G8R8A8_UNORM || f.format == VK_FORMAT_R8G8B8A8_UNORM) &&
+            f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
         {
             chosen = f;
             break;
         }
+    }
+    static bool s_told;
+    if (!s_told)
+    {
+        s_told = true;
+        fprintf(stderr, "vulkan: window image format %d, colour space %d (of %u offered)\n", static_cast<int>(chosen.format),
+                static_cast<int>(chosen.colorSpace), n);
     }
     g_swapFormat = chosen.format;
     g_swapExtent = caps.currentExtent;
