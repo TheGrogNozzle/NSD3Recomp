@@ -1109,8 +1109,8 @@ def fsb_parse(b):
     return {'codec': codec, 'samples': samples, 'names': b[base + hsize:base + hsize + nsize], 'head': b[:0x3c]}
 
 
-def at9_decode(s, ffmpeg):
-    """One ATRAC9 sample as 16-bit PCM, its encoder delay skipped, cut to its frame count."""
+def at9_wave(s):
+    """One ATRAC9 sample as a WAV file ffmpeg reads."""
     config = dict(s['chunks'])[9]
     block = struct.unpack_from('<I', config)[0]
     ch = s['channels']
@@ -1119,15 +1119,58 @@ def at9_decode(s, ffmpeg):
 
     def riff(kind, v):
         return kind + struct.pack('<I', len(v)) + v + bytes(len(v) & 1)
-    wave = riff(b'RIFF', b'WAVE' + riff(b'fmt ', fmt) + riff(b'fact', struct.pack('<III', s['frames'], 0, 0))
+    return riff(b'RIFF', b'WAVE' + riff(b'fmt ', fmt) + riff(b'fact', struct.pack('<III', s['frames'], 0, 0))
                 + riff(b'data', s['data']))
-    pcm = subprocess.run([ffmpeg, '-v', 'error', '-f', 'wav', '-i', 'pipe:0', '-f', 's16le', 'pipe:1'],
-                         input=wave, capture_output=True, check=True).stdout
-    frame = 2 * ch
+
+
+def at9_trim(s, pcm):
+    """The decoded sample with its encoder delay skipped, cut to its frame count."""
+    frame = 2 * s['channels']
     pcm = pcm[AT9_DELAY * frame:(AT9_DELAY + s['frames']) * frame]
     if len(pcm) != s['frames'] * frame:
         raise ValueError('decoded %d frames of %d' % (len(pcm) // frame, s['frames']))
     return pcm
+
+
+def at9_decode(s, ffmpeg):
+    """One ATRAC9 sample as 16-bit PCM."""
+    pcm = subprocess.run([ffmpeg, '-v', 'error', '-f', 'wav', '-i', 'pipe:0', '-f', 's16le', 'pipe:1'],
+                         input=at9_wave(s), capture_output=True, check=True).stdout
+    return at9_trim(s, pcm)
+
+
+def at9_decode_many(samples, ffmpeg):
+    """Many ATRAC9 samples as 16-bit PCM, decoded by one ffmpeg: starting ffmpeg takes far
+    longer than decoding a sample (most are a second or two), above all on Windows. The
+    samples go through files in a temporary folder, named short so the command line stays
+    well inside Windows' limit. If that ffmpeg fails, each sample is decoded on its own, so
+    one bad sample leaves out only itself. Returns a PCM or an exception for each sample."""
+    if not samples:
+        return []
+    with tempfile.TemporaryDirectory(prefix='at9-') as d:
+        cmd = [ffmpeg, '-v', 'error', '-nostdin', '-y']
+        for i, s in enumerate(samples):
+            with open(os.path.join(d, '%d.wav' % i), 'wb') as f:
+                f.write(at9_wave(s))
+            cmd += ['-f', 'wav', '-i', '%d.wav' % i]
+        for i in range(len(samples)):
+            cmd += ['-map', '%d:a' % i, '-f', 's16le', '%d.pcm' % i]
+        if subprocess.run(cmd, cwd=d, capture_output=True).returncode == 0:
+            out = []
+            for i, s in enumerate(samples):
+                try:
+                    with open(os.path.join(d, '%d.pcm' % i), 'rb') as f:
+                        out.append(at9_trim(s, f.read()))
+                except (OSError, ValueError) as e:
+                    out.append(e)
+            return out
+    out = []
+    for s in samples:
+        try:
+            out.append(at9_decode(s, ffmpeg))
+        except (ValueError, subprocess.CalledProcessError, KeyError, struct.error) as e:
+            out.append(e)
+    return out
 
 
 def fsb_pcm16(bank, pcms):
@@ -1148,11 +1191,33 @@ def fsb_pcm16(bank, pcms):
     return bytes(head) + heads + bank['names'] + data
 
 
-def convert_bank(p, ffmpeg):
-    bank = fsb_parse(p)
-    if bank['codec'] != FSB_AT9:
-        return p  # not ATRAC9 (a few are the Switch's own Vorbis): as it is
-    return fsb_pcm16(bank, [at9_decode(s, ffmpeg) for s in bank['samples']])
+def convert_banks(files, ffmpeg):
+    """[(key, converted bank or None, error)] for [(key, bank file)], their ATRAC9 samples
+    decoded together (at9_decode_many). Banks not in ATRAC9 (a few are the Switch's own
+    Vorbis) are kept as they are."""
+    parsed, samples = [], []
+    for k, p in files:
+        try:
+            bank = fsb_parse(p)
+            if bank['codec'] == FSB_AT9:
+                if any(9 not in dict(s['chunks']) for s in bank['samples']):
+                    raise KeyError('a sample has no ATRAC9 config')
+                samples += bank['samples']
+            parsed.append((k, p, bank, None))
+        except (KeyError, struct.error, IndexError) as e:
+            parsed.append((k, p, None, e))
+    pcms = iter(at9_decode_many(samples, ffmpeg))
+    out = []
+    for k, p, bank, e in parsed:
+        if e is not None:
+            out.append((k, None, e))
+        elif bank['codec'] != FSB_AT9:
+            out.append((k, p, None))
+        else:
+            got = [next(pcms) for _ in bank['samples']]
+            bad = [x for x in got if isinstance(x, Exception)]
+            out.append((k, None, bad[0]) if bad else (k, fsb_pcm16(bank, got), None))
+    return out
 
 
 def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
@@ -1164,19 +1229,17 @@ def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
     done = failed = 0
     sizes = {}
 
-    def one(k, p):
-        try:
-            return k, convert_bank(p, ffmpeg), None
-        except (ValueError, subprocess.CalledProcessError, KeyError, struct.error) as e:
-            return k, None, e
     # The archives are read here (their reads seek a shared file); ffmpeg runs in the pool,
-    # a batch at a time so the decoded banks do not pile up in memory.
+    # each job a group of banks for one ffmpeg, a batch of jobs at a time so the decoded
+    # banks do not pile up in memory.
     todo = [k for ks in banks.values() for k in ks]
     tick = counter('sound banks', len(todo))
-    with concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 4) - 1)) as pool:
-        for at in range(0, len(todo), 256):
-            batch = [(k, arc.read(*ps[k])) for k in todo[at:at + 256]]
-            for k, d, e in pool.map(lambda kp: one(*kp), batch):
+    group, workers = 48, max(1, (os.cpu_count() or 4) - 1)
+    with concurrent.futures.ThreadPoolExecutor(workers) as pool:
+        for at in range(0, len(todo), 2 * workers * group):
+            batch = [(k, arc.read(*ps[k])) for k in todo[at:at + 2 * workers * group]]
+            jobs = [batch[i:i + group] for i in range(0, len(batch), group)]
+            for k, d, e in (r for rs in pool.map(lambda j: convert_banks(j, ffmpeg), jobs) for r in rs):
                 if d is None:
                     failed += 1
                     log.write('%s left out: %s\n' % (ps[k][1], e))
