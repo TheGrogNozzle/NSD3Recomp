@@ -181,10 +181,17 @@ struct Directory {
 }  // namespace
 
 // The save folder, for host code outside nn::fs (the Cheats mod keeps its files there).
+// Kept in a plain buffer, not a std::string: the mods' settings ask for it while the game's
+// allocator may still be setting itself up (src/host/mod_settings.cpp).
 extern "C" const char * d3_save_dir(void)
 {
-    static const std::string root = SaveRoot();
-    return root.c_str();
+    static char root[4096];
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const char * env = getenv("D3_SAVE_DIR");
+        snprintf(root, sizeof root, "%s", env ? env : D3_DEFAULT_SAVE_DIR);
+    });
+    return root;
 }
 
 // Mods mount extra host folders under names of their own (src/mods/loose_files.cpp: "d3loose").

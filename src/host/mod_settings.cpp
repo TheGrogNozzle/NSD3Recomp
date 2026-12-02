@@ -4,7 +4,12 @@
 // than a second after the last check looks at the file's time; when it has changed, a new
 // table is read and swapped in. Old tables are kept, never freed: changes are rare (a few
 // per menu visit), and so a caller's text stays valid with no locking on the read side.
+//
+// Nothing here uses the game's heap (its operator new and malloc): the game's allocator reads
+// mod settings while it sets itself up (D3ModGraphicsBudget), so a first read that allocated
+// from it, under g_mutex, would wait on g_mutex forever. Everything is on the host's heap.
 #include "../compat/d3_mod_settings.h"
+#include "../compat/d3_host_malloc.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -16,12 +21,46 @@
 
 #include <atomic>
 #include <mutex>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 
 namespace {
+
+template <class T>
+struct HostAllocator {
+    using value_type = T;
+    HostAllocator() = default;
+    template <class U>
+    HostAllocator(const HostAllocator<U> &) {}
+    T * allocate(size_t n)
+    {
+        void * p = d3_host_malloc(n * sizeof(T));
+        if (!p)
+        {
+            abort();
+        }
+        return static_cast<T *>(p);
+    }
+    void deallocate(T * p, size_t) { d3_host_free(p); }
+    template <class U>
+    bool operator==(const HostAllocator<U> &) const { return true; }
+    template <class U>
+    bool operator!=(const HostAllocator<U> &) const { return false; }
+};
+
+using Str = std::basic_string<char, std::char_traits<char>, HostAllocator<char>>;
+using Pair = std::pair<Str, Str>;
+using Pairs = std::vector<Pair, HostAllocator<Pair>>;
+
+template <class T>
+T * HostNew()
+{
+    return new (HostAllocator<T>().allocate(1)) T();
+}
 
 // The build's values (the D3_MOD_* options), written by CMakeLists.txt.
 const char * const kDefaults[][2] = {
@@ -30,7 +69,7 @@ const char * const kDefaults[][2] = {
 };
 
 struct Table {
-    std::vector<std::pair<std::string, std::string>> values;
+    Pairs values;
 };
 
 std::atomic<const Table *> g_table{nullptr};
@@ -41,16 +80,16 @@ std::mutex g_mutex;                 // reading or writing the file
 long long g_fileTime = -1;
 // The file's lines. Made on first use: the game's static initialisers may ask for a setting
 // before this file's own would have run.
-std::vector<std::pair<std::string, std::string>> & Chosen()
+Pairs & Chosen()
 {
-    static auto * chosen = new std::vector<std::pair<std::string, std::string>>;
+    static Pairs * chosen = HostNew<Pairs>();
     return *chosen;
 }
 #define g_chosen Chosen()
 
-std::string Path()
+Str Path()
 {
-    return std::string(d3_save_dir()) + "/mods.txt";
+    return Str(d3_save_dir()) + "/mods.txt";
 }
 
 long long NowMs()
@@ -60,7 +99,7 @@ long long NowMs()
     return ts.tv_sec * 1000LL + ts.tv_nsec / 1000000;
 }
 
-long long FileTime(const std::string & path)
+long long FileTime(const Str & path)
 {
     struct stat st;
     if (stat(path.c_str(), &st) != 0)
@@ -76,7 +115,7 @@ long long FileTime(const std::string & path)
 #endif
 }
 
-std::string Trim(const std::string & s)
+Str Trim(const Str & s)
 {
     size_t a = 0, b = s.size();
     while (a < b && isspace(static_cast<unsigned char>(s[a])))
@@ -93,7 +132,7 @@ std::string Trim(const std::string & s)
 // The chosen values over the build's. Called with g_mutex held.
 void Publish()
 {
-    Table * t = new Table;
+    Table * t = HostNew<Table>();
     for (int i = 0; kDefaults[i][0]; i++)
     {
         t->values.emplace_back(kDefaults[i][0], kDefaults[i][1]);
@@ -125,7 +164,7 @@ void Publish()
 // Called with g_mutex held.
 void ReadFile()
 {
-    std::string path = Path();
+    Str path = Path();
     g_fileTime = FileTime(path);
     g_chosen.clear();
     if (FILE * f = fopen(path.c_str(), "r"))
@@ -133,14 +172,14 @@ void ReadFile()
         char line[1024];
         while (fgets(line, sizeof line, f))
         {
-            std::string s = Trim(line);
+            Str s = Trim(line);
             if (s.empty() || s[0] == '#')
             {
                 continue;
             }
             size_t space = s.find_first_of(" \t");
-            std::string name = s.substr(0, space);
-            std::string value = space == std::string::npos ? "" : Trim(s.substr(space));
+            Str name = s.substr(0, space);
+            Str value = space == Str::npos ? "" : Trim(s.substr(space));
             bool found = false;
             for (auto & kv : g_chosen)
             {
@@ -162,8 +201,8 @@ void ReadFile()
 
 void WriteFile()
 {
-    std::string path = Path();
-    std::string temp = path + ".tmp";
+    Str path = Path();
+    Str temp = path + ".tmp";
     if (FILE * f = fopen(temp.c_str(), "w"))
     {
         fputs("# The mods' settings, chosen in the game's Mods menu (F8). One \"name value\" a line;\n"
@@ -354,13 +393,13 @@ extern "C" void d3_mod_set(const char * name, const char * value)
 
 extern "C" void d3_mod_set_item(const char * name, const char * item, int on)
 {
-    std::string list;
+    Str list;
     const char * s = d3_mod_str(name);
     bool had = false;
     while (*s)
     {
         const char * comma = strchr(s, ',');
-        std::string entry = comma ? std::string(s, comma) : std::string(s);
+        Str entry = comma ? Str(s, comma) : Str(s);
         if (strcasecmp(entry.c_str(), item) == 0)
         {
             had = true;
@@ -381,7 +420,7 @@ extern "C" void d3_mod_set_item(const char * name, const char * item, int on)
     }
     if (on && !had)
     {
-        list += (list.empty() ? "" : ",") + std::string(item);
+        list += (list.empty() ? "" : ",") + Str(item);
     }
     // An empty list is written as "-", so that it is not taken for "the build's value".
     d3_mod_set(name, list.empty() ? "-" : list.c_str());
