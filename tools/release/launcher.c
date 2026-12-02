@@ -7,7 +7,9 @@
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
 //       starts the built game, <data>/build/d3.exe, with its folders (and shader cache) set from <data>, its
 //       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log), and
-//       exits with its exit code.
+//       exits with its exit code. --game= and --update= are taken and not passed on, as
+//       NSD3Recomp.sh does: RecompLauncher passes them so it knows the game reads the
+//       player's copy in place, and asks for it again if it has moved.
 //
 // <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata
 // beside this program. It is a window program, so playing opens no console. Run from a
@@ -248,7 +250,7 @@ static int Play(int argc, wchar_t ** argv)
     AppendArg(line, 32768, exe);
     for (int i = 1; i < argc; i++)
     {
-        if (!StartsWith(argv[i], L"--data="))
+        if (!StartsWith(argv[i], L"--data=") && !StartsWith(argv[i], L"--game=") && !StartsWith(argv[i], L"--update="))
         {
             AppendArg(line, 32768, argv[i]);
         }
