@@ -976,7 +976,7 @@ void ClearColor(void * cb, int index, const float * color, int mask)
     g_color->cleared = true;
 }
 
-void ClearDepthStencil(void * cb, float depth, int depthMask, int stencil, int stencilMask)
+void ClearDepthStencil(void * cb, float depth, uint8_t depthMask, int stencil, int stencilMask)  // NVNboolean depthMask
 {
     (void)cb;
     d3_nvn_called("nvnCommandBufferClearDepthStencil");
@@ -1103,12 +1103,16 @@ void BlendSetBlendFunc(BlendDesc * b, int srcColor, int dstColor, int srcAlpha, 
 }
 void BlendSetBlendEquation(BlendDesc * b, int color, int alpha) { b->opColor = color; b->opAlpha = alpha; }
 void ColorSetDefaults(ColorDesc * c) { c->blendEnable = 0; }
-void ColorSetBlendEnable(ColorDesc * c, int index, int enable)
+// The NVN functions below take NVNboolean arguments, which are one byte (uint8_t). They are
+// declared that way here: an int would read the bytes above it too, which the caller
+// leaves undefined (on Windows x64 the fifth and later arguments are on the stack, where
+// they held whatever was there before, so the channel mask's "no alpha" read as alpha on).
+void ColorSetBlendEnable(ColorDesc * c, int index, uint8_t enable)
 {
     c->blendEnable = enable ? c->blendEnable | 1u << index : c->blendEnable & ~(1u << index);
 }
 void MaskSetDefaults(MaskDesc * m) { m->mask = 0xffffffffu; }
-void MaskSetChannelMask(MaskDesc * m, int index, int r, int g, int b, int a)
+void MaskSetChannelMask(MaskDesc * m, int index, uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 {
     uint32_t bits = (r ? 1u : 0) | (g ? 2u : 0) | (b ? 4u : 0) | (a ? 8u : 0);
     m->mask = (m->mask & ~(15u << (index * 4))) | bits << (index * 4);
@@ -1126,10 +1130,10 @@ void DepthSetDefaults(DepthDesc * d)
     d->frontFail = d->frontDepthFail = d->frontPass = 1;
     d->backFail = d->backDepthFail = d->backPass = 1;
 }
-void DepthSetDepthTestEnable(DepthDesc * d, int on) { d->depthTest = on != 0; }
-void DepthSetDepthWriteEnable(DepthDesc * d, int on) { d->depthWrite = on != 0; }
+void DepthSetDepthTestEnable(DepthDesc * d, uint8_t on) { d->depthTest = on != 0; }
+void DepthSetDepthWriteEnable(DepthDesc * d, uint8_t on) { d->depthWrite = on != 0; }
 void DepthSetDepthFunc(DepthDesc * d, int func) { d->depthFunc = func; }
-void DepthSetStencilTestEnable(DepthDesc * d, int on) { d->stencilTest = on != 0; }
+void DepthSetStencilTestEnable(DepthDesc * d, uint8_t on) { d->stencilTest = on != 0; }
 void DepthSetStencilFunc(DepthDesc * d, int face, int func)
 {
     if (face & 1) d->frontFunc = func;
