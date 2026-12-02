@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """The release's setup step: builds the game from the player's own PS4 copy, with no window.
 
-The release (tools/release/make_release.py) ships this repository's and the decomp's source,
-every tool the build needs, and one program, NSD3Recomp.exe (tools/release/launcher.c). That
+The release (tools/release/make_release.py for Windows, make_release_linux.py for Linux) ships
+this repository's and the decomp's source, every tool the build needs, and one program,
+NSD3Recomp.exe (tools/release/launcher.c) or NSD3Recomp.sh (tools/release/NSD3Recomp.sh). That
 program runs this file for its setup step and starts the built game otherwise:
 
     NSD3Recomp.exe --prepare --game=<PS4 game folder> [--update=<PS4 update folder>] [--data=<folder>]
@@ -10,6 +11,8 @@ program runs this file for its setup step and starts the built game otherwise:
 which runs
 
     <release>/toolchain/python/python.exe <release>/src/recomp/tools/release.py --prepare ...
+
+(on Linux, ./NSD3Recomp.sh and toolchain/python/bin/python3).
 
 It does every step of docs/PS4-ONLY.md, as the Mods page's PS4 build does (tools/mods.py's
 build("ps4")), with everything it makes in the data folder: RecompLauncher's {data}
@@ -135,8 +138,9 @@ def tool_dirs():
     """The release's own tools, first on PATH. In a checkout there are none: the ones installed
     on this computer are used, as the Mods page does."""
     t = TOOLCHAIN
-    dirs = [t / "llvm-mingw" / "bin", t / "cmake" / "bin", t / "ninja", t / "python", t / "python" / "Scripts",
-            t / "glslang" / "bin", t / "ffmpeg" / "bin", t / "protoc" / "bin"]
+    dirs = [t / "llvm-mingw" / "bin", t / "llvm" / "bin", t / "cmake" / "bin", t / "ninja", t / "python",
+            t / "python" / "Scripts", t / "python" / "bin", t / "glslang" / "bin", t / "ffmpeg" / "bin",
+            t / "protoc" / "bin"]
     return [d for d in dirs if d.is_dir()]
 
 
@@ -173,6 +177,9 @@ def cmake_values():
     headers = TOOLCHAIN / "vulkan-headers" / "include"
     if headers.is_dir():
         values["D3_VULKAN_INCLUDE"] = str(headers)
+    # The Linux release's libc++ (tools/release/make_release_linux.py), linked into the game.
+    if (TOOLCHAIN / "llvm" / "include" / "c++" / "v1").is_dir():
+        values["D3_LIBCXX_ROOT"] = str(TOOLCHAIN / "llvm")
     return values
 
 

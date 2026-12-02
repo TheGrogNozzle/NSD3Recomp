@@ -21,14 +21,14 @@
     }
   ],
   "start": {
-    "program": ["NSD3Recomp.exe"],
+    "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],
     "args": ["--data={data}"]
   },
   "prepare": {
-    "program": ["NSD3Recomp.exe"],
+    "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],
     "args": ["--prepare", "--game={input:game}", "--update={input:update}", "--data={data}"],
     "label": "Building the game from your PS4 copy",
-    "done": ["{data}/build/d3.exe", "{data}/built.txt"]
+    "done": ["{data}/built.txt"]
   },
   "saves": ["{data}/saves"],
   "folders": {
@@ -36,6 +36,7 @@
     "logs": [{ "path": "{data}/logs" }]
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } }
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
+    "linux": { "glibc": "2.35", "graphics": { "vulkan": "1.3" } }
   }
 }

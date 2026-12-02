@@ -4,6 +4,10 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#if defined(__linux__)
+#include <errno.h>
+#include <sys/random.h>
+#endif
 
 namespace nn { namespace diag {
 
@@ -86,7 +90,27 @@ namespace nn { namespace crypto {
 
 void GenerateCryptographicallyRandomBytes(void * buffer, unsigned long size)
 {
+#if defined(__linux__)
+    // glibc has arc4random_buf only from 2.36; the Linux release builds against 2.35
+    // (tools/release/make_release_linux.py). getrandom reads the same kernel source.
+    unsigned char * at = static_cast<unsigned char *>(buffer);
+    while (size)
+    {
+        ssize_t got = getrandom(at, size, 0);
+        if (got < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            abort();
+        }
+        at += got;
+        size -= (unsigned long)got;
+    }
+#else
     arc4random_buf(buffer, size);
+#endif
 }
 
 }}  // namespace nn::crypto

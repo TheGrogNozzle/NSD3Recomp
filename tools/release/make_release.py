@@ -123,8 +123,9 @@ def unzip(archive, target, strip=True):
                 shutil.copyfileobj(src, dst)
 
 
-def ffmpeg_latest():
-    """The newest LGPL build of the FFmpeg series: (url, sha256, version)."""
+def ffmpeg_latest(system="win64", ext="zip"):
+    """The newest LGPL build of the FFmpeg series for `system` (BtbN's win64 or linux64):
+    (url, sha256, version)."""
     request = urllib.request.Request(FFMPEG_RELEASES, headers={"Accept": "application/vnd.github+json"})
     if os.environ.get("GITHUB_TOKEN"):
         request.add_header("Authorization", "Bearer " + os.environ["GITHUB_TOKEN"])
@@ -135,8 +136,9 @@ def ffmpeg_latest():
             continue
         for asset in release["assets"]:
             name = asset["name"]
-            if name.endswith(f"-win64-lgpl-{FFMPEG_SERIES}.zip") and (asset.get("digest") or "").startswith("sha256:"):
-                version = name[len("ffmpeg-"):-len(f"-win64-lgpl-{FFMPEG_SERIES}.zip")]
+            suffix = f"-{system}-lgpl-{FFMPEG_SERIES}.{ext}"
+            if name.endswith(suffix) and (asset.get("digest") or "").startswith("sha256:"):
+                version = name[len("ffmpeg-"):-len(suffix)]
                 return asset["browser_download_url"], asset["digest"][7:], version
     raise SystemExit("No LGPL FFmpeg build found")
 

@@ -1,0 +1,241 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# NSD3Recomp.sh: the program the Linux release's players start (tools/release/make_release_linux.py),
+# as NSD3Recomp.exe (tools/release/launcher.c) is on Windows.
+#
+#   ./NSD3Recomp.sh --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
+#       builds the game from the player's copy: runs tools/release.py with the release's Python,
+#       its output passed through, and exits with its exit code (RecompLauncher's setup step).
+#   ./NSD3Recomp.sh --setup [--game=<folder>] [--update=<folder>] [--data=<folder>]
+#       the same, asking for the folders it is not given (a folder picker on a desktop, else a
+#       question in the terminal) and showing its progress in a window. Without --game it reuses
+#       the folders of the last setup when there was one.
+#   ./NSD3Recomp.sh [--data=<folder>] [arguments for the game]
+#       plays: starts <data>/build/d3 with its folders set from <data> and its output in
+#       <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log). When the game is not
+#       built yet, or was built by another release, it runs --setup first.
+#
+# <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata beside
+# this file. A D3_ setting already in the environment wins over the folder's.
+
+here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+python=$here/toolchain/python/bin/python3
+script=$here/src/recomp/tools/release.py
+title="Diablo III (NSD3Recomp)"
+export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
+
+mode=play data= game= update=
+for arg in "$@"; do
+    case $arg in
+        --prepare) mode=prepare ;;
+        --setup) mode=setup ;;
+        --data=*) data=${arg#--data=} ;;
+        --game=*) game=${arg#--game=} ;;
+        --update=*) update=${arg#--update=} ;;
+    esac
+done
+[ -n "$data" ] || data=${RECOMPLAUNCHER_DATA:-$here/recompdata}
+mkdir -p "$data" 2>/dev/null
+data=$(cd "$data" && pwd -P) || exit 1
+
+# --- talking to the player -------------------------------------------------------------------
+
+graphical() { [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && { command -v zenity || command -v kdialog; } >/dev/null 2>&1; }
+in_terminal() { [ -t 0 ] && [ -t 1 ]; }
+
+# message info|error TEXT
+message() {
+    if in_terminal || ! graphical; then
+        printf '\n%s\n' "$2" >&2
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --"$1" --title="$title" --no-wrap --text="$2" 2>/dev/null
+    else
+        if [ "$1" = error ]; then kdialog --title "$title" --error "$2"; else kdialog --title "$title" --msgbox "$2"; fi 2>/dev/null
+    fi
+}
+
+# pick_folder QUESTION -> the folder on stdout; fails when cancelled
+pick_folder() {
+    if in_terminal || ! graphical; then
+        in_terminal || return 1
+        printf '\n%s\n> ' "$1" >&2
+        IFS= read -r answer || return 1
+        answer=$(printf '%s' "$answer" | sed "s/^[\"']//; s/[\"']$//; s/^~/$(printf '%s' "$HOME" | sed 's/[\/&]/\\&/g')/")
+        [ -n "$answer" ] && printf '%s\n' "$answer"
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --file-selection --directory --title="$1" 2>/dev/null
+    else
+        kdialog --title "$1" --getexistingdirectory "$HOME" 2>/dev/null
+    fi
+}
+
+# yes_no QUESTION -> succeeds for yes
+yes_no() {
+    if in_terminal || ! graphical; then
+        printf '\n%s [y/N] ' "$1" >&2
+        IFS= read -r answer && case $answer in [Yy]*) return 0 ;; esac
+        return 1
+    elif command -v zenity >/dev/null 2>&1; then
+        zenity --question --title="$title" --no-wrap --text="$1" 2>/dev/null
+    else
+        kdialog --title "$title" --yesno "$1" 2>/dev/null
+    fi
+}
+
+# --- setting up ------------------------------------------------------------------------------
+
+prepare() {
+    if [ ! -x "$python" ]; then
+        echo "This release's Python is missing (toolchain/python): download the release again." >&2
+        return 1
+    fi
+    "$python" -u "$script" --prepare --data="$data" "$@"
+}
+
+# The folders the last setup used ("copy" in built.txt, base game first, the update last).
+last_folders() {
+    [ -f "$data/built.txt" ] || return 1
+    "$python" - "$data/built.txt" <<'EOF'
+import json, sys
+copy = json.load(open(sys.argv[1]))["copy"]
+print(copy[0])
+print(copy[-1] if len(copy) > 1 else "")
+EOF
+}
+
+# Whether the game was built by this release.
+built() {
+    [ -x "$data/build/d3" ] && [ -f "$data/built.txt" ] && [ -x "$python" ] || return 1
+    "$python" - "$data/built.txt" "$here/release.txt" <<'EOF'
+import json, sys
+sys.exit(json.load(open(sys.argv[1]))["release"] != open(sys.argv[2]).read().strip())
+EOF
+}
+
+setup() {
+    if [ -z "$game" ] && folders=$(last_folders); then
+        game=$(printf '%s\n' "$folders" | sed -n 1p)
+        update=$(printf '%s\n' "$folders" | sed -n 2p)
+    fi
+    if [ -z "$game" ]; then
+        if ! in_terminal && ! graphical; then
+            echo "Set up from a terminal: ./NSD3Recomp.sh --setup" >&2
+            return 1
+        fi
+        message info "Diablo III is built on this computer from your own PS4 copy (CUSA00242) and its
+update to game version 2.7.7 (update 1.47). It needs about 45 GB free here.
+
+Next, choose your dumped PS4 game folder (the one holding eboot.bin and CPKs),
+then its update folder." || true
+        game=$(pick_folder "Your PS4 game folder (CUSA00242, holding eboot.bin and CPKs)") || return 1
+        if [ ! -d "$game/Update/CPKs" ]; then
+            update=$(pick_folder "Its update folder (update 1.47, game version 2.7.7)") || return 1
+        fi
+    fi
+    set -- --game="$game"
+    [ -n "$update" ] && set -- "$@" --update="$update"
+
+    mkdir -p "$data/logs"
+    log=$data/logs/setup.log
+    status=$data/logs/.setup-status
+    rm -f "$status"
+    if in_terminal || ! command -v zenity >/dev/null 2>&1 || [ -z "$DISPLAY$WAYLAND_DISPLAY" ]; then
+        if ! in_terminal && [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
+            # No zenity for a progress window: show the setup in a terminal window instead.
+            for term in konsole gnome-terminal xfce4-terminal xterm; do
+                command -v "$term" >/dev/null 2>&1 || continue
+                case $term in
+                    gnome-terminal) "$term" --wait -- "$0" --setup --data="$data" "$@" ;;
+                    xfce4-terminal) "$term" --disable-server -x "$0" --setup --data="$data" "$@" ;;
+                    *) "$term" -e "$0" --setup --data="$data" "$@" ;;
+                esac
+                built
+                return
+            done
+        fi
+        { prepare "$@"; echo $? >"$status"; } 2>&1 | tee "$log"
+    else
+        { prepare "$@"; echo $? >"$status"; } 2>&1 | tee "$log" | awk '
+            /^progress / { text = $0; sub(/^progress [^ ]* /, "", text)
+                           printf "%d\n# %s\n", $2 * 100, text; fflush() }' |
+            zenity --progress --title="$title" --text="Setting up" --width=480 --percentage=0 --auto-close 2>/dev/null
+    fi
+    code=$(cat "$status" 2>/dev/null || echo 1)
+    rm -f "$status"
+    if [ "$code" != 0 ]; then
+        message error "The setup stopped:
+
+$(grep -v '^progress ' "$log" | tail -n 8)
+
+Everything it printed is in $log." || true
+        return 1
+    fi
+    if in_terminal; then
+        echo
+        echo "Ready to play: run ./NSD3Recomp.sh (or add it to Steam; see README.txt)."
+        printf 'Press Enter to close. '
+        read -r _ || true
+    fi
+    return 0
+}
+
+# --- playing ---------------------------------------------------------------------------------
+
+default() {   # default NAME SUBFOLDER: sets NAME only when the player has not
+    eval "[ -n \"\${$1}\" ]" || eval "export $1=\"\$data/$2\""
+}
+
+play() {
+    exe=$data/build/d3
+    missing=$(ldd "$exe" 2>/dev/null | sed -n 's/^[[:space:]]*\([^ ]*\) => not found.*/\1/p' | tr '\n' ' ')
+    if [ -n "$missing" ]; then
+        case $missing in *SDL2*) hint="SDL2: on Ubuntu or Debian, sudo apt install libsdl2-2.0-0; on Fedora, sudo dnf install SDL2; on Arch, sudo pacman -S sdl2." ;; esac
+        message error "The game needs libraries this system does not have: $missing
+${hint:-}" || true
+        return 1
+    fi
+    default D3_GAME_DIR work/game
+    default D3_SAVE_DIR saves
+    default D3_SNO_DIR pack
+    default D3_PS4_SHADERS work/shaders
+    default D3_SHADER_CACHE cache/shaders
+    mkdir -p "$data/logs"
+    for i in 3 2 1; do
+        newer=$data/logs/d3-$((i - 1)).log
+        [ "$i" = 1 ] && newer=$data/logs/d3.log
+        [ -f "$newer" ] && mv -f "$newer" "$data/logs/d3-$i.log"
+    done
+    # The game's own arguments: everything but this script's.
+    count=$#
+    while [ "$count" -gt 0 ]; do
+        case $1 in --data=*|--setup|--game=*|--update=*) ;; *) set -- "$@" "$1" ;; esac
+        shift
+        count=$((count - 1))
+    done
+    cd "$data" || return 1
+    in_terminal && echo "Playing. The game's output is in $data/logs/d3.log."
+    exec "$exe" "$@" >"$data/logs/d3.log" 2>&1
+}
+
+case $mode in
+    prepare)
+        set --
+        [ -n "$game" ] && set -- "$@" --game="$game"
+        [ -n "$update" ] && set -- "$@" --update="$update"
+        prepare "$@"
+        ;;
+    setup)
+        setup
+        ;;
+    play)
+        if ! built; then
+            setup || exit 1
+            built || exit 1
+            in_terminal || message info "Ready to play. Next time, start NSD3Recomp.sh to play.
+
+To play from Steam (on the Steam Deck, in Gaming Mode), add NSD3Recomp.sh as a
+non-Steam game: README.txt says how." || true
+        fi
+        play "$@"
+        ;;
+esac

@@ -1,0 +1,248 @@
+# Installing Diablo III (NSD3Recomp)
+
+This page is for players. It installs the game on **Windows**, **Linux** or a **Steam Deck**
+from your own PS4 copy, with no programming tools to install and no command line needed.
+(Building from the source instead, or from a Switch dump, is in the [README](../README.md#setup).)
+
+**Status: experimental.** Windows has been played from start to the first areas. Linux and the
+Steam Deck run the same game and set-up steps, and have been tested in containers, but not
+yet on a real Steam Deck ([What has been tested](#what-has-been-tested)).
+
+- [How it works](#how-it-works)
+- [What you need](#what-you-need)
+- [Windows](#windows)
+- [Linux](#linux)
+- [Steam Deck](#steam-deck)
+- [With RecompLauncher](#with-recomplauncher)
+- [Playing](#playing)
+- [Where your files are](#where-your-files-are)
+- [Updating to a new release](#updating-to-a-new-release)
+- [Troubleshooting](#troubleshooting)
+
+## How it works
+
+Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) is one download per
+system. It holds **no game files and no built game**: only this project's source code and
+every tool needed to build it. The first time you start it, the **setup** reads your PS4
+copy, converts its files for the PC (about 30 GB), and compiles the game on your computer.
+After that, the same program plays the game. Nothing is downloaded during setup.
+
+The first setup takes from about ten minutes on a fast PC to an hour or more on a slow
+one. (A desktop PC with an 8-core CPU took 10 minutes; the slowest steps are converting the
+textures and the sounds.)
+
+## What you need
+
+- **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition** (`CUSA00242`),
+  dumped from your own console: the **game folder** (the one holding `eboot.bin` and
+  `CPKs`) and its **update** to game version **2.7.7** (PS4 update 1.47). Together they
+  are about 34 GB. This project doesn't explain how to dump a PS4 game, gives out no keys,
+  and nobody can give you the game files: use your own copy.
+- **About 45 GB free** where you put the release, on top of the PS4 copy itself.
+- **A graphics card with Vulkan 1.3**: any current NVIDIA, AMD or Intel driver, and the
+  Steam Deck's.
+- **Windows 10 or 11**, or **x86-64 Linux** with glibc 2.35 or newer (SteamOS, Ubuntu 22.04,
+  Debian 12, Fedora 36, Arch, or newer).
+
+Keep the PS4 copy where it is after setup: the game reads its archives from there.
+
+## Windows
+
+[INSTALL-WINDOWS.md](INSTALL-WINDOWS.md) has this with pictures. In short:
+
+1. From the [releases page](https://github.com/loremipsum1077/NSD3Recomp/releases), download
+   `NSD3Recomp-<version>-windows-x64.zip`.
+2. Unzip it to a folder of its own that you can write to, such as `C:\Games\NSD3Recomp`.
+   Unzip it fully first: it won't run from inside the zip. Avoid `Program Files`.
+3. Set it up. Either use [RecompLauncher](#with-recomplauncher), or open a command prompt in
+   that folder and run, with your own folders:
+
+   ```bat
+   start /wait NSD3Recomp.exe --prepare --game="D:\PS4\CUSA00242" --update="D:\PS4\CUSA00242-patch"
+   ```
+
+   A console window shows each step (`Converting textures (1,254 of 17,517)` and so on)
+   and says **Ready to play** at the end.
+4. Double-click **`NSD3Recomp.exe`** to play.
+
+Windows may warn about an unknown program the first time (SmartScreen: **More info > Run
+anyway**). The release's programs aren't signed.
+
+## Linux
+
+1. From the [releases page](https://github.com/loremipsum1077/NSD3Recomp/releases), download
+   `NSD3Recomp-<version>-linux-x64.tar.xz`.
+2. Unpack it where it will stay, on a Linux drive (ext4, btrfs, xfs; **not** FAT or exFAT,
+   which can't hold the links setup makes): for example, right-click it and choose **Extract
+   here**, or run `tar -xJf NSD3Recomp-*-linux-x64.tar.xz -C ~/Games`.
+3. Start **`NSD3Recomp.sh`**: double-click it (choose **Execute** or **Run** if your file
+   manager asks), or run `./NSD3Recomp.sh` in a terminal.
+4. It explains what it needs, then asks for your **PS4 game folder** and its **update
+   folder** and sets up. A progress window (or the terminal) shows each step.
+5. When setup finishes, the game starts. From then on, `NSD3Recomp.sh` plays it.
+
+From a terminal you can give the folders yourself, which is also how to run setup over SSH:
+
+```sh
+./NSD3Recomp.sh --prepare --game=/path/to/CUSA00242 --update=/path/to/CUSA00242-patch
+```
+
+The game uses your system's SDL2 and Vulkan driver. Nearly every desktop has both; if one is
+missing, `NSD3Recomp.sh` names it and how to install it.
+
+## Steam Deck
+
+The Deck runs the Linux release. You set it up once in **Desktop Mode**, add it to Steam,
+and play it in **Gaming Mode** with the Deck's controls.
+
+**Space**: the PS4 copy (about 34 GB) plus about 45 GB for the game is more than a 64 GB
+Deck has free. Use a larger Deck or a microSD card formatted by the Deck (Settings >
+System > Format SD card), which is ext4, so the game can go on it too.
+
+### 1. Copy your PS4 copy to the Deck
+
+Copy your dumped game folder and update folder to the Deck: over the network, or with a USB
+drive (a USB drive formatted exFAT is fine for copying). For example, to
+`~/Games/PS4/CUSA00242` and `~/Games/PS4/CUSA00242-patch`, or to the microSD card. Copy
+them rather than playing from the USB drive, since the game reads them every time it runs.
+
+### 2. Download and unpack the release
+
+1. Switch to Desktop Mode: press the **Steam** button, then **Power > Switch to Desktop**.
+2. Open a web browser (Firefox: install it from the **Discover** store if it isn't there),
+   go to the [releases page](https://github.com/loremipsum1077/NSD3Recomp/releases), and
+   download `NSD3Recomp-<version>-linux-x64.tar.xz`.
+3. Open **Dolphin** (the file manager), go to **Downloads**, right-click the file and choose
+   **Extract > Extract archive to...**, and pick a folder such as `~/Games` (or a folder on
+   the microSD card).
+
+### 3. Set it up
+
+1. In Dolphin, open the unpacked `NSD3Recomp-<version>` folder and double-click
+   **`NSD3Recomp.sh`**. If asked, choose **Execute**.
+2. Read the first message and press **OK**. Then pick your PS4 game folder (the one holding
+   `eboot.bin` and `CPKs`), then its update folder.
+3. A progress window shows each step. The Deck needs roughly half an hour to an hour; keep
+   it plugged in and awake (Steam's **Settings > Power**, or just leave the screen on).
+4. When it's done, the game starts. Quit it from its main menu (**Exit Game**) or press
+   **Alt+F4**.
+
+### 4. Add it to Steam
+
+1. In Dolphin, right-click **`NSD3Recomp.sh`** and choose **Add to Steam**. (Or in the Steam
+   window: **Games > Add a Non-Steam Game to My Library... > Browse...**, pick
+   `NSD3Recomp.sh`, then **Add Selected Programs**.)
+2. Optionally, in Steam, right-click the new entry, choose **Properties**, and rename it to
+   **Diablo III**. Artwork can be set there too, from your own pictures.
+3. Return to Gaming Mode (the **Return to Gaming Mode** icon on the desktop).
+
+The game is now in your library under **Non-Steam**. Start it like any other game.
+
+### Controls on the Deck
+
+Steam presents the Deck's controls to the game as an Xbox controller, and the game shows
+Xbox button pictures to match: **A** (bottom) confirms and uses the main skill, **B** goes
+back, and the other buttons are laid out as in the console versions of Diablo III (the
+game's Options screen lists them). The trackpads and back buttons can be mapped in Steam's
+controller settings for the game, as for any game.
+
+The picture keeps the game's 16:9 shape on the Deck's 16:10 screen, with thin black bars
+above and below. The Deck's frame-rate limit and TDP settings in the quick-access menu (the
+**...** button) work as for any game.
+
+## With RecompLauncher
+
+[RecompLauncher](https://recomplauncher.com) installs and updates releases for you on
+Windows and Linux. Install NSD3Recomp from it, pick your PS4 game folder and its update
+folder, and press **Set Up**, then **Play**. It keeps the game's files in its own data folder instead
+of `recompdata`.
+
+## Playing
+
+The first start shows the licence agreement and the brightness screen, then the title
+screen. Some screens still come from the Switch version, which the code is built from: a
+"New on Nintendo Switch" panel shows once for a new save, and a few hints mention Switch
+buttons.
+
+- **Controller**: any controller SDL knows works: Xbox, PlayStation, Switch Pro and others.
+  With an Xbox or PlayStation controller the game shows its button pictures, and the
+  bottom button confirms. Up to four controllers can play local co-op.
+- **Keyboard**: `W A S D` move, `Space` or `Return` confirms, `Escape` goes back; the
+  [README's Controls](../README.md#controls) has the rest.
+- **Full screen**: the game starts full screen; `F11` switches to a window and back.
+- **Quit**: **Exit Game** at the bottom of the main menu (from a game, **Quit** in the pause
+  menu first). Closing the window also saves and quits.
+- **Mods**: in a game, the pause menu's **Mods** entry (or `F8`).
+
+## Where your files are
+
+Everything setup and the game make is in **`recompdata`** inside the release's folder (or
+RecompLauncher's data folder):
+
+| Folder | What it holds |
+|---|---|
+| `recompdata/saves/` | your heroes and settings, and `mods.txt` (the Mods menu's choices) |
+| `recompdata/logs/` | `d3.log` (the game's output; the last three runs are kept as `d3-1.log` and so on) and, on Linux, `setup.log` |
+| `recompdata/pack/` | the files converted from your PS4 copy (about 30 GB) |
+| `recompdata/build/` | the built game |
+| `recompdata/cache/` | shaders translated while you play, so later runs are smoother |
+| `recompdata/work/` | the links to your PS4 archives and the game data read from them |
+
+Back up `recompdata/saves/` to keep your heroes. **Deleting `recompdata`** resets the install:
+the next start sets everything up again from your PS4 copy.
+
+## Updating to a new release
+
+1. Download and unpack the new release next to the old one.
+2. Move the old folder's **`recompdata`** into the new folder.
+3. Start the new folder's program (`NSD3Recomp.exe` after running its `--prepare` step on
+   Windows; `NSD3Recomp.sh` on Linux, which reuses your PS4 folders by itself). It rebuilds
+   the game, which is quicker than the first setup because your converted files are kept.
+4. Delete the old folder. On the Steam Deck, point the Steam shortcut at the new
+   `NSD3Recomp.sh` (its **Properties > Target**), or add the new one and remove the old.
+
+RecompLauncher does all of this for you.
+
+## Troubleshooting
+
+**Setup says a folder isn't the game.** Pick the dumped folder itself, the one holding
+`eboot.bin` and `CPKs` (for the update, the one holding `CPKs` and `Update`). The update
+must be the one to game version 2.7.7 (PS4 update 1.47); setup says so if it's missing.
+
+**Setup stopped.** The last lines it printed say why; everything it printed is in
+`recompdata/logs/setup.log` on Linux, or in the console on Windows. Running setup again
+continues where it stopped. The most common causes are too little free space (it checks
+for about 40 GB before converting) and, on Linux, a FAT or exFAT drive.
+
+**The picture is washed out or too bright.** Releases before commit `b649f2f` had this on
+Windows. Download the current release.
+
+**The game doesn't start, or the screen stays black.** Check `recompdata/logs/d3.log`. A
+line starting `vulkan:` that names an error usually means the graphics driver is too old
+for Vulkan 1.3: update it. On Linux with an NVIDIA card, use NVIDIA's own driver.
+
+**No sound.** The game uses your system's default audio device; check it's the one you
+expect. On Linux, PipeWire and PulseAudio both work.
+
+**Linux: double-clicking `NSD3Recomp.sh` opens it in a text editor.** Your file manager
+opens scripts instead of running them. Right-click it and choose **Run** (or **Open with >
+Run as a program**), or run `./NSD3Recomp.sh` from a terminal in that folder.
+
+**Linux: "needs libraries this system does not have".** Install the library it names. For
+SDL2: `sudo apt install libsdl2-2.0-0` (Ubuntu, Debian), `sudo dnf install SDL2` (Fedora),
+`sudo pacman -S sdl2` (Arch). SteamOS has it already.
+
+**Reporting a problem**: open an [issue](https://github.com/loremipsum1077/NSD3Recomp/issues)
+with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
+(and `setup.log` for a setup problem). Never attach game files.
+
+## What has been tested
+
+- **Windows 11, NVIDIA**: the release's setup from a fresh folder (10 minutes), the title
+  screen, hero creation and the first area, with sound.
+- **Linux, x86-64**: the release, unpacked in a clean Arch Linux container (the base SteamOS
+  is built on) with no compiler, CMake or Python installed: `NSD3Recomp.sh` set the game up
+  from the PS4 copy and started it, and it drew its first screen with the PS4 shaders through
+  Mesa's software Vulkan driver. The game needs glibc 2.35 and links only SDL2 and the C
+  library. Not yet played on a real GPU under Linux.
+- **Steam Deck**: not yet tested on a real Deck. Reports are welcome.

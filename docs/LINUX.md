@@ -9,6 +9,12 @@ Everything else is as on the other platforms: the game files come from your own 
 ([README](../README.md#getting-the-game-files), or [PS4-ONLY.md](PS4-ONLY.md) for a PS4
 copy alone), and nothing from the game ever goes into git.
 
+**To install and play from a PS4 copy, use the release instead:** its
+`NSD3Recomp-<version>-linux-x64.tar.xz` carries every tool, asks for your folders and sets
+up by itself, on desktop Linux and the Steam Deck alike. [INSTALL.md](INSTALL.md#linux) and
+its [Steam Deck section](INSTALL.md#steam-deck) are the guide. The rest of this page is for
+building from the source.
+
 **Status: experimental.** See [What has been checked](#what-has-been-checked).
 
 ## What you need

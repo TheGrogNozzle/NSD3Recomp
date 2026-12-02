@@ -1,0 +1,76 @@
+Diablo III (NSD3Recomp) for Linux and the Steam Deck
+====================================================
+
+This folder builds Diablo III on your computer from your own PS4 copy, then plays it. Nothing
+from the game is in it: the game is compiled here from source, with the game data read from
+your copy. https://github.com/loremipsum1077/NSD3Recomp has the details, and its
+docs/INSTALL.md has this guide with pictures.
+
+What you need
+-------------
+- Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242), dumped
+  from your own console: the game folder and its update to game version 2.7.7 (update 1.47).
+- About 45 GB free on the drive this folder is on. It must be a Linux drive (ext4, btrfs,
+  ...): not a FAT or exFAT one, which cannot hold the links the setup makes. A Steam Deck's
+  internal storage, and a microSD card formatted by the Deck, are both fine.
+- x86-64 Linux with glibc 2.35 or newer (SteamOS; Ubuntu 22.04, Debian 12, Fedora 36 or
+  newer), SDL2, and a graphics driver with Vulkan 1.3 (Mesa for AMD and Intel, or NVIDIA's).
+
+Nothing else: the compiler and every other tool the build needs are in toolchain/.
+
+Setting it up
+-------------
+1. Unpack this folder where it will stay, for example in ~/Games.
+2. Start NSD3Recomp.sh: double-click it in your file manager (choose "Execute" or "Run" if
+   asked), or run ./NSD3Recomp.sh in a terminal.
+3. It asks for your PS4 game folder (the one holding eboot.bin and CPKs), then its update
+   folder, and builds the game. The first setup takes from a few minutes to an hour or more,
+   depending on your computer; a window shows how far it has got.
+4. When it is done the game starts. From then on, NSD3Recomp.sh plays it.
+
+From a terminal you can also give the folders yourself:
+
+    ./NSD3Recomp.sh --prepare --game=/path/to/CUSA00242 --update=/path/to/CUSA00242-patch
+
+With RecompLauncher, install it there instead, pick the same two folders, and press Set Up.
+
+On the Steam Deck
+-----------------
+Set it up in Desktop Mode (Steam button > Power > Switch to Desktop), as above. Then add it to
+Steam, to play it in Gaming Mode:
+
+1. In Dolphin (the file manager), right-click NSD3Recomp.sh and choose "Add to Steam". Or in
+   Steam: Games > Add a Non-Steam Game to My Library > Browse, pick NSD3Recomp.sh, and Add.
+2. Optionally, in Steam, rename the shortcut to "Diablo III" (its Properties).
+3. Back in Gaming Mode, it is in your library under Non-Steam.
+
+The Deck's controls work as an Xbox-style controller: A (the bottom face button) confirms,
+B goes back, as in the game's own button pictures.
+
+Where things go
+---------------
+Everything the setup and the game make is in recompdata/ here (or RecompLauncher's own data
+folder):
+
+    recompdata/saves/   your saves, and mods.txt (the Mods menu's choices)
+    recompdata/logs/    the game's output (d3.log) and the setup's (setup.log), for bug reports
+    recompdata/pack/    the files converted from your copy (about 30 GB)
+    recompdata/build/   the built game
+    recompdata/cache/   the game's translated shaders, made as it plays
+
+Deleting recompdata/ resets the install: the next start sets it up from the beginning.
+
+A new release: unpack it next to this one, move this folder's recompdata/ into it, and start
+its NSD3Recomp.sh. It rebuilds the game with the same PS4 folders and keeps your saves and
+converted files. Then delete the old folder (and point a Steam shortcut at the new one).
+
+Keep your PS4 copy where it is: the game reads its archives from there.
+
+Mods
+----
+In a game, the pause menu's Mods entry (or F8).
+
+Licenses
+--------
+NSD3Recomp is GPL-3.0-or-later (LICENSE.txt). THIRD-PARTY.txt lists each tool in toolchain/,
+its license and its source.

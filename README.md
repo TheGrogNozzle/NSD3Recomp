@@ -190,7 +190,7 @@ decompiled game source also stays in its own repository and is referenced by pat
 | `cmake/` | Build helpers, including how the decomp is located and how mods patch it |
 | `config/` | Data symbols to extract from the dump; the list of mods |
 | `tools/` | Shader translator, mods page, data extraction, progress meters, the 1.0 arena porter (`port10/`), the PS4 pack (`ps4/`), the showcase capture scripts (`showcase/`) |
-| `docs/` | [Roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [shaders](docs/SHADERS.md), [PS4 only](docs/PS4-ONLY.md), [Linux and Steam Deck](docs/LINUX.md) |
+| `docs/` | [Installing (players)](docs/INSTALL.md), [roadmap](docs/ROADMAP.md), [architecture](docs/ARCHITECTURE.md), [shaders](docs/SHADERS.md), [PS4 only](docs/PS4-ONLY.md), [Linux and Steam Deck](docs/LINUX.md) |
 | `game/` | **Ignored by git.** Your game dump |
 | `save/`, `cache/` | **Ignored by git.** Save files; captured and translated shaders |
 | `build/` | **Ignored by git.** Build output |
@@ -198,7 +198,9 @@ decompiled game source also stays in its own repository and is referenced by pat
 ## Getting the game files
 
 No Switch dump? [docs/PS4-ONLY.md](docs/PS4-ONLY.md) builds and runs the game from your own
-PS4 copy alone (experimental). For Linux and the Steam Deck, see [docs/LINUX.md](docs/LINUX.md).
+PS4 copy alone (experimental). To just install and play from a PS4 copy, on Windows, Linux or
+the Steam Deck, see [docs/INSTALL.md](docs/INSTALL.md). Building for Linux from source is in
+[docs/LINUX.md](docs/LINUX.md).
 
 Nothing from the game is in this repository or the decomp, and nobody can give it to
 you. You make it yourself from a copy you own:
@@ -228,28 +230,35 @@ you. You make it yourself from a copy you own:
 
 ## Setup
 
-### Windows release (PS4 copy)
+### Releases: Windows, Linux and the Steam Deck (PS4 copy)
+
+**Players: [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide**, for Windows, Linux
+and the Steam Deck.
 
 Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) has a portable
-`NSD3Recomp-<version>-windows-x64.zip`. It holds no game files and no built game: it holds this
-repository's and the decomp's source, every tool the build needs (compiler, CMake, Python,
-FFmpeg, the shader translator; THIRD-PARTY.txt lists them and their licences), and one program,
-`NSD3Recomp.exe`. Its setup step builds the game from your own dumped PS4 copy (the game folder,
-`CUSA00242`, and its update to 2.7.7) on your PC, and from then on the same program starts the game.
-Nothing needs installing, and nothing is downloaded while it sets up.
+`NSD3Recomp-<version>-windows-x64.zip` and `NSD3Recomp-<version>-linux-x64.tar.xz`. They hold
+no game files and no built game: they hold this repository's and the decomp's source, every
+tool the build needs (compiler, CMake, Python, FFmpeg, the shader translator; THIRD-PARTY.txt
+lists them and their licences), and one program, `NSD3Recomp.exe` or `NSD3Recomp.sh`. Its setup
+step builds the game from your own dumped PS4 copy (the game folder, `CUSA00242`, and its update
+to 2.7.7) on your computer, and from then on the same program starts the game. Nothing needs
+installing, and nothing is downloaded while it sets up.
 
 - **With [RecompLauncher](https://recomplauncher.com)**: the zip carries its
   `recomplauncher.json`, so the launcher asks for your two folders, runs the setup step and
   plays.
-- **By itself**: unzip it, then in a command prompt there run
+- **By itself on Windows**: unzip it, then in a command prompt there run
   `start /wait NSD3Recomp.exe --prepare --game="D:\PS4\CUSA00242" --update="D:\PS4\CUSA00242-patch"`,
   and double-click `NSD3Recomp.exe` to play.
+- **By itself on Linux or the Steam Deck**: unpack it and start `NSD3Recomp.sh`. The first
+  time, it asks for your two folders and sets up; then it plays. On the Deck, add it to Steam
+  as a non-Steam game to play in Gaming Mode.
 
 The first setup converts your copy (about 30 GB) and compiles the game: minutes on a fast PC, an
 hour or more on a slow one. Everything it makes is in `recompdata\` (saves in
-`recompdata\saves`, the game's output in `recompdata\logs`). `tools/release/` makes the zip
-(`make_release.py`, run by `.github/workflows/release.yml` for each `v*` tag), and
-`tools/release.py` is the setup step.
+`recompdata\saves`, the game's output in `recompdata\logs`). `tools/release/` makes the
+archives (`make_release.py` and `make_release_linux.py`, run by
+`.github/workflows/release.yml` for each `v*` tag), and `tools/release.py` is the setup step.
 
 ### The easy way
 

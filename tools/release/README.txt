@@ -3,7 +3,8 @@ Diablo III (NSD3Recomp) for Windows
 
 This folder builds Diablo III on your PC from your own PS4 copy, then plays it. Nothing from
 the game is in it: the game is compiled here from source, with the game data read from your
-copy. https://github.com/loremipsum1077/NSD3Recomp has the details.
+copy. https://github.com/loremipsum1077/NSD3Recomp has the details, and its
+docs/INSTALL-WINDOWS.md has this guide with pictures.
 
 What you need
 -------------
