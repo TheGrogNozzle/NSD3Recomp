@@ -9,7 +9,8 @@
 //       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log), and
 //       exits with its exit code. --game= and --update= are taken and not passed on, as
 //       NSD3Recomp.sh does: RecompLauncher passes them so it knows the game reads the
-//       player's copy in place, and asks for it again if it has moved.
+//       player's copy in place, and asks for it again if it has moved. Under it, they are
+//       what the game folder's list of the archives' paths is written from (ListCopy).
 //
 // <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata
 // beside this program. It is a window program, so playing opens no console. Run from a
@@ -212,6 +213,53 @@ static void Default(const wchar_t * name, const wchar_t * sub)
     SetEnvironmentVariableW(name, value);
 }
 
+// Under RecompLauncher (RECOMPLAUNCHER_DATA set), before each start: the game folder's list of
+// the archives' paths, written again from the copy the launcher passes (--game=, --update=) by
+// tools/ps4/ps4game.py --list, as the setup step wrote it. A copy the player moved and picked
+// again is then read from its new place, and the game's folder holds no links to copy when it
+// moves. Its output goes to the game's log.
+static void ListCopy(int argc, wchar_t ** argv, HANDLE out)
+{
+    const wchar_t * game = NULL;
+    const wchar_t * update = NULL;
+    for (int i = 1; i < argc; i++)
+    {
+        if (StartsWith(argv[i], L"--game="))
+        {
+            game = argv[i] + 7;
+        }
+        else if (StartsWith(argv[i], L"--update="))
+        {
+            update = argv[i] + 9;
+        }
+    }
+    static wchar_t python[LONG_PATH], script[LONG_PATH], folder[LONG_PATH], line[32768];
+    if (!GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", NULL, 0) || !game || !*game
+        || !GetEnvironmentVariableW(L"D3_GAME_DIR", folder, LONG_PATH))
+    {
+        return;
+    }
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\ps4\\ps4game.py", g_here);
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, script);
+    AppendArg(line, 32768, L"--list");
+    AppendArg(line, 32768, L"--ps4");
+    AppendArg(line, 32768, game);
+    if (update && *update)
+    {
+        AppendArg(line, 32768, L"--ps4");
+        AppendArg(line, 32768, update);
+    }
+    AppendArg(line, 32768, L"--out");
+    AppendArg(line, 32768, folder);
+    // The list in UTF-8, as the setup step writes it.
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    Run(python, line, g_here, out, out);
+}
+
 static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
@@ -245,6 +293,7 @@ static int Play(int argc, wchar_t ** argv)
     _snwprintf(log, LONG_PATH, L"%ls\\d3.log", logs);
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE out = CreateFileW(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    ListCopy(argc, argv, out == INVALID_HANDLE_VALUE ? NULL : out);
 
     line[0] = 0;
     AppendArg(line, 32768, exe);
