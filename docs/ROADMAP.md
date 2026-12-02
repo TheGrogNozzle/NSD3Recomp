@@ -16,7 +16,7 @@ passes on a clean checkout, not before. Last reviewed 2026-11-30.
 | 3 | Boots without a window | Startup runs to the main menu state with data loaded | Done |
 | 4 | First frame | Main menu drawn in a window | Done |
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
-| 6 | Sound | Music, effects and voice play | Done, without effects such as reverb |
+| 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
 | 8 | Release quality | A full act played without a crash; packaged as an app | In progress |
 | 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux builds and draws, not yet on a GPU |
@@ -99,8 +99,17 @@ Done. The FMOD functions the game uses are written here on a software mixer
 soundtracks play; in a three-minute run about 1,700 sounds decoded, none failed, and
 up to 43 played at once.
 
-- [ ] Effects: reverb, the game's DSP units, occlusion, doppler; priorities when voices run out
-- [ ] Decode streams as they play: every sound is decoded in full when created, which costs memory (music most of all)
+- [x] Effects: each area's room reverb and each sound's send to it, FMOD's built-in effects
+  that sound definitions add (`src/audio/sound_effects.cpp`), the game's retro filter on the
+  master group, occlusion, doppler and spread. Written after FMOD's documentation, not
+  FMOD's algorithms, so they do not sound identical; `tools/test_sound_effects.cpp`
+  checks the reverb's level and decay time against FMOD's presets
+- [x] Music is streamed: it stays compressed and is decoded as it plays (a 194 s track takes
+  3.2 MB rather than 34 MB); `tools/test_sound_stream.cpp` checks it plays the same samples
+  as a whole decode, through a loop and after a jump back. Other sounds are still decoded
+  whole when created
+- [ ] Priorities when voices run out
+- [ ] Hear occlusion and doppler in a fight: neither came up in the town runs that tested the rest
 
 ## 7. Keeps progress
 

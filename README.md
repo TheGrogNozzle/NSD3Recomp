@@ -100,7 +100,10 @@ does not work. Seen working, in play and in scripted runs on 2026-11-23:
 - Saving: heroes and progress are written to `save/2.7.7/`, and the same hero loads back
   in on the next start.
 - Sound, through a replacement for FMOD: in a three-minute run about 1,700 sounds
-  were decoded, none failed, and up to 43 played at once.
+  were decoded, none failed, and up to 43 played at once. Each area's room reverb, the
+  effects sound definitions ask for, occlusion and doppler are applied, and music is
+  streamed rather than decoded whole. These effects are this port's own, written after
+  FMOD's documentation, so they do not sound exactly like FMOD's.
 
 Not verified yet, or not working:
 
@@ -324,7 +327,8 @@ the real pointer is ignored), `D3_MOUSE_TRACE=1` (what each click hit),
 `D3_SCREENSHOT=file.png` with `D3_SCREENSHOT_FRAME=2500`, `D3_METAL_STATS=1`,
 `D3_FS_TRACE=1`, `D3_TEXTURE_LIST=1`, `D3_DRAW_LOG=<frame>` and `D3_DRAW_SWEEP=<frame>,<n>`
 (list a frame's draws; leave out a different slice of them each frame, to find the
-one that draws wrongly), `D3_METAL_PIPELINES=1`, `D3_SHADER_SKIP=<hash>,...`, `D3_SOUND_STATS=1` (what was decoded and how loud the output is),
+one that draws wrongly), `D3_METAL_PIPELINES=1`, `D3_SHADER_SKIP=<hash>,...`, `D3_SOUND_STATS=1` (what was decoded or streamed, each room reverb, how loud the output and the reverb are),
+`D3_SOUND_REVERB=0` (no room reverb), `D3_SOUND_EFFECTS=0` (no per-sound effects),
 `D3_SOUND_DUMP=<directory>` (first decoded samples as WAV), `D3_NO_SOUND=1`,
 `D3_INPUT_FILE=<file>` (press the button named on each line added to the file, while the
 game runs: `echo A >> file`; a line `SHOT` saves the next frame as `<file>-<n>.png` on

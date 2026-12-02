@@ -321,7 +321,7 @@ set_source_files_properties(src/replace/protobuf_field_skipper.cc PROPERTIES COM
 # with the one the game itself links for its videos.
 set(_d3_ogg "${D3_DECOMP_ROOT}/src/Contrib/Contrib/OggVorbis")
 file(GLOB D3_SOUND_VORBIS CONFIGURE_DEPENDS "${_d3_ogg}/libogg/src/*.c" "${_d3_ogg}/libvorbis/lib/*.c")
-add_library(d3_sound OBJECT src/audio/fmod_host.cpp src/audio/ogg_alloc.c ${D3_SOUND_VORBIS})
+add_library(d3_sound OBJECT src/audio/fmod_host.cpp src/audio/sound_effects.cpp src/audio/ogg_alloc.c ${D3_SOUND_VORBIS})
 target_link_libraries(d3_sound PRIVATE d3_decomp_flags)
 target_compile_options(d3_sound PRIVATE -fvisibility=hidden -w)
 set_source_files_properties(${D3_SOUND_VORBIS} PROPERTIES COMPILE_OPTIONS "-std=gnu89;-funsigned-char;-ffast-math")   # as in cmake/DecompSources.cmake
