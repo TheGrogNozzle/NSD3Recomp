@@ -171,21 +171,24 @@ RecompLauncher, press **Play**.
 
 No console window opens when you play: the game's own window does.
 
-The game is made for a controller, and uses the PS4's buttons: Options pauses, and the touch
-pad (or Share) opens the inventory. In a game, the pause menu's **Mods** entry (or F8) has the
-PC build's own options.
+The game is made for a controller. With an Xbox or PlayStation controller it shows that
+controller's buttons: the bottom button (A, or cross) accepts and the right one (B, or circle)
+goes back; Menu or Options pauses. The keyboard works too: `Space` or `Return` accepts,
+`Escape` goes back (the [README's Controls](../README.md#controls) has the rest). In a game,
+the pause menu's **Mods** entry (or F8) has the PC build's own options.
 
 ### The first screens
 
-The first time, with a new save, you go through a few screens before you can play. The
-buttons below are the PS4's: circle accepts, cross goes back.
+The first time, with a new save, you go through a few screens before you can play. Below,
+**accept** is A or cross on a controller (`Space` or `Return` on the keyboard), and **back** is
+B or circle (`Escape`).
 
 1. **Autosave**: a notice about the autosave icon. It goes away by itself.
 2. **The title screen**: press any button.
 
    ![The title screen](images/install-windows/05-title-screen.jpg)
 
-3. **The end user license agreement.** Read it; **Continue** (circle) accepts it.
+3. **The end user license agreement.** Read it; **Continue** (accept) accepts it.
 
    ![The end user license agreement on first start](images/install-windows/06-eula.jpg)
 
@@ -199,7 +202,7 @@ buttons below are the PS4's: circle accepts, cross goes back.
 6. **The intro movie.** Press a button to skip it.
 7. **A "New on Nintendo Switch" panel**, then **"New in patch 2.6.0"**. These come from the
    version the PC build is made from, and the first is a known leftover: amiibo, Ganondorf
-   and local communication aren't in the PC build. Close each with cross; they change
+   and local communication aren't in the PC build. Close each with back; they change
    nothing.
 
    ![The "New on Nintendo Switch" panel, a known leftover](images/install-windows/08-switch-panel.jpg)
