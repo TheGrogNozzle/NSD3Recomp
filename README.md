@@ -205,20 +205,21 @@ you. You make it yourself from a copy you own:
 
 1. **Own the game.** Diablo III: Eternal Collection for Nintendo Switch (title ID
    `01001B300B9BE000`), on cartridge or from the eShop.
-2. **You need two dumps.** 2.7.7 ships no debug file, so the build also reads the one
-   in the cartridge version:
-   - the **cartridge version 2.6.2.52309**, with no updates installed. The title screen
-     shows it in small print at the bottom (`C2.6.2.52309`);
-   - the game **updated to 2.7.7** (`C2.7.7.92380`), dumped with the update applied.
+2. **Dump the game updated to 2.7.7** (`C2.7.7.92380`), with the update applied. That
+   is all [the easy way](#the-easy-way) needs. Setting up [by hand](#by-hand) as written
+   below also reads the debug file of the **cartridge version 2.6.2.52309**, with no
+   updates installed (the title screen shows `C2.6.2.52309` in small print at the
+   bottom), for checks and data sizes; the decomp's AGENTS.md describes doing without it.
 3. **Dump it from your own Switch.** This needs a console that can run homebrew and
    a dumping tool such as nxdumptool, which reads the installed game with your
    console's own keys. Follow that tool's documentation. This project does not
    provide keys, firmware or instructions for getting around the console's
    protections; do not download the game or keys from anywhere else.
-4. **Extract each program's ExeFS and RomFS**: 2.6.2's into `game/exefs/` and
-   `game/romfs/`, and 2.7.7's into `game/2.7.7/exefs/` and `game/2.7.7/romfs/`. Allow
-   about 30 GB of free space for each while extracting.
-5. **Check the 2.6.2 dump** from the decomp checkout:
+4. **Extract each program's ExeFS and RomFS**: 2.7.7's into `game/2.7.7/exefs/` and
+   `game/2.7.7/romfs/` (or any folder: the easy way asks where), and 2.6.2's, if you have
+   it, into `game/exefs/` and `game/romfs/`. Allow about 30 GB of free space for each
+   while extracting.
+5. **Check the 2.6.2 dump**, if you have it, from the decomp checkout:
    `python3 -B tools/verify_original_inputs.py --input-root ../NSD3Recomp/game`.
    It reports exactly which file is missing or does not match. The 2.7.7 program is
    checked in the next section.
@@ -226,6 +227,40 @@ you. You make it yourself from a copy you own:
 `game/` is ignored by git. Keep the dump private: do not commit, upload or share it.
 
 ## Setup
+
+### The easy way
+
+Get your game files first ([Getting the game files](#getting-the-game-files); the 2.7.7
+update is all this needs), then double-click **`Diablo III.command`** on macOS
+(**`Diablo III.bat`** on Windows, `./diablo3.sh` on Linux). It opens a page in your
+browser, served from this computer only, that does each step for you:
+
+1. **Tools**: checks for the compilers and libraries the build needs. On macOS it installs
+   the missing ones with Homebrew. Apple's command line tools and Homebrew itself ask for
+   your password, so the page tells you how to get them.
+2. **Your game files**: choose the folder holding your extracted 2.7.7 game (`exefs/` and
+   `romfs/`), or your PS4 copy ([PS4-ONLY.md](docs/PS4-ONLY.md)). Nothing from the game is
+   downloaded.
+3. **The decomp**: an NSDiablo3Decomp checkout is used where the build would find one
+   (next to this folder, or `D3_DECOMP_DIR`). Otherwise the page downloads it from GitHub
+   into `extern/NSDiablo3Decomp` (about 110 MB), and its Update button keeps it current.
+4. **Game data**: the decomp's private inputs, made once from your 2.7.7 program, with no
+   2.6.2 dump (`bootstrap_game_data.py --only 2.7.7`, then the protobuf bindings with
+   protoc 2.6.0 built from Google's release).
+5. **Build** the game.
+6. **Graphics**: the game is started once in a hidden window so that it meets its first
+   shaders, which are then translated. After each game, the new shaders it met are
+   translated, and they draw from the next start.
+
+**Set up everything** does every step not done yet, in order; the first time takes about
+half an hour. After that the page says **Ready to play**, and it is where you start the
+game from. Mods are chosen in the game (the pause menu's **Mods**). The page's choices are
+kept in `build/installer.json`, and `tools/installer.py` is the program behind it.
+
+Built for macOS first. On Windows and Linux the page checks the tools and does every
+other step, but you install the tools yourself (Linux: [LINUX.md](docs/LINUX.md)).
+
+### By hand
 
 1. Check out NSDiablo3Decomp next to this repository (`../NSDiablo3Decomp`), or point
    `D3_DECOMP_DIR` at it.
@@ -390,8 +425,9 @@ are those build values: what a new save starts with, so a build can ship with mo
 on. The game reads `mods.txt` again within a second of it changing, so it can also be
 edited by hand while the game runs.
 
-**The Mods page is deprecated.** `Mods.command` (`python3 tools/mods.py`) still builds and
-starts the game, and its PS4 pack and 1.0 arena tools still work, but its mod switches only
+**The Mods page is deprecated.** [`Diablo III.command`](#the-easy-way) builds and starts the
+game now. `Mods.command` (`python3 tools/mods.py`) still works, and its PS4 pack and 1.0
+arena tools are still there, but its mod switches only
 set the build values above, and its Armory tab is gone: the game has its own armory beside
 the stash. Choose mods in the game.
 
