@@ -4,6 +4,8 @@
 //   MountRom       -> <game>/romfs          (read-only game data)
 //   MountSaveData  -> the save folder       (see SaveRoot below)
 // Mount names the game invents map to whatever folder they were mounted on.
+// A mounted folder holding data.d3pack is read from that archive first (src/host/pack.h).
+#include "host/pack.h"
 #include "host/startup.h"
 #include "nn/nn_types.h"
 
@@ -200,6 +202,7 @@ extern "C" const char * d3_save_dir(void)
 extern "C" void d3_fs_mount(const char * name, const char * folder)
 {
     Mount(name, folder);
+    d3_pack_add_folder(folder);
 }
 
 // A mod may change the first 16 bytes of a file the game opens without changing the file:
@@ -209,7 +212,8 @@ extern "C" void d3_fs_mount(const char * name, const char * folder)
 typedef bool (*D3HeaderFixup)(const char * path, unsigned char header[16]);
 static D3HeaderFixup g_headerFixup;
 static std::mutex g_headerMutex;
-static std::map<int, std::vector<unsigned char>> g_headers;  // fd -> changed first 16 bytes
+struct HostFile;
+static std::map<const HostFile *, std::vector<unsigned char>> g_headers;  // file -> changed first 16 bytes
 
 extern "C" void d3_fs_set_header_fixup(D3HeaderFixup fixup)
 {
@@ -242,6 +246,7 @@ Result QueryMountRomCacheSize(unsigned long * size)
 Result MountRom(const char * name, void *, unsigned long)
 {
     Mount(name, GameRoot() + "/romfs");
+    d3_pack_add_folder((GameRoot() + "/romfs").c_str());
     return ResultSuccess();
 }
 
@@ -299,6 +304,27 @@ Result MountAddOnContent(const char *, int, void *, unsigned long)
 
 // ---- files ----
 
+}}  // namespace nn::fs
+
+// An open file: a host file of its own, or a stretch of a shared archive (src/host/pack.h).
+struct HostFile {
+    int fd;
+    bool packed;        // fd is the archive's: not closed here, and only [base, base + size) is read
+    long long base, size;
+};
+
+namespace nn { namespace fs {
+
+static HostFile * File(FileHandle file)
+{
+    return static_cast<HostFile *>(file.handle);
+}
+
+static long long ReadAt(const HostFile * f, void * buffer, unsigned long size, long long at)
+{
+    return f->packed ? d3_pack_read(f->fd, f->base, f->size, at, buffer, size) : pread(f->fd, buffer, size, at);
+}
+
 Result OpenFile(FileHandle * out, const char * path, int mode)
 {
     std::string host;
@@ -308,50 +334,65 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     }
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
-    int fd = open(host.c_str(), ((mode & 2) ? O_RDWR : O_RDONLY) | O_BINARY);
-    d3_startup_add(D3_STARTUP_OPENS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 0);
+    HostFile file = {-1, false, 0, 0};
+    if (!(mode & 2) && d3_pack_find(host.c_str(), &file.fd, &file.base, &file.size))
+    {
+        file.packed = true;
+    }
+    else
+    {
+        file.fd = open(host.c_str(), ((mode & 2) ? O_RDWR : O_RDONLY) | O_BINARY);
+        d3_startup_add(D3_STARTUP_OPENS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 0);
+    }
     // D3_FS_TRACE=1 lists every file the game opens, and which ones were not there.
     static const bool trace = getenv("D3_FS_TRACE") != nullptr;
     if (trace)
     {
-        fprintf(stderr, "fs: open %s%s\n", path, fd < 0 ? "  (not found)" : "");
+        fprintf(stderr, "fs: open %s%s\n", path, file.fd < 0 ? "  (not found)" : file.packed ? "  (archive)" : "");
     }
-    if (fd < 0)
+    if (file.fd < 0)
     {
         return FromErrno();
     }
-    out->handle = reinterpret_cast<void *>(static_cast<intptr_t>(fd) + 1);
+    HostFile * f = new HostFile(file);
+    out->handle = f;
     if (g_headerFixup && !(mode & 2))
     {
         unsigned char header[16];
-        if (pread(fd, header, sizeof header, 0) == static_cast<ssize_t>(sizeof header) && g_headerFixup(path, header))
+        if (ReadAt(f, header, sizeof header, 0) == static_cast<long long>(sizeof header) && g_headerFixup(path, header))
         {
             std::lock_guard<std::mutex> lock(g_headerMutex);
-            g_headers[fd].assign(header, header + sizeof header);
+            g_headers[f].assign(header, header + sizeof header);
         }
     }
     return ResultSuccess();
 }
 
-static int Fd(FileHandle file)
-{
-    return static_cast<int>(reinterpret_cast<intptr_t>(file.handle) - 1);
-}
-
 void CloseFile(FileHandle file)
 {
+    HostFile * f = File(file);
     if (g_headerFixup)
     {
         std::lock_guard<std::mutex> lock(g_headerMutex);
-        g_headers.erase(Fd(file));
+        g_headers.erase(f);
     }
-    close(Fd(file));
+    if (!f->packed)
+    {
+        close(f->fd);
+    }
+    delete f;
 }
 
 Result GetFileSize(long * out, FileHandle file)
 {
+    const HostFile * f = File(file);
+    if (f->packed)
+    {
+        *out = static_cast<long>(f->size);
+        return ResultSuccess();
+    }
     struct stat st;
-    if (fstat(Fd(file), &st) != 0)
+    if (fstat(f->fd, &st) != 0)
     {
         return FromErrno();
     }
@@ -363,10 +404,11 @@ Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer
 {
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
+    const HostFile * f = File(file);
     size_t done = 0;
     while (done < size)
     {
-        ssize_t n = pread(Fd(file), static_cast<char *>(buffer) + done, size - done, offset + done);
+        long long n = ReadAt(f, static_cast<char *>(buffer) + done, size - done, offset + static_cast<long long>(done));
         if (n < 0)
         {
             return FromErrno();
@@ -380,7 +422,7 @@ Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer
     if (g_headerFixup && offset < 16 && done)
     {
         std::lock_guard<std::mutex> lock(g_headerMutex);
-        auto it = g_headers.find(Fd(file));
+        auto it = g_headers.find(f);
         if (it != g_headers.end())
         {
             for (size_t i = 0; offset + i < 16 && i < done; i++)
@@ -400,7 +442,7 @@ Result WriteFile(FileHandle file, long offset, const void * buffer, unsigned lon
     size_t done = 0;
     while (done < size)
     {
-        ssize_t n = pwrite(Fd(file), static_cast<const char *>(buffer) + done, size - done, offset + done);
+        ssize_t n = pwrite(File(file)->fd, static_cast<const char *>(buffer) + done, size - done, offset + done);
         if (n < 0)
         {
             return FromErrno();

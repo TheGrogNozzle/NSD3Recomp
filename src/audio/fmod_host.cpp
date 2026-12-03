@@ -30,6 +30,7 @@
 #include "Contrib/Contrib/OggVorbis/libvorbis/include/vorbis/codec.h"
 
 #include "../compat/d3_host_malloc.h"
+#include "../host/pack.h"
 #include "sound_effects.h"
 #include <math.h>
 #include <pthread.h>
@@ -194,8 +195,45 @@ Channel * Find(FMOD_CHANNEL * handle)
 
 // ---- reading files through the game's own file callbacks ----
 
+// From the folder's archive when it has the file (src/host/pack.h), else from the disk.
+bool ReadPacked(int fd, long long base, long long fileSize, const FMOD_CREATESOUNDEXINFO * info, uint8_t ** data,
+                unsigned * size)
+{
+    unsigned offset = info ? info->fileoffset : 0;
+    unsigned want = fileSize > static_cast<long long>(offset) ? static_cast<unsigned>(fileSize - offset) : 0;
+    if (info && info->length && info->length < want)
+    {
+        want = info->length;
+    }
+    uint8_t * buffer = static_cast<uint8_t *>(HostAlloc(want ? want : 1));
+    unsigned got = 0;
+    while (buffer && got < want)
+    {
+        long long n = d3_pack_read(fd, base, fileSize, static_cast<long long>(offset) + got, buffer + got, want - got);
+        if (n <= 0)
+        {
+            break;
+        }
+        got += static_cast<unsigned>(n);
+    }
+    if (!buffer || !want || got != want)
+    {
+        HostFree(buffer);
+        return false;
+    }
+    *data = buffer;
+    *size = want;
+    return true;
+}
+
 bool ReadLoose(const char * path, const FMOD_CREATESOUNDEXINFO * info, uint8_t ** data, unsigned * size)
 {
+    int packFd;
+    long long packBase, packSize;
+    if (d3_pack_find(path, &packFd, &packBase, &packSize))
+    {
+        return ReadPacked(packFd, packBase, packSize, info, data, size);
+    }
     FILE * f = fopen(path, "rb");
     if (!f)
     {

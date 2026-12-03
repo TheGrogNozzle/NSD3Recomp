@@ -73,6 +73,7 @@ extern "C" void d3_sound_set_loose_lookup(const char * (*lookup)(const char *));
 extern "C" const char * d3_loose_sound_path(const char * szPath);
 extern "C" void d3_fs_set_header_fixup(bool (*fixup)(const char *, unsigned char[16]));  // src/nn/fs/fs.cpp
 static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16]);
+extern "C" int d3_pack_find(const char * path, int * fd, long long * offset, long long * size);  // src/host/pack.h
 LPCSTR SNOGroupGetName(const SNOGroup snoGroup);                      // X/Common/SNO/SNOGroups.cpp
 LPCSTR SNOGetGroupExtension(SNOGroup snoGroup);                       // X/Common/SNO/SNOGroups.cpp
 const SNOGroupInfo * SNOGroupGetInfo(const SNOGroup snoGroup);        // X/Common/SNO/SNOGroups.cpp
@@ -102,6 +103,19 @@ static const std::string & sLooseFolder()
     return *spFolder;
 }
 
+// Whether the folder has a file, in its archive (data.d3pack, src/host/pack.h) or on disk.
+static bool sLooseHas(const std::string & sFull)
+{
+    int fd;
+    long long llOffset, llSize;
+    if (d3_pack_find(sFull.c_str(), &fd, &llOffset, &llSize))
+    {
+        return true;
+    }
+    struct stat st;
+    return stat(sFull.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
 // <Group>/<locale>/<sno><ext> for the game's language, or <Group>/<sno><ext>, whichever the
 // folder has (the first when both), relative to the folder; false when neither.
 static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize)
@@ -111,15 +125,14 @@ static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize
     {
         return false;
     }
-    struct stat st;
     snprintf(szFile, nSize, "%s/%s/%u%s", SNOGroupGetName(snoGroup), XLocaleToString(UnicodeText::GetCurrentLocale()), uGuid,
              SNOGetGroupExtension(snoGroup));
-    if (stat((sFolder + "/" + szFile).c_str(), &st) == 0)
+    if (sLooseHas(sFolder + "/" + szFile))
     {
         return true;
     }
     snprintf(szFile, nSize, "%s/%u%s", SNOGroupGetName(snoGroup), uGuid, SNOGetGroupExtension(snoGroup));
-    return stat((sFolder + "/" + szFile).c_str(), &st) == 0;
+    return sLooseHas(sFolder + "/" + szFile);
 }
 
 BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference & tRef)
@@ -147,8 +160,7 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
         {
             break;
         }
-        struct stat st;
-        if (stat((sFolder + "/" + szFile).c_str(), &st) != 0)
+        if (!sLooseHas(sFolder + "/" + szFile))
         {
             continue;
         }
@@ -287,9 +299,8 @@ extern "C" const char * d3_loose_sound_path(const char * szPath)
             c = '/';
         }
     }
-    struct stat st;
     std::string sFull = sFolder + "/" + sFile;
-    if (stat(sFull.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+    if (!sLooseHas(sFull))
     {
         return nullptr;
     }
@@ -331,8 +342,7 @@ extern "C" LPCSTR D3ModLooseFile(LPCSTR szPath)
     {
         sFile.erase(0, 1);
     }
-    struct stat st;
-    if (sFile.empty() || stat((sFolder + "/" + sFile).c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+    if (sFile.empty() || !sLooseHas(sFolder + "/" + sFile))
     {
         return nullptr;
     }
