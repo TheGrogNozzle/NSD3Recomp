@@ -122,10 +122,10 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
 ## 8. Release quality
 
 - [x] Local co-op and PvP with up to four controllers
-- [ ] LAN co-op: the game's local wireless play over a network (`D3_MOD_LAN`,
-  [LAN-COOP.md](LAN-COOP.md)); a Mac and a Windows PC have cleared a rift together.
-  Still to do: test the receiving code against malformed traffic, a passphrase of the
-  players' own, and a VPN
+- [ ] LAN play: the game's local wireless play over a network, on by default as Local
+  Communication (`D3_MOD_LAN`, [LAN-COOP.md](LAN-COOP.md)); a Mac and a Windows PC have
+  cleared a rift together, and the finding and joining messages' checks are fuzzed
+  (`tools/test_ldn.cpp`). Still to do: a passphrase of the players' own, and a VPN
 - [x] Resolution and frame-rate options beyond the Switch's
 - [x] Mouse and keyboard alongside the controller (Mouse mod)
 - [x] Mods switched in the game, from a Mods menu on the pause menu (F8), and saved per save folder; the `Mods.command` page that chose them at build time is deprecated

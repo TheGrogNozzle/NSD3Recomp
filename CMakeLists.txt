@@ -218,11 +218,11 @@ set(D3_MOD_FPS_CAP "" CACHE STRING "Mod: frame-rate cap; empty for the Switch's 
 if(D3_MOD_FPS_CAP AND NOT D3_MOD_FPS_CAP MATCHES "^[0-9]+$")
     message(FATAL_ERROR "D3_MOD_FPS_CAP must be a number")
 endif()
-# D3_MOD_LAN=1 (setting lan, at the next start) turns on the game's local wireless play
-# (Network Settings > Local Communication) between copies of the game on one LAN or VPN
-# (src/nn/ldn/ldn.cpp); off, local wireless stays unavailable. D3_LDN_PEERS names hosts a
-# scan cannot reach by broadcast.
-set(D3_MOD_LAN "" CACHE STRING "Mod: local co-op over the LAN; 1 to turn on, empty for off")
+# D3_MOD_LAN (setting lan, at the next start; on unless set empty or 0) carries the game's
+# local wireless play (Network Settings > Local Communication) between copies of the game on
+# one LAN or VPN (src/nn/ldn/ldn.cpp, docs/LAN-COOP.md); off, local wireless stays
+# unavailable as before. D3_LDN_PEERS names hosts a scan cannot reach by broadcast.
+set(D3_MOD_LAN "1" CACHE STRING "LAN play through Local Communication; 1 for on (the default), empty or 0 for off")
 # Local co-op tells Switch builds and PS4-only builds apart (they number the game's data
 # differently and cannot play together).
 if(D3_NO_SWITCH)

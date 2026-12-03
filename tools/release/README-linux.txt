@@ -70,6 +70,24 @@ converted files. Then delete the old folder (and point a Steam shortcut at the n
 
 Keep your PS4 copy where it is: the game reads its archives from there.
 
+Playing together on a network
+-----------------------------
+Up to four players on one home network (or a VPN between friends) can play together, each on
+their own PC with their own release and saves. In the game, every player opens Network
+Settings and picks Local Communication. To join someone, open the pause menu, press R (View
+Players Nearby), move into the list with Right, pick the host and choose Join Party.
+
+Linux usually has no firewall in the way. With one (ufw, firewalld), open UDP and TCP ports
+41750 to 41757, and a UDP port for the game's traffic (start the game with D3_LDN_DATA_PORT
+set to choose it), on your home network only. Play this way only on networks you trust:
+the game's own traffic is encrypted, but finding and joining games is not. If a host is not listed, start the game from a terminal with the host's address:
+
+    D3_LDN_PEERS=192.168.1.20 ./NSD3Recomp.sh
+
+To turn it off, set the LAN co-op row on the Mods menu's Picture page to off; it takes
+effect at the next start, and Local Communication then reports that it is unavailable. The details are in
+docs/LAN-COOP.md at https://github.com/loremipsum1077/NSD3Recomp.
+
 Mods
 ----
 In a game, the pause menu's Mods entry (or F8).

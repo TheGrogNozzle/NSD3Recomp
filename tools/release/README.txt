@@ -49,6 +49,25 @@ The game reads your PS4 archives where they are. With Developer Mode on (Setting
 For developers), or your copy on the same drive as this folder, it links to them; otherwise it
 keeps a list of where they are. Keep your copy where it is: the game needs it to play.
 
+Playing together on a network
+-----------------------------
+Up to four players on one home network (or a VPN between friends) can play together, each on
+their own PC with their own release and saves. In the game, every player opens Network
+Settings and picks Local Communication. To join someone, open the pause menu, press R (View
+Players Nearby), move into the list with Right, pick the host and choose Join Party.
+
+The first time, Windows asks whether to let the game through its firewall: allow it on
+Private networks only, and check that your home network is set to Private. Play this way only
+on networks you trust: the game's own traffic is encrypted, but finding and joining games is
+not. If a host is not listed, start the game from a command prompt with the host's address:
+
+    set D3_LDN_PEERS=192.168.1.20
+    NSD3Recomp.exe
+
+To turn it off, set the LAN co-op row on the Mods menu's Picture page to off; it takes
+effect at the next start, and Local Communication then reports that it is unavailable. The details are in
+docs/LAN-COOP.md at https://github.com/loremipsum1077/NSD3Recomp.
+
 Mods
 ----
 In a game, the pause menu's Mods entry (or F8).

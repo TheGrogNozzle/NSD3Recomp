@@ -1,20 +1,29 @@
-# LAN co-op
+# LAN play
 
 The Switch version of the game can play with nearby consoles over their own wireless link
-("Local Communication"). With the **LAN co-op** mod (the Mods menu's Picture page, taking
-effect at the next start, or `-DD3_MOD_LAN=1`), the same menus work between copies of the game on one home network, or on a VPN:
-one player hosts, the others find the game and join their party, up to four players.
+("Local Communication"). Here the same menus work between copies of the game on one home
+network, or on a VPN: one player hosts, the others find the game and join their party, up
+to four players. It is on in every build and release; picking **Local Communication** is
+all it takes.
 
 Nothing here talks to Nintendo's, Blizzard's or anyone else's servers, and the game is not
-put online. Only the game's own local-wireless play is carried over the network.
+put online. Only the game's own local-wireless play is carried over the network, and
+nothing listens on the network until a player picks Local Communication.
 
-**Status: experimental.** See [What has been checked](#what-has-been-checked).
+See [What has been checked](#what-has-been-checked) for how far it has been tested.
+
+### Turning it off
+
+The **LAN co-op** row on the Mods menu's Picture page turns it off (or on again); it takes
+effect at the next start. A build configured with `-DD3_MOD_LAN=` (or `0`) starts with it
+off. Off, Local Communication reports that local wireless is unavailable, as the game did
+before, and nothing listens on the network.
 
 ## Playing
 
 Every player needs:
 
-- a build with LAN co-op on, of the same game version (2.7.7);
+- a build of the same game version (2.7.7) and release, with LAN play on (the default);
 - the same kind of build: a Switch build and a PS4-only build cannot play together (they
   number the game's data differently). Each lists only games of its own kind;
 - their own hero and save folder. Saves are never shared or sent.
@@ -63,14 +72,15 @@ On Windows, in a Command Prompt: `set D3_LDN_PEERS=192.168.1.20` and then start 
 from the same window. Several addresses are separated by commas; `host:port` asks one
 port only.
 
-The game prints what it does in lines starting with `ldn:` (on the terminal; the deprecated
-Mods page keeps them in `game.log` in the build folder):
+The game prints what it does in lines starting with `ldn:` (on the terminal; a release keeps them in
+`recompdata/logs/d3.log`):
 
 | Line | Meaning |
 |---|---|
 | `hosting 'Name' on port 41750` | this copy is in Local Communication and can be joined |
 | `scan found 1 game` | how many games the last look found |
 | `not listing 'Name' at ...: a PS4-only build cannot play with this Switch build` | a game of the other kind of build was found and left out |
+| `not listing a game at ...: it runs an older build of this game` | a copy of another release was found and left out |
 | `joined 'Name' at ... as node 1` | the join worked |
 | `the host at ... refused to let us join (...)` | the host said no, and why |
 | `cannot reach the host at ...` | a firewall, or the host left |
@@ -110,16 +120,31 @@ those addresses over UDP, encrypted with a key in the advertised party data.
   other players and comes only from them. Every other socket stays as before: it reaches
   nothing.
 
-Without the mod, local wireless reports that the device is unavailable, as it did before.
+With LAN play off, local wireless reports that the device is unavailable, as it did before.
 
 ## Safe use
 
-Use it on networks you trust: your own, or a VPN between friends.
+Use it on networks you trust: your own, or a VPN between friends. Do not forward its ports
+on your router, and allow it through the firewall on private networks only.
 
 - The game's traffic is encrypted by the game itself. The finding and joining messages are
-  not, and the passphrase the host checks is the game's own fixed one.
-- Every message is checked for size and form before it is used, but this code and the
-  game's receiving code have not been tested against deliberately malformed traffic.
+  not, and the passphrase the host checks is the game's own fixed one: anyone on the network
+  who runs the game can see a host and join it.
+- Every finding and joining message is checked for its exact size and form before it is
+  used: its length must match what arrived, a network's counts, sizes, names and flags must
+  be in range (the names and flags the game reads are put into a form it can trust), a
+  player's network must stay the one it joined, and messages that are cut short, too long
+  or of another version are dropped. [`tools/test_ldn.cpp`](../tools/test_ldn.cpp) feeds
+  these checks valid, random, cut-short, lengthened and damaged messages under the address
+  and undefined-behaviour sanitizers (millions of messages, no faults found).
+- A scan request is as large as the host's answer, so a forged request cannot make a host
+  send more than it received (no amplification).
+- When the host is on a home network or a VPN, the players it lists must be too: a host
+  cannot send the other players' game traffic to an address on the internet.
+- A host closes a connection that has not asked to join within 5 seconds, so idle
+  connections cannot take its places.
+- The game's own receiving code (DemonWare's, for the encrypted game traffic and the
+  advertised party data) has not been tested against deliberately malformed traffic.
 - Saves stay on each computer; nothing reads or writes another player's files.
 
 ## What has been checked
@@ -132,5 +157,19 @@ Use it on networks you trust: your own, or a VPN between friends.
 - A Switch build and a PS4-only build leave each other's games out, and a host refuses the
   other kind (tested against a stand-in peer).
 
+- Two copies of a default PS4-only build on one Mac (no LAN option given when configuring),
+  with the checks above: each hosting, finding the other, joining the party, playing in one
+  game and the guest quitting while the host plays on. The host dropped short, old-version
+  and random scans, answered a full-size one, and closed an idle connection after 5 seconds
+  and one that announced an oversized message. With the LAN co-op row off, Local
+  Communication opened nothing on the network.
+
 Not yet checked: a VPN, Linux, Switch builds on two computers, four players, and long
 sessions.
+
+### Builds of different versions
+
+Copies whose finding and joining messages differ (version 3 since the checks above; LAN
+co-op builds before them used version 2) do not list each other; the game logs
+`not listing a game at ...: it runs an older build of this game` (or newer). Every player
+needs the same release.

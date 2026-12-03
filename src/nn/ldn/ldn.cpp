@@ -23,9 +23,10 @@
 //    traffic goes only to and from the players in the network.
 //
 // Nothing here talks to Nintendo's or Blizzard's services, and nothing listens unless the
-// player hosts. The game's own traffic is encrypted by DemonWare (DTLS with a key in the
-// advertised party data); the control messages here are not, so this is for networks the
-// players trust. Every message is checked for size and form before it is used.
+// player picks Local Communication and so hosts. The game's own traffic is encrypted by
+// DemonWare (DTLS with a key in the advertised party data); the control messages here are
+// not, so this is for networks the players trust. Every message is checked for size and
+// form before it is used (tools/test_ldn.cpp feeds the checks random and damaged messages).
 #include "compat/d3_mod_settings.h"
 #include "nn/nn_types.h"
 #include "ldn_lan.h"
@@ -186,7 +187,9 @@ namespace {
 const int kNodes = 8;
 const int kControlPorts = 8;       // hosts on one computer take the next free port
 const uint32_t kMagic = 0x4e4c3344;   // "D3LN"
-const uint8_t kVersion = 2;           // 2: scan replies and joins carry kBuild
+// 2: scan replies and joins carry kBuild. 3: a scan request is as large as its reply, so a
+// host's answer to a forged request is no larger than the request (no amplification).
+const uint8_t kVersion = 3;
 // Which game data this copy runs. A Switch build and a PS4-only build number the game's
 // data differently (generated from different files), so one cannot play in the other's
 // game: scans leave out games of the other kind, and hosts refuse their players.
@@ -197,6 +200,15 @@ const char kBuild[16] = "Switch";
 #endif
 const size_t kMaxMessage = 8192;
 enum : uint8_t { MSG_SCAN = 1, MSG_SCAN_REPLY = 2, MSG_JOIN = 3, MSG_ACCEPT = 4, MSG_UPDATE = 5, MSG_REJECT = 6 };
+// The exact sizes of the UDP messages, length field included: a scan reply is the header,
+// the control port, the network and kBuild; a scan request is padded to the same size.
+const size_t kHeaderSize = 4 + 4 + 1 + 1;
+const size_t kScanReplySize = kHeaderSize + 2 + sizeof(NetworkInfo) + sizeof(kBuild);
+const size_t kScanSize = kScanReplySize;
+// A player's join message: data port, version, passphrase size and passphrase, name, kBuild.
+const size_t kJoinBody = 2 + 2 + 2 + 64 + 33 + sizeof(kBuild);
+// How long a connection may stay open on the host without asking to join.
+const int kJoinTimeoutMs = 5000;
 
 // Module 203 (ldn) results.
 nn::Result LdnResult(uint32_t description) { return nn::Result{203u | description << 9}; }
@@ -216,6 +228,7 @@ struct Connection {                   // a TCP control connection
     std::vector<uint8_t> input;
     int node = -1;                    // the host's: which node it is, once joined
     uint32_t address = 0;
+    std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
 };
 
 struct Found {                        // a network a scan found
@@ -424,6 +437,124 @@ bool Header(Reader & r, uint8_t * type)
     return ok && r.ok;
 }
 
+// A whole datagram: its length field must say what arrived, and its header must be ours.
+// Leaves r after the header.
+bool Datagram(const uint8_t * data, size_t size, Reader & r, uint8_t * type)
+{
+    uint32_t length;
+    if (size < kHeaderSize)
+    {
+        return false;
+    }
+    memcpy(&length, data, 4);
+    if (length != size - 4)
+    {
+        return false;
+    }
+    r = Reader(data + 4, size - 4);
+    return Header(r, type);
+}
+
+// ---- Checking what the other copies send ----
+
+// Whether the address may be a player's: not unset, broadcast or multicast.
+bool UsableAddress(uint32_t address)   // network order
+{
+    const uint32_t a = ntohl(address);
+    return a != 0 && a != 0xffffffffu && (a >> 24) != 0 && (a >> 28) != 0xe;
+}
+
+// Whether the address is on a home network, a VPN or this computer: 10/8, 172.16/12,
+// 192.168/16, 100.64/10 (carrier-grade NAT, used by VPNs such as Tailscale), 169.254/16
+// and 127/8.
+bool PrivateAddress(uint32_t address)   // network order
+{
+    const uint32_t a = ntohl(address);
+    return (a >> 24) == 10 || (a >> 20) == 0xac1 || (a >> 16) == 0xc0a8 || (a >> 22) == (0x6440 >> 6) ||
+           (a >> 16) == 0xa9fe || (a >> 24) == 127;
+}
+
+// A player's session address in a network (host byte order, as the game's Ipv4Address).
+uint32_t SessionAddressIn(const NetworkInfo & info, int node)
+{
+    uint8_t subnet = static_cast<uint8_t>(info.sessionId[0] | 1);
+    return 0xa9fe0000u | static_cast<uint32_t>(subnet) << 8 | static_cast<uint32_t>(node + 1);
+}
+
+// Checks a network sent by another copy, and puts what the game reads into a form it can
+// trust: the SSID and names end within their fields, each node's flag is 0 or 1 (it is a
+// bool), only nodes below the maximum are connected, each connected node has its own number
+// and session address, the count matches, and nothing is left past the advertised data.
+// False when the network cannot be right.
+bool CleanNetworkInfo(NetworkInfo & info)
+{
+    if (info.nodeCountMax < 1 || info.nodeCountMax > kNodes || info.advertiseDataSize > sizeof(info.advertiseData) ||
+        info.ssidLength > sizeof(info.ssid) - 1)
+    {
+        return false;
+    }
+    memset(info.ssid + info.ssidLength, 0, sizeof(info.ssid) - info.ssidLength);
+    memset(info.advertiseData + info.advertiseDataSize, 0, sizeof(info.advertiseData) - info.advertiseDataSize);
+    int count = 0;
+    for (int i = 0; i < kNodes; i++)
+    {
+        NodeInfo & n = info.nodes[i];
+        uint8_t connected;
+        memcpy(&connected, reinterpret_cast<const uint8_t *>(&n) + offsetof(NodeInfo, isConnected), 1);
+        if (connected > 1 || (connected && i >= info.nodeCountMax))
+        {
+            return false;
+        }
+        if (!connected)
+        {
+            memset(&n, 0, sizeof(n));
+            continue;
+        }
+        n.isConnected = true;
+        n.nodeId = static_cast<int8_t>(i);
+        n.ipv4Address = SessionAddressIn(info, i);
+        n.userName[32] = '\0';
+        count++;
+    }
+    if (!info.nodes[0].isConnected)
+    {
+        return false;     // the host is always node 0
+    }
+    info.nodeCount = static_cast<int8_t>(count);
+    return true;
+}
+
+// Host: a scan request. Its whole size is kScanSize; the communication id it wants (0 for
+// any) in *wanted.
+bool ParseScan(const uint8_t * data, size_t size, uint64_t * wanted)
+{
+    Reader r(nullptr, 0);
+    uint8_t type;
+    if (size != kScanSize || !Datagram(data, size, r, &type) || type != MSG_SCAN)
+    {
+        return false;
+    }
+    r.Get(wanted, sizeof(*wanted));
+    return r.ok;
+}
+
+// Station: a scan reply, with the host's control port (network order), its network
+// (checked) and its kind of build.
+bool ParseScanReply(const uint8_t * data, size_t size, uint16_t * port, NetworkInfo * info, char build[16])
+{
+    Reader r(nullptr, 0);
+    uint8_t type;
+    if (size != kScanReplySize || !Datagram(data, size, r, &type) || type != MSG_SCAN_REPLY)
+    {
+        return false;
+    }
+    *port = r.Get16();     // sent as it is held: network order
+    r.Get(info, sizeof(*info));
+    r.Get(build, 16);
+    build[15] = '\0';
+    return r.ok && r.left == 0 && *port != 0 && CleanNetworkInfo(*info);
+}
+
 bool SendAll(RawSocket s, const std::vector<uint8_t> & bytes)
 {
     size_t sent = 0;
@@ -442,6 +573,34 @@ bool SendAll(RawSocket s, const std::vector<uint8_t> & bytes)
         }
         pollfd p = {s, POLLOUT, 0};
         d3_poll(&p, 1, 50);
+    }
+    return true;
+}
+
+// Passes the complete messages in c.input to handle, and keeps what is left of an
+// incomplete one. False when something is malformed or handle refuses a message.
+template <typename Handle>
+bool Drain(Connection & c, Handle handle)
+{
+    while (c.input.size() >= 4)
+    {
+        uint32_t length;
+        memcpy(&length, c.input.data(), 4);
+        if (length < kHeaderSize - 4 || length > kMaxMessage)
+        {
+            return false;
+        }
+        if (c.input.size() < 4 + static_cast<size_t>(length))
+        {
+            break;
+        }
+        Reader r(c.input.data() + 4, length);
+        uint8_t type;
+        if (!Header(r, &type) || !handle(type, r))
+        {
+            return false;
+        }
+        c.input.erase(c.input.begin(), c.input.begin() + 4 + length);
     }
     return true;
 }
@@ -477,35 +636,14 @@ bool Pump(Connection & c, Handle handle)
             return false;
         }
     }
-    while (c.input.size() >= 4)
-    {
-        uint32_t length;
-        memcpy(&length, c.input.data(), 4);
-        if (length < 6 || length > kMaxMessage)
-        {
-            return false;
-        }
-        if (c.input.size() < 4 + length)
-        {
-            break;
-        }
-        Reader r(c.input.data() + 4, length);
-        uint8_t type;
-        if (!Header(r, &type) || !handle(type, r))
-        {
-            return false;
-        }
-        c.input.erase(c.input.begin(), c.input.begin() + 4 + length);
-    }
-    return true;
+    return Drain(c, handle);
 }
 
 // ---- The network's state ----
 
 uint32_t SessionAddress(int node)    // host byte order, as the game's Ipv4Address
 {
-    uint8_t subnet = static_cast<uint8_t>(g_info.sessionId[0] | 1);
-    return 0xa9fe0000u | static_cast<uint32_t>(subnet) << 8 | static_cast<uint32_t>(node + 1);
+    return SessionAddressIn(g_info, node);
 }
 
 uint32_t NetworkOrder(uint32_t hostOrder) { return htonl(hostOrder); }
@@ -586,7 +724,7 @@ bool HandleJoin(Connection & c, Reader & r)
     char build[16];
     r.Get(build, sizeof(build));
     build[15] = '\0';
-    if (!r.ok || c.node >= 0 || dataPort == 0)
+    if (!r.ok || r.left != 0 || c.node >= 0 || dataPort == 0)
     {
         return false;
     }
@@ -649,8 +787,12 @@ bool HandleJoin(Connection & c, Reader & r)
     return true;
 }
 
-// Station: the host's view of the network. The host's own address is where we reached it.
-bool ReadPeers(Reader & r, uint32_t hostAddress)
+// Station: the host's view of the network (MSG_ACCEPT's and MSG_UPDATE's body after the
+// node number). The host's own address is where we reached it. The network must stay the
+// one we joined (its session id), and every other player must be at an address the game's
+// traffic may go to: when the host is on a home network or a VPN, so are its players, so a
+// host cannot point this computer's game traffic at somewhere on the internet.
+bool ReadPeers(Reader & r, uint32_t hostAddress, const uint8_t sessionId[16])
 {
     NetworkInfo info;
     r.Get(&info, sizeof(info));
@@ -661,11 +803,28 @@ bool ReadPeers(Reader & r, uint32_t hostAddress)
         p.address = r.Get32();
         p.port = r.Get16();
     }
-    if (!r.ok || info.nodeCountMax < 1 || info.nodeCountMax > kNodes || info.advertiseDataSize > sizeof(info.advertiseData))
+    if (!r.ok || r.left != 0 || !CleanNetworkInfo(info) || memcmp(info.sessionId, sessionId, sizeof(info.sessionId)) != 0)
     {
         return false;
     }
     peers[0].address = hostAddress;
+    for (int i = 0; i < kNodes; i++)
+    {
+        Peer & p = peers[i];
+        if (p.used != info.nodes[i].isConnected)
+        {
+            return false;
+        }
+        if (!p.used)
+        {
+            p = Peer();
+            continue;
+        }
+        if (p.port == 0 || !UsableAddress(p.address) || (PrivateAddress(hostAddress) && !PrivateAddress(p.address)))
+        {
+            return false;
+        }
+    }
     for (int i = 0; i < kNodes; i++)
     {
         bool was = g_info.nodes[i].isConnected, now = info.nodes[i].isConnected;
@@ -677,7 +836,6 @@ bool ReadPeers(Reader & r, uint32_t hostAddress)
         {
             g_changes[i] |= 1;
         }
-        info.nodes[i].userName[32] = '\0';
     }
     g_info = info;
     memcpy(g_peers, peers, sizeof(g_peers));
@@ -688,7 +846,7 @@ bool ReadPeers(Reader & r, uint32_t hostAddress)
 
 void AnswerScans()
 {
-    uint8_t buffer[64];
+    uint8_t buffer[kScanSize + 1];     // one byte more, so that a larger datagram shows
     for (;;)
     {
         sockaddr_in from = {};
@@ -696,21 +854,17 @@ void AnswerScans()
         long n = recvfrom(g_discovery, reinterpret_cast<char *>(buffer), sizeof(buffer), 0, reinterpret_cast<sockaddr *>(&from), &length);
         if (n < 0)
         {
+#ifdef _WIN32
+            if (WSAGetLastError() == WSAEMSGSIZE)
+            {
+                continue;     // too large to be a scan: dropped
+            }
+#endif
             return;
         }
-        if (n < 4 + 6 + 8)
-        {
-            continue;
-        }
-        Reader r(buffer + 4, static_cast<size_t>(n) - 4);
-        uint8_t type;
-        if (!Header(r, &type) || type != MSG_SCAN)
-        {
-            continue;
-        }
         uint64_t wanted;
-        r.Get(&wanted, sizeof(wanted));
-        if (!r.ok || (wanted && wanted != g_info.localCommunicationId))
+        if (!ParseScan(buffer, static_cast<size_t>(n), &wanted) || from.sin_port == 0 ||
+            (wanted && wanted != g_info.localCommunicationId))
         {
             continue;
         }
@@ -749,10 +903,14 @@ void HostStep()
         g_connections.push_back(c);
     }
     bool changed = false;
+    const auto now = std::chrono::steady_clock::now();
     for (size_t i = 0; i < g_connections.size();)
     {
         Connection & c = g_connections[i];
-        bool keep = Pump(c, [&](uint8_t type, Reader & r) { return type == MSG_JOIN && HandleJoin(c, r); });
+        // A connection that has not asked to join in time is closed, so that idle ones
+        // cannot fill the host's places.
+        bool keep = Pump(c, [&](uint8_t type, Reader & r) { return type == MSG_JOIN && HandleJoin(c, r); }) &&
+                    (c.node >= 0 || now - c.opened < std::chrono::milliseconds(kJoinTimeoutMs));
         if (keep)
         {
             i++;
@@ -780,7 +938,9 @@ void StationStep()
     }
     Connection & c = g_connections[0];
     uint32_t hostAddress = g_peers[0].address;
-    bool keep = Pump(c, [&](uint8_t type, Reader & r) { return type == MSG_UPDATE && ReadPeers(r, hostAddress); });
+    uint8_t sessionId[16];
+    memcpy(sessionId, g_info.sessionId, sizeof(sessionId));
+    bool keep = Pump(c, [&](uint8_t type, Reader & r) { return type == MSG_UPDATE && ReadPeers(r, hostAddress, sessionId); });
     if (!keep)
     {
         Log("the host left");
@@ -1053,6 +1213,12 @@ extern "C" long d3_ldn_receive(void * buffer, size_t size, uint32_t * from)
         long n = recvfrom(g_data, static_cast<char *>(buffer), static_cast<int>(size), 0, reinterpret_cast<sockaddr *>(&source), &length);
         if (n < 0)
         {
+#ifdef _WIN32
+            if (WSAGetLastError() == WSAEMSGSIZE)
+            {
+                continue;     // larger than the game's buffer: dropped, as elsewhere it is cut short
+            }
+#endif
             return -1;
         }
         for (int node = 0; node < kNodes; node++)
@@ -1084,8 +1250,8 @@ bool operator==(Ipv4Address left, Ipv4Address right)
 
 Result Initialize()
 {
-    // Without the mod (the lan setting, as the game started) local wireless stays
-    // unavailable, as before.
+    // With LAN play off (the lan setting, as the game started; on by default) local
+    // wireless stays unavailable, as before.
     if (!d3_mod_start_on("lan"))
     {
         return Unavailable();
@@ -1292,6 +1458,7 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
     }
     Writer w(MSG_SCAN);
     w.Put(&wanted, sizeof(wanted));
+    w.bytes.resize(kScanSize);     // padded to a reply's size
     const std::vector<uint8_t> & request = w.Done();
     for (const sockaddr_in & to : ScanTargets())
     {
@@ -1300,7 +1467,7 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
     }
     std::vector<Found> found;
     auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
-    std::vector<uint8_t> buffer(4 + 6 + 2 + sizeof(NetworkInfo) + sizeof(kBuild) + 16);
+    std::vector<uint8_t> buffer(kScanReplySize + 1);     // one byte more, so that a larger datagram shows
     while (std::chrono::steady_clock::now() < deadline)
     {
         pollfd p = {s, POLLIN, 0};
@@ -1315,26 +1482,28 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
             {
                 break;
             }
-            if (n < 4)
-            {
-                continue;
-            }
-            Reader r(buffer.data() + 4, static_cast<size_t>(n) - 4);
-            uint8_t type;
-            if (!Header(r, &type) || type != MSG_SCAN_REPLY)
-            {
-                continue;
-            }
             Found f;
-            f.port = r.Get16();     // sent as it is held: network order
-            r.Get(&f.info, sizeof(f.info));
             char build[16];
-            r.Get(build, sizeof(build));
-            build[15] = '\0';
             f.address = from.sin_addr.s_addr;
-            if (!r.ok || f.info.nodeCountMax < 1 || f.info.nodeCountMax > kNodes ||
-                f.info.advertiseDataSize > sizeof(f.info.advertiseData) ||
-                (wanted && f.info.localCommunicationId != wanted) ||
+            if (!ParseScanReply(buffer.data(), static_cast<size_t>(n), &f.port, &f.info, build))
+            {
+                // A copy that speaks another version of these messages: said once for each.
+                uint32_t magic = 0;
+                if (n >= static_cast<long>(kHeaderSize))
+                {
+                    memcpy(&magic, buffer.data() + 4, 4);
+                }
+                static std::vector<uint32_t> toldVersion;
+                if (magic == kMagic && buffer[8] != kVersion &&
+                    std::find(toldVersion.begin(), toldVersion.end(), f.address) == toldVersion.end())
+                {
+                    toldVersion.push_back(f.address);
+                    Log("not listing a game at %s: it runs an %s build of this game", AddressText(f.address, 0).c_str(),
+                        buffer[8] < kVersion ? "older" : "newer");
+                }
+                continue;
+            }
+            if (!UsableAddress(f.address) || (wanted && f.info.localCommunicationId != wanted) ||
                 memcmp(f.info.sessionId, ownSession, sizeof(ownSession)) == 0)
             {
                 continue;
@@ -1360,10 +1529,6 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
             }
             if (!seen)
             {
-                for (NodeInfo & node : f.info.nodes)
-                {
-                    node.userName[32] = '\0';
-                }
                 found.push_back(f);
             }
         }
@@ -1465,23 +1630,24 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
             d3_poll(&q, 1, 50);
             std::lock_guard<std::recursive_mutex> lock(g_lock);
             bool ok = Pump(c, [&](uint8_t type, Reader & r) {
-                if (type == MSG_REJECT)
+                if (type == MSG_REJECT && node < 0)
                 {
-                    refused = true;
                     reason = r.Get8();
-                    return true;
+                    refused = r.ok && r.left == 0;
+                    return refused;
                 }
                 if (type == MSG_ACCEPT && node < 0)
                 {
                     int n = r.Get8();
-                    if (n <= 0 || n >= kNodes || !ReadPeers(r, target.address))
+                    if (n <= 0 || n >= kNodes || !ReadPeers(r, target.address, target.info.sessionId) ||
+                        !g_info.nodes[n].isConnected)
                     {
                         return false;
                     }
                     node = n;
                     return true;
                 }
-                return type == MSG_UPDATE && node >= 0 && ReadPeers(r, target.address);
+                return type == MSG_UPDATE && node >= 0 && ReadPeers(r, target.address, target.info.sessionId);
             });
             if (!ok)
             {

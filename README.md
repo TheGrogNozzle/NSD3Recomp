@@ -40,8 +40,8 @@ one by one yet ([Status](#status)).
   for Xbox, PlayStation or Switch controllers.
 - Up to four players on one computer, each with a controller: local co-op and PvP, as on
   the Switch.
-- LAN co-op: play together on different computers on one network, using the game's own
-  local wireless play (experimental: [LAN-COOP.md](docs/LAN-COOP.md)).
+- LAN play: pick Local Communication and play together on different computers on one home
+  network or VPN, using the game's own local wireless play ([LAN-COOP.md](docs/LAN-COOP.md)).
 - Full screen or a window, any size and shape.
 
 **Two ways to get the game data**, both from your own copy:
@@ -115,9 +115,9 @@ Not verified yet, or not working:
   an issue if something breaks.
 - The first run draws nothing until shaders are translated (see Setup).
 - Online features are absent by design: network calls behave like a console with
-  nothing attached, and console system dialogs do nothing. The one exception is the
-  LAN co-op mod, which carries the game's own local wireless play over a home network
-  ([LAN-COOP.md](docs/LAN-COOP.md)).
+  nothing attached, and console system dialogs do nothing. The one exception is
+  Local Communication, which carries the game's own local wireless play over a home network
+  ([LAN-COOP.md](docs/LAN-COOP.md)); nothing listens on the network until a player picks it.
 - macOS on Apple silicon is the best tested. Windows x86-64 has been played; Linux
   and the Steam Deck build and start, but have not been played on real hardware
   ([LINUX.md](docs/LINUX.md)).
@@ -433,7 +433,7 @@ game runs: `echo A >> file`; a line `SHOT` saves the next frame as `<file>-<n>.p
 Metal; while the name field is open, `TYPE <text>` types and `KEY BACKSPACE` (or `DELETE`,
 `LEFT`, `RIGHT`, `HOME`, `END`, `RETURN`, `ESCAPE`) presses that key; `F1`-`F9` press those
 hotkeys), `D3_WINDOW_HIDDEN=1` (a window that is never shown, so a test driven by
-`D3_INPUT_FILE` and its screenshots runs without taking over the screen), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN co-op,
+`D3_INPUT_FILE` and its screenshots runs without taking over the screen), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN play,
 [LAN-COOP.md](docs/LAN-COOP.md#settings)).
 
 Arguments after `d3` go to the game as its own command line, as Blizzard's tools passed
@@ -713,16 +713,18 @@ the stash. Choose mods in the game.
   `D3_PVP_TOKENS=<n>` gives the hero n tokens, `D3_PVP_WARP=1` takes the hero to Griffyth
   and `D3_PVP_TRADE=<n>` talks to him n times. `src/mods/pvp.cpp`; turn it off with
   `-DD3_MOD_PVP=`.
-- `-DD3_MOD_LAN=1`: LAN co-op (experimental). The game's Local Communication, made for
+- `D3_MOD_LAN` (on by default): LAN play. The game's Local Communication, made for
   Switch consoles near each other, works between copies of the game on one network or a
   VPN: every player picks Network Settings > Local Communication, and the others find the
   host under View Players Nearby (R in the pause menu) and join their party, up to four
   players. Switch builds and PS4-only builds cannot play together; each lists only games
   of its own kind. Allow the game through the firewall on private networks; when broadcasts
   do not reach the host, `D3_LDN_PEERS=<address>` names it. For trusted networks only: the
-  game's traffic is encrypted, the lobby is not. How to play, the settings and how it works
-  are in [docs/LAN-COOP.md](docs/LAN-COOP.md). `src/nn/ldn/ldn.cpp`; turn it off with
-  `-DD3_MOD_LAN=`.
+  game's traffic is encrypted, finding and joining games is not. How to play, the settings,
+  how it works and how its messages are checked are in [docs/LAN-COOP.md](docs/LAN-COOP.md).
+  `src/nn/ldn/ldn.cpp`, tested by `tools/test_ldn.cpp`; the Picture page's LAN co-op row
+  turns it off at the next start, as does `-DD3_MOD_LAN=` (or `0`) when configuring, and
+  Local Communication then reports that it is unavailable.
 - `-DD3_MOD_EXCLUSIVES=1`: the two Reaper of Souls extras that were PlayStation's alone,
   which the Switch's files still hold. The Last of Us rift: the Nephalem Rift tables list
   a population of the infected (Stalkers, Clickers and Bloaters, with their spore clouds
