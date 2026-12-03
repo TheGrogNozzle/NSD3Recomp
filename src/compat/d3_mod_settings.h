@@ -38,6 +38,14 @@ void d3_mod_set(const char * name, const char * value);
 void d3_mod_set_item(const char * name, const char * item, int on);
 // Counts every change to the settings, so a mod can tell when to look again.
 unsigned d3_mod_generation(void);
+// Safe start (src/host/mod_settings.cpp): a start that never got to the title screen has its
+// untested changes undone at the next start. d3_mods_started_ok() is called once the game
+// has drawn for a while, d3_mods_clean_exit() as the process ends normally.
+// d3_mods_reverted(): 0, or 1 when this start went back to the last good settings, 2 to the
+// build's (the settings tried are in mods-failed.txt).
+void d3_mods_started_ok(void);
+void d3_mods_clean_exit(void);
+int d3_mods_reverted(void);
 // Opens the Mods menu for a controller (src/mods/designer_menu.inc), as F8 does.
 void d3_mod_open_menu(int controller);
 // 1 when the Mods menu can open: the game's screens are loaded (in a game).

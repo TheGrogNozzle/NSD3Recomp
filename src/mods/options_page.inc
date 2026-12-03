@@ -379,7 +379,9 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
     if ((int32)tSelection.m_eOptionID >= MOD_TAB && (int32)tSelection.m_eOptionID < MOD_TAB + cnModPages)
     {
         CRefString sText;
-        sText = "The mods' settings, kept in mods.txt in your save folder.";
+        sText = d3_mods_reverted() == 1 ? "The game didn't start with your last changes, so they were undone. They're kept in mods-failed.txt."
+              : d3_mods_reverted() == 2 ? "The game didn't start with your settings, so the defaults are used. Yours are in mods-failed.txt."
+                                        : "The mods' settings, kept in mods.txt in your save folder.";
         return sText;
     }
     return StringListFetch(tSelection.m_sToolTip);

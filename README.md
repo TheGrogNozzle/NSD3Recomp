@@ -472,6 +472,13 @@ while a change waits. Each page ends with **Restart now**: pressed twice, it sav
 the game again, so those changes take effect. Under NSD3Recomp.exe on Windows the launcher
 starts it again; on Mac and Linux the program replaces itself.
 
+**Safe start.** A setting chosen for the next start can't keep you out of the menus that
+change it. A start that never gets to the title screen (it crashes, hangs and is closed, or
+is killed) has its untested changes undone at the next start: the game goes back to the
+settings it last started with (kept as `<save>/mods-lastgood.txt`), or the build's when it
+never started, and keeps the ones it tried as `<save>/mods-failed.txt`. The Mods pages' entries in
+Options say when this has happened. Closing the game normally doesn't count as a failed start.
+
 **The Mods menu.** In a game, **Mods** on the pause menu (Minus), above Quit, F8, or both
 sticks pressed in together (L3 + R3) opens the rest: **Cheats** (with the Cheat keys row
 on), **Quests**, **Season themes** (the one in use marked `[on]`) and **Music**, the

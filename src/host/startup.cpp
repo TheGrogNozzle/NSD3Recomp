@@ -1,6 +1,7 @@
 // What the game does while it starts, and keeping the window alive meanwhile (startup.h).
 #include "host/startup.h"
 #include "host/window.h"
+#include "compat/d3_mod_settings.h"
 
 #include <SDL.h>
 #include <pthread.h>
@@ -217,5 +218,12 @@ extern "C" void d3_startup_frame(void)
         Describe(Take(), none, work, sizeof work);
         fprintf(stderr, "startup: first frame at %.2fs (%s; window kept alive %lld times)\n", now / 1e6, work,
                 g_keepalives.load());
+    }
+    // Ten seconds of drawing after the first frame: the title screen is up, so the mods'
+    // settings this start used are good ones (src/host/mod_settings.cpp's safe start).
+    static std::atomic<bool> s_ok{false};
+    if (!s_ok.load(std::memory_order_relaxed) && now - g_firstFrameMicros.load() >= 10000000 && !s_ok.exchange(true))
+    {
+        d3_mods_started_ok();
     }
 }

@@ -223,6 +223,112 @@ void WriteFile()
     g_fileTime = FileTime(path);
 }
 
+// ---- safe start ----
+// A setting that only takes effect at the next start (render size, sharper textures, the
+// season...) could stop the game before its menus show, and with them the way to change it
+// back. So each start leaves mods-starting.txt in the save folder until it has drawn for a
+// while (d3_mods_started_ok), then keeps the settings it started with as mods-lastgood.txt.
+// A start that finds mods-starting.txt still there (the last one crashed, hung or was closed
+// before getting that far) and settings that differ from the last good ones puts those
+// back, or the build's when no start has got that far yet; the settings tried are kept as
+// mods-failed.txt and the Options menu's Mods pages say so (d3_mods_reverted).
+
+Str Sibling(const char * name)
+{
+    return Str(d3_save_dir()) + "/" + name;
+}
+
+bool ReadAll(const Str & path, Str & text)
+{
+    text.clear();
+    FILE * f = fopen(path.c_str(), "rb");
+    if (!f)
+    {
+        return false;
+    }
+    char buffer[4096];
+    size_t n;
+    while ((n = fread(buffer, 1, sizeof buffer, f)) > 0)
+    {
+        text.append(buffer, n);
+    }
+    fclose(f);
+    return true;
+}
+
+void WriteAll(const Str & path, const Str & text)
+{
+    Str temp = path + ".tmp";
+    if (FILE * f = fopen(temp.c_str(), "wb"))
+    {
+        fwrite(text.data(), 1, text.size(), f);
+        fclose(f);
+        remove(path.c_str());
+        rename(temp.c_str(), path.c_str());
+    }
+}
+
+// The settings in a mods.txt's text, without its comments, blank lines and spacing.
+Str Settings(const Str & text)
+{
+    Str out, line;
+    for (size_t i = 0; i <= text.size(); i++)
+    {
+        if (i < text.size() && text[i] != '\n')
+        {
+            line += text[i];
+            continue;
+        }
+        Str s = Trim(line);
+        line.clear();
+        if (!s.empty() && s[0] != '#' && s[0] != ';' && s[0] != '[')
+        {
+            out += s + "\n";
+        }
+    }
+    return out;
+}
+
+std::atomic<int> g_reverted{0};
+Str * g_startText;              // mods.txt as this start read it
+std::atomic<bool> g_startOk{false};
+
+// With g_mutex held, before the first read.
+void SafeStart()
+{
+    g_startText = HostNew<Str>();
+    // The setup's run that writes the data layouts and quits (D3_DUMP_TYPES) never draws.
+    if (getenv("D3_DUMP_TYPES"))
+    {
+        ReadAll(Path(), *g_startText);
+        return;
+    }
+    const Str marker = Sibling("mods-starting.txt");
+    Str mods, good, unused;
+    const bool haveMods = ReadAll(Path(), mods);
+    const bool haveGood = ReadAll(Sibling("mods-lastgood.txt"), good);
+    const bool unfinished = ReadAll(marker, unused);
+    if (unfinished && haveMods && Settings(mods) != Settings(good))
+    {
+        WriteAll(Sibling("mods-failed.txt"), mods);
+        if (haveGood)
+        {
+            WriteAll(Path(), good);
+        }
+        else
+        {
+            remove(Path().c_str());
+        }
+        mods = haveGood ? good : Str();
+        g_reverted = haveGood ? 1 : 2;
+        fprintf(stderr, "mods: the last start did not get to the title screen; its settings are kept in "
+                        "mods-failed.txt and %s are used\n",
+                haveGood ? "the last ones it started with" : "the build's");
+    }
+    *g_startText = mods;
+    WriteAll(marker, "This start of the game has not got to the title screen yet (mods.txt's safe start).\n");
+}
+
 const Table & Current()
 {
     const Table * t = g_table.load();
@@ -233,6 +339,7 @@ const Table & Current()
         std::lock_guard<std::mutex> lock(g_mutex);
         if (!g_table.load())
         {
+            SafeStart();
             ReadFile();
             for (const auto & kv : g_table.load()->values)
             {
@@ -435,4 +542,30 @@ extern "C" unsigned d3_mod_generation(void)
 {
     Current();
     return g_generation.load();
+}
+
+extern "C" void d3_mods_started_ok(void)
+{
+    Current();
+    if (g_startOk.exchange(true))
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    WriteAll(Sibling("mods-lastgood.txt"), *g_startText);
+    remove(Sibling("mods-starting.txt").c_str());
+    fprintf(stderr, "mods: started fine; its settings are kept as the last good ones\n");
+}
+
+extern "C" void d3_mods_clean_exit(void)
+{
+    if (g_table.load())
+    {
+        remove(Sibling("mods-starting.txt").c_str());
+    }
+}
+
+extern "C" int d3_mods_reverted(void)
+{
+    return g_reverted.load();
 }

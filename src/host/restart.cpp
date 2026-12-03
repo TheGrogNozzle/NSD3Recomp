@@ -37,8 +37,13 @@ extern "C" void d3_request_restart(void)
     D3ModRequestExit();
 }
 
+extern "C" void d3_mods_clean_exit(void);  // src/host/mod_settings.cpp: a normal end, not a failed start
+
+// Called as the process ends normally (src/nn/oe/oe.cpp): the exit code, after starting the
+// game again when that was asked for.
 extern "C" int d3_restart_exit_code(void)
 {
+    d3_mods_clean_exit();
     if (!g_restart.load())
     {
         return 0;
