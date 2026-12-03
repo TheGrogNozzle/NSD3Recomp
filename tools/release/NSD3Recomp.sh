@@ -128,7 +128,13 @@ update to game version 2.7.7 (update 1.47). It needs about 45 GB free here.
 Next, choose your dumped PS4 game folder (the one holding eboot.bin and CPKs),
 then its update folder." || true
         game=$(pick_folder "Your PS4 game folder (CUSA00242, holding eboot.bin and CPKs)") || return 1
-        if [ ! -d "$game/Update/CPKs" ]; then
+        # No question when the update is already in the game folder, or beside it as
+        # <game>-patch or <game>-UPDATE (tools/ps4/ps4pack.py's patch_beside).
+        beside=
+        for s in -patch -PATCH -UPDATE -update _patch _update; do
+            [ -d "${game%/}$s/Update/CPKs" ] && beside=1
+        done
+        if [ ! -d "$game/Update/CPKs" ] && [ -z "$beside" ]; then
             update=$(pick_folder "Its update folder (update 1.47, game version 2.7.7)") || return 1
         fi
     fi

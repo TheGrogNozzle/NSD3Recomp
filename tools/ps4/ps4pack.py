@@ -209,7 +209,8 @@ class Archives:
 def game_folders(paths):
     """The game folders under each path, base game first: a path holding CPKs/ is one; a path
     without one gives each folder inside it that holds CPKs/ (a base game and its update side
-    by side), the ones holding an Update/ folder (patches) last."""
+    by side), the ones holding an Update/ folder (patches) last. With no update among them, the
+    update's folder beside the game (CUSA00242-patch, ...) comes last, when there is one."""
     out = []
     for p in paths:
         if os.path.isdir(os.path.join(p, 'CPKs')):
@@ -217,7 +218,60 @@ def game_folders(paths):
             continue
         subs = sorted(os.path.join(p, d) for d in os.listdir(p) if os.path.isdir(os.path.join(p, d, 'CPKs')))
         out += sorted(subs, key=lambda d: os.path.isdir(os.path.join(d, 'Update', 'CPKs')))
+    if out and not any(has_update(d) for d in out):
+        out += [d for d in (patch_beside(d) for d in out) if d and d not in out][:1]
     return out
+
+
+# Names an update's dump is given beside its game (CUSA00242-patch, as shadPS4 names it, or
+# CUSA00242-UPDATE), compared without case.
+PATCH_SUFFIXES = ('-patch', '-update', '_patch', '_update')
+
+
+def has_update(folder):
+    return os.path.isdir(os.path.join(folder, 'Update', 'CPKs'))
+
+
+def patch_beside(game):
+    """The update's folder beside a game folder (<game>-patch and the like) holding CPKs/ and
+    Update/CPKs/, or None."""
+    parent, name = os.path.split(os.path.normpath(game))
+    try:
+        names = sorted(os.listdir(parent or '.'))
+    except OSError:
+        return None
+    wanted = [name.lower() + s for s in PATCH_SUFFIXES]
+    for want in wanted:
+        for d in names:
+            path = os.path.join(parent, d)
+            if d.lower() == want and os.path.isdir(os.path.join(path, 'CPKs')) and has_update(path):
+                return path
+    return None
+
+
+def read_sfo(folder):
+    """sce_sys/param.sfo's values ({'TITLE_ID': 'CUSA00242', 'CATEGORY': 'gd', 'APP_VER':
+    '01.00', ...}), or None when the folder has none or it can't be read. CATEGORY is gd for a
+    game and gp for its update. A dump with the update copied over the game keeps the game's
+    param.sfo (gd, 01.00), so its Update/CPKs, not APP_VER, says it has the update."""
+    try:
+        with open(os.path.join(folder, 'sce_sys', 'param.sfo'), 'rb') as f:
+            data = f.read(1 << 16)
+        magic, _, keys, values, count = struct.unpack_from('<4sIIII', data)
+        if magic != b'\0PSF':
+            return None
+        out = {}
+        for i in range(count):
+            key_off, fmt, size, _, value_off = struct.unpack_from('<HHIII', data, 20 + 16 * i)
+            key = data[keys + key_off:data.index(b'\0', keys + key_off)].decode('ascii')
+            raw = data[values + value_off:values + value_off + size]
+            if fmt == 0x0404:
+                out[key] = struct.unpack('<I', raw[:4])[0]
+            else:
+                out[key] = raw.split(b'\0', 1)[0].decode('utf-8', 'replace')
+        return out
+    except (OSError, struct.error, ValueError, UnicodeDecodeError):
+        return None
 
 
 def patch_order(f):

@@ -209,6 +209,11 @@ RecompLauncher does all of this for you.
 `eboot.bin` and `CPKs` (for the update, the one holding `CPKs` and `Update`). The update
 must be the one to game version 2.7.7 (PS4 update 1.47); setup says so if it's missing.
 
+Setup accepts the update in three ways: picked as its own folder; beside the game as
+`CUSA00242-patch` (or `CUSA00242-UPDATE`), where it finds it without being asked; or already
+copied into the game folder. It reads each folder's `sce_sys/param.sfo` and stops if the
+update was picked as the game, a game was picked as the update, or the update isn't 1.47.
+
 **Setup stopped.** The last lines it printed say why; everything it printed is in
 `recompdata/logs/setup.log` on Linux, or in the console on Windows. Running setup again
 continues where it stopped. The most common causes are too little free space (it checks

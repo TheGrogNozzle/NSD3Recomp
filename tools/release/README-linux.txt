@@ -28,7 +28,8 @@ Setting it up
 2. Start NSD3Recomp.sh: double-click it in your file manager (choose "Execute" or "Run" if
    asked), or run ./NSD3Recomp.sh in a terminal.
 3. It asks for your PS4 game folder (the one holding eboot.bin and CPKs), then its update
-   folder, and builds the game. The first setup takes from a few minutes to an hour or more,
+   folder (it doesn't ask when the update sits beside the game as CUSA00242-patch, or is
+   already copied into the game folder), and builds the game. The first setup takes from a few minutes to an hour or more,
    depending on your computer; a window shows how far it has got.
 4. When it is done the game starts. From then on, NSD3Recomp.sh plays it.
 

@@ -19,7 +19,8 @@ Nothing else: the compiler and every other tool the build needs are in toolchain
 With RecompLauncher
 -------------------
 Install it from RecompLauncher, pick your PS4 game folder and its update folder, and press
-Set Up. The first setup takes from a few minutes to an hour or more, depending on your PC.
+Set Up. Pick the CUSA00242 folder itself as the game. You can leave the update out when it
+sits beside the game as CUSA00242-patch, or is already copied into the game folder. The first setup takes from a few minutes to an hour or more, depending on your PC.
 Then press Play.
 
 Without it

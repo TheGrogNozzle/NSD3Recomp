@@ -201,20 +201,43 @@ def missing_tools():
 # --- the player's copy ---------------------------------------------------------------------
 
 def copy_folders(game, update):
-    """The PS4 copy's folders, base game first, the update (with Update/CPKs) last."""
-    from ps4pack import game_folders
+    """The PS4 copy's folders, base game first, the update (with Update/CPKs) last. The game
+    is the CUSA00242 folder itself (or a folder holding it and its update). The update is its
+    own folder, or found beside the game (CUSA00242-patch, CUSA00242-UPDATE), or already
+    copied into the game folder. Where sce_sys/param.sfo can be read, it must say a game
+    (CATEGORY gd) for the game and update 01.47 of the same title (gp) for the update."""
+    from ps4pack import game_folders, has_update, read_sfo
     if not game or not os.path.isdir(game):
         wrong_input("game", "Choose your PS4 game folder (CUSA00242), the one holding eboot.bin and CPKs.")
-    found = game_folders([game])
-    if not found:
-        wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder (CUSA00242) itself.")
+    sfo = read_sfo(game)
+    if sfo and str(sfo.get("CATEGORY", "")).startswith("gp"):
+        wrong_input("game", f"{game} is the update (version {sfo.get('APP_VER', '?')}), not the game. Choose the "
+                            "game folder (CUSA00242) as the game, and the update as its update.")
     if update:
         if not os.path.isdir(update) or not os.path.isdir(os.path.join(update, "CPKs")):
             wrong_input("update", f"No CPKs folder in {update}. Choose the dumped update folder itself.")
+    found = game_folders([game] + ([update] if update else []))
+    if not found:
+        wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder (CUSA00242) itself.")
+    if update:
         found = [f for f in found if os.path.abspath(f) != os.path.abspath(update)] + [update]
-    if not any(os.path.isdir(os.path.join(f, "Update", "CPKs")) for f in found):
+    if not any(has_update(f) for f in found):
         wrong_input("update", "Your copy has no update. The game needs the PS4 update to game version 2.7.7 "
-                              "(update 1.47): choose its dumped folder.")
+                              "(update 1.47): choose its dumped folder, or put it beside the game as "
+                              "CUSA00242-patch.")
+    base = read_sfo(found[0])
+    for f in found[1:]:
+        upd = read_sfo(f)
+        if not upd or not has_update(f):
+            continue
+        if not str(upd.get("CATEGORY", "")).startswith("gp"):
+            wrong_input("update", f"{f} is a game, not its update. Choose the update's folder (the one holding "
+                                  "CPKs and Update).")
+        if base and upd.get("TITLE_ID") and base.get("TITLE_ID") and upd["TITLE_ID"] != base["TITLE_ID"]:
+            wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is {base['TITLE_ID']}.")
+        if upd.get("APP_VER") and upd["APP_VER"] != "01.47":
+            wrong_input("update", f"{f} is update {upd['APP_VER']}. The game needs update 1.47 "
+                                  "(game version 2.7.7).")
     return [os.path.abspath(f) for f in found]
 
 
