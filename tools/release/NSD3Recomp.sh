@@ -42,7 +42,17 @@ data=$(cd "$data" && pwd -P) || exit 1
 
 # --- talking to the player -------------------------------------------------------------------
 
-graphical() { [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && { command -v zenity || command -v kdialog; } >/dev/null 2>&1; }
+# Windows come from zenity or kdialog where the desktop has one, else from Tk in the release's own
+# Python (tools/release/dialog.py), so a desktop with neither still gets them.
+dialog=$here/src/recomp/tools/release/dialog.py
+has_tk() {
+    [ -n "$DISPLAY" ] && [ -x "$python" ] && [ -f "$dialog" ] || return 1
+    [ -n "$tk_ok" ] || { "$python" "$dialog" check >/dev/null 2>&1 && tk_ok=yes || tk_ok=no; }
+    [ "$tk_ok" = yes ]
+}
+graphical() {
+    [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && { command -v zenity || command -v kdialog; } >/dev/null 2>&1 || has_tk
+}
 in_terminal() { [ -t 0 ] && [ -t 1 ]; }
 
 # message info|error TEXT
@@ -51,8 +61,10 @@ message() {
         printf '\n%s\n' "$2" >&2
     elif command -v zenity >/dev/null 2>&1; then
         zenity --"$1" --title="$title" --no-wrap --text="$2" 2>/dev/null
-    else
+    elif command -v kdialog >/dev/null 2>&1; then
         if [ "$1" = error ]; then kdialog --title "$title" --error "$2"; else kdialog --title "$title" --msgbox "$2"; fi 2>/dev/null
+    else
+        "$python" "$dialog" "$1" "$2" 2>/dev/null
     fi
 }
 
@@ -68,8 +80,10 @@ pick_folder() {
         [ -n "$answer" ] && printf '%s\n' "$answer"
     elif command -v zenity >/dev/null 2>&1; then
         zenity --file-selection --directory --title="$1" 2>/dev/null
-    else
+    elif command -v kdialog >/dev/null 2>&1; then
         kdialog --title "$1" --getexistingdirectory "$HOME" 2>/dev/null
+    else
+        "$python" "$dialog" folder "$1" 2>/dev/null
     fi
 }
 
@@ -81,8 +95,10 @@ yes_no() {
         return 1
     elif command -v zenity >/dev/null 2>&1; then
         zenity --question --title="$title" --no-wrap --text="$1" 2>/dev/null
-    else
+    elif command -v kdialog >/dev/null 2>&1; then
         kdialog --title "$title" --yesno "$1" 2>/dev/null
+    else
+        "$python" "$dialog" question "$1" 2>/dev/null
     fi
 }
 
@@ -154,7 +170,17 @@ Switch folder; for a PS4 copy, then its update folder." || true
     log=$data/logs/setup.log
     status=$data/logs/.setup-status
     rm -f "$status"
-    if in_terminal || ! command -v zenity >/dev/null 2>&1 || [ -z "$DISPLAY$WAYLAND_DISPLAY" ]; then
+    # The progress window, as zenity --progress takes it: percent lines and "# text" lines.
+    to_progress() {
+        awk '/^progress / { text = $0; sub(/^progress [^ ]* /, "", text)
+                            printf "%d\n# %s\n", $2 * 100, text; fflush() }'
+    }
+    if ! in_terminal && [ -n "$DISPLAY$WAYLAND_DISPLAY" ] && command -v zenity >/dev/null 2>&1; then
+        { prepare "$@"; echo $? >"$status"; } 2>&1 | tee "$log" | to_progress |
+            zenity --progress --title="$title" --text="Setting up" --width=480 --percentage=0 --auto-close 2>/dev/null
+    elif ! in_terminal && has_tk; then
+        { prepare "$@"; echo $? >"$status"; } 2>&1 | tee "$log" | to_progress | "$python" "$dialog" progress "$title"
+    else
         if ! in_terminal && [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
             # No zenity for a progress window: show the setup in a terminal window instead.
             for term in konsole gnome-terminal xfce4-terminal xterm; do
@@ -169,11 +195,6 @@ Switch folder; for a PS4 copy, then its update folder." || true
             done
         fi
         { prepare "$@"; echo $? >"$status"; } 2>&1 | tee "$log"
-    else
-        { prepare "$@"; echo $? >"$status"; } 2>&1 | tee "$log" | awk '
-            /^progress / { text = $0; sub(/^progress [^ ]* /, "", text)
-                           printf "%d\n# %s\n", $2 * 100, text; fflush() }' |
-            zenity --progress --title="$title" --text="Setting up" --width=480 --percentage=0 --auto-close 2>/dev/null
     fi
     code=$(cat "$status" 2>/dev/null || echo 1)
     rm -f "$status"
