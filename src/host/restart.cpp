@@ -18,6 +18,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -96,6 +97,13 @@ extern "C" int d3_restart_exit_code(void)
     {
         fprintf(stderr, "restart: starting the game again\n");
         fflush(nullptr);
+        // Files and sockets stay open across execv unless marked close-on-exec: the archives,
+        // the shader caches and a LAN host's listening sockets would pile up with each
+        // restart. 0-2 stay, so the output carries on into the same log.
+        for (int fd = 3, n = (int)sysconf(_SC_OPEN_MAX); fd < n && fd < 65536; fd++)
+        {
+            fcntl(fd, F_SETFD, FD_CLOEXEC);
+        }
         execv(szPath, argv);
     }
     fprintf(stderr, "restart: could not start the game again\n");
