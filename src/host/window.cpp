@@ -820,6 +820,10 @@ void d3_window_create(void)
     }
     // Nintendo pads' buttons named by position like every other pad's, not by their labels.
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
+    // Sizes in real pixels on Windows. Without this, display scaling (150% on a 4K screen)
+    // makes Windows report a smaller window, and the Vulkan picture made at that size was
+    // shown unscaled in one corner of the screen with black around it.
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
