@@ -690,8 +690,10 @@ def finish_ps4(values, folders, archive=False):
     programs, shaders, types = PS4_WORK / "programs", PS4_WORK / "shaders", PS4_WORK / "types277.json"
     if not check_pack(pack):
         if not types.exists():
-            say("PS4 files: the game's data layouts (the game starts, writes them and quits).")
-            if not run([PS4_BUILD / EXE], extra_env={"D3_DUMP_TYPES": str(types)}) or not types.exists():
+            say("PS4 files: the game's data layouts (the game starts with no window, writes them and quits).")
+            # D3_WINDOW_HIDDEN: no window flashes up and closes again (src/host/window.cpp).
+            if not run([PS4_BUILD / EXE], extra_env={"D3_DUMP_TYPES": str(types), "D3_WINDOW_HIDDEN": "1"}) \
+                    or not types.exists():
                 say("The game did not write its data layouts.")
                 return False
         if not build_ps4shader():
