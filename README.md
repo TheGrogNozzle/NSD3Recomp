@@ -31,7 +31,7 @@ compile to the exact original instructions. Neither of these is translated machi
 
 | Your copy | How to get it running |
 |---|---|
-| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | Extract your dump into a folder ([Getting the game files](#getting-the-game-files)), then download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) and choose that folder as your game ([Releases](#releases-windows-linux-the-steam-deck-and-macos)). Or build it from this repository with the setup page ([the easy way](#the-easy-way)). RecompLauncher doesn't take a Switch copy yet. |
+| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | **[Easy install with a Switch copy](#easy-install-with-a-switch-copy)**: extract your dump into a folder, download a release, and point it at that folder. Or build it from this repository with the setup page ([the easy way](#the-easy-way)). RecompLauncher doesn't take a Switch copy yet. |
 | **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`), with its update to 2.7.7 | Download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) for Windows, Linux, the Steam Deck or a Mac with Apple silicon, or install it from [RecompLauncher](https://recomplauncher.com/game/nsd3recomp). [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide. |
 
 Only the game updated to 2.7.7 is needed. An older 2.6.2 cartridge dump is not.
@@ -241,9 +241,9 @@ you. You make it yourself from a copy you own:
 
    The setup page checks that the folder holds `exefs/main` and `romfs/`, and its game data
    step stops if the program isn't 2.7.7.
-5. **Set it up**: download a [release](#releases-windows-linux-the-steam-deck-and-macos) and
-   choose that folder as your game, or use [the easy way](#the-easy-way) below and choose it
-   when the page asks for your game files.
+5. **Set it up**: follow [Easy install with a Switch copy](#easy-install-with-a-switch-copy)
+   below, or use [the easy way](#the-easy-way) and choose the folder when the page asks for
+   your game files.
 
 Your game folder stays outside git (`game/` is ignored, and the page can read the folder from
 anywhere). Keep the dump private: do not commit, upload or share it.
@@ -262,10 +262,55 @@ decomp checkout).
 
 ## Setup
 
+### Easy install with a Switch copy
+
+No programming tools needed (on a Mac, only Apple's free Command Line Tools). Releases newer
+than v0.3.1 take a Switch copy; until one is out, use [the easy way](#the-easy-way) instead.
+
+1. **Get your game files** as [Getting the game files](#getting-the-game-files) says: one
+   folder holding `exefs/` and `romfs/`, extracted with the 2.7.7 update applied. A release
+   can't open an NSP or XCI itself: extracting one needs your console's keys, which this
+   project never handles.
+2. **Download the release for your system** from the
+   [releases page](https://github.com/loremipsum1077/NSD3Recomp/releases) and unpack it into a
+   folder of its own, where it will stay:
+   - Windows 10 or 11: `NSD3Recomp-<version>-windows-x64.zip` (not inside `Program Files`).
+   - Linux or the Steam Deck: `NSD3Recomp-<version>-linux-x64.tar.xz`, on a Linux drive (not
+     FAT or exFAT).
+   - Mac with Apple silicon, macOS 14 or newer: `NSD3Recomp-<version>-macos-arm64.zip`. First
+     install Apple's Command Line Tools (`xcode-select --install` in Terminal). After
+     unzipping, clear the downloaded-file mark once:
+     `xattr -dr com.apple.quarantine /path/to/NSD3Recomp-<version>`.
+3. **Set it up**, choosing your Switch folder as the game. There is no update to choose: it
+   is already in the folder.
+   - Windows: open a command prompt in the release's folder and run, with your own folder:
+
+     ```bat
+     start /wait NSD3Recomp.exe --prepare --game="D:\Switch\Diablo III 2.7.7"
+     ```
+
+   - Linux or the Steam Deck: start `NSD3Recomp.sh` (double-click it, or run it in a
+     terminal) and choose your Switch folder when it asks.
+   - Mac: double-click `NSD3Recomp.command`, then drag your Switch folder onto the Terminal
+     window and press Return.
+
+   The setup checks that your copy is 2.7.7, builds the game on your computer and translates
+   its first shaders. It takes a few minutes and needs about 2 GB free. It ends with
+   **Ready to play**.
+4. **Play**: double-click `NSD3Recomp.exe` (Windows), `NSD3Recomp.sh` (Linux; on the Deck, add
+   it to Steam as a non-Steam game) or `NSD3Recomp.command` (Mac).
+
+Keep your Switch folder where it is: the game reads its archives from there. The game draws
+with the Switch's own shaders, translated as it meets them; a shader it meets for the first
+time is translated before the next start, so a new area may miss a few effects on your first
+visit. Saves and logs are in `recompdata/` beside the program. So far a Switch copy has been
+set up and started from a release on a Mac; reports from Windows, Linux and the Deck are
+welcome.
+
 ### Releases: Windows, Linux, the Steam Deck and macOS
 
-**Players: [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide**, for Windows, Linux
-and the Steam Deck.
+**Players with a PS4 copy: [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide**, for
+Windows, Linux, the Steam Deck and macOS.
 
 Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) has a portable
 `NSD3Recomp-<version>-windows-x64.zip`, `NSD3Recomp-<version>-linux-x64.tar.xz` (the same
@@ -278,14 +323,11 @@ step builds the game from your own dumped PS4 copy (the game folder, `CUSA00242`
 `CUSA00433`, and its update to 2.7.7) on your computer, and from then on the same program starts the game. Nothing needs
 installing, and nothing is downloaded while it sets up.
 
-**With a Switch copy**, choose the folder you extracted it into ([Getting the game
-files](#getting-the-game-files): `exefs/` and `romfs/`, with the 2.7.7 update applied) as the
-game, and leave the update out: `--prepare --game=/path/to/Diablo III 2.7.7`. The setup makes
-the decomp's game data from your 2.7.7 program, builds the game, and starts it once hidden to
-translate its first shaders. It converts nothing, so it is quicker and needs far less space than
-a PS4 copy. The game then draws with the Switch's own shaders, translated as it meets them:
-the ones it met are translated before the next start. The release can't extract an NSP or XCI
-for you: that needs your console's keys, which this project never handles.
+**With a Switch copy**, the same release takes the folder you extracted it into as the game,
+with no update: [Easy install with a Switch copy](#easy-install-with-a-switch-copy) has the
+steps. The setup then makes the decomp's game data from your 2.7.7 program, builds the game,
+and starts it once hidden to translate its first shaders. It converts nothing, so it is quicker
+and needs far less space than a PS4 copy.
 
 - **With [RecompLauncher](https://recomplauncher.com)**: the zip carries its
   `recomplauncher.json`, so the launcher asks for your two folders, runs the setup step and
