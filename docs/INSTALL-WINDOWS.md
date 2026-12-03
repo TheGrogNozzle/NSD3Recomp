@@ -192,22 +192,21 @@ B or circle (`Escape`).
 
    ![The end user license agreement on first start](images/install-windows/06-eula.jpg)
 
-4. **The screen's edges**: move the white box's edges with the left stick until they're just
-   off the screen, then accept.
-5. **Adjust gamma**: move the left stick until the Diablo figure behind the bar is barely
-   visible, then accept.
+4. **Adjust gamma**: move the left stick until the Diablo figure behind the bar is barely
+   visible, then accept. (Releases before v0.2.0 first ask for the screen's edges: move the
+   white box's edges with the left stick until they're just off the screen, then accept.)
 
    ![Adjust gamma](images/install-windows/07-gamma.jpg)
 
-6. **The intro movie.** Press a button to skip it.
-7. **A "New on Nintendo Switch" panel**, then **"New in patch 2.6.0"**. These come from the
+5. **The intro movie.** Press a button to skip it.
+6. **A "New on Nintendo Switch" panel**, then **"New in patch 2.6.0"**. These come from the
    version the PC build is made from, and the first is a known leftover: amiibo, Ganondorf
    and local communication aren't in the PC build. Close each with back; they change
    nothing.
 
    ![The "New on Nintendo Switch" panel, a known leftover](images/install-windows/08-switch-panel.jpg)
 
-8. **Hero creation.** With no heroes yet, the game goes straight here. Pick a class, accept,
+7. **Hero creation.** With no heroes yet, the game goes straight here. Pick a class, accept,
    and name your hero.
 
    ![Hero creation](images/install-windows/09-hero-creation.jpg)
