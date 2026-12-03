@@ -9,6 +9,7 @@ tar, xz, zstd, make and a C++ compiler (for protoc). It writes
 
     dist/NSD3Recomp-<version>-linux-x64.tar.xz               the release
     dist/NSD3Recomp-<version>-linux-x64.AppImage             the same folder as an AppImage
+    dist/NSD3Recomp-<version>-update.zsync                   for updating the AppImage in place (AppImageUpdate)
     dist/NSD3Recomp-<version>-linux-x64-toolchain-source.tar.xz
                                                             the source of its GPL and LGPL parts
 
@@ -33,6 +34,7 @@ current desktop distributions have. The toolchain's programs need glibc 2.34, li
 """
 import argparse
 import hashlib
+import json
 import os
 import pathlib
 import platform
@@ -270,7 +272,20 @@ def make_appimage(stage, out, cache):
     shutil.copy2(HERE / "nsd3recomp.png", stage / "nsd3recomp.png")
     say(f"Writing {out}")
     env = {**os.environ, "ARCH": "x86_64", "APPIMAGE_EXTRACT_AND_RUN": "1"}
-    subprocess.run([tool, "--no-appstream", stage, out], env=env, check=True)
+    # Update information: AppImageUpdate and similar tools find the next release's AppImage on
+    # GitHub and fetch only what changed, using the .zsync file appimagetool writes beside it
+    # (uploaded with the release). The player's setup and saves are outside the image
+    # (tools/release/AppRun), so an update keeps them. The .zsync is renamed without "linux-x64",
+    # so RecompLauncher, which picks a release's files by those words, never takes it for the
+    # game; it names the AppImage itself inside.
+    repo = json.loads((ROOT / "recomplauncher.json").read_text())["repo"]
+    owner, project = repo.split("/")
+    update = f"gh-releases-zsync|{owner}|{project}|latest|NSD3Recomp-*-update.zsync"
+    subprocess.run([tool, "--no-appstream", "-u", update, stage, out], env=env, check=True, cwd=out.parent)
+    written = out.with_name(out.name + ".zsync")
+    if not written.is_file():
+        raise SystemExit(f"appimagetool wrote no {written.name}")
+    written.replace(out.with_name(out.name.replace("-linux-x64.AppImage", "-update.zsync")))
     return out
 
 

@@ -7,15 +7,15 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your dumped PS4 game folder of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433): the folder with eboot.bin, sce_sys and CPKs.",
-      "help": "Pick the CUSA00242 (or CUSA00433) folder itself, not its update. The game is built from it on your PC, which takes a while the first time and about 40 GB. The game reads its archives where they are, so keep it there after setup.",
-      "formats": [{ "type": "folder" }],
-      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00433"] }
+      "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433), or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
+      "help": "PS4: pick the CUSA00242 (or CUSA00433) folder itself, not its update; setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
+      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["nup"] }],
+      "check": { "ids": ["CUSA00242", "CUSA00433", "01001B300B9BE000"] }
     },
     {
       "id": "update",
       "role": "update",
-      "label": "Its last update (game version 2.7.7; update 1.47 for CUSA00242), if you keep it apart from the game: the folder with eboot.bin, sce_sys, CPKs and Update, such as CUSA00242-patch.",
+      "label": "For a PS4 copy, its last update (game version 2.7.7; update 1.47 for CUSA00242), if you keep it apart from the game: the folder with eboot.bin, sce_sys, CPKs and Update, such as CUSA00242-patch.",
       "help": "Leave it out if the update is already copied into your game folder, or sits beside it as CUSA00242-patch or CUSA00242-UPDATE (CUSA00433-patch for the European copy): setup finds it there.",
       "optional": true,
       "formats": [{ "type": "folder" }],
@@ -29,7 +29,7 @@
   "prepare": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],
     "args": ["--prepare", "--game={input:game}", "--update={input:update}", "--data={data}"],
-    "label": "Building the game from your PS4 copy",
+    "label": "Building the game from your copy",
     "done": ["{data}/built.txt"]
   },
   "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/saves/mods.txt" }] }],
