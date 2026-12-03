@@ -3078,10 +3078,9 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         }
         SubmitAndWait();        // whatever is left (or the whole frame when nothing was shown)
     }
-    if (!d3_vsync())
-    {
-        d3_present_pace();
-    }
+    // With vsync and no fps_cap this does nothing (the display paces); a cap is still kept,
+    // which a variable-refresh display needs to stay below its top rate.
+    d3_present_pace();
     s_lastPresented = NowSeconds();
 }
 
