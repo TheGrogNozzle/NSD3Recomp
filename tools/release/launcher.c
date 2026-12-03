@@ -2,7 +2,7 @@
 // NSD3Recomp.exe: the one program the Windows release ships (tools/release/make_release.py).
 //
 //   NSD3Recomp.exe --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
-//   NSD3Recomp.exe --prepare --game=<extracted Switch game: exefs and romfs> [--data=<folder>]
+//   NSD3Recomp.exe --prepare --game=<extracted Switch game: exefs and romfs, or a .nup> [--data=<folder>]
 //       builds the game from the player's copy: runs tools/release.py with the release's
 //       Python, passing its output through, and exits with its exit code.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
@@ -295,7 +295,7 @@ static int Play(int argc, wchar_t ** argv)
                    L"The game is not built yet (no %ls).\n\n"
                    L"Set it up from RecompLauncher with your PS4 or Switch copy, or run:\n"
                    L"NSD3Recomp.exe --prepare --game=<your PS4 game folder> --update=<its update folder>\n"
-                   L"NSD3Recomp.exe --prepare --game=<your extracted Switch game>\n\n"
+                   L"NSD3Recomp.exe --prepare --game=<your extracted Switch game, or its .nup>\n\n"
                    L"The README says more.", exe);
         Message(text);
         return 1;

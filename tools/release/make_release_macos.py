@@ -62,9 +62,9 @@ DOWNLOADS = {
               "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b",
               "Apache-2.0", "https://github.com/ninja-build/ninja/releases/tag/v1.13.2"),
     "python": ("https://github.com/astral-sh/python-build-standalone/releases/download/20261201/"
-               "cpython-3.13.18%2B20261201-aarch64-apple-darwin-install_only.tar.gz",
-               "2b0c3a141c5af9ea19383ecfc42fd52158e9ef74cfdaf5a18050534436bf27b1",
-               "PSF-2.0 (and the licenses of the libraries built into it: see python/lib/python3.13/LICENSE.txt)",
+               "cpython-3.14.10%2B20261201-aarch64-apple-darwin-install_only.tar.gz",
+               "ade4bddbbe48904b26c1ac6fd2f54e68e6a33c90ff8dc3f2d45e441a8a950937",
+               "PSF-2.0 (and the licenses of the libraries built into it: see python/lib/python3.14/LICENSE.txt)",
                "https://github.com/astral-sh/python-build-standalone/releases/tag/20261201"),
 }
 SDL2 = ("https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz",

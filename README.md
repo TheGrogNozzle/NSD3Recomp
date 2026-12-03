@@ -270,7 +270,10 @@ No programming tools needed (on a Mac, only Apple's free Command Line Tools). Re
 1. **Get your game files** as [Getting the game files](#getting-the-game-files) says: one
    folder holding `exefs/` and `romfs/`, extracted with the 2.7.7 update applied. A release
    can't open an NSP or XCI itself: extracting one needs your console's keys, which this
-   project never handles.
+   project never handles. A [`.nup`](https://github.com/a55uka/nup) holding the game and its
+   2.7.7 update works too, in place of the folder (releases after v0.4.2): it is plain files
+   in one container, so the setup unpacks it with no keys. It then needs about 18 GB free
+   instead of 2, for the unpacked game.
 2. **Download the release for your system** from the
    [releases page](https://github.com/loremipsum1077/NSD3Recomp/releases) and unpack it into a
    folder of its own, where it will stay:
@@ -293,6 +296,10 @@ No programming tools needed (on a Mac, only Apple's free Command Line Tools). Re
      terminal) and choose your Switch folder when it asks.
    - Mac: double-click `NSD3Recomp.command`, then drag your Switch folder onto the Terminal
      window and press Return.
+
+   For a `.nup`, give the file in place of the folder: `--game="D:\Switch\Diablo III.nup"`
+   on Windows, or `./NSD3Recomp.sh --prepare --game="/path/to/Diablo III.nup"` on Linux and
+   the Mac (dragging it onto the Mac's Terminal window works too).
 
    The setup checks that your copy is 2.7.7, builds the game on your computer and translates
    its first shaders. It takes a few minutes and needs about 2 GB free. It ends with

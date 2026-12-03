@@ -67,9 +67,9 @@ DOWNLOADS = {
     "protoc": ("https://github.com/protocolbuffers/protobuf/releases/download/v2.6.0/protoc-2.6.0-win32.zip",
                "ac837f5543ff5c318bb93d0306d12eecf1fba90001d9d6409aa18057bc6443da",
                "BSD-3-Clause", "https://github.com/protocolbuffers/protobuf/releases/tag/v2.6.0"),
-    "python": ("https://api.nuget.org/v3-flatcontainer/python/3.13.17/python.3.13.17.nupkg",
-               "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5",
-               "PSF-2.0 (and the licenses in its LICENSE.txt)", "https://www.python.org/downloads/release/python-31317/"),
+    "python": ("https://api.nuget.org/v3-flatcontainer/python/3.14.10/python.3.14.10.nupkg",
+               "f54ba67c9951c3d773ea47d2bb095150c037c399f0423a968bcda22809241784",
+               "PSF-2.0 (and the licenses in its LICENSE.txt)", "https://www.python.org/downloads/release/python-31410/"),
 }
 # License files a download lacks: (url, sha256, where in the toolchain folder).
 LICENSE_FILES = [

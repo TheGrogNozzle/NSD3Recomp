@@ -2,7 +2,9 @@
 """The release's setup step: builds the game from the player's own PS4 or Switch copy, with no window.
 
 A Switch copy is the folder the player extracted their own dump into, with the 2.7.7 update
-applied (exefs/ and romfs/; README.md, "Getting the game files"). For it the setup makes the
+applied (exefs/ and romfs/; README.md, "Getting the game files"), or a .nup they packed it into
+with its update, which is unpacked into the data folder first (tools/nup.py; no keys, nothing
+decrypted: a .nup's files are plain). For it the setup makes the
 decomp's game data from the 2.7.7 program (the decomp's AGENTS.md), builds the Switch build,
 starts it once hidden so it meets its first shaders and translates them; then
 `release.py --shaders`, run by the program before each start, translates the ones met since.
@@ -60,6 +62,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "ps4"))
 import mods as mp  # noqa: E402  the PS4 build's steps
+import nup  # noqa: E402  a Switch copy kept as a .nup
 
 ROOT = mp.ROOT                        # <release>/src/recomp, or a checkout
 RELEASE = ROOT.parent.parent          # <release>, when this is one
@@ -566,11 +569,65 @@ def link_archives(folders):
         raise Stop("Could not set up the game folder: the lines above say why.")
 
 
+NUP_FOLDER = "switch-copy"   # in the data folder: the game unpacked from the player's .nup, in a
+                             # folder named by the .nup's content ID (its title and versions)
+NUP_SPACE = 1 << 30          # free space to leave beside the unpacked game
+
+
+def is_nup(game):
+    if not game or not os.path.isfile(game):
+        return False
+    with open(game, "rb") as f:
+        return f.read(4) == nup.MAGIC
+
+
+def unpack_nup(game, data):
+    """The player's .nup (tools/nup.py), unpacked into <data>/switch-copy/<content ID>: its base
+    game with the updates it holds laid over it, as exefs/ and romfs/. Its files are plain already:
+    the player made it from their own extracted dump, and nothing is decrypted here. The game then
+    reads its archives from that folder, so the .nup itself is not read again. Another .nup's
+    folder is removed: a .nup of another version is another folder, so it is built again."""
+    try:
+        container = nup.Nup(game)
+        out = data / NUP_FOLDER / container.uuid.hex()
+        if nup.unpacked(container, out):
+            return str(out)
+        (data / NUP_FOLDER).mkdir(parents=True, exist_ok=True)
+        for other in (data / NUP_FOLDER).glob("*"):
+            if other != out and other.is_dir():
+                shutil.rmtree(other)
+        files, used = container.game()
+        print(f"Your .nup: {', '.join(p.name for p in used)}", flush=True)
+        if "exefs/main" not in files:
+            wrong_input("game", f"{game} holds no game program (exefs/main). Make it from your extracted game with "
+                                "its 2.7.7 update.")
+        if any(r.codec == nup.ZSTD for r in files.values()) and not nup.has_zstd():
+            raise Stop("Unpacking a .nup needs Python 3.14 or the zstandard package; the release brings it.")
+        have = sum(os.path.getsize(os.path.join(r, n)) for r, _, names in os.walk(out) for n in names) \
+            if out.is_dir() else 0
+        need = sum(r.size for r in files.values()) - have + NUP_SPACE
+        free = shutil.disk_usage(data).free
+        if free < need:
+            raise Stop(f"Unpacking your .nup needs about {need >> 30} GB free here; there is {free >> 30} GB. "
+                       "Free some space, then set up again.")
+        progress.stage(0.01, 0.10, "Unpacking your .nup")
+        nup.unpack(container, str(out), lambda done, _: progress.show(0.01 + 0.09 * done))
+        return str(out)
+    except nup.NupError as e:
+        wrong_input("game", f"{game}: {e}")
+
+
 def prepare(args):
     data = pathlib.Path(args.data).resolve()
     data.mkdir(parents=True, exist_ok=True)
     progress.stage(0.0, 0.01, "Checking your copy")
-    switch = switch_copy(args.game, args.update)
+    game = args.game
+    if is_nup(game):
+        if args.update:
+            wrong_input("update", "A .nup holds its update: make it with the 2.7.7 update in it and leave the "
+                                  "update out here.")
+        game = unpack_nup(game, data)
+    switch = switch_copy(game, args.update)
     if switch:
         return prepare_switch(data, switch)
     folders = copy_folders(args.game, args.update)
@@ -641,7 +698,8 @@ def main():
                     help="a Switch build: translate the shaders the game met since the last time (the program "
                          "runs this before each start)")
     ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242 or CUSA00433), or the folder you "
-                                   "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/)")
+                                   "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/), "
+                                   "or a .nup holding it")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")

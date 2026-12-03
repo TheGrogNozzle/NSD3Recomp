@@ -67,6 +67,12 @@ The setup builds the game and needs about 2 GB free. The game draws with the Swi
 shaders, translated as it meets them: the ones it met are translated before the next start.
 Keep the folder where it is after setup.
 
+A .nup (https://github.com/a55uka/nup) holding the game and its 2.7.7 update works in place of
+the folder. It is plain files in one container, so no keys are needed: the setup unpacks it into
+recompdata/switch-copy and needs about 18 GB free for that. Give the file as the game:
+
+    ./NSD3Recomp.sh --prepare --game="/path/to/Diablo III.nup"
+
 Where things go
 ---------------
 Everything the setup and the game make is in recompdata/ here (or RecompLauncher's own data

@@ -58,6 +58,13 @@ The releases also take **Diablo III: Eternal Collection** for Nintendo Switch, u
 files](../README.md#getting-the-game-files) says how. The release can't open an NSP or XCI
 itself: extracting one needs your console's keys, which this project never handles.
 
+A [`.nup`](https://github.com/a55uka/nup) holding the game and its 2.7.7 update works in place
+of the folder (releases after v0.4.2). A .nup is plain files in one container, made from your
+own extracted copy, so nothing is decrypted: the setup unpacks the game and the update into
+its data folder (`recompdata/switch-copy`) and builds from there. That needs about 18 GB free,
+and the .nup isn't read again after setup. Give the file as the game:
+`--game="/path/to/Diablo III.nup"`.
+
 Follow the steps for your system below, and wherever they ask for the PS4 game folder, choose
 the Switch folder instead and leave the update out:
 

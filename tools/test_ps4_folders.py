@@ -233,5 +233,67 @@ class SwitchFolderTest(unittest.TestCase):
         self.assertIn("no English (enUS)", out)
 
 
+class NupCopyTest(unittest.TestCase):
+    """A Switch copy kept as a .nup (release.py unpack_nup): unpacked into the data folder,
+    then checked as an extracted folder."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def nup(self, update=True, name="game.nup"):
+        import nup
+        import test_nup
+        base = {"exefs/main": b"NSO0" + bytes(60), "romfs/CPKs/enUS_Common.cpk": b"en",
+                "romfs/CPKs/Common.cpk": b"c"}
+        packages = [(nup.BASE, test_nup.TITLE, 0, base)]
+        if update:
+            packages.append((nup.UPDATE, test_nup.TITLE | 0x800, 655360,
+                             {"exefs/main": b"NSO0" + b"\x01" * 60, "romfs/CPKs/enUS_Common.cpk": b"en",
+                              "romfs/CPKs/Common.cpk": b"c2", "romfs/Update/CPKs/Patch2_7_7.cpk": b"p"}))
+        path = self.root / name
+        test_nup.pack(str(path), packages)
+        return str(path)
+
+    def prepare_copy(self, game, update=None):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                self.assertTrue(release.is_nup(game))
+                folder = release.unpack_nup(game, self.root / "data")
+                return release.switch_copy(folder, update), out.getvalue()
+            except release.Stop:
+                return False, out.getvalue()
+
+    def test_nup_with_its_update(self):
+        found, out = self.prepare_copy(self.nup())
+        self.assertTrue(found, out)
+        self.assertTrue(found.startswith(str(self.root / "data" / release.NUP_FOLDER)))
+        self.assertEqual((Path(found) / "romfs" / "CPKs" / "Common.cpk").read_bytes(), b"c2")
+        self.assertIn("Your .nup: base 01001B300B9BE000 v0, update 01001B300B9BE800 v655360", out)
+
+    def test_nup_without_the_update(self):
+        found, out = self.prepare_copy(self.nup(update=False))
+        self.assertFalse(found)
+        self.assertIn("wrong-input game", out)
+        self.assertIn("older than game version 2.7.7", out)
+
+    def test_another_nup_replaces_the_last(self):
+        first, _ = self.prepare_copy(self.nup(update=False, name="old.nup"))
+        folders = list((self.root / "data" / release.NUP_FOLDER).iterdir())
+        found, _ = self.prepare_copy(self.nup())
+        self.assertTrue(found)
+        self.assertEqual(list((self.root / "data" / release.NUP_FOLDER).iterdir()), [Path(found)])
+        self.assertNotEqual(folders, [Path(found)])
+
+    def test_not_a_nup(self):
+        d = self.root / "folder"
+        d.mkdir()
+        self.assertFalse(release.is_nup(str(d)))
+        f = self.root / "game.xci"
+        f.write_bytes(b"HEAD" + bytes(100))
+        self.assertFalse(release.is_nup(str(f)))
+
+
 if __name__ == "__main__":
     unittest.main()

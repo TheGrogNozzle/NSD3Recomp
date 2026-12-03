@@ -103,9 +103,9 @@ DOWNLOADS = {
                 "BSD-3-Clause, BSD-2-Clause, MIT, Apache-2.0 (see its LICENSE.txt)",
                 "https://github.com/KhronosGroup/glslang/releases/tag/16.7.0"),
     "python": ("https://github.com/astral-sh/python-build-standalone/releases/download/20261201/"
-               "cpython-3.13.18+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz",
-               "74476ed07c13f985dec8d55715c71154c1b2e88c9bcd0ef3c3ed39e8e14fef0c",
-               "PSF-2.0 (and the licenses of the libraries built into it: see python/lib/python3.13/LICENSE.txt)",
+               "cpython-3.14.10+20261201-x86_64-unknown-linux-gnu-install_only.tar.gz",
+               "aba74de36483922c75f15c424def465a0024885e5b01bf53cb56e465329af83c",
+               "PSF-2.0 (and the licenses of the libraries built into it: see python/lib/python3.14/LICENSE.txt)",
                "https://github.com/astral-sh/python-build-standalone/releases/tag/20261201"),
 }
 # Makes the AppImage (not shipped; it adds AppImage's type2-runtime, MIT, to the front of the

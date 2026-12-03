@@ -5,7 +5,7 @@
 # (tools/release/launcher.c) is on Windows. On macOS, NSD3Recomp.command runs it in Terminal.
 #
 #   ./NSD3Recomp.sh --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
-#   ./NSD3Recomp.sh --prepare --game=<extracted Switch game: exefs/ and romfs/> [--data=<folder>]
+#   ./NSD3Recomp.sh --prepare --game=<extracted Switch game: exefs/ and romfs/, or a .nup> [--data=<folder>]
 #       builds the game from the player's copy: runs tools/release.py with the release's Python,
 #       its output passed through, and exits with its exit code (RecompLauncher's setup step).
 #   ./NSD3Recomp.sh --setup [--game=<folder>] [--update=<folder>] [--data=<folder>]
@@ -147,6 +147,7 @@ setup() {
   It needs about 45 GB free here.
 - Nintendo Switch: the folder you extracted your dump into with the 2.7.7 update
   applied, holding exefs/ and romfs/ (README.txt says how). About 2 GB free here.
+  A .nup holding the game and its update works too, from a terminal (README.txt).
 
 Next, choose your PS4 game folder (the one holding eboot.bin and CPKs) or your
 Switch folder; for a PS4 copy, then its update folder." || true
@@ -156,6 +157,7 @@ Switch folder; for a PS4 copy, then its update folder." || true
         # (tools/ps4/ps4pack.py's patch_beside).
         beside=
         [ -f "$game/exefs/main" ] && beside=1
+        [ -f "$game" ] && beside=1    # a .nup, which holds its update
         for s in -patch -PATCH -UPDATE -update _patch _update; do
             [ -d "${game%/}$s/Update/CPKs" ] && beside=1
         done

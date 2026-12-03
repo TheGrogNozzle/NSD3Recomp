@@ -132,6 +132,12 @@ def main():
                     help='make no links: list the archives in OUT/%s (RecompLauncher: a moved copy is '
                          'then read from its new place, and moving the game copies no archives)' % LISTED)
     a = ap.parse_args()
+    # A .nup (the Switch copy kept in one file) is unpacked by the setup (tools/release.py) into
+    # the data folder, and the game folder was made from there: nothing of it to list again.
+    nups = [p for p in a.ps4 if p.lower().endswith('.nup') and os.path.isfile(p)]
+    if nups and len(nups) == len(a.ps4):
+        print('%s: the game reads the archives the setup unpacked from %s' % (a.out, nups[0]))
+        return
     folders = game_folders(a.ps4)
     if not folders:
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
