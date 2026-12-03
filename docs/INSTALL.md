@@ -1,9 +1,9 @@
 # Installing Diablo III (NSD3Recomp)
 
 This page is for players. It installs the game on **Windows**, **Linux**, a **Steam Deck** or a
-**Mac** with Apple silicon from your own PS4 copy, with no programming tools to install (on a
-Mac, only Apple's free Command Line Tools) and no command line needed.
-(Building from the source instead, or from a Switch dump, is in the [README](../README.md#setup).)
+**Mac** with Apple silicon from your own PS4 copy or Switch copy, with no programming tools to
+install (on a Mac, only Apple's free Command Line Tools) and no command line needed.
+(Building from the source instead is in the [README](../README.md#setup).)
 
 **Status: experimental.** Windows has been played from start to the first areas. Linux and the
 Steam Deck run the same game and set-up steps, and have been tested in containers, but not
@@ -11,6 +11,7 @@ yet on a real Steam Deck ([What has been tested](#what-has-been-tested)).
 
 - [How it works](#how-it-works)
 - [What you need](#what-you-need)
+- [With a Switch copy](#with-a-switch-copy)
 - [Windows](#windows)
 - [Linux](#linux)
 - [Steam Deck](#steam-deck)
@@ -48,6 +49,29 @@ textures and the sounds.)
   Debian 12, Fedora 36, Arch, or newer).
 
 Keep the PS4 copy where it is after setup: the game reads its archives from there.
+
+## With a Switch copy
+
+The releases also take **Diablo III: Eternal Collection** for Nintendo Switch, updated to
+**2.7.7**, as a folder you extracted from your own dump: `exefs/` (with `exefs/main`) and
+`romfs/`, with the update applied. The README's [Getting the game
+files](../README.md#getting-the-game-files) says how. The release can't open an NSP or XCI
+itself: extracting one needs your console's keys, which this project never handles.
+
+Follow the steps for your system below, and wherever they ask for the PS4 game folder, choose
+the Switch folder instead and leave the update out:
+
+```sh
+./NSD3Recomp.sh --prepare --game="/path/to/Diablo III 2.7.7"
+```
+
+(`start /wait NSD3Recomp.exe --prepare --game="D:\Switch\Diablo III 2.7.7"` on Windows.) The
+setup checks that the program is 2.7.7, builds the game, and starts it once with no window
+so it meets its first shaders. It converts nothing, so it is quicker than a PS4 setup and needs
+about 2 GB free instead of 45. The game draws with the Switch's own shaders, translated as it
+meets them: a shader met for the first time is translated before the next start, so a new
+area can miss a few effects the first time you visit it. Keep the folder where it is: the game
+reads its archives from there, and the build reads `exefs/main`.
 
 ## Windows
 

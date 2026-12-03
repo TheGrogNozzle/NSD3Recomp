@@ -1,7 +1,7 @@
 Diablo III (NSD3Recomp) for macOS
 =================================
 
-This folder builds Diablo III on your Mac from your own PS4 copy, then plays it. Nothing from
+This folder builds Diablo III on your Mac from your own PS4 or Switch copy, then plays it. Nothing from
 the game is in it: the game is compiled here from source, with the game data read from your
 copy. https://github.com/loremipsum1077/NSD3Recomp has the details.
 
@@ -47,6 +47,20 @@ Without it
 From Terminal you can also give the folders yourself:
 
     ./NSD3Recomp.sh --prepare --game=/path/to/CUSA00242 --update=/path/to/CUSA00242-patch
+
+A Switch copy
+-------------
+Instead of a PS4 copy you can use Diablo III: Eternal Collection for Nintendo Switch, updated
+to 2.7.7: the folder you extracted your own dump into, holding exefs/ and romfs/ with the
+update applied (README.md's "Getting the game files" at the address above says how). This
+release can't open an NSP or XCI itself: extracting one needs your console's keys, which this
+project never handles. Choose that folder as the game and leave the update out:
+
+    ./NSD3Recomp.sh --prepare --game="/path/to/Diablo III 2.7.7"
+
+The setup builds the game and needs about 2 GB free. The game draws with the Switch's own
+shaders, translated as it meets them: the ones it met are translated before the next start.
+Keep the folder where it is after setup.
 
 Where things go
 ---------------

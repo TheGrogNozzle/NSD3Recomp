@@ -5,6 +5,7 @@
 # (tools/release/launcher.c) is on Windows. On macOS, NSD3Recomp.command runs it in Terminal.
 #
 #   ./NSD3Recomp.sh --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
+#   ./NSD3Recomp.sh --prepare --game=<extracted Switch game: exefs/ and romfs/> [--data=<folder>]
 #       builds the game from the player's copy: runs tools/release.py with the release's Python,
 #       its output passed through, and exits with its exit code (RecompLauncher's setup step).
 #   ./NSD3Recomp.sh --setup [--game=<folder>] [--update=<folder>] [--data=<folder>]
@@ -125,15 +126,20 @@ setup() {
             echo "Set up from a terminal: ./NSD3Recomp.sh --setup" >&2
             return 1
         fi
-        message info "Diablo III is built on this computer from your own PS4 copy (CUSA00242, or the
-European CUSA00433) and its update to game version 2.7.7. It needs about 45 GB free here.
+        message info "Diablo III is built on this computer from your own copy, at game version 2.7.7:
+- PS4: your dumped game folder (CUSA00242, or the European CUSA00433) and its update.
+  It needs about 45 GB free here.
+- Nintendo Switch: the folder you extracted your dump into with the 2.7.7 update
+  applied, holding exefs/ and romfs/ (README.txt says how). About 2 GB free here.
 
-Next, choose your dumped PS4 game folder (the one holding eboot.bin and CPKs),
-then its update folder." || true
-        game=$(pick_folder "Your PS4 game folder (CUSA00242 or CUSA00433, holding eboot.bin and CPKs)") || return 1
-        # No question when the update is already in the game folder, or beside it as
-        # <game>-patch or <game>-UPDATE (tools/ps4/ps4pack.py's patch_beside).
+Next, choose your PS4 game folder (the one holding eboot.bin and CPKs) or your
+Switch folder; for a PS4 copy, then its update folder." || true
+        game=$(pick_folder "Your PS4 game folder (CUSA00242 or CUSA00433, holding eboot.bin and CPKs), or your extracted Switch game (holding exefs and romfs)") || return 1
+        # No question for a Switch copy (its update is applied when it is extracted), or when the
+        # update is already in the game folder, or beside it as <game>-patch or <game>-UPDATE
+        # (tools/ps4/ps4pack.py's patch_beside).
         beside=
+        [ -f "$game/exefs/main" ] && beside=1
         for s in -patch -PATCH -UPDATE -update _patch _update; do
             [ -d "${game%/}$s/Update/CPKs" ] && beside=1
         done
@@ -206,7 +212,8 @@ ${hint:-}" || true
     default D3_GAME_DIR work/game
     default D3_SAVE_DIR saves
     default D3_SNO_DIR pack
-    default D3_PS4_SHADERS work/shaders
+    # A Switch build has no PS4 shaders: without the folder, the game uses the Switch's own.
+    [ -d "$data/work/shaders" ] && default D3_PS4_SHADERS work/shaders
     default D3_SHADER_CACHE cache/shaders
     mkdir -p "$data/logs"
     for i in 3 2 1; do
@@ -227,6 +234,11 @@ ${hint:-}" || true
     if [ -n "$RECOMPLAUNCHER_DATA" ] && [ -n "$game" ] && [ -x "$python" ]; then
         "$python" "$here/src/recomp/tools/ps4/ps4game.py" --list --ps4 "$game" ${update:+--ps4 "$update"} \
             --out "$D3_GAME_DIR" >"$data/logs/d3.log" 2>&1
+    fi
+    # A Switch build: the shaders the game met last time are translated now, so they draw.
+    if [ -f "$data/build/switch.txt" ] && [ -x "$python" ]; then
+        in_terminal && echo "Translating the shaders the game met last time (if any)."
+        "$python" "$script" --shaders --data="$data" >>"$data/logs/d3.log" 2>&1
     fi
     cd "$data" || return 1
     in_terminal && echo "Playing. The game's output is in $data/logs/d3.log."

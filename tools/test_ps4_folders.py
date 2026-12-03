@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """How the setup step finds the player's PS4 folders (tools/release.py copy_folders,
-tools/ps4/ps4pack.py game_folders and read_sfo), on small made-up folders: no game data."""
+tools/ps4/ps4pack.py game_folders and read_sfo) and a Switch copy's folder (switch_copy), on
+small made-up folders: no game data."""
 import contextlib
 import io
+import os
 from pathlib import Path
 import struct
 import sys
@@ -163,6 +165,72 @@ class PS4FoldersTest(unittest.TestCase):
         game = self.folder("CUSA00242", "gd")
         self.folder("CUSA00242-patch", "gp", "01.47", langs=())  # no Update/CPKs: not the update
         self.assertIsNone(self.run_copy(game)[0])
+
+
+class SwitchFolderTest(unittest.TestCase):
+    """A Switch copy extracted into a folder (release.py switch_copy): exefs/main and romfs/."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def switch(self, magic=b"NSO0", last_patch=True, langs=("enUS",), romfs=True):
+        d = self.root / "Diablo III 2.7.7"
+        (d / "exefs").mkdir(parents=True)
+        (d / "exefs" / "main").write_bytes(magic + bytes(60))
+        if romfs:
+            (d / "romfs" / "CPKs").mkdir(parents=True)
+            (d / "romfs" / "Update" / "CPKs").mkdir(parents=True)
+            for lang in langs:
+                (d / "romfs" / "CPKs" / f"{lang}_Common.cpk").touch()
+            (d / "romfs" / "Update" / "CPKs" / ("Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk")).touch()
+        return str(d)
+
+    def run_switch(self, game, update=None):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                return release.switch_copy(game, update), out.getvalue()
+            except release.Stop:
+                return False, out.getvalue()
+
+    def test_switch_copy(self):
+        game = self.switch()
+        found, out = self.run_switch(game)
+        self.assertEqual(found, os.path.abspath(game))
+        self.assertIn("Your copy: Nintendo Switch", out)
+        # Its romfs is linked like a PS4 copy's folders (tools/ps4/ps4game.py).
+        self.assertEqual(game_folders([game]), [str(Path(game) / "romfs")])
+
+    def test_ps4_copy_is_not_switch(self):
+        d = self.root / "CUSA00242"
+        (d / "CPKs").mkdir(parents=True)
+        self.assertIsNone(self.run_switch(str(d))[0])
+
+    def test_switch_with_update(self):
+        found, out = self.run_switch(self.switch(), update=str(self.root))
+        self.assertFalse(found)
+        self.assertIn("wrong-input update A Switch copy has no separate update", out)
+
+    def test_not_an_nso(self):
+        found, out = self.run_switch(self.switch(magic=b"NCA3"))
+        self.assertFalse(found)
+        self.assertIn("is not a Switch program", out)
+
+    def test_no_romfs(self):
+        found, out = self.run_switch(self.switch(romfs=False))
+        self.assertFalse(found)
+        self.assertIn("No romfs/CPKs", out)
+
+    def test_older_than_277(self):
+        found, out = self.run_switch(self.switch(last_patch=False))
+        self.assertFalse(found)
+        self.assertIn("older than game version 2.7.7", out)
+
+    def test_no_english(self):
+        found, out = self.run_switch(self.switch(langs=("frFR",)))
+        self.assertFalse(found)
+        self.assertIn("no English (enUS)", out)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 // NSD3Recomp.exe: the one program the Windows release ships (tools/release/make_release.py).
 //
 //   NSD3Recomp.exe --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
+//   NSD3Recomp.exe --prepare --game=<extracted Switch game: exefs and romfs> [--data=<folder>]
 //       builds the game from the player's copy: runs tools/release.py with the release's
 //       Python, passing its output through, and exits with its exit code.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
@@ -260,6 +261,29 @@ static void ListCopy(int argc, wchar_t ** argv, HANDLE out)
     Run(python, line, g_here, out, out);
 }
 
+// A Switch build (<data>\build\switch.txt, written by the setup step), before each start: the
+// shaders the game met last time are translated (tools/release.py --shaders), so they draw.
+static void TranslateShaders(HANDLE out)
+{
+    static wchar_t mark[LONG_PATH], python[LONG_PATH], script[LONG_PATH], data[LONG_PATH + 8], line[32768];
+    _snwprintf(mark, LONG_PATH, L"%ls\\build\\switch.txt", g_data);
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    if (GetFileAttributesW(mark) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES)
+    {
+        return;
+    }
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\release.py", g_here);
+    _snwprintf(data, LONG_PATH + 8, L"--data=%ls", g_data);
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, script);
+    AppendArg(line, 32768, L"--shaders");
+    AppendArg(line, 32768, data);
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    Run(python, line, g_here, out, out);
+}
+
 static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
@@ -269,8 +293,9 @@ static int Play(int argc, wchar_t ** argv)
         wchar_t text[LONG_PATH + 512];
         _snwprintf(text, LONG_PATH + 512,
                    L"The game is not built yet (no %ls).\n\n"
-                   L"Set it up from RecompLauncher with your PS4 copy, or run:\n"
-                   L"NSD3Recomp.exe --prepare --game=<your PS4 game folder> --update=<its update folder>\n\n"
+                   L"Set it up from RecompLauncher with your PS4 or Switch copy, or run:\n"
+                   L"NSD3Recomp.exe --prepare --game=<your PS4 game folder> --update=<its update folder>\n"
+                   L"NSD3Recomp.exe --prepare --game=<your extracted Switch game>\n\n"
                    L"The README says more.", exe);
         Message(text);
         return 1;
@@ -278,7 +303,13 @@ static int Play(int argc, wchar_t ** argv)
     Default(L"D3_GAME_DIR", L"work\\game");
     Default(L"D3_SAVE_DIR", L"saves");
     Default(L"D3_SNO_DIR", L"pack");
-    Default(L"D3_PS4_SHADERS", L"work\\shaders");
+    // A Switch build has no PS4 shaders: without the folder, the game uses the Switch's own.
+    static wchar_t ps4Shaders[LONG_PATH];
+    _snwprintf(ps4Shaders, LONG_PATH, L"%ls\\work\\shaders", g_data);
+    if (GetFileAttributesW(ps4Shaders) != INVALID_FILE_ATTRIBUTES)
+    {
+        Default(L"D3_PS4_SHADERS", L"work\\shaders");
+    }
     Default(L"D3_SHADER_CACHE", L"cache\\shaders");
 
     // The last four runs' output.
@@ -294,6 +325,7 @@ static int Play(int argc, wchar_t ** argv)
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE out = CreateFileW(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
     ListCopy(argc, argv, out == INVALID_HANDLE_VALUE ? NULL : out);
+    TranslateShaders(out == INVALID_HANDLE_VALUE ? NULL : out);
 
     line[0] = 0;
     AppendArg(line, 32768, exe);

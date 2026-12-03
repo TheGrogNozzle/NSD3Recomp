@@ -31,7 +31,7 @@ compile to the exact original instructions. Neither of these is translated machi
 
 | Your copy | How to get it running |
 |---|---|
-| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | Build it on your computer from this repository with the setup page: [Getting the game files](#getting-the-game-files), then [the easy way](#the-easy-way). On macOS the page installs what it needs; on Windows and Linux you install the build tools first. The ready-made releases and RecompLauncher don't take a Switch copy yet. |
+| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | Extract your dump into a folder ([Getting the game files](#getting-the-game-files)), then download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) and choose that folder as your game ([Releases](#releases-windows-linux-the-steam-deck-and-macos)). Or build it from this repository with the setup page ([the easy way](#the-easy-way)). RecompLauncher doesn't take a Switch copy yet. |
 | **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`), with its update to 2.7.7 | Download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) for Windows, Linux, the Steam Deck or a Mac with Apple silicon, or install it from [RecompLauncher](https://recomplauncher.com/game/nsd3recomp). [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide. |
 
 Only the game updated to 2.7.7 is needed. An older 2.6.2 cartridge dump is not.
@@ -241,8 +241,9 @@ you. You make it yourself from a copy you own:
 
    The setup page checks that the folder holds `exefs/main` and `romfs/`, and its game data
    step stops if the program isn't 2.7.7.
-5. **Set it up** with [the easy way](#the-easy-way) below and choose that folder when the
-   page asks for your game files.
+5. **Set it up**: download a [release](#releases-windows-linux-the-steam-deck-and-macos) and
+   choose that folder as your game, or use [the easy way](#the-easy-way) below and choose it
+   when the page asks for your game files.
 
 Your game folder stays outside git (`game/` is ignored, and the page can read the folder from
 anywhere). Keep the dump private: do not commit, upload or share it.
@@ -261,7 +262,7 @@ decomp checkout).
 
 ## Setup
 
-### Releases: Windows, Linux, the Steam Deck and macOS (PS4 copy)
+### Releases: Windows, Linux, the Steam Deck and macOS
 
 **Players: [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide**, for Windows, Linux
 and the Steam Deck.
@@ -276,6 +277,15 @@ lists them and their licences), and one program, `NSD3Recomp.exe` or `NSD3Recomp
 step builds the game from your own dumped PS4 copy (the game folder, `CUSA00242` or the European
 `CUSA00433`, and its update to 2.7.7) on your computer, and from then on the same program starts the game. Nothing needs
 installing, and nothing is downloaded while it sets up.
+
+**With a Switch copy**, choose the folder you extracted it into ([Getting the game
+files](#getting-the-game-files): `exefs/` and `romfs/`, with the 2.7.7 update applied) as the
+game, and leave the update out: `--prepare --game=/path/to/Diablo III 2.7.7`. The setup makes
+the decomp's game data from your 2.7.7 program, builds the game, and starts it once hidden to
+translate its first shaders. It converts nothing, so it is quicker and needs far less space than
+a PS4 copy. The game then draws with the Switch's own shaders, translated as it meets them:
+the ones it met are translated before the next start. The release can't extract an NSP or XCI
+for you: that needs your console's keys, which this project never handles.
 
 - **With [RecompLauncher](https://recomplauncher.com)**: the zip carries its
   `recomplauncher.json`, so the launcher asks for your two folders, runs the setup step and
@@ -380,7 +390,7 @@ and run it again. Repeat when a new area shows missing objects.
 
 ### Windows tools
 
-The [Windows release](#releases-windows-linux-the-steam-deck-and-macos-ps4-copy) carries all of these. To build from a checkout
+The [Windows release](#releases-windows-linux-the-steam-deck-and-macos) carries all of these. To build from a checkout
 (with the page or by hand), put them in `build\win-tools\`, which git ignores. The page, the Mods
 page and CMake look there; the same tools on `PATH` work too. These are the versions the release
 ships:

@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""The release's setup step: builds the game from the player's own PS4 copy, with no window.
+"""The release's setup step: builds the game from the player's own PS4 or Switch copy, with no window.
+
+A Switch copy is the folder the player extracted their own dump into, with the 2.7.7 update
+applied (exefs/ and romfs/; README.md, "Getting the game files"). For it the setup makes the
+decomp's game data from the 2.7.7 program (the decomp's AGENTS.md), builds the Switch build,
+starts it once hidden so it meets its first shaders and translates them; then
+`release.py --shaders`, run by the program before each start, translates the ones met since.
+The rest of this describes the PS4 copy's steps.
 
 The release (tools/release/make_release.py for Windows, make_release_linux.py for Linux,
 make_release_macos.py for macOS) ships
@@ -43,6 +50,7 @@ import os
 import pathlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -204,9 +212,11 @@ def apple_compiler():
     return None
 
 
-def missing_tools():
+def missing_tools(switch=False):
+    """What the build is missing. A Switch copy needs no FFmpeg or PS4 shader translator: its
+    sounds and shaders are the Switch's own."""
     path = tool_env()["PATH"]
-    wanted = ["cmake", "ninja", "ffmpeg"] + (["clang"] if mp.HOST != "macos" else [])
+    wanted = ["cmake", "ninja"] + ([] if switch else ["ffmpeg"]) + (["clang"] if mp.HOST != "macos" else [])
     missing = [t for t in wanted if not shutil.which(t, path=path)]
     if mp.HOST != "macos" and not (shutil.which("glslangValidator", path=path) or shutil.which("glslang", path=path)):
         missing.append("glslang")
@@ -214,7 +224,7 @@ def missing_tools():
         missing.append("numpy (Python)")
     if not protoc():
         missing.append("protoc 2.6.0")
-    if IN_RELEASE and not mp.ps4shader_exe().exists():
+    if IN_RELEASE and not switch and not mp.ps4shader_exe().exists():
         missing.append("the shader translator")
     return missing
 
@@ -276,6 +286,171 @@ def copy_folders(game, update):
     return [os.path.abspath(f) for f in found]
 
 
+# --- a Switch copy -------------------------------------------------------------------------
+
+SWITCH_VERSION = b"C2.7.7.92380"   # in the 2.7.7 update's program
+SWITCH_MARK = "switch.txt"          # in the build folder: the game is a Switch build
+WARM_UP_SECONDS = 45
+
+
+def switch_copy(game, update):
+    """The player's Switch copy, extracted with the 2.7.7 update applied: the folder holding
+    exefs/main and romfs/ (README.md, "Getting the game files"). None when `game` is not one
+    (a PS4 copy is checked by copy_folders). Nothing is decrypted here: the folder is what the
+    player extracted from their own console's dump."""
+    if not game or not os.path.isfile(os.path.join(game, "exefs", "main")):
+        return None
+    main = os.path.join(game, "exefs", "main")
+    with open(main, "rb") as f:
+        if f.read(4) != b"NSO0":
+            wrong_input("game", f"{main} is not a Switch program (an NSO file). Choose the folder you extracted the "
+                                "game into, the one holding exefs/ and romfs/.")
+    if update:
+        wrong_input("update", "A Switch copy has no separate update here: extract the game with its 2.7.7 update "
+                              "applied into one folder (exefs/ and romfs/), choose that as the game, and leave the "
+                              "update out.")
+    from ps4pack import LAST_PATCH, game_folders, has_last_patch, languages
+    romfs = os.path.join(game, "romfs")
+    found = game_folders([romfs]) if os.path.isdir(romfs) else []
+    if not found:
+        wrong_input("game", f"No romfs/CPKs in {game}. Extract the game's RomFS there too: the game reads its "
+                            "archives from it.")
+    if not has_last_patch(found):
+        wrong_input("game", f"{game}'s romfs has no Update/CPKs/{LAST_PATCH}: it is older than game version 2.7.7. "
+                            "Extract it with the 2.7.7 update applied (the update's RomFS patches the base game's).")
+    if "enUS" not in languages(found):
+        wrong_input("game", f"{game}'s romfs has no English (enUS) archives, which the game reads.")
+    print(f"Your copy: Nintendo Switch, extracted in {game}", flush=True)
+    return os.path.abspath(game)
+
+
+def switch_program(decomp, folder):
+    """The 2.7.7 program as an ELF, in the decomp where its game data step reads it
+    (bootstrap_game_data.py --only), after checking that it is 2.7.7."""
+    elf = decomp / "data" / "2.7.7" / "main.elf"
+    source = elf.with_name("main.elf.from")
+    if elf.exists() and source.exists() and source.read_text() == folder + "\n":
+        return
+    sys.path.insert(0, str(decomp / "tools"))
+    import nso2elf
+    main = pathlib.Path(folder, "exefs", "main")
+    try:
+        image = nso2elf.convert(main.read_bytes())
+    except (ValueError, IndexError, struct.error) as e:
+        wrong_input("game", f"Could not read {main}: {e}. Extract it again from your dump.")
+    if SWITCH_VERSION not in image:
+        wrong_input("game", f"{main} is not the 2.7.7 update's program ({SWITCH_VERSION.decode()}). Extract the game "
+                            "with its 2.7.7 update applied.")
+    elf.write_bytes(image)
+    source.write_text(folder + "\n")
+
+
+def switch_game_data(decomp, folder):
+    """The decomp's game data from the 2.7.7 program (AGENTS.md, steps 2 and 3)."""
+    marker = decomp / ".switch-data"
+    if marker.exists() and marker.read_text() == folder + "\n":
+        return
+    switch_program(decomp, folder)
+    if not mp.run([sys.executable, "tools/bootstrap_game_data.py", "--only", "2.7.7", folder], cwd=decomp):
+        raise Stop("Could not make the game data from your copy's program: the lines above say why.")
+    if not mp.run([sys.executable, "tools/bootstrap_protobuf.py", "--protoc", protoc()], cwd=decomp):
+        raise Stop("Could not make the game's protobuf bindings: the lines above say why.")
+    marker.write_text(folder + "\n")
+
+
+def switch_configure(decomp, folder):
+    """The Switch build's configure command. The build reads exefs/main from the player's
+    folder (its data definitions); when playing, the game reads the archives from work/game.
+    The 2.6.2 debug file only gave data sizes, so D3_SIZE_HINTS is empty."""
+    command = ["cmake", "-B", mp.PS4_BUILD] if mp.cache_text(mp.PS4_BUILD) else \
+        ["cmake", "--preset", mp.HOST, "-B", mp.PS4_BUILD]
+    command += ["-DD3_SIZE_HINTS=", f"-DD3_DECOMP_DIR={decomp}", f"-DD3_GAME_DIR={folder}",
+                f"-DD3_SAVE_DIR={mp.PS4_SAVE}"]
+    return command + [f"-D{k}={v}" for k, v in cmake_values().items()]
+
+
+def shader_cache(data):
+    return data / "cache" / "shaders"
+
+
+def waiting_shaders(data):
+    """The Switch shaders the game met (<hash>.code) with no translation yet."""
+    cache = shader_cache(data)
+    wanted = ".metal" if mp.HOST == "macos" else ".spv"
+    codes = cache.glob("*.code") if cache.is_dir() else []
+    return [c for c in codes if not c.with_suffix(wanted).exists() and not c.with_suffix(".failed").exists()]
+
+
+def translate_shaders(data):
+    """Translates the shaders the game met since the last time (tools/shader_translate.py):
+    they draw from the next start. Run by the setup, and by NSD3Recomp.exe or NSD3Recomp.sh
+    before each start of a Switch build (--shaders)."""
+    waiting = waiting_shaders(data)
+    if not waiting:
+        return True
+    say(f"Translating {len(waiting)} new shader{'s' if len(waiting) != 1 else ''}.")
+    command = [sys.executable, ROOT / "tools" / "shader_translate.py", "--cache", shader_cache(data)]
+    if mp.HOST != "macos":
+        command.append("--glsl")
+    return mp.run(command)
+
+
+def warm_up(data):
+    """Starts the game once with no window, a throwaway save folder and no sound, so that it
+    meets the shaders of its first screens, which are then translated. Nothing is pressed."""
+    say(f"Starting the game hidden for {WARM_UP_SECONDS} seconds, so it meets its first shaders.")
+    env = tool_env()
+    env.update(D3_WINDOW_HIDDEN="1", D3_NO_SOUND="1", D3_GAME_DIR=str(mp.PS4_WORK / "game"),
+               D3_SAVE_DIR=str(mp.PS4_WORK / "warm-up-save"), D3_SHADER_CACHE=str(shader_cache(data)))
+    shader_cache(data).mkdir(parents=True, exist_ok=True)
+    with open(mp.PS4_BUILD / "warm-up.log", "w") as log:
+        game = subprocess.Popen([str(mp.PS4_BUILD / mp.EXE)], cwd=data, env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            game.wait(WARM_UP_SECONDS)
+        except subprocess.TimeoutExpired:
+            game.terminate()
+            try:
+                game.wait(10)
+            except subprocess.TimeoutExpired:
+                game.kill()
+                game.wait()
+
+
+def prepare_switch(data, folder):
+    built = data / "built.txt"
+    exe = data / "build" / mp.EXE
+    if built.exists() and exe.exists() and built.read_text() == stamp([folder]):
+        progress.stage(1.0, 1.0, "Already built")
+        return
+    use_data_folder(data)
+    if built.exists():
+        built.unlink()
+    check_tools(switch=True)
+
+    progress.stage(0.01, 0.03, "Copying the game's source")
+    decomp = copy_decomp(data, "switch")
+
+    progress.stage(0.03, 0.04, "Linking your archives")
+    link_archives([folder])
+
+    progress.stage(0.04, 0.15, "Reading the game data from your copy's program")
+    switch_game_data(decomp, folder)
+
+    fresh_build("switch")
+    progress.stage(0.15, 0.92, "Building the game")
+    if not (mp.run(switch_configure(decomp, folder)) and mp.run(["cmake", "--build", mp.PS4_BUILD])) \
+            or not exe.exists():
+        raise Stop("The build failed: the lines above say why.")
+    (mp.PS4_BUILD / SWITCH_MARK).write_text(folder + "\n")
+
+    progress.stage(0.92, 0.99, "Meeting and translating the game's first shaders")
+    warm_up(data)
+    if not translate_shaders(data):
+        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    built.write_text(stamp([folder]))
+    progress.stage(1.0, 1.0, "Ready to play")
+
+
 # --- the steps -----------------------------------------------------------------------------
 
 def release_text():
@@ -298,12 +473,14 @@ def decomp_source():
     return found
 
 
-def copy_decomp(data):
-    """The decomp, copied into the data folder once per release: its game data is generated
-    inside it, and the release's own folder is replaced by each update."""
+def copy_decomp(data, kind="ps4"):
+    """The decomp, copied into the data folder once per release and kind of copy (`ps4` or
+    `switch`): its game data is generated inside it, differently for each kind, and the
+    release's own folder is replaced by each update."""
     target = data / "decomp"
     marker = target / ".release"
-    if marker.exists() and marker.read_text() == release_text() + "\n":
+    wanted = f"{release_text()}\n{kind}\n"
+    if marker.exists() and marker.read_text() == wanted:
         return target
     source = decomp_source()
     say(f"Copying the decomp from {source} to {target}.")
@@ -318,8 +495,21 @@ def copy_decomp(data):
                 shutil.copy2(source / name, target / name)
     else:
         shutil.copytree(source, target, symlinks=True)
-    marker.write_text(release_text() + "\n")
+    marker.write_text(wanted)
     return target
+
+
+def fresh_build(kind):
+    """A new release, or the other kind of copy, builds afresh. The release's files keep the
+    zip's fixed date (make_release.py), older than the last build's objects, so Ninja would not
+    see what changed; and a PS4 build's settings are not a Switch build's."""
+    mark = mp.PS4_BUILD / ".release"
+    wanted = f"{release_text()}\n{kind}\n"
+    if mp.PS4_BUILD.exists() and not (mark.exists() and mark.read_text() == wanted):
+        say(f"A new release or copy: building afresh in {mp.PS4_BUILD}.")
+        shutil.rmtree(mp.PS4_BUILD)
+    mp.PS4_BUILD.mkdir(parents=True, exist_ok=True)
+    mark.write_text(wanted)
 
 
 def game_data(decomp, folders):
@@ -340,39 +530,30 @@ def game_data(decomp, folders):
         raise Stop("Could not make the game data from your copy: the lines above say why.")
 
 
-def prepare(args):
-    data = pathlib.Path(args.data).resolve()
-    data.mkdir(parents=True, exist_ok=True)
-    progress.stage(0.0, 0.01, "Checking your PS4 copy")
-    folders = copy_folders(args.game, args.update)
-    built = data / "built.txt"
-    exe = data / "build" / mp.EXE
-    if built.exists() and exe.exists() and built.read_text() == stamp(folders):
-        progress.stage(1.0, 1.0, "Already built")
-        return
-
-    # Where tools/mods.py's PS4 steps put things: all in the data folder.
+def use_data_folder(data):
+    """Where tools/mods.py's steps put things: all in the data folder."""
     mp.PS4_BUILD = data / "build"
     mp.PS4_WORK = data / "work"
     mp.PS4_SAVE = data / "saves"
     mp.PS4_DEFAULT_PACK = data / "pack"
     if IN_RELEASE:
         mp.PS4SHADER_BUILD = TOOLCHAIN / "ps4shader"
-    if built.exists():
-        built.unlink()
 
+
+def check_tools(switch=False):
     compiler = apple_compiler() if mp.HOST == "macos" else None
     if compiler:
         raise Stop(f"This Mac needs {compiler}.")
-    missing = missing_tools()
+    missing = missing_tools(switch)
     if missing:
         raise Stop("Missing: " + ", ".join(missing) + ". " + (
             "The release is incomplete: download it again." if IN_RELEASE else "Install them, then run this again."))
 
-    progress.stage(0.01, 0.03, "Copying the game's source")
-    mp.PS4_DECOMP = copy_decomp(data)
 
-    progress.stage(0.03, 0.05, "Linking your archives")
+def link_archives(folders):
+    """The game folder (work/game) holding the copy's archives: links, or a list of their paths
+    (tools/ps4/ps4game.py). A Switch copy's romfs has the same CPKs and Update/CPKs as a PS4
+    copy's folders, so it is linked the same way."""
     mp.PS4_WORK.mkdir(parents=True, exist_ok=True)
     linking = [sys.executable, ROOT / "tools" / "ps4" / "ps4game.py"]
     for folder in folders:
@@ -384,17 +565,36 @@ def prepare(args):
     if not mp.run(linking + ["--out", mp.PS4_WORK / "game"]):
         raise Stop("Could not set up the game folder: the lines above say why.")
 
+
+def prepare(args):
+    data = pathlib.Path(args.data).resolve()
+    data.mkdir(parents=True, exist_ok=True)
+    progress.stage(0.0, 0.01, "Checking your copy")
+    switch = switch_copy(args.game, args.update)
+    if switch:
+        return prepare_switch(data, switch)
+    folders = copy_folders(args.game, args.update)
+    built = data / "built.txt"
+    exe = data / "build" / mp.EXE
+    if built.exists() and exe.exists() and built.read_text() == stamp(folders):
+        progress.stage(1.0, 1.0, "Already built")
+        return
+
+    use_data_folder(data)
+    if built.exists():
+        built.unlink()
+    check_tools()
+
+    progress.stage(0.01, 0.03, "Copying the game's source")
+    mp.PS4_DECOMP = copy_decomp(data)
+
+    progress.stage(0.03, 0.05, "Linking your archives")
+    link_archives(folders)
+
     progress.stage(0.05, 0.10, "Reading the game data from your copy")
     game_data(mp.PS4_DECOMP, folders)
 
-    # A new release builds afresh. Its files keep the zip's fixed date (make_release.py), older
-    # than the last build's objects, so Ninja would not see what changed.
-    release_mark = mp.PS4_BUILD / ".release"
-    if mp.PS4_BUILD.exists() and not (release_mark.exists() and release_mark.read_text() == release_text() + "\n"):
-        say(f"A new release: building afresh in {mp.PS4_BUILD}.")
-        shutil.rmtree(mp.PS4_BUILD)
-    mp.PS4_BUILD.mkdir(parents=True, exist_ok=True)
-    release_mark.write_text(release_text() + "\n")
+    fresh_build("ps4")
 
     values = cmake_values()
     pack = mp.PS4_DEFAULT_PACK
@@ -436,15 +636,25 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--prepare", action="store_true", help="build the game (the only thing this does)")
-    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242 or CUSA00433)")
+    ap.add_argument("--prepare", action="store_true", help="build the game")
+    ap.add_argument("--shaders", action="store_true",
+                    help="a Switch build: translate the shaders the game met since the last time (the program "
+                         "runs this before each start)")
+    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242 or CUSA00433), or the folder you "
+                                   "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/)")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")
     args = ap.parse_args()
-    if not args.prepare:
-        ap.error("only --prepare is handled here; NSD3Recomp.exe starts the game")
+    if not (args.prepare or args.shaders):
+        ap.error("only --prepare and --shaders are handled here; NSD3Recomp.exe starts the game")
     args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
+    if args.shaders:
+        data = pathlib.Path(args.data).resolve()
+        if not (data / "build" / SWITCH_MARK).exists():
+            return 0
+        use_data_folder(data)
+        return 0 if translate_shaders(data) else 1
     started = time.monotonic()
     try:
         prepare(args)
