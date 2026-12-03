@@ -32,7 +32,7 @@ compile to the exact original instructions. Neither of these is translated machi
 | Your copy | How to get it running |
 |---|---|
 | **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | Build it on your computer from this repository with the setup page: [Getting the game files](#getting-the-game-files), then [the easy way](#the-easy-way). On macOS the page installs what it needs; on Windows and Linux you install the build tools first. The ready-made releases and RecompLauncher don't take a Switch copy yet. |
-| **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`), with its update to 2.7.7 | Download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) for Windows, Linux or the Steam Deck, or install it from [RecompLauncher](https://recomplauncher.com/game/nsd3recomp). [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide. |
+| **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`), with its update to 2.7.7 | Download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) for Windows, Linux, the Steam Deck or a Mac with Apple silicon, or install it from [RecompLauncher](https://recomplauncher.com/game/nsd3recomp). [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide. |
 
 Only the game updated to 2.7.7 is needed. An older 2.6.2 cartridge dump is not.
 
@@ -261,14 +261,15 @@ decomp checkout).
 
 ## Setup
 
-### Releases: Windows, Linux and the Steam Deck (PS4 copy)
+### Releases: Windows, Linux, the Steam Deck and macOS (PS4 copy)
 
 **Players: [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide**, for Windows, Linux
 and the Steam Deck.
 
 Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) has a portable
-`NSD3Recomp-<version>-windows-x64.zip` and `NSD3Recomp-<version>-linux-x64.tar.xz` (the same
-Linux folder also comes as `NSD3Recomp-<version>-linux-x64.AppImage`). They hold
+`NSD3Recomp-<version>-windows-x64.zip`, `NSD3Recomp-<version>-linux-x64.tar.xz` (the same
+Linux folder also comes as `NSD3Recomp-<version>-linux-x64.AppImage`) and
+`NSD3Recomp-<version>-macos-arm64.zip`. They hold
 no game files and no built game: they hold this repository's and the decomp's source, every
 tool the build needs (compiler, CMake, Python, FFmpeg, the shader translator; THIRD-PARTY.txt
 lists them and their licences), and one program, `NSD3Recomp.exe` or `NSD3Recomp.sh`. Its setup
@@ -285,11 +286,15 @@ installing, and nothing is downloaded while it sets up.
 - **By itself on Linux or the Steam Deck**: unpack it and start `NSD3Recomp.sh`. The first
   time, it asks for your two folders and sets up; then it plays. On the Deck, add it to Steam
   as a non-Steam game to play in Gaming Mode.
+- **By itself on macOS** (Apple silicon, macOS 14 or newer): install Apple's Command Line Tools
+  (`xcode-select --install`), which bring the compiler; the release can't ship Apple's. Unzip
+  it, clear the downloaded-file mark with `xattr -dr com.apple.quarantine` on its folder, and
+  double-click `NSD3Recomp.command`. Its README.txt has the steps.
 
 The first setup converts your copy (about 30 GB) and compiles the game: minutes on a fast PC, an
 hour or more on a slow one. Everything it makes is in `recompdata\` (saves in
 `recompdata\saves`, the game's output in `recompdata\logs`). `tools/release/` makes the
-archives (`make_release.py` and `make_release_linux.py`, run by
+archives (`make_release.py`, `make_release_linux.py` and `make_release_macos.py`, run by
 `.github/workflows/release.yml` for each `v*` tag), and `tools/release.py` is the setup step.
 
 ### The easy way
@@ -375,7 +380,7 @@ and run it again. Repeat when a new area shows missing objects.
 
 ### Windows tools
 
-The [Windows release](#releases-windows-linux-and-the-steam-deck-ps4-copy) carries all of these. To build from a checkout
+The [Windows release](#releases-windows-linux-the-steam-deck-and-macos-ps4-copy) carries all of these. To build from a checkout
 (with the page or by hand), put them in `build\win-tools\`, which git ignores. The page, the Mods
 page and CMake look there; the same tools on `PATH` work too. These are the versions the release
 ships:

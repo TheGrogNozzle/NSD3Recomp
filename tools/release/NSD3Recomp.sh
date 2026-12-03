@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# NSD3Recomp.sh: the program the Linux release's players start (tools/release/make_release_linux.py),
-# as NSD3Recomp.exe (tools/release/launcher.c) is on Windows.
+# NSD3Recomp.sh: the program the Linux and macOS releases' players start
+# (tools/release/make_release_linux.py, make_release_macos.py), as NSD3Recomp.exe
+# (tools/release/launcher.c) is on Windows. On macOS, NSD3Recomp.command runs it in Terminal.
 #
 #   ./NSD3Recomp.sh --prepare --game=<PS4 game folder> [--update=<folder>] [--data=<folder>]
 #       builds the game from the player's copy: runs tools/release.py with the release's Python,
@@ -60,6 +61,8 @@ pick_folder() {
         in_terminal || return 1
         printf '\n%s\n> ' "$1" >&2
         IFS= read -r answer || return 1
+        # A folder dragged into Terminal comes as /path/with\ spaces and a space after it.
+        answer=$(printf '%s' "$answer" | sed 's/[[:space:]]*$//; s/\\\(.\)/\1/g')
         answer=$(printf '%s' "$answer" | sed "s/^[\"']//; s/[\"']$//; s/^~/$(printf '%s' "$HOME" | sed 's/[\/&]/\\&/g')/")
         [ -n "$answer" ] && printf '%s\n' "$answer"
     elif command -v zenity >/dev/null 2>&1; then

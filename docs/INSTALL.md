@@ -1,7 +1,8 @@
 # Installing Diablo III (NSD3Recomp)
 
-This page is for players. It installs the game on **Windows**, **Linux** or a **Steam Deck**
-from your own PS4 copy, with no programming tools to install and no command line needed.
+This page is for players. It installs the game on **Windows**, **Linux**, a **Steam Deck** or a
+**Mac** with Apple silicon from your own PS4 copy, with no programming tools to install (on a
+Mac, only Apple's free Command Line Tools) and no command line needed.
 (Building from the source instead, or from a Switch dump, is in the [README](../README.md#setup).)
 
 **Status: experimental.** Windows has been played from start to the first areas. Linux and the
@@ -13,6 +14,7 @@ yet on a real Steam Deck ([What has been tested](#what-has-been-tested)).
 - [Windows](#windows)
 - [Linux](#linux)
 - [Steam Deck](#steam-deck)
+- [macOS](#macos)
 - [With RecompLauncher](#with-recomplauncher)
 - [Playing](#playing)
 - [Where your files are](#where-your-files-are)
@@ -151,6 +153,33 @@ The picture keeps the game's 16:9 shape on the Deck's 16:10 screen, with thin bl
 above and below. The Deck's frame-rate limit and TDP settings in the quick-access menu (the
 **...** button) work as for any game.
 
+## macOS
+
+For a Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer.
+
+1. Install Apple's **Command Line Tools**, which bring the compiler and the macOS SDK (the
+   release can't ship Apple's): open Terminal, run `xcode-select --install`, and follow the
+   window that opens. If you have them already, keep them up to date in System Settings >
+   General > Software Update: setup needs Apple clang 17 or newer and says so if yours is older.
+2. From the [releases page](https://github.com/loremipsum1077/NSD3Recomp/releases), download
+   `NSD3Recomp-<version>-macos-arm64.zip` and unzip it where it will stay.
+3. macOS marks every file of a downloaded zip as from the internet, and would then refuse to
+   run the build tools inside it one at a time. Clear that mark on the folder once: in
+   Terminal, type `xattr -dr com.apple.quarantine ` (with the space), drag the folder onto the
+   window, and press Return.
+4. Double-click **`NSD3Recomp.command`**. It opens in Terminal and asks for your **PS4 game
+   folder** and its **update folder** (drag each folder onto the window and press Return),
+   then sets up. When setup finishes, the game starts. From then on, `NSD3Recomp.command`
+   plays it.
+
+From Terminal you can give the folders yourself:
+
+```sh
+./NSD3Recomp.sh --prepare --game=/path/to/CUSA00242 --update=/path/to/CUSA00242-patch
+```
+
+The game draws with Metal and carries SDL inside it, so nothing else needs installing.
+
 ## With RecompLauncher
 
 [RecompLauncher](https://recomplauncher.com) installs and updates releases for you on
@@ -256,3 +285,8 @@ with your system, graphics card, the release's `release.txt`, and `recompdata/lo
   Mesa's software Vulkan driver. The game needs glibc 2.35 and links only SDL2 and the C
   library. Not yet played on a real GPU under Linux.
 - **Steam Deck**: not yet tested on a real Deck. Reports are welcome.
+- **macOS, Apple silicon**: the release, unzipped and run with only the system's own tools and
+  Apple's Command Line Tools on the path: the setup built the game and converted the PS4 copy
+  in 11 minutes, and the game drew its title screen with the PS4 shaders through Metal. Not
+  yet tested: a download marked as from the internet (Gatekeeper), and Apple clang older than
+  version 21.

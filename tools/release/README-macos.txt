@@ -1,0 +1,82 @@
+Diablo III (NSD3Recomp) for macOS
+=================================
+
+This folder builds Diablo III on your Mac from your own PS4 copy, then plays it. Nothing from
+the game is in it: the game is compiled here from source, with the game data read from your
+copy. https://github.com/loremipsum1077/NSD3Recomp has the details.
+
+What you need
+-------------
+- A Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer.
+- Apple's Command Line Tools, which bring the compiler and the macOS SDK. If you don't have
+  them, open Terminal and run:
+
+      xcode-select --install
+
+  and follow the window that opens. If you already have them, keep them up to date in
+  System Settings > General > Software Update: the build needs Apple clang 17 or newer.
+- Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242, or the
+  European CUSA00433, not tested yet), dumped from your own console: the game folder and its
+  update to game version 2.7.7 (update 1.47 for CUSA00242).
+- About 45 GB free on the drive this folder is on.
+
+Everything else the build needs is in toolchain/.
+
+With RecompLauncher
+-------------------
+Install it from RecompLauncher, pick your PS4 game folder and its update folder, and press
+Set Up. Pick the CUSA00242 (or CUSA00433) folder itself as the game. You can leave the update
+out when it sits beside the game as CUSA00242-patch, or is already copied into the game
+folder. The first setup takes from a few minutes to an hour or more. Then press Play.
+
+Without it
+----------
+1. Unzip this folder where it will stay, for example in your Games folder.
+2. macOS marks every file of a downloaded zip as from the internet, and then refuses to run
+   the programs in toolchain/ one by one. Clear that mark on this folder once, in Terminal
+   (type the first part, then drag the folder onto the Terminal window and press Return):
+
+       xattr -dr com.apple.quarantine /path/to/NSD3Recomp-<version>
+
+3. Double-click NSD3Recomp.command. It opens in Terminal and asks for your PS4 game folder
+   and its update folder (drag each folder onto the window and press Return). It doesn't ask
+   for the update when it sits beside the game as CUSA00242-patch, or is already copied into
+   the game folder. Then it builds the game; when it is done the game starts.
+4. From then on, NSD3Recomp.command plays it.
+
+From Terminal you can also give the folders yourself:
+
+    ./NSD3Recomp.sh --prepare --game=/path/to/CUSA00242 --update=/path/to/CUSA00242-patch
+
+Where things go
+---------------
+Everything the setup and the game make is in recompdata/ here (or RecompLauncher's own data
+folder):
+
+    recompdata/saves/   your saves, and mods.txt (the Mods menu's choices)
+    recompdata/logs/    the game's output (d3.log) and the setup's (setup.log), for bug reports
+    recompdata/pack/    the files converted from your copy (about 30 GB)
+    recompdata/build/   the built game
+    recompdata/cache/   the game's translated shaders, made as it plays
+
+Deleting recompdata/ resets the install: the next start sets it up from the beginning.
+
+Keep your PS4 copy where it is: the game reads its archives from there.
+
+Playing together on a network
+-----------------------------
+Up to four players on one home network (or a VPN between friends) can play together, each on
+their own computer with their own release and saves. In the game, every player opens Network
+Settings and picks Local Communication. The first time, macOS asks whether to let the game
+accept incoming connections: allow it. Play this way only on networks you trust: the game's
+own traffic is encrypted, but finding and joining games is not. The details are in
+docs/LAN-COOP.md at https://github.com/loremipsum1077/NSD3Recomp.
+
+Mods
+----
+In a game, the pause menu's Mods entry (or F8).
+
+Licenses
+--------
+NSD3Recomp is GPL-3.0-or-later (LICENSE.txt). THIRD-PARTY.txt lists each tool in toolchain/,
+its license and its source.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The release's setup step: builds the game from the player's own PS4 copy, with no window.
 
-The release (tools/release/make_release.py for Windows, make_release_linux.py for Linux) ships
+The release (tools/release/make_release.py for Windows, make_release_linux.py for Linux,
+make_release_macos.py for macOS) ships
 this repository's and the decomp's source, every tool the build needs, and one program,
 NSD3Recomp.exe (tools/release/launcher.c) or NSD3Recomp.sh (tools/release/NSD3Recomp.sh). That
 program runs this file for its setup step and starts the built game otherwise:
@@ -12,7 +13,7 @@ which runs
 
     <release>/toolchain/python/python.exe <release>/src/recomp/tools/release.py --prepare ...
 
-(on Linux, ./NSD3Recomp.sh and toolchain/python/bin/python3).
+(on Linux and macOS, ./NSD3Recomp.sh and toolchain/python/bin/python3).
 
 It does every step of docs/PS4-ONLY.md, as the Mods page's PS4 build does (tools/mods.py's
 build("ps4")), with everything it makes in the data folder: RecompLauncher's {data}
@@ -177,10 +178,30 @@ def cmake_values():
     headers = TOOLCHAIN / "vulkan-headers" / "include"
     if headers.is_dir():
         values["D3_VULKAN_INCLUDE"] = str(headers)
-    # The Linux release's libc++ (tools/release/make_release_linux.py), linked into the game.
+    # The Linux and macOS releases' libc++ (make_release_linux.py, make_release_macos.py),
+    # linked into the game.
     if (TOOLCHAIN / "llvm" / "include" / "c++" / "v1").is_dir():
         values["D3_LIBCXX_ROOT"] = str(TOOLCHAIN / "llvm")
     return values
+
+
+# The oldest Apple clang the macOS release's libc++ (LLVM 22's, tools/release/make_release_macos.py)
+# builds with: Xcode 16.3's Command Line Tools.
+MIN_APPLE_CLANG = 17
+
+
+def apple_compiler():
+    """macOS: None when Apple's Command Line Tools are there and new enough, else what to do."""
+    found = subprocess.run(["xcrun", "--find", "clang"], capture_output=True, text=True)
+    if found.returncode != 0:
+        return ("Apple's Command Line Tools (the compiler and the macOS SDK): run xcode-select --install "
+                "in Terminal, then set up again")
+    version = subprocess.run([found.stdout.strip(), "--version"], capture_output=True, text=True).stdout
+    match = re.search(r"Apple clang version (\d+)", version)
+    if IN_RELEASE and match and int(match.group(1)) < MIN_APPLE_CLANG:
+        return (f"newer Command Line Tools (yours have Apple clang {match.group(1)}; the build needs "
+                f"{MIN_APPLE_CLANG} or newer): update them in System Settings > General > Software Update")
+    return None
 
 
 def missing_tools():
@@ -340,6 +361,9 @@ def prepare(args):
     if built.exists():
         built.unlink()
 
+    compiler = apple_compiler() if mp.HOST == "macos" else None
+    if compiler:
+        raise Stop(f"This Mac needs {compiler}.")
     missing = missing_tools()
     if missing:
         raise Stop("Missing: " + ", ".join(missing) + ". " + (
