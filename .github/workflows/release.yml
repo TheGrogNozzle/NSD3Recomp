@@ -36,7 +36,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: NSD3Recomp
 
@@ -53,7 +53,7 @@ jobs:
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
@@ -78,7 +78,7 @@ jobs:
           echo "$out"
           [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release
           path: dist/*
@@ -88,7 +88,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: NSD3Recomp
 
@@ -104,7 +104,7 @@ jobs:
           git clone --filter=blob:none https://github.com/loremipsum1077/NSDiablo3Decomp NSDiablo3Decomp
           git -C NSDiablo3Decomp checkout --detach "$ref"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
@@ -155,7 +155,7 @@ jobs:
           echo "$out"
           [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux
           path: dist/*
@@ -166,7 +166,7 @@ jobs:
     needs: [windows, linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
