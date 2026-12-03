@@ -4,6 +4,7 @@
 //   MountRom       -> <game>/romfs          (read-only game data)
 //   MountSaveData  -> the save folder       (see SaveRoot below)
 // Mount names the game invents map to whatever folder they were mounted on.
+#include "host/startup.h"
 #include "nn/nn_types.h"
 
 #include <dirent.h>
@@ -15,6 +16,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <map>
 #include <mutex>
 #include <string>
@@ -304,7 +306,10 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     {
         return NotMounted();
     }
+    d3_startup_keepalive();
+    const auto began = std::chrono::steady_clock::now();
     int fd = open(host.c_str(), ((mode & 2) ? O_RDWR : O_RDONLY) | O_BINARY);
+    d3_startup_add(D3_STARTUP_OPENS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(), 0);
     // D3_FS_TRACE=1 lists every file the game opens, and which ones were not there.
     static const bool trace = getenv("D3_FS_TRACE") != nullptr;
     if (trace)
@@ -356,6 +361,8 @@ Result GetFileSize(long * out, FileHandle file)
 
 Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer, unsigned long size)
 {
+    d3_startup_keepalive();
+    const auto began = std::chrono::steady_clock::now();
     size_t done = 0;
     while (done < size)
     {
@@ -382,6 +389,8 @@ Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer
             }
         }
     }
+    d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                   static_cast<long long>(done));
     *out = done;
     return ResultSuccess();
 }

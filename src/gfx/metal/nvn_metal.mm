@@ -22,6 +22,7 @@
 // draws that are not indexed. D3_METAL_STATS=1 prints what was drawn and skipped.
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
+#include "host/startup.h"
 #include "host/window.h"
 
 #include <unordered_map>
@@ -1238,8 +1239,11 @@ id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBy
     if (source)
     {
         NSError * error = nil;
+        d3_startup_keepalive();
+        const double compileBegan = d3_startup_seconds();
         id<MTLLibrary> library = [g_device newLibraryWithSource:source options:nil error:&error];
         function = [library newFunctionWithName:*stage ? @"d3_fragment" : @"d3_vertex"];
+        d3_startup_add(D3_STARTUP_SHADERS, d3_startup_seconds() - compileBegan, 0);
         if (!function)
         {
             fprintf(stderr, "metal: translated shader %016llx does not compile: %s\n", hash, error.localizedDescription.UTF8String);
@@ -1317,8 +1321,11 @@ id<MTLFunction> Ps4FunctionFor(uint64_t hash, int stage, Ps4Info * info)
     if (source)
     {
         NSError * error = nil;
+        d3_startup_keepalive();
+        const double compileBegan = d3_startup_seconds();
         id<MTLLibrary> library = [g_device newLibraryWithSource:source options:nil error:&error];
         function = [library newFunctionWithName:stage ? @"d3_fragment" : @"d3_vertex"];
+        d3_startup_add(D3_STARTUP_SHADERS, d3_startup_seconds() - compileBegan, 0);
         if (!function)
         {
             fprintf(stderr, "metal: PS4 shader %016llx does not compile: %s\n", hash, error.localizedDescription.UTF8String);
@@ -1768,7 +1775,10 @@ id<MTLRenderPipelineState> Pipeline()
         }
     }
     NSError * error = nil;
+    d3_startup_keepalive();
+    const double pipelineBegan = d3_startup_seconds();
     id<MTLRenderPipelineState> state = ok ? [g_device newRenderPipelineStateWithDescriptor:d error:&error] : nil;
+    d3_startup_add(D3_STARTUP_PIPELINES, d3_startup_seconds() - pipelineBegan, 0);
     if (ok && !state)
     {
         static int shown;
@@ -3047,6 +3057,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             [pass endEncoding];
             [Commands() presentDrawable:drawable];
+            d3_startup_frame();
         }
         id<MTLCommandBuffer> done = g_commands;
         g_commands = nil;
@@ -3084,6 +3095,9 @@ extern "C" void d3_scene_filters(const D3SceneFilters * filters)
         SceneFilters(*filters);
     }
 }
+
+// No loading screen yet (host/startup.h): the window stays as it is until the first frame.
+extern "C" void d3_loading_frame(double) {}
 
 extern "C" void d3_set_upscale(int on)
 {

@@ -1,6 +1,7 @@
 // nn::oe: how the console is being used (docked or handheld, focus, exit requests).
 // The port presents itself as a docked console that always has focus.
 #include <unistd.h>
+#include "host/startup.h"
 #include "host/window.h"
 #include "nn/hid/hid_host.h"
 #include "nn/nn_types.h"
@@ -143,6 +144,7 @@ bool TryPopNotificationMessage(unsigned int * message)
         return false;
     }
     int quit = d3_window_pump() || g_exitWanted;
+    d3_startup_pumped();
     d3_hid_poll();
     if (quit && !exitSent)
     {

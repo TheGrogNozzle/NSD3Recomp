@@ -3,6 +3,7 @@
 #include "compat/d3_mod_settings.h"
 #include "nvn_null.h"
 
+#include "host/startup.h"
 #include "host/window.h"
 #include "nn/nn_types.h"
 
@@ -410,7 +411,9 @@ Result OpenDefaultDisplay(Display ** out)
 
 Result CreateLayer(Layer ** out, Display *)
 {
+    d3_startup_mark("opening the window");
     d3_window_create();
+    d3_startup_mark("the window is open");
     *out = reinterpret_cast<Layer *>(&g_layer);
     return ResultSuccess();
 }

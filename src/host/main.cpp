@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include "startup.h"
 #ifdef D3_NO_SWITCH
 #include <fstream>
 #include <string>
@@ -85,6 +86,9 @@ static bool prepare_desktop_save()
 
 int main(int argc, char ** argv)
 {
+#ifdef D3_WITH_GAME
+    d3_startup_begin();
+#endif
     fs::path game = D3_DEFAULT_GAME_DIR;
     if (const char * env = std::getenv("D3_GAME_DIR"))
     {
@@ -126,7 +130,9 @@ int main(int argc, char ** argv)
 #ifdef D3_WITH_GAME
     // Arguments are passed through to the game, as the Switch's host tools do.
     d3_set_host_args(argc, argv);
+    d3_startup_mark("the game's early setup");
     nninitStartup();
+    d3_startup_mark("the game's main");
     nnMain();
     return 0;
 #else

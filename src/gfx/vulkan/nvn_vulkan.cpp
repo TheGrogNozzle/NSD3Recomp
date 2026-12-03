@@ -20,6 +20,7 @@
 // which the do-nothing driver (../null/nvn_null.cpp) looks for.
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
+#include "host/startup.h"
 #include "host/window.h"
 
 #define VK_NO_PROTOTYPES
@@ -1372,6 +1373,32 @@ bool ReadFile(const std::string & path, std::vector<char> & out)
     return got == out.size();
 }
 
+// Shader modules and pipelines are made on the first draw that needs them, so many in
+// the first seconds: each is timed for the startup log, and the window is kept answering
+// Windows meanwhile (host/startup.h).
+double SecondsSince(std::chrono::steady_clock::time_point began)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+}
+
+VkResult MakeShaderModule(const VkShaderModuleCreateInfo * ci, VkShaderModule * out)
+{
+    d3_startup_keepalive();
+    const auto began = std::chrono::steady_clock::now();
+    VkResult r = vkCreateShaderModule(g_device, ci, nullptr, out);
+    d3_startup_add(D3_STARTUP_SHADERS, SecondsSince(began), 0);
+    return r;
+}
+
+VkResult MakePipeline(const VkGraphicsPipelineCreateInfo * gp, VkPipeline * out)
+{
+    d3_startup_keepalive();
+    const auto began = std::chrono::steady_clock::now();
+    VkResult r = vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1, gp, nullptr, out);
+    d3_startup_add(D3_STARTUP_PIPELINES, SecondsSince(began), 0);
+    return r;
+}
+
 // "// d3: stage=v inputs=0f,1i cbufs=1,3 textures=0:2d" (tools/shader_translate.py)
 void ParseInterface(const std::vector<char> & glsl, Shader * s)
 {
@@ -1463,7 +1490,7 @@ Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int 
         s->stage = *stage;
         s->hash = hash;
         ParseInterface(glsl, s);
-        if (vkCreateShaderModule(g_device, &ci, nullptr, &s->module) != VK_SUCCESS)
+        if (MakeShaderModule(&ci, &s->module) != VK_SUCCESS)
         {
             fprintf(stderr, "vulkan: shader %s does not load\n", name);
             delete s;
@@ -1606,7 +1633,7 @@ Shader * Ps4ShaderFor(uint64_t hash, int stage)
         VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         ci.codeSize = spv.size();
         ci.pCode = reinterpret_cast<const uint32_t *>(spv.data());
-        if (vkCreateShaderModule(g_device, &ci, nullptr, &s->module) != VK_SUCCESS)
+        if (MakeShaderModule(&ci, &s->module) != VK_SUCCESS)
         {
             fprintf(stderr, "vulkan: PS4 shader %s does not load\n", name);
             delete s;
@@ -2090,7 +2117,7 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     gp.pColorBlendState = &cbs;
     gp.pDynamicState = &dy;
     gp.layout = p->layout;
-    if (vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1, &gp, nullptr, &p->pipeline) != VK_SUCCESS)
+    if (MakePipeline(&gp, &p->pipeline) != VK_SUCCESS)
     {
         static int shown;
         if (shown++ < 12)
@@ -2787,6 +2814,106 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
     vkCmdCopyBufferToImage(cb, s_buffer.buffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 }
 
+// ---- the loading screen ----
+
+// Until the game shows its first frame (some seconds; longer on a first start), the window
+// shows a dark screen with a bar whose bright part sweeps across it, so that it is plain
+// the game is starting. The host calls d3_loading_frame from the main thread while the
+// game is busy (host/startup.h). Like the frame-rate counter it is copied into the
+// window's image, so it needs no shader. It has its own command buffer and semaphores, and
+// is skipped while the render thread holds the driver.
+void LoadingFrame(double seconds)
+{
+    std::unique_lock<std::recursive_mutex> lock(g_lock, std::try_to_lock);
+    if (!lock.owns_lock() || !g_device || !g_swapchain || g_framesPresented)
+    {
+        return;
+    }
+    static VkCommandBuffer s_cmd;
+    static VkSemaphore s_acquired, s_rendered;
+    static HostBuffer s_buffer;
+    if (!s_cmd)
+    {
+        s_cmd = NewCommandBuffer();
+        VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        vkCreateSemaphore(g_device, &sci, nullptr, &s_acquired);
+        vkCreateSemaphore(g_device, &sci, nullptr, &s_rendered);
+    }
+    // The bar: a quarter of the window wide, low in the middle; a dim track with a thin
+    // edge, and a bright part a quarter of its length that crosses it every two seconds.
+    const int width = static_cast<int>(g_swapExtent.width), height = static_cast<int>(g_swapExtent.height);
+    const int w = std::max(width / 4, 16), h = std::max(height / 160, 4);
+    const int x = (width - w) / 2, y = height * 4 / 5;
+    const bool bgra = g_swapFormat == VK_FORMAT_B8G8R8A8_UNORM || g_swapFormat == VK_FORMAT_B8G8R8A8_SRGB;
+    const uint8_t edge[4] = {70, 70, 70, 255}, track[4] = {28, 28, 28, 255},
+                  bright[4] = {bgra ? uint8_t(60) : uint8_t(214), 150, bgra ? uint8_t(214) : uint8_t(60), 255};
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * 4;
+    if (y + h > height || (s_buffer.size < bytes && !MakeHostBuffer(s_buffer, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT)))
+    {
+        return;
+    }
+    const int part = w / 4;
+    const int from = static_cast<int>(fmod(seconds / 2.0, 1.0) * (w + part)) - part;
+    for (int py = 0; py < h; py++)
+    {
+        for (int px = 0; px < w; px++)
+        {
+            const bool border = px == 0 || py == 0 || px == w - 1 || py == h - 1;
+            const uint8_t * c = border ? edge : (px >= from && px < from + part) ? bright : track;
+            memcpy(s_buffer.mapped + (static_cast<size_t>(py) * w + px) * 4, c, 4);
+        }
+    }
+    uint32_t imageIndex = 0;
+    VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, 0, s_acquired, VK_NULL_HANDLE, &imageIndex);
+    if (r == VK_ERROR_OUT_OF_DATE_KHR)
+    {
+        vkDeviceWaitIdle(g_device);
+        MakeSwapchain();
+        return;
+    }
+    if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR)
+    {
+        return;     // no image free yet (VK_NOT_READY): next time
+    }
+    VkCommandBuffer cb = s_cmd;
+    Begin(cb);
+    VkImage target = g_swapImages[imageIndex];
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkClearColorValue black = {};
+    VkImageSubresourceRange all = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &all);
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy c = {};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageOffset = {x, y, 0};
+    c.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+    vkCmdCopyBufferToImage(cb, s_buffer.buffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    vkEndCommandBuffer(cb);
+    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+    VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    si.waitSemaphoreCount = 1;
+    si.pWaitSemaphores = &s_acquired;
+    si.pWaitDstStageMask = &waitStage;
+    si.commandBufferCount = 1;
+    si.pCommandBuffers = &cb;
+    si.signalSemaphoreCount = 1;
+    si.pSignalSemaphores = &s_rendered;
+    vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
+    VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+    pi.waitSemaphoreCount = 1;
+    pi.pWaitSemaphores = &s_rendered;
+    pi.swapchainCount = 1;
+    pi.pSwapchains = &g_swapchain;
+    pi.pImageIndices = &imageIndex;
+    r = vkQueuePresentKHR(g_queue, &pi);
+    vkQueueWaitIdle(g_queue);       // the command buffer and the bar's buffer are reused
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
+    {
+        MakeSwapchain();
+    }
+}
+
 void PresentTexture(void * queue, WindowDesc * window, int index)
 {
     static double s_lastPresented = 0, s_lastGpu = 0;
@@ -2895,6 +3022,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
                 MakeSwapchain();
             }
             g_framesPresented++;
+            d3_startup_frame();
         }
         SubmitAndWait();        // whatever is left (or the whole frame when nothing was shown)
     }
@@ -3147,6 +3275,7 @@ bool Start()
     fprintf(stderr, "vulkan: %s (Vulkan %u.%u), vsync %s, shader cache %s\n", g_gpuProps.deviceName,
             VK_API_VERSION_MAJOR(g_gpuProps.apiVersion), VK_API_VERSION_MINOR(g_gpuProps.apiVersion), d3_vsync() ? "on" : "off",
             CacheFolder().c_str());
+    d3_startup_mark("the Vulkan device is ready");
     return true;
 }
 
@@ -3253,6 +3382,7 @@ extern "C" unsigned d3_frames_presented(void) { return g_framesPresented; }
 extern "C" int d3_image_stitch(const char *, const char * const *, int, int, int, int, float) { return 0; }
 extern "C" void d3_scene_filters(const void *) {}
 extern "C" void d3_set_upscale(int) {}
+extern "C" void d3_loading_frame(double seconds) { LoadingFrame(seconds); }
 extern "C" void d3_present_size(int * width, int * height)
 {
     if (width)
