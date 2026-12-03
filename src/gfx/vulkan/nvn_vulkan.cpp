@@ -2608,6 +2608,14 @@ VkPresentModeKHR g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
 int g_presentWidth = 1280, g_presentHeight = 720;
 unsigned g_framesPresented;
 
+// A swap chain that could not be made is not tried again every frame (#15): only once the
+// window's size has changed, or a second later, and said once until one is made again.
+struct SwapchainFailure {
+    bool failed = false;
+    VkExtent2D extent = {};
+    std::chrono::steady_clock::time_point at;
+} g_swapFailure;
+
 bool MakeSwapchain()
 {
     VkSurfaceCapabilitiesKHR caps;
@@ -2615,6 +2623,12 @@ bool MakeSwapchain()
     if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0)
     {
         return false;       // minimised
+    }
+    if (g_swapFailure.failed && caps.currentExtent.width == g_swapFailure.extent.width &&
+        caps.currentExtent.height == g_swapFailure.extent.height &&
+        std::chrono::steady_clock::now() - g_swapFailure.at < std::chrono::seconds(1))
+    {
+        return false;
     }
     uint32_t n = 0;
     vkGetPhysicalDeviceSurfaceFormatsKHR(g_gpu, g_surface, &n, nullptr);
@@ -2650,6 +2664,8 @@ bool MakeSwapchain()
         SDL_Vulkan_GetDrawableSize(static_cast<SDL_Window *>(d3_window_sdl()), &w, &h);
         g_swapExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
     }
+    g_swapExtent.width = std::max(caps.minImageExtent.width, std::min(caps.maxImageExtent.width, g_swapExtent.width));
+    g_swapExtent.height = std::max(caps.minImageExtent.height, std::min(caps.maxImageExtent.height, g_swapExtent.height));
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
     ci.surface = g_surface;
     ci.minImageCount = caps.minImageCount + 1;
@@ -2669,10 +2685,32 @@ bool MakeSwapchain()
     ci.clipped = VK_TRUE;
     ci.oldSwapchain = g_swapchain;
     VkSwapchainKHR made;
-    if (vkCreateSwapchainKHR(g_device, &ci, nullptr, &made) != VK_SUCCESS)
+    const VkResult result = vkCreateSwapchainKHR(g_device, &ci, nullptr, &made);
+    if (result != VK_SUCCESS)
     {
-        fprintf(stderr, "vulkan: could not create the swap chain\n");
+        if (!g_swapFailure.failed)
+        {
+            fprintf(stderr, "vulkan: could not create a %ux%u swap chain (%d); trying again when the window's size changes\n",
+                    g_swapExtent.width, g_swapExtent.height, static_cast<int>(result));
+        }
+        g_swapFailure.failed = true;
+        g_swapFailure.extent = caps.currentExtent;
+        g_swapFailure.at = std::chrono::steady_clock::now();
+        // The old swap chain is retired even so: it can show nothing more, and the next
+        // attempt starts without it.
+        if (g_swapchain)
+        {
+            vkDeviceWaitIdle(g_device);
+            vkDestroySwapchainKHR(g_device, g_swapchain, nullptr);
+            g_swapchain = VK_NULL_HANDLE;
+            g_swapImages.clear();
+        }
         return false;
+    }
+    if (g_swapFailure.failed)
+    {
+        fprintf(stderr, "vulkan: swap chain made again at %ux%u\n", g_swapExtent.width, g_swapExtent.height);
+        g_swapFailure.failed = false;
     }
     if (g_swapchain)
     {
@@ -2942,6 +2980,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         Image * source = index >= 0 && index < window->count ? ImageOf(window->textures[index]) : nullptr;
         uint32_t imageIndex = 0;
         bool acquired = false;
+        if (source && !g_swapchain)
+        {
+            MakeSwapchain();        // after a failed one (#15); does nothing until it may try again
+        }
         if (source && g_swapchain)
         {
             g_presentWidth = source->width;
