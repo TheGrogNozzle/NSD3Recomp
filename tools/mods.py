@@ -649,7 +649,8 @@ def warm_pack(pack):
     check (measured with the file cache bypassed: never-opened files read at 50 MB/s, opened
     ones at 400 MB/s); the game's first start opens thousands and took 90 s, later ones 13 s.
     Reading one byte of each pays it, 16 at a time: about half a minute for the whole pack.
-    Done once per pack (PS4_WORK/pack-warmed.txt names the pack and when it was made)."""
+    Done once per pack (PS4_WORK/pack-warmed.txt names the pack and when it was made). A pack
+    in one archive (data.d3pack) is a handful of files, so this is then quick and barely needed."""
     if HOST != "windows":
         return
     marker = PS4_WORK / "pack-warmed.txt"
@@ -676,10 +677,15 @@ def warm_pack(pack):
     say(f"PS4 files: done in {time.monotonic() - started:.0f} s.")
 
 
-def finish_ps4(values, folders):
+def finish_ps4(values, folders, archive=False):
     """After the first PS4-only build (which has no pack yet): the 2.7.7 data layouts the pack
     needs, written by the game itself; the shader translator; the pack; the translations of its
-    shader programs; and a build with them. Each is skipped once done. True when it all worked."""
+    shader programs; and a build with them. Each is skipped once done. True when it all worked.
+
+    archive: the pack is one archive file, data.d3pack (tools/make_pack_archive.py), so the
+    game opens one file instead of tens of thousands as it starts; a pack of loose files is
+    moved into one. Only for a pack this game alone uses (the release's): builds made before
+    the archive cannot read it."""
     pack = pathlib.Path(values.get("D3_SNO_DIR") or PS4_DEFAULT_PACK)
     programs, shaders, types = PS4_WORK / "programs", PS4_WORK / "shaders", PS4_WORK / "types277.json"
     if not check_pack(pack):
@@ -702,6 +708,8 @@ def finish_ps4(values, folders):
             command += ["--ps4", folder]
         command += ["--out", pack, "--all-textures", "--fonts", "--strings", "--ui", "--materials", "--particles",
                     "--models", "--soundbanks", "--shaders", programs, "--types", types]
+        if archive:
+            command.append("--archive")
         if not run(command) or not check_pack(pack):
             say("The pack is not complete: see the messages above.")
             return False
@@ -711,6 +719,13 @@ def finish_ps4(values, folders):
         for folder in folders:
             command += ["--ps4", folder]
         run(command + ["--out", pack, "--index"])
+    # Loose files left (a pack made before the archive, or a move that stopped part-way): into
+    # the archive, each deleted once it is in, so little more space is needed.
+    if archive and any(p.is_dir() for p in pack.iterdir()):
+        say(f"PS4 files: moving the pack's files into one archive, {pack / 'data.d3pack'} (a few minutes).")
+        if not run([sys.executable, ROOT / "tools" / "make_pack_archive.py", pack, "--move"]):
+            say("Could not move the pack into its archive: see the messages above.")
+            return False
     warm_pack(pack)
     # Translations, for any program that has none yet (a new pack brings new ones).
     if not build_ps4shader():

@@ -104,6 +104,15 @@ say) is left alone and reported.
 
     python3 tools/ps4/ps4pack.py --ps4 /path/to/PS4 --textures --video --sound
 
+--archive writes the files into one archive in the output folder, data.d3pack, instead of
+one file each (tools/make_pack_archive.py has the format): the game then opens one file
+instead of tens of thousands as it starts, which on Windows saves about 90 s at a first start
+(each new file is checked by the virus scanner), and nothing is written twice. The text files
+at the top (index.txt, ps4pack.txt) stay files. A later run adds to the archive, replacing
+the files it writes again; the copies it replaces become dead space, and the archive is
+rewritten without them once they pass a tenth of it. A file of an earlier run without
+--archive moves into the archive when its part is written again.
+
 How the PS4's textures are stored: each one has the same definition as the Switch's (version
 66, the same formats and frames), but its image is the bare mip chain, largest first, with
 no NVN package. Each level is in 8x8-block tiles, the blocks inside a tile in Morton (Z)
@@ -131,8 +140,10 @@ NO_SWITCH = False   # --no-switch: nothing of the Switch's is read
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(REPO, 'tools', 'port10'))
+sys.path.insert(0, os.path.join(REPO, 'tools'))
 import texture as T  # noqa: E402
 from cpk import CPK, read_toc  # noqa: E402
+import make_pack_archive as packfile  # noqa: E402
 
 ARCHIVES = ['Act1', 'Act2', 'Act3', 'Act4', 'Act5', 'ClientCommon', 'Common', 'CoreCommon', 'ServerCommon']
 B = 0x10                      # the file header before the definition
@@ -660,7 +671,7 @@ def build_index(arc, ps4, romfs, out, write, log):
         sno = struct.unpack_from('<i', p, B)[0]
         if (TEXTURE_SNO, sno) in listed:
             continue
-        if not os.path.exists(os.path.join(out, loose_name(ps[k][1], sno))):
+        if not write.has(loose_name(ps[k][1], sno)):
             log.write('%s not in the pack (run --all-textures)\n' % name)
             continue
         lines.append('%d %d %s\n' % (TEXTURE_SNO, sno, os.path.splitext(name.split('\\', 1)[1])[0]))
@@ -1620,13 +1631,17 @@ def read_no_switch(out):
     return {line.rstrip('\n').split('\t', 1)[1] for line in open(path) if line.startswith(NO_SWITCH_PART + '\t')}
 
 
-def delete(out, files):
-    """Deletes those of the pack's files that are there, then the folders they leave empty."""
+def delete(out, files, archive=None):
+    """Deletes those of the pack's files that are there (in the folder, or in `archive`, an
+    open make_pack_archive.ArchiveWriter), then the folders they leave empty."""
     gone = 0
     for rel in files:
         path = os.path.join(out, rel)
         if os.path.isfile(path):
             os.remove(path)
+            gone += 1
+        elif archive is not None and archive.has(rel):
+            archive.remove(rel)
             gone += 1
     for rel in sorted({os.path.dirname(r) for r in files}, key=len, reverse=True):
         while rel and os.path.isdir(os.path.join(out, rel)) and not os.listdir(os.path.join(out, rel)):
@@ -1637,7 +1652,9 @@ def delete(out, files):
 
 def remove(out):
     gone = delete(out, read_manifest(out))
-    for extra in (MANIFEST, 'ps4pack_log.txt'):
+    gone += len(packfile.read_index(os.path.join(out, packfile.NAME)) or {})
+    # The archive holds only the pack's files (others in the folder stay files).
+    for extra in (MANIFEST, 'ps4pack_log.txt', packfile.NAME):
         if os.path.exists(os.path.join(out, extra)):
             os.remove(os.path.join(out, extra))
     print('removed %d files the pack wrote from %s' % (gone, out))
@@ -1679,6 +1696,9 @@ def main():
     ap.add_argument('--no-switch', action='store_true',
                     help='read nothing of the Switch\'s (no --game): the PS4\'s headers are kept, which the Loose Files '
                          'mod fixes as the game reads them; implies --authored; not with --textures, --data, --video or --sound')
+    ap.add_argument('--archive', action='store_true',
+                    help='write the files into one archive, OUT/data.d3pack, instead of one file each (quicker '
+                         'first starts, above all on Windows; nothing is written twice)')
     ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
     a = ap.parse_args()
     out = os.path.abspath(a.out)
@@ -1712,18 +1732,33 @@ def main():
     written = {}                # file -> part
     kept = []
     part = ['']                 # the part being written
+    # --archive: an archive a stopped run left is added to (its index is the last one saved).
+    archive = packfile.ArchiveWriter(os.path.join(out, packfile.NAME)) if a.archive else None
 
     def write(rel, data):
         path = os.path.join(out, rel)
         if os.path.exists(path) and rel not in mine:
             kept.append(rel)
             return False
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path + '.part', 'wb') as f:
-            f.write(data)
-        os.replace(path + '.part', path)
+        if archive is not None and not packfile.stays_loose(rel):
+            archive.add(rel, data)
+            if os.path.exists(path):        # an earlier run's file, now in the archive
+                os.remove(path)
+            if archive.since_commit >= packfile.CHECKPOINT:
+                archive.commit()
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + '.part', 'wb') as f:
+                f.write(data)
+            os.replace(path + '.part', path)
         written[rel] = part[0]
         return True
+
+    def has(rel):
+        """Whether the pack has the file: in the folder, or in the archive."""
+        return os.path.exists(os.path.join(out, rel)) or (archive is not None and archive.has(rel))
+
+    write.has = has
 
     def save_manifest(files, clean):
         parts = set(files.values())
@@ -1744,6 +1779,8 @@ def main():
         # is deleted, and the parts it was writing are not marked complete (no #no-switch-part).
         files = dict(mine)
         files.update(written)
+        if archive is not None:
+            archive.close()
         save_manifest(files, clean - set(written.values()))
         raise
     # Files an earlier run of a part run again wrote and this one did not (left out this time);
@@ -1752,7 +1789,13 @@ def main():
         ('textures', a.textures or a.all_textures), ('index', NO_SWITCH and (a.all_textures or a.index)), ('fonts', a.fonts), ('strings', a.strings), ('data', a.data), ('ui', a.ui), ('materials', a.materials),
         ('particles', a.particles), ('models', a.models), ('shaders', a.shaders), ('soundbanks', a.soundbanks),
         ('cutscenes', a.video or a.sound)) if on}
-    delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran))
+    delete(out, sorted(rel for rel, p in mine.items() if rel not in written and p in ran), archive)
+    if archive is not None:
+        archive.close()
+        packfile.remove_empty_folders(out)     # an earlier run's, now that its files are in the archive
+        reopened = packfile.ArchiveWriter(archive.path)
+        packfile.compact_if_wasteful(reopened)
+        reopened.f.close()
     files = {rel: p for rel, p in mine.items() if p not in ran and rel not in written}
     files.update(written)
     clean = (clean - ran) | (ran if NO_SWITCH else set())

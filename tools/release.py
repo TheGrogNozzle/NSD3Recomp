@@ -361,7 +361,7 @@ def prepare(args):
 
     mp.run = run
     try:
-        ok = mp.finish_ps4({**values, "D3_SNO_DIR": str(pack)}, folders)
+        ok = mp.finish_ps4({**values, "D3_SNO_DIR": str(pack)}, folders, archive=True)
     finally:
         mp.run = original_run
     if not ok or not exe.exists():
