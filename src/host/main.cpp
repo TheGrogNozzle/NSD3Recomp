@@ -79,11 +79,17 @@ static bool prepare_desktop_save()
     if (ec || (!fs::create_directories(save, ec) && ec))
         return false;
     // Holding only the host's own settings counts as empty: RecompLauncher writes mods.txt
-    // there when a player changes a setting before the game's first start.
+    // there when a player changes a setting before the game's first start, and the mods'
+    // safe start keeps mods-starting.txt, mods-lastgood.txt and mods-failed.txt beside it
+    // (src/host/mod_settings.cpp; a write cut short leaves a .tmp).
     for (fs::directory_iterator it(save, ec), end; !ec && it != end; it.increment(ec))
     {
-        const std::string name = it->path().filename().string();
-        if (name != "mods.txt" && name != "window.txt" && name != "controller.txt")
+        std::string name = it->path().filename().string();
+        if (name.size() > 4 && name.compare(name.size() - 4, 4, ".tmp") == 0)
+            name.resize(name.size() - 4);
+        const bool mods = name == "mods.txt" || name == "mods-starting.txt" || name == "mods-lastgood.txt" ||
+                          name == "mods-failed.txt";
+        if (!mods && name != "window.txt" && name != "controller.txt")
             return false;
     }
     if (ec)

@@ -1,0 +1,391 @@
+// The mods' settings as pages of the game's own Options menu (#10), included at the end of a
+// patched copy of X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp, so it sees
+// the file's own classes. cmake/DecompSources.cmake adds the hooks that call it.
+//
+// The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets three
+// more entries, "Mods: Gameplay", "Mods: Picture" and "Mods: World and events", with the same
+// rows as the Mods menu's pages of those names (src/mods/mod_rows.h). Each opens a list drawn
+// by the game's own Options code: an on/off setting is a checkbox, a setting with several
+// values a selector that left and right step through, as the game's volume rows do. A change
+// is saved to mods.txt and takes effect at once; a setting that needs the next start says
+// so in its description, and its name has a " *" while a change waits. Turning off a
+// setting whose items are saved with heroes asks for a second press, as the Mods menu does.
+//
+// Each page ends with "Restart now", which saves and starts the game again (src/host/
+// restart.cpp) once pressed twice, so the changes marked " *" take effect.
+//
+// The pages' ids are past the game's own: a page's entry is MOD_TAB + page, its list is shown
+// as menu MOD_MENU + page, and its rows are MOD_ROW + page * 100 + row; "Restart now" is
+// row RESTART_ROW.
+
+#include "mod_rows.h"
+#include <time.h>
+
+extern "C" __attribute__((weak)) void d3_present_size(int * width, int * height);  // the renderer's
+extern "C" void d3_request_restart(void);  // src/host/restart.cpp
+
+namespace UIOptions {
+namespace Console {
+
+using namespace D3ModRows;
+
+namespace {
+
+enum { MOD_TAB = 100, MOD_MENU = 100, MOD_ROW = 1000, RESTART_ROW = 99 };
+
+struct ModPage
+{
+    const char * szTitle;
+    const char * const (*arRows)[2];
+    int32 nRows;
+};
+
+#define D3_MOD_PAGE(Title, Rows) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0]))}
+const ModPage sgarModPages[] = {
+    D3_MOD_PAGE("Mods: Gameplay", kD3ModGameplayRows),
+    D3_MOD_PAGE("Mods: Picture", kD3ModPictureRows),
+    D3_MOD_PAGE("Mods: World and events", kD3ModWorldRows),
+};
+#undef D3_MOD_PAGE
+const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
+
+SelectionArray sgarModLists[cnModPages];
+
+const char * sgszConfirm;  // a saved-with-heroes setting asked once to turn off, and when
+time_t sgtConfirm;
+time_t sgtRestart;         // when "Restart now" was pressed once
+
+bool sIsRestart(int32 nOptionID)
+{
+    const int32 n = nOptionID - MOD_ROW;
+    return n >= 0 && n / 100 < cnModPages && n % 100 == RESTART_ROW;
+}
+
+bool sRestartConfirming()
+{
+    return sgtRestart && time(NULL) - sgtRestart < 5;
+}
+
+// The row an option id stands for, or false when it is not one of ours.
+bool sModRow(int32 nOptionID, D3ModRow & tRow, const char ** pszLabel = NULL)
+{
+    const int32 n = nOptionID - MOD_ROW;
+    if (n < 0 || n / 100 >= cnModPages || n % 100 >= sgarModPages[n / 100].nRows)
+    {
+        return false;
+    }
+    const char * const * arRow = sgarModPages[n / 100].arRows[n % 100];
+    if (pszLabel)
+    {
+        *pszLabel = arRow[0];
+    }
+    return sParseRow(arRow[1], tRow);
+}
+
+bool sIsSet(const D3ModRow & tRow)
+{
+    return strcmp(tRow.szKind, "set") == 0;
+}
+
+bool sConfirming(const D3ModRow & tRow)
+{
+    return sgszConfirm && strcmp(sgszConfirm, tRow.szName) == 0 && time(NULL) - sgtConfirm < 5;
+}
+
+// The row's name, with " *" while a change waits for the next start (the description says
+// so: the name column is too narrow for words).
+bool sWaiting(const D3ModRow & tRow)
+{
+    const bool bChanged = sIsSet(tRow) ? sSetIndex(tRow, d3_mod_str(tRow.szName)) != sSetIndex(tRow, d3_mod_start_str(tRow.szName))
+                                       : sRowOn(tRow, false) != sRowOn(tRow, true);
+    return tRow.bRestart && bChanged;
+}
+
+bool sAnyWaiting()
+{
+    for (int32 nPage = 0; nPage < cnModPages; nPage++)
+    {
+        for (int32 i = 0; i < sgarModPages[nPage].nRows; i++)
+        {
+            D3ModRow tRow;
+            if (sParseRow(sgarModPages[nPage].arRows[i][1], tRow) && sWaiting(tRow))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void sLabel(const D3ModRow & tRow, const char * szLabel, CRefString & sText)
+{
+    sText.Format("%s%s", szLabel, sWaiting(tRow) ? " *" : "");
+}
+
+// The row's description, shown below the list while the row is chosen.
+void sDescription(const D3ModRow & tRow, CRefString & sText)
+{
+    char szText[256] = "";
+    if (sConfirming(tRow))
+    {
+        snprintf(szText, sizeof szText, "Press again to turn it off. Heroes holding its items will not load without it.");
+    }
+    else if (tRow.bSaved)
+    {
+        snprintf(szText, sizeof szText, "Its items are saved with your heroes. %s",
+                 sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
+    }
+    else if (tRow.bRestart)
+    {
+        snprintf(szText, sizeof szText, "%s", sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
+    }
+    if (strcmp(tRow.szName, "render_size") == 0 && d3_present_size)
+    {
+        int nWidth = 0, nHeight = 0;
+        d3_present_size(&nWidth, &nHeight);
+        if (nWidth > 0 && nHeight > 0)
+        {
+            const size_t n = strlen(szText);
+            snprintf(szText + n, sizeof szText - n, " Drawing at %dx%d now.", nWidth, nHeight);
+        }
+    }
+    sText = szText;
+}
+
+void sFillList(int32 nPage)
+{
+    SelectionArray & tList = sgarModLists[nPage];
+    tList.clear();
+    for (int32 i = 0; i < sgarModPages[nPage].nRows; i++)
+    {
+        const OptionID eID = (OptionID)(MOD_ROW + nPage * 100 + i);
+        D3ModRow tRow;
+        const char * szLabel = "";
+        if (!sModRow(eID, tRow, &szLabel))
+        {
+            continue;
+        }
+        Selection tSelection;
+        tSelection.Initialize(sIsSet(tRow) ? SELECTOR : CHECKBOX, "", "", eID);
+        sLabel(tRow, szLabel, tSelection.m_sDisplayText);
+        tSelection.m_bChecked = !sIsSet(tRow) && sRowOn(tRow, false);
+        tList.push_back(tSelection);
+    }
+    Selection tRestart;
+    tRestart.Initialize(TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + RESTART_ROW));
+    tRestart.m_sDisplayText = "Restart now";
+    tList.push_back(tRestart);
+}
+
+// The chosen row's description, as OnListSelectionChanged shows it.
+void sShowDescription(const Selection & tSelection)
+{
+    CRefString sTooltip = D3ModOptionsTooltip(tSelection);
+    ConsoleOptionsListDataSource & tListData = GetListDataSource();
+    if (sTooltip.Length())
+    {
+        CRefString sDescription = StringListFetch("ConsoleOptions:DescriptionFormat");
+        sDescription = StringListEntryReplace(sDescription, "{s1}", tSelection.m_sDisplayText, TRUE);
+        sDescription = StringListEntryReplace(sDescription, "{s2}", sTooltip, TRUE);
+        UI_GetTextFromID(tListData.m_idTooltip).SetText(sDescription, FALSE);
+    }
+    else
+    {
+        UI_GetTextFromID(tListData.m_idTooltip).SetText("", FALSE);
+    }
+}
+
+void sRefresh(Selection & tSelection)
+{
+    D3ModRow tRow;
+    const char * szLabel = "";
+    if (sModRow(tSelection.m_eOptionID, tRow, &szLabel))
+    {
+        sLabel(tRow, szLabel, tSelection.m_sDisplayText);
+    }
+    UI_GetConsoleListBoxFromID(GetListDataSource().m_idList).RefreshVisibleItems();
+    sShowDescription(tSelection);
+}
+
+}  // namespace
+
+// RefreshSelections: the pages' entries, after the game's own.
+void D3ModOptionsAddTabs(SelectionArray & tTabs)
+{
+    for (int32 i = 0; i < cnModPages; i++)
+    {
+        Selection tTab;
+        tTab.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + i));
+        tTab.m_sDisplayText = sgarModPages[i].szTitle;
+        tTabs.push_back(tTab);
+    }
+}
+
+// OnAcceptSubMenuSelector: one of the pages' entries was chosen.
+void D3ModOptionsOpenTab(ConsoleOptionsListDataSource & tListData, OptionID eID)
+{
+    const int32 nPage = (int32)eID - MOD_TAB;
+    if (nPage < 0 || nPage >= cnModPages)
+    {
+        return;
+    }
+    sgszConfirm = NULL;
+    sgtRestart = 0;
+    sFillList(nPage);
+    tListData.m_ptActiveList = &sgarModLists[nPage];
+    tListData.m_eCurrentMenu = (Menus)(MOD_MENU + nPage);
+}
+
+// SetToSubmenuSelector: which entry of the first list to choose again on the way back.
+int32 D3ModOptionsTabIndex(int32 nMenu)
+{
+    const int32 nPage = nMenu - MOD_MENU;
+    if (nPage < 0 || nPage >= cnModPages)
+    {
+        return nMenu;
+    }
+    const SelectionArray & tTabs = GetListDataSource().m_tSubMenuSelector;
+    for (uint32 i = 0; i < tTabs.size(); i++)
+    {
+        if (tTabs[i].m_eOptionID == (OptionID)(MOD_TAB + nPage))
+        {
+            return (int32)i;
+        }
+    }
+    return 0;
+}
+
+// The selector's number of values, its text for one and the one the setting has.
+int32 D3ModOptionsCount(OptionID eID)
+{
+    D3ModRow tRow;
+    if (!sModRow(eID, tRow) || !sIsSet(tRow))
+    {
+        return 0;
+    }
+    char szValue[64], szLabel[64];
+    int32 n = 0;
+    while (sSetValue(tRow.szArg, n, szValue, szLabel, sizeof szValue))
+    {
+        n++;
+    }
+    return n;
+}
+
+void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
+{
+    D3ModRow tRow;
+    char szValue[64], szLabel[64];
+    if (sModRow(eID, tRow) && sIsSet(tRow) && sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
+    {
+        sText = szLabel;
+    }
+}
+
+void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
+{
+    D3ModRow tRow;
+    if (sModRow(eID, tRow) && sIsSet(tRow))
+    {
+        nIndex = sSetIndex(tRow, d3_mod_str(tRow.szName));
+    }
+}
+
+// OnSelectorChanged: left or right on one of our selectors.
+void D3ModOptionsChose(Selection & tSelection, int32 nIndex)
+{
+    D3ModRow tRow;
+    char szValue[64], szLabel[64];
+    if (!sModRow(tSelection.m_eOptionID, tRow) || !sIsSet(tRow) || !sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
+    {
+        return;
+    }
+    d3_mod_set(tRow.szName, *szValue ? szValue : "-");
+    fprintf(stderr, "options: %s = %s\n", tRow.szName, *szValue ? szValue : "-");
+    sRefresh(tSelection);
+}
+
+// OnCheckboxToggle: one of our checkboxes was pressed.
+void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
+{
+    D3ModRow tRow;
+    if (!sModRow(tSelection.m_eOptionID, tRow) || sIsSet(tRow))
+    {
+        return;
+    }
+    const bool bOn = tCheckbox.IsChecked() != FALSE;
+    if (!bOn && tRow.bSaved && sRowOn(tRow, false) && !sConfirming(tRow))
+    {
+        static char s_szConfirm[48];
+        snprintf(s_szConfirm, sizeof s_szConfirm, "%s", tRow.szName);
+        sgszConfirm = s_szConfirm;
+        sgtConfirm = time(NULL);
+        tCheckbox.SetCheckBoxState(TRUE, FALSE);
+        tSelection.m_bChecked = TRUE;
+        sRefresh(tSelection);
+        return;
+    }
+    sgszConfirm = NULL;
+    if (strcmp(tRow.szKind, "item") == 0)
+    {
+        d3_mod_set_item(tRow.szName, tRow.szArg, bOn);
+    }
+    else
+    {
+        d3_mod_set(tRow.szName, bOn ? "1" : "0");
+    }
+    fprintf(stderr, "options: %s %s%s%s\n", tRow.szName, strcmp(tRow.szKind, "item") == 0 ? tRow.szArg : "",
+            strcmp(tRow.szKind, "item") == 0 ? " " : "", bOn ? "on" : "off");
+    sRefresh(tSelection);
+}
+
+// OnAccept: A on "Restart now". The first press asks for a second within 5 s.
+void D3ModOptionsAccept(Selection & tSelection)
+{
+    if (!sIsRestart(tSelection.m_eOptionID))
+    {
+        return;
+    }
+    if (!sRestartConfirming())
+    {
+        sgtRestart = time(NULL);
+        sShowDescription(tSelection);
+        return;
+    }
+    sgtRestart = 0;
+    fprintf(stderr, "options: restart now\n");
+    d3_request_restart();
+}
+
+// OnListSelectionChanged: the chosen row's description. Ours are plain text, the game's are
+// string list labels.
+CRefString D3ModOptionsTooltip(const Selection & tSelection)
+{
+    D3ModRow tRow;
+    if (sModRow(tSelection.m_eOptionID, tRow))
+    {
+        CRefString sText;
+        sDescription(tRow, sText);
+        return sText;
+    }
+    if (sIsRestart(tSelection.m_eOptionID))
+    {
+        CRefString sText;
+        sText = sRestartConfirming() ? "Press again to save and restart."
+              : sAnyWaiting()        ? "Saves and starts the game again, so the changes marked * take effect."
+                                     : "Saves and starts the game again. No change is waiting for it.";
+        return sText;
+    }
+    if ((int32)tSelection.m_eOptionID >= MOD_TAB && (int32)tSelection.m_eOptionID < MOD_TAB + cnModPages)
+    {
+        CRefString sText;
+        sText = d3_mods_reverted() == 1 ? "The game didn't start with your last changes, so they were undone. They're kept in mods-failed.txt."
+              : d3_mods_reverted() == 2 ? "The game didn't start with your settings, so the defaults are used. Yours are in mods-failed.txt."
+                                        : "The mods' settings, kept in mods.txt in your save folder.";
+        return sText;
+    }
+    return StringListFetch(tSelection.m_sToolTip);
+}
+
+}  // namespace Console
+}  // namespace UIOptions

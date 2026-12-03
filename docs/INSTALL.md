@@ -173,7 +173,8 @@ buttons.
 - **Full screen**: the game starts full screen; `F11` switches to a window and back.
 - **Quit**: **Exit Game** at the bottom of the main menu (from a game, **Quit** in the pause
   menu first). Closing the window also saves and quits.
-- **Mods**: in a game, the pause menu's **Mods** entry (or `F8`).
+- **Mods**: the Options menu's **Mods** pages; cheats and season themes are on the pause
+  menu's **Mods** entry (or `F8`, or both sticks pressed in).
 
 ## Where your files are
 
