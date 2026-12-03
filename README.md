@@ -24,7 +24,17 @@ compile to the exact original instructions. Neither of these is translated machi
 > fan project, not endorsed by either company. Diablo is a trademark of Blizzard
 > Entertainment, Inc.; Nintendo Switch is a trademark of Nintendo. This repository
 > contains no game data, game code or Nintendo SDK material. To use it you need
-> your own legally obtained copy of Diablo III: Eternal Collection for Nintendo Switch.
+> your own legally obtained copy of Diablo III: Eternal Collection for Nintendo Switch,
+> or of Reaper of Souls – Ultimate Evil Edition for PS4.
+
+## Which copy do you have?
+
+| Your copy | How to get it running |
+|---|---|
+| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | Build it on your computer from this repository with the setup page: [Getting the game files](#getting-the-game-files), then [the easy way](#the-easy-way). On macOS the page installs what it needs; on Windows and Linux you install the build tools first. The ready-made releases and RecompLauncher don't take a Switch copy yet. |
+| **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`), with its update to 2.7.7 | Download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) for Windows, Linux or the Steam Deck, or install it from [RecompLauncher](https://recomplauncher.com/game/nsd3recomp). [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide. |
+
+Only the game updated to 2.7.7 is needed. An older 2.6.2 cartridge dump is not.
 
 ## Features
 
@@ -199,36 +209,55 @@ decompiled game source also stays in its own repository and is referenced by pat
 
 ## Getting the game files
 
-No Switch dump? [docs/PS4-ONLY.md](docs/PS4-ONLY.md) builds and runs the game from your own
-PS4 copy alone (experimental). To just install and play from a PS4 copy, on Windows, Linux or
-the Steam Deck, see [docs/INSTALL.md](docs/INSTALL.md). Building for Linux from source is in
-[docs/LINUX.md](docs/LINUX.md).
+This is for a **Switch** copy. With a PS4 copy, [docs/INSTALL.md](docs/INSTALL.md) has the
+whole route (a release does every step for you); building from source with a PS4 copy is
+[docs/PS4-ONLY.md](docs/PS4-ONLY.md), and building for Linux is [docs/LINUX.md](docs/LINUX.md).
 
 Nothing from the game is in this repository or the decomp, and nobody can give it to
 you. You make it yourself from a copy you own:
 
 1. **Own the game.** Diablo III: Eternal Collection for Nintendo Switch (title ID
    `01001B300B9BE000`), on cartridge or from the eShop.
-2. **Dump the game updated to 2.7.7** (`C2.7.7.92380`), with the update applied. That
-   is all [the easy way](#the-easy-way) needs. Setting up [by hand](#by-hand) as written
-   below also reads the debug file of the **cartridge version 2.6.2.52309**, with no
-   updates installed (the title screen shows `C2.6.2.52309` in small print at the
-   bottom), for checks and data sizes; the decomp's AGENTS.md describes doing without it.
-3. **Dump it from your own Switch.** This needs a console that can run homebrew and
-   a dumping tool such as nxdumptool, which reads the installed game with your
-   console's own keys. Follow that tool's documentation. This project does not
-   provide keys, firmware or instructions for getting around the console's
-   protections; do not download the game or keys from anywhere else.
-4. **Extract each program's ExeFS and RomFS**: 2.7.7's into `game/2.7.7/exefs/` and
-   `game/2.7.7/romfs/` (or any folder: the easy way asks where), and 2.6.2's, if you have
-   it, into `game/exefs/` and `game/romfs/`. Allow about 30 GB of free space for each
-   while extracting.
-5. **Check the 2.6.2 dump**, if you have it, from the decomp checkout:
-   `python3 -B tools/verify_original_inputs.py --input-root ../NSD3Recomp/game`.
-   It reports exactly which file is missing or does not match. The 2.7.7 program is
-   checked in the next section.
+2. **Update it to 2.7.7 on your Switch.** The title screen shows the version in small print
+   at the bottom: it must read `C2.7.7.92380`.
+3. **Dump it from your own Switch.** This needs a console that can run homebrew and a
+   dumping tool such as nxdumptool, which reads the installed game with your console's own
+   keys. Follow that tool's documentation. This project does not provide keys, firmware or
+   instructions for getting around the console's protections; do not download the game or
+   keys from anywhere else.
+4. **Get the updated game's ExeFS and RomFS into one folder.** Either save them straight
+   from your dumping tool with the 2.7.7 update applied, if it offers that, or dump the game and its update
+   as files (XCI or NSP) and extract them with hactool and your own console's keys. The
+   decomp's [AGENTS.md](https://github.com/loremipsum1077/NSDiablo3Decomp/blob/dev/AGENTS.md#1-extract-the-277-update-with-hactool)
+   lists the hactool commands. The update's RomFS is a patch on the base game's, so
+   extracting it this way needs both. Allow about 30 GB free while extracting. The folder
+   should look like this, under any name and anywhere:
 
-`game/` is ignored by git. Keep the dump private: do not commit, upload or share it.
+   ```
+   Diablo III 2.7.7/
+     exefs/main         (with main.npdm, rtld and sdk beside it)
+     romfs/             (CPKs/, Update/ and the rest: about 16 GB)
+   ```
+
+   The setup page checks that the folder holds `exefs/main` and `romfs/`, and its game data
+   step stops if the program isn't 2.7.7.
+5. **Set it up** with [the easy way](#the-easy-way) below and choose that folder when the
+   page asks for your game files.
+
+Your game folder stays outside git (`game/` is ignored, and the page can read the folder from
+anywhere). Keep the dump private: do not commit, upload or share it.
+
+<details>
+<summary>The 2.6.2 cartridge dump (optional, for decomp work)</summary>
+
+Earlier setups also read the debug file of the **cartridge version 2.6.2.52309** (no updates
+installed; the title screen shows `C2.6.2.52309`). Playing doesn't need it: without it the
+build works out data sizes itself. If you have it, extract it into `game/exefs/` and
+`game/romfs/`; the build then takes its data sizes from it, and the decomp can check it with
+`python3 -B tools/verify_original_inputs.py --input-root ../NSD3Recomp/game` (run from the
+decomp checkout).
+
+</details>
 
 ## Setup
 
@@ -265,10 +294,17 @@ archives (`make_release.py` and `make_release_linux.py`, run by
 
 ### The easy way
 
-Get your game files first ([Getting the game files](#getting-the-game-files); the 2.7.7
-update is all this needs), then double-click **`Diablo III.command`** on macOS
-(**`Diablo III.bat`** on Windows, `./diablo3.sh` on Linux). It opens a page in your
-browser, served from this computer only, that does each step for you:
+This is how to play from a **Switch** copy. Get your game files first ([Getting the game
+files](#getting-the-game-files); the game updated to 2.7.7 is all this needs). Then:
+
+```sh
+git clone https://github.com/loremipsum1077/NSD3Recomp
+```
+
+and in that folder double-click **`Diablo III.command`** on macOS (**`Diablo III.bat`** on
+Windows, `./diablo3.sh` on Linux). On Windows and Linux, install the build tools first
+([Windows tools](#windows-tools); Linux: [LINUX.md](docs/LINUX.md)). The command opens a page
+in your browser, served from this computer only, that does each step for you:
 
 1. **Tools**: checks for the compilers and libraries the build needs. On macOS it installs
    the missing ones with Homebrew. Apple's command line tools and Homebrew itself ask for
@@ -299,29 +335,28 @@ other step, but you install the tools yourself ([Windows tools](#windows-tools);
 
 1. Check out NSDiablo3Decomp next to this repository (`../NSDiablo3Decomp`), or point
    `D3_DECOMP_DIR` at it.
-2. Put your own dumps in `game/` and `game/2.7.7/` (see
-   [Getting the game files](#getting-the-game-files)). The build reads 2.7.7's program
-   and 2.6.2's debug file, and the game reads its data from `game/2.7.7/romfs/` when
-   it runs.
+2. Put your 2.7.7 game folder (`exefs/` and `romfs/`, see
+   [Getting the game files](#getting-the-game-files)) at `game/2.7.7/`. The build reads
+   its program, and the game reads its data from `game/2.7.7/romfs/` when it runs.
 3. Generate the decomp's private inputs (the 2.7.7 program as an ELF, game Protobuf
-   bindings and data tables) from those dumps, once, in the decomp checkout. These are
-   the steps in its README's
-   [Setting up for 2.7.7](https://github.com/loremipsum1077/NSDiablo3Decomp#setting-up-for-277):
+   bindings and data tables) from it, once, in the decomp checkout. These are the steps the
+   page runs, and the decomp's
+   [AGENTS.md](https://github.com/loremipsum1077/NSDiablo3Decomp/blob/dev/AGENTS.md#2-generate-the-game-data-from-277-alone)
+   explains them:
 
 ```sh
 cd ../NSDiablo3Decomp
-python3 setup.py
-toolchain/nx-decomp-tools-binaries/macos/nx2elf ../NSD3Recomp/game/2.7.7/exefs/main --export-elf data/2.7.7/main.elf
-shasum -a 256 data/2.7.7/main.elf   # b462b3f68d0afc80eb2331b2b18c96a86046ef5a459bedc2439aa7959cfa13c5
-python3 tools/bootstrap_game_data.py ../NSD3Recomp/game --build-protoc
+python3 tools/bootstrap_game_data.py --only 2.7.7 ../NSD3Recomp/game/2.7.7
+python3 -c "import sys, pathlib; sys.path.insert(0, 'tools'); from game_protoc import build_protoc; print(build_protoc(pathlib.Path('build')))"
 python3 tools/bootstrap_protobuf.py
 cd ../NSD3Recomp
 ```
 
-4. Build:
+4. Build (`-DD3_SIZE_HINTS=` because there is no 2.6.2 debug file; leave it out if you put
+   one in `game/romfs/`):
 
 ```sh
-cmake --preset macos
+cmake --preset macos -DD3_SIZE_HINTS=
 cmake --build build/macos
 ./build/macos/d3
 ```
@@ -340,7 +375,7 @@ and run it again. Repeat when a new area shows missing objects.
 
 ### Windows tools
 
-The [Windows release](#windows-release-ps4-copy) carries all of these. To build from a checkout
+The [Windows release](#releases-windows-linux-and-the-steam-deck-ps4-copy) carries all of these. To build from a checkout
 (with the page or by hand), put them in `build\win-tools\`, which git ignores. The page, the Mods
 page and CMake look there; the same tools on `PATH` work too. These are the versions the release
 ships:
