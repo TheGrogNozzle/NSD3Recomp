@@ -1,7 +1,7 @@
 // The mods' settings (src/host/mod_settings.cpp), switched in the game from the Mods menu.
 //
 // Each setting is a name and a text value. <save folder>/mods.txt holds the ones chosen in
-// the game, one "name value" line each; a name not in it takes the build's value (the
+// the game, one "name = value" line each ("name value" is read too); a name not in it takes the build's value (the
 // D3_MOD_* CMake options), and with neither it is unset. The file is read again within a
 // second of changing, so a mod that asks each time it acts follows the menu at once.
 //

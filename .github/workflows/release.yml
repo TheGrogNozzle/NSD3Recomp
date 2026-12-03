@@ -131,6 +131,17 @@ jobs:
           set -e
           echo "$out"
           [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
+          # The AppImage, unpacked as RecompLauncher runs it: its AppRun reaches the same setup step.
+          mkdir -p "$RUNNER_TEMP/appimage"
+          image=$(ls "$PWD"/dist/*-linux-x64.AppImage)
+          (cd "$RUNNER_TEMP/appimage" && "$image" --appimage-extract >/dev/null)
+          test -f "$RUNNER_TEMP/appimage/squashfs-root/recomplauncher.json"
+          set +e
+          out=$("$RUNNER_TEMP/appimage/squashfs-root/AppRun" --prepare --game="$RUNNER_TEMP" --data="$RUNNER_TEMP/data2" 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
 
       - uses: actions/upload-artifact@v4
         with:

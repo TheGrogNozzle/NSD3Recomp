@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# AppRun: the Linux AppImage's entry point (tools/release/make_release_linux.py). The AppImage
+# holds the same folder as the tarball; this runs its NSD3Recomp.sh with the arguments given.
+#
+# Unpacked (RecompLauncher always unpacks an AppImage and runs AppRun from a plain folder, as
+# does --appimage-extract), the folder is writable and everything goes where the tarball's
+# does: --data, else RECOMPLAUNCHER_DATA, else recompdata beside it. Run as a mounted AppImage
+# ($APPIMAGE set), the folder is read-only, so with no data folder given the game's goes to
+# ${XDG_DATA_HOME:-~/.local/share}/NSD3Recomp.
+here=$(dirname "$(readlink -f "$0")")
+if [ -n "$APPIMAGE" ] && [ -z "$RECOMPLAUNCHER_DATA" ]; then
+    given=
+    for arg in "$@"; do
+        case $arg in --data=*) given=1 ;; esac
+    done
+    if [ -z "$given" ]; then
+        data=${XDG_DATA_HOME:-$HOME/.local/share}/NSD3Recomp
+        mkdir -p "$data" || exit 1
+        set -- --data="$data" "$@"
+    fi
+fi
+exec "$here/NSD3Recomp.sh" "$@"

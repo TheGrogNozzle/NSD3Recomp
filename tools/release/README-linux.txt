@@ -18,6 +18,10 @@ What you need
 
 Nothing else: the compiler and every other tool the build needs are in toolchain/.
 
+The same release also comes as one file, NSD3Recomp-<version>-linux-x64.AppImage, for
+RecompLauncher and for anyone who would rather keep one file. Started as an AppImage, it keeps
+everything it makes in ~/.local/share/NSD3Recomp instead of beside itself.
+
 Setting it up
 -------------
 1. Unpack this folder where it will stay, for example in ~/Games.

@@ -173,13 +173,18 @@ void ReadFile()
         while (fgets(line, sizeof line, f))
         {
             Str s = Trim(line);
-            if (s.empty() || s[0] == '#')
+            // "name value", or "name = value" as RecompLauncher writes it (an INI file).
+            if (s.empty() || s[0] == '#' || s[0] == ';' || s[0] == '[')
             {
                 continue;
             }
-            size_t space = s.find_first_of(" \t");
+            size_t space = s.find_first_of(" \t=");
             Str name = s.substr(0, space);
             Str value = space == Str::npos ? "" : Trim(s.substr(space));
+            if (!value.empty() && value[0] == '=')
+            {
+                value = Trim(value.substr(1));
+            }
             bool found = false;
             for (auto & kv : g_chosen)
             {
@@ -205,11 +210,11 @@ void WriteFile()
     Str temp = path + ".tmp";
     if (FILE * f = fopen(temp.c_str(), "w"))
     {
-        fputs("# The mods' settings, chosen in the game's Mods menu (F8). One \"name value\" a line;\n"
-              "# a name left out takes the build's value.\n", f);
+        fputs("# The mods' settings, chosen in the game's Mods menu (F8) or in RecompLauncher. One\n"
+              "# \"name = value\" a line (\"name value\" is read too); a name left out takes the build's value.\n", f);
         for (const auto & kv : g_chosen)
         {
-            fprintf(f, "%s %s\n", kv.first.c_str(), kv.second.c_str());
+            fprintf(f, "%s = %s\n", kv.first.c_str(), kv.second.c_str());
         }
         fclose(f);
         remove(path.c_str());

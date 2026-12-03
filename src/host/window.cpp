@@ -617,7 +617,8 @@ std::string WindowFile()
 // The controller scheme: D3_CONTROLLER_SCHEME, else the first word of controller.txt in the
 // save folder, else the build's (the Controller Icons mod's setting; the Switch's without
 // it). "auto" is the kind of the first controller attached when the game starts (Switch,
-// PlayStation, or Xbox for anything else), or the Switch's with none.
+// PlayStation, or Xbox for anything else). With none attached yet, it is the controller
+// RecompLauncher reports (RECOMPLAUNCHER_PAD: xbox or playstation), else the Switch's.
 int PickScheme()
 {
     char word[32];
@@ -657,6 +658,15 @@ int PickScheme()
     }
     if (!g_controller)
     {
+        const char * pad = getenv("RECOMPLAUNCHER_PAD");
+        if (pad && strcmp(pad, "playstation") == 0)
+        {
+            return D3_SCHEME_PLAYSTATION;
+        }
+        if (pad && strcmp(pad, "xbox") == 0)
+        {
+            return D3_SCHEME_XBOX;
+        }
         return D3_SCHEME_SWITCH;
     }
     switch (SDL_GameControllerGetType(g_controller))
@@ -677,12 +687,20 @@ int PickScheme()
     }
 }
 
-// Full screen unless D3_WINDOWED is set, or window.txt says "windowed".
+// Full screen unless D3_WINDOWED is set, or window.txt says "windowed". Started from
+// RecompLauncher's Big Picture mode (RECOMPLAUNCHER_MODE=bigpicture), always full screen.
 bool StartFullScreen()
 {
     if (const char * env = getenv("D3_WINDOWED"))
     {
         return atoi(env) == 0;
+    }
+    if (const char * mode = getenv("RECOMPLAUNCHER_MODE"))
+    {
+        if (strcmp(mode, "bigpicture") == 0)
+        {
+            return true;
+        }
     }
     bool full = true;
     if (FILE * f = fopen(WindowFile().c_str(), "rb"))

@@ -8,10 +8,12 @@ The Linux counterpart of make_release.py, for x86-64 Linux and the Steam Deck. R
 tar, xz, zstd, make and a C++ compiler (for protoc). It writes
 
     dist/NSD3Recomp-<version>-linux-x64.tar.xz               the release
+    dist/NSD3Recomp-<version>-linux-x64.AppImage             the same folder as an AppImage
     dist/NSD3Recomp-<version>-linux-x64-toolchain-source.tar.xz
                                                             the source of its GPL and LGPL parts
 
-The release holds no game files and no built game. Inside its one top folder:
+The release holds no game files and no built game. Inside its one top folder (the AppImage
+holds the same files, at its top, with AppRun, a .desktop file and an icon beside them):
 
     NSD3Recomp.sh           the program players start (tools/release/NSD3Recomp.sh): asks for the
                             PS4 folders and builds the game the first time, then plays
@@ -106,6 +108,19 @@ DOWNLOADS = {
                "PSF-2.0 (and the licenses of the libraries built into it: see python/lib/python3.13/LICENSE.txt)",
                "https://github.com/astral-sh/python-build-standalone/releases/tag/20261201"),
 }
+# Makes the AppImage (not shipped; it adds AppImage's type2-runtime, MIT, to the front of the
+# file). Run unpacked (APPIMAGE_EXTRACT_AND_RUN), so the runner needs no FUSE.
+APPIMAGETOOL = ("https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
+                "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0")
+DESKTOP = """[Desktop Entry]
+Type=Application
+Name=NSD3Recomp
+Comment=Diablo III, built on your PC from your own PS4 copy
+Exec=AppRun
+Icon=nsd3recomp
+Categories=Game;
+Terminal=false
+"""
 PROTOBUF = ("https://github.com/protocolbuffers/protobuf/releases/download/v2.6.0/protobuf-2.6.0.tar.bz2",
             "0a2f8533b2e0587a2b4efce0c4c8aea21bbfae1c41c466634d958dedf580f6aa")
 UBUNTU_POOL = "http://archive.ubuntu.com/ubuntu/pool/main"
@@ -243,6 +258,22 @@ def make_tar(folder, out, top):
                     "--numeric-owner", f"--transform=s,^\\.,{top},S", "-C", folder, "."], env=env, check=True)
 
 
+def make_appimage(stage, out, cache):
+    """The tarball's folder as a type-2 AppImage: AppRun (tools/release/AppRun), a .desktop file
+    and an icon are added at its top, beside recomplauncher.json, which RecompLauncher reads from
+    there. The tarball is written first, so it does not have them."""
+    tool = fetch(*APPIMAGETOOL, cache)
+    tool.chmod(0o755)
+    shutil.copy2(HERE / "AppRun", stage / "AppRun")
+    (stage / "AppRun").chmod(0o755)
+    (stage / "nsd3recomp.desktop").write_text(DESKTOP)
+    shutil.copy2(HERE / "nsd3recomp.png", stage / "nsd3recomp.png")
+    say(f"Writing {out}")
+    env = {**os.environ, "ARCH": "x86_64", "APPIMAGE_EXTRACT_AND_RUN": "1"}
+    subprocess.run([tool, "--no-appstream", stage, out], env=env, check=True)
+    return out
+
+
 def ubuntu_source(package, version, target):
     """A package's Ubuntu source (its .dsc and the files it names) from Ubuntu's archive."""
     upstream = version.split(":")[-1].rsplit("-", 1)[0]
@@ -367,7 +398,8 @@ def main():
              "unless said, so that the game can be built on your computer. Each keeps its own license; their",
              "license files are in their folders, listed below. The source of the GPL and LGPL parts",
              f"(glibc, FFmpeg, and the shader translator's) is in {name}-linux-x64-toolchain-source.tar.xz",
-             "on the same release page.",
+             "on the same release page. The AppImage of this release starts with AppImage's type2-runtime",
+             "(MIT, https://github.com/AppImage/type2-runtime), which unpacks or mounts the rest.",
              ""]
     for tool, file, sha, license, source in notices:
         lines += [f"{tool}", f"  file:    {file}"] + ([f"  sha256:  {sha}"] if sha else []) + [
@@ -381,6 +413,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     release = args.out / f"{name}-linux-x64.tar.xz"
     make_tar(stage, release, name)
+    appimage = make_appimage(stage, args.out / f"{name}-linux-x64.AppImage", cache)
 
     # The GPL and LGPL parts' source: the translator's, FFmpeg's and glibc's.
     source_dir = args.work / "toolchain-source"
@@ -410,7 +443,7 @@ def main():
         "libraries and start files are in toolchain/sysroot.\n")
     source_tar = args.out / f"{name}-linux-x64-toolchain-source.tar.xz"
     make_tar(source_dir, source_tar, f"{name}-linux-x64-toolchain-source")
-    for path in (release, source_tar):
+    for path in (release, appimage, source_tar):
         digest = hashlib.sha256()
         with open(path, "rb") as f:
             for block in iter(lambda: f.read(1 << 20), b""):

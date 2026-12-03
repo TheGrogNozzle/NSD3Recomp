@@ -238,7 +238,8 @@ you. You make it yourself from a copy you own:
 and the Steam Deck.
 
 Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) has a portable
-`NSD3Recomp-<version>-windows-x64.zip` and `NSD3Recomp-<version>-linux-x64.tar.xz`. They hold
+`NSD3Recomp-<version>-windows-x64.zip` and `NSD3Recomp-<version>-linux-x64.tar.xz` (the same
+Linux folder also comes as `NSD3Recomp-<version>-linux-x64.AppImage`). They hold
 no game files and no built game: they hold this repository's and the decomp's source, every
 tool the build needs (compiler, CMake, Python, FFmpeg, the shader translator; THIRD-PARTY.txt
 lists them and their licences), and one program, `NSD3Recomp.exe` or `NSD3Recomp.sh`. Its setup
@@ -481,7 +482,8 @@ the sharper textures and shadows, among others) says "at the next start" once ch
 Deckard Cain's gems and the cube corruption make items that only load with the mod on, so
 turning either off asks for a second press within five seconds.
 
-The choices are saved in `<save>/mods.txt`, one `name value` line each, and kept for later
+The choices are saved in `<save>/mods.txt`, one `name = value` line each (an INI file that
+RecompLauncher also edits; older `name value` lines are read too), and kept for later
 starts; a setting not in the file takes the build's value. The `-DD3_MOD_*` options below
 are those build values: what a new save starts with, so a build can ship with mods already
 on. The game reads `mods.txt` again within a second of it changing, so it can also be

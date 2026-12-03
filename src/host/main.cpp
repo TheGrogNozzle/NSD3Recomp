@@ -60,7 +60,8 @@ static bool prepare_desktop_pack()
 }
 
 // A deliberate format boundary: never initialize desktop v1 against an existing
-// console/Recomp save tree. Empty directories become desktop v1 on first use.
+// console/Recomp save tree. Empty directories (but for the settings files) become desktop
+// v1 on first use.
 static bool prepare_desktop_save()
 {
     const char * setting = std::getenv("D3_SAVE_DIR");
@@ -75,7 +76,17 @@ static bool prepare_desktop_save()
         std::string signature;
         return std::getline(file, signature) && signature == "NSD3Recomp Desktop Save v1";
     }
-    if (ec || (!fs::create_directories(save, ec) && ec) || !fs::is_empty(save, ec) || ec)
+    if (ec || (!fs::create_directories(save, ec) && ec))
+        return false;
+    // Holding only the host's own settings counts as empty: RecompLauncher writes mods.txt
+    // there when a player changes a setting before the game's first start.
+    for (fs::directory_iterator it(save, ec), end; !ec && it != end; it.increment(ec))
+    {
+        const std::string name = it->path().filename().string();
+        if (name != "mods.txt" && name != "window.txt" && name != "controller.txt")
+            return false;
+    }
+    if (ec)
         return false;
     std::ofstream file(mark);
     file << "NSD3Recomp Desktop Save v1\n";
