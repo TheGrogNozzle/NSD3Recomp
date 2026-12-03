@@ -28,6 +28,12 @@ walks through each step and does the ones it can by itself:
 "Set up everything" does every step not done yet, in order; after that the page is where
 the game is started from. Mods are chosen in the game itself (the pause menu's Mods entry).
 The choices made here are kept in build/installer.json.
+
+Inside a release (a folder unpacked from a release zip, with this checkout as src/recomp and
+its tools in toolchain/), the page does not use these steps: they look for tools installed on
+this computer (build\\win-tools on Windows) and miss the release's own. It checks the release's
+tools, then hands the setup to the release's own setup step (tools/release.py --prepare) and
+plays with the release's program, as NSD3Recomp.exe or NSD3Recomp.sh would.
 """
 import argparse
 import json
@@ -59,6 +65,23 @@ lock = mp.lock
 state = mp.state
 state.update(busy="", step="")
 game = None
+
+# A release: <release>/src/recomp is this checkout (tools/release/make_release*.py).
+RELEASE = ROOT.parent.parent
+IN_RELEASE = (RELEASE / "release.txt").is_file()
+RELEASE_DATA = RELEASE / "recompdata"    # where the release's program keeps everything
+
+
+def release_python():
+    return RELEASE / "toolchain" / "python" / ("python.exe" if HOST == "windows" else "bin/python3")
+
+
+def release_program():
+    return RELEASE / ("NSD3Recomp.exe" if HOST == "windows" else "NSD3Recomp.sh")
+
+
+def release_game():
+    return RELEASE_DATA / "build" / mp.EXE
 
 
 # --- settings --------------------------------------------------------------------------
@@ -447,8 +470,36 @@ def warm_up(values, seconds=50):
 
 # --- the steps together ----------------------------------------------------------------
 
+def release_steps(values):
+    """The page's steps inside a release: its tools, the player's files, and the release's setup."""
+    tools_ok = release_python().exists() and release_program().exists()
+    tools_text = ("This release brings its own tools (toolchain/)." if tools_ok else
+                  "This release is missing its Python or its program: download the release again.")
+    if tools_ok and HOST == "macos" and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0:
+        tools_ok = False
+        tools_text = ("This release brings its own tools, but a Mac also needs Apple's Command Line Tools: "
+                      "press Install, and accept the dialog that opens.")
+    files_ok, files_msg = files_check(values)
+    built = release_game().exists() and (RELEASE_DATA / "built.txt").exists()
+    return [
+        {"id": "tools", "title": "Tools", "ok": tools_ok, "text": tools_text},
+        {"id": "files", "title": "Your game files", "ok": files_ok, "text": files_msg},
+        {"id": "build", "title": "Build", "ok": built,
+         "text": f"Built in {RELEASE_DATA}." if built else
+                 "Not built yet. Set up builds it with this release's own tools: a few minutes from a Switch "
+                 "copy; longer from a PS4 copy, whose files are converted first (about 30 GB)."},
+    ]
+
+
 def status():
     values = settings()
+    if IN_RELEASE:
+        steps = release_steps(values)
+        with lock:
+            busy, result, step = state["busy"], state.get("result", ""), state.get("step", "")
+        return {"settings": values, "steps": steps, "ready": all(s["ok"] for s in steps),
+                "busy": busy, "step": step or busy, "result": result,
+                "running": game is not None and game.poll() is None, "host": mp.HOST_NAME, "own_decomp": False}
     checks = tools_check(values["source"])
     missing = [c for c in checks if not c[1]]
     files_ok, files_msg = files_check(values)
@@ -481,9 +532,42 @@ def status():
             "host": mp.HOST_NAME, "own_decomp": bool(info and info["own"])}
 
 
+def release_set_up(values, only):
+    """Inside a release: the release's own setup step, with the release's Python and tools."""
+    if only in (None, "tools"):
+        if HOST == "macos" and subprocess.run(["xcode-select", "-p"], capture_output=True).returncode != 0:
+            mp.say("Opening Apple's installer for the command line tools; press Check again when it has finished.")
+            subprocess.run(["xcode-select", "--install"])
+            return False
+        if not release_python().exists():
+            mp.say("This release is missing toolchain/python: download the release again.")
+            return False
+        if only == "tools":
+            mp.say("This release brings its own tools.")
+            return True
+    ok, msg = files_check(values)
+    if not ok:
+        mp.say(msg)
+        return False
+    folder = values["ps4_dir"] if values["source"] == "ps4" else values["switch_dir"]
+    mp.say("Setting the game up with this release's own setup step (the same as NSD3Recomp's --prepare).")
+    if not mp.run([release_python(), ROOT / "tools" / "release.py", "--prepare", f"--game={folder}",
+                   f"--data={RELEASE_DATA}"], cwd=RELEASE):
+        return False
+    mp.say("Ready to play.")
+    return True
+
+
 def set_up(only=None):
     """Does each step not done yet, in order (or just `only`). Stops at the first that fails."""
     values = settings()
+    if IN_RELEASE:
+        try:
+            return release_set_up(values, only)
+        except Exception:
+            for line in traceback.format_exc().splitlines():
+                mp.say(line)
+            return False
     try:
         def needed(step):
             if only is None or only == step:
@@ -546,6 +630,17 @@ def start_job(name, work):
 def play():
     global game
     values = settings()
+    if IN_RELEASE:
+        if not release_game().exists():
+            return "Set the game up first."
+        if game is not None and game.poll() is None:
+            return "The game is already running."
+        # The release's program sets the game's folders, keeps its log in recompdata/logs and,
+        # for a Switch build, translates the shaders met last time first.
+        game = subprocess.Popen([str(release_program())], cwd=RELEASE)
+        mp.say(f"Game started. Its output is in {RELEASE_DATA / 'logs' / 'd3.log'}. "
+               "Mods: in the game, the pause menu's Mods entry (or F8).")
+        return ""
     if not exe(values).exists():
         return "Set the game up first."
     if game is not None and game.poll() is None:
