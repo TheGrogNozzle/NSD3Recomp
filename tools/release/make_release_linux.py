@@ -357,7 +357,7 @@ def main():
     git_archive(args.decomp, decomp_commit, stage / "src" / "decomp")
     (stage / "release.txt").write_text(f"NSD3Recomp {args.version}\nNSD3Recomp {recomp_commit}\n"
                                        f"NSDiablo3Decomp {decomp_commit}\n")
-    shutil.copy2(HERE / "recomplauncher.json", stage / "recomplauncher.json")
+    shutil.copy2(ROOT / "recomplauncher.json", stage / "recomplauncher.json")
     shutil.copy2(HERE / "README-linux.txt", stage / "README.txt")
     shutil.copy2(ROOT / "LICENSE", stage / "LICENSE.txt")
 
