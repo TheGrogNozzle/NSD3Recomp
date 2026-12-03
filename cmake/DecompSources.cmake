@@ -441,6 +441,41 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
     --replace "        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>"
               "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
+# The mods' settings are pages of the game's own Options menu too (#10), after Controller:
+# "Mods: Gameplay", "Mods: Picture" and "Mods: World and events", drawn by the menu's own
+# list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
+set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
+d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); CRefString D3ModOptionsTooltip(const Selection &);  // src/mods/options_page.inc
+struct ConsoleOptionsDataSourceGlobals {]=])
+d3_patch_source_lines("${_options}" [=[    m_tSubMenuSelector.push_back(tController);]=]
+                      [=[    m_tSubMenuSelector.push_back(tController); D3ModOptionsAddTabs(m_tSubMenuSelector);]=])
+d3_patch_source_lines("${_options}" [=[    case BATTLENET_TAB:
+        UIBattlenetLink::SetOnCloseFunction(OnReturnToOptions);]=] [=[    default: D3ModOptionsOpenTab(tListData, tSelection.m_eOptionID); break;
+    case BATTLENET_TAB:
+        UIBattlenetLink::SetOnCloseFunction(OnReturnToOptions);]=])
+d3_patch_source_lines("${_options}" [=[        int32 nPrevMenu = tListData.m_eCurrentMenu;
+        tListData.m_ptActiveList = &tListData.m_tSubMenuSelector;]=] [=[        int32 nPrevMenu = D3ModOptionsTabIndex(tListData.m_eCurrentMenu);
+        tListData.m_ptActiveList = &tListData.m_tSubMenuSelector;]=])
+d3_patch_source_lines("${_options}" [=[    switch (m_eCurrentOptionID)
+    {
+    case MUSIC_VOLUME: case MASTER_VOLUME]=] [=[    if (int32 nMod = D3ModOptionsCount(m_eCurrentOptionID)) return nMod;
+    switch (m_eCurrentOptionID)
+    {
+    case MUSIC_VOLUME: case MASTER_VOLUME]=])
+d3_patch_source_lines("${_options}" [=[    UIText & tText = UI_GetTextFromID(idText);
+    tText.SetText(sDisplayText, FALSE);]=] [=[    D3ModOptionsValueText(m_eCurrentOptionID, nIndex, sDisplayText);
+    UIText & tText = UI_GetTextFromID(idText);
+    tText.SetText(sDisplayText, FALSE);]=])
+d3_patch_source_lines("${_options}" [=[    tSelector.SetSelectedIndex(nNewIndex, FALSE);]=]
+                      [=[    D3ModOptionsIndex(m_eCurrentOptionID, nNewIndex); tSelector.SetSelectedIndex(nNewIndex, FALSE);]=])
+d3_patch_source_lines("${_options}" [=[    SoundPrefs & tSoundPrefs = Prefs::GetMutableSoundPrefs();]=]
+                      [=[    SoundPrefs & tSoundPrefs = Prefs::GetMutableSoundPrefs(); D3ModOptionsChose(tSelection, nIndex);]=])
+d3_patch_source_lines("${_options}" [=[    (*GetListDataSource().m_ptActiveList)[nIndex].m_bChecked = tCheckbox.IsChecked();]=]
+                      [=[    (*GetListDataSource().m_ptActiveList)[nIndex].m_bChecked = tCheckbox.IsChecked(); D3ModOptionsToggled((*GetListDataSource().m_ptActiveList)[nIndex], tCheckbox);]=])
+d3_patch_source_lines("${_options}" [=[    CRefString sTooltip = StringListFetch(tCurrentSelection.m_sToolTip);]=]
+                      [=[    CRefString sTooltip = D3ModOptionsTooltip(tCurrentSelection);]=])
+d3_patch_source("${_options}" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/options_page.inc\"")
+
 # D3_MOD_HIDE_ONLINE_ENTRIES (on unless set OFF): the main menu leaves out the entries that need
 # Nintendo's store or Blizzard's servers, which this build has neither of: "Pre-order Diablo IV"
 # (OPTION_UNK_11, which opens the store) and "Connect to Diablo servers" (OPTION_CONNECT_DEMONWARE).
