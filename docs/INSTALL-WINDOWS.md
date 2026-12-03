@@ -21,10 +21,10 @@ and is never changed.
 
 ## What you need
 
-- **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242)**, dumped
-  from your own console, as two folders:
+- **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242**, or the
+  European **CUSA00433**, not tested yet), dumped from your own console, as two folders:
   - the game folder, the one with `eboot.bin` and a `CPKs` folder in it;
-  - its update to game version 2.7.7 (PS4 update 1.47), also a folder.
+  - its update to game version 2.7.7 (PS4 update 1.47 for CUSA00242), also a folder.
 
   This guide calls them `C:\Games\PS4\CUSA00242` and `C:\Games\PS4\CUSA00242-patch`. Yours
   can be anywhere, with any names. The project can't give you these files or tell you where

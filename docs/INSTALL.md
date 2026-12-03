@@ -33,10 +33,11 @@ textures and the sounds.)
 
 ## What you need
 
-- **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition** (`CUSA00242`),
-  dumped from your own console: the **game folder** (the one holding `eboot.bin` and
-  `CPKs`) and its **update** to game version **2.7.7** (PS4 update 1.47). Together they
-  are about 34 GB. This project doesn't explain how to dump a PS4 game, gives out no keys,
+- **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition** (`CUSA00242`,
+  or the European `CUSA00433`), dumped from your own console: the **game folder** (the one
+  holding `eboot.bin` and `CPKs`) and its **update** to game version **2.7.7** (PS4 update
+  1.47 for `CUSA00242`). Together they are about 34 GB. The European copy is not tested
+  yet: see [issue 18](https://github.com/loremipsum1077/NSD3Recomp/issues/18). This project doesn't explain how to dump a PS4 game, gives out no keys,
   and nobody can give you the game files: use your own copy.
 - **About 45 GB free** where you put the release, on top of the PS4 copy itself.
 - **A graphics card with Vulkan 1.3**: any current NVIDIA, AMD or Intel driver, and the
@@ -207,12 +208,15 @@ RecompLauncher does all of this for you.
 
 **Setup says a folder isn't the game.** Pick the dumped folder itself, the one holding
 `eboot.bin` and `CPKs` (for the update, the one holding `CPKs` and `Update`). The update
-must be the one to game version 2.7.7 (PS4 update 1.47); setup says so if it's missing.
+must be the one to game version 2.7.7 (PS4 update 1.47 for `CUSA00242`): its `Update/CPKs`
+holds `Patch2_7_7.cpk`. Setup says so if it's missing or older.
 
 Setup accepts the update in three ways: picked as its own folder; beside the game as
-`CUSA00242-patch` (or `CUSA00242-UPDATE`), where it finds it without being asked; or already
-copied into the game folder. It reads each folder's `sce_sys/param.sfo` and stops if the
-update was picked as the game, a game was picked as the update, or the update isn't 1.47.
+`CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00433-patch`), where it finds it without being
+asked; or already copied into the game folder. It reads each folder's `sce_sys/param.sfo` and
+stops if the update was picked as the game, a game was picked as the update, or the update is
+for the other region's copy. The game reads the English (`enUS`) archives, so setup also stops
+if your copy has none, and lists the languages it found.
 
 **Setup stopped.** The last lines it printed say why; everything it printed is in
 `recompdata/logs/setup.log` on Linux, or in the console on Windows. Running setup again

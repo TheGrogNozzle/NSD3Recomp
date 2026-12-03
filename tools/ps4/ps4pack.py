@@ -126,6 +126,7 @@ import argparse
 import bisect
 import functools
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -230,6 +231,42 @@ PATCH_SUFFIXES = ('-patch', '-update', '_patch', '_update')
 
 def has_update(folder):
     return os.path.isdir(os.path.join(folder, 'Update', 'CPKs'))
+
+
+# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433)
+# Reaper of Souls - Ultimate Evil Edition. Both are updated to game version 2.7.7.
+TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European'}
+
+# The update's last patch archive: an update folder holding it is at game version 2.7.7,
+# whatever its APP_VER (update 1.47 for CUSA00242).
+LAST_PATCH = 'Patch2_7_7.cpk'
+
+
+def has_last_patch(folders):
+    """Whether any of the folders' Update/CPKs holds the 2.7.7 patch (compared without case)."""
+    for f in folders:
+        try:
+            if any(n.lower() == LAST_PATCH.lower() for n in os.listdir(os.path.join(f, 'Update', 'CPKs'))):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def languages(folders):
+    """The languages of the folders' archives (enUS_Common.cpk -> enUS), sorted."""
+    found = set()
+    for f in folders:
+        for sub in ('CPKs', os.path.join('Update', 'CPKs')):
+            try:
+                names = os.listdir(os.path.join(f, sub))
+            except OSError:
+                continue
+            for n in names:
+                m = re.match(r'([a-z]{2}[A-Z]{2})_.*\.cpk$', n, re.I)
+                if m:
+                    found.add(m.group(1)[:2].lower() + m.group(1)[2:].upper())
+    return sorted(found)
 
 
 def patch_beside(game):

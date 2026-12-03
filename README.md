@@ -243,8 +243,8 @@ Linux folder also comes as `NSD3Recomp-<version>-linux-x64.AppImage`). They hold
 no game files and no built game: they hold this repository's and the decomp's source, every
 tool the build needs (compiler, CMake, Python, FFmpeg, the shader translator; THIRD-PARTY.txt
 lists them and their licences), and one program, `NSD3Recomp.exe` or `NSD3Recomp.sh`. Its setup
-step builds the game from your own dumped PS4 copy (the game folder, `CUSA00242`, and its update
-to 2.7.7) on your computer, and from then on the same program starts the game. Nothing needs
+step builds the game from your own dumped PS4 copy (the game folder, `CUSA00242` or the European
+`CUSA00433`, and its update to 2.7.7) on your computer, and from then on the same program starts the game. Nothing needs
 installing, and nothing is downloaded while it sets up.
 
 - **With [RecompLauncher](https://recomplauncher.com)**: the zip carries its

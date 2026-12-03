@@ -7,19 +7,19 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your dumped PS4 game folder of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242): the folder with eboot.bin, sce_sys and CPKs.",
-      "help": "Pick the CUSA00242 folder itself, not its update. The game is built from it on your PC, which takes a while the first time and about 40 GB. The game reads its archives where they are, so keep it there after setup.",
+      "label": "Your dumped PS4 game folder of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433): the folder with eboot.bin, sce_sys and CPKs.",
+      "help": "Pick the CUSA00242 (or CUSA00433) folder itself, not its update. The game is built from it on your PC, which takes a while the first time and about 40 GB. The game reads its archives where they are, so keep it there after setup.",
       "formats": [{ "type": "folder" }],
-      "check": { "file": "eboot.bin", "ids": ["CUSA00242"] }
+      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00433"] }
     },
     {
       "id": "update",
       "role": "update",
-      "label": "Its update 1.47 (game version 2.7.7), if you keep it apart from the game: the folder with eboot.bin, sce_sys, CPKs and Update, such as CUSA00242-patch.",
-      "help": "Leave it out if the update is already copied into your game folder, or sits beside it as CUSA00242-patch or CUSA00242-UPDATE: setup finds it there.",
+      "label": "Its last update (game version 2.7.7; update 1.47 for CUSA00242), if you keep it apart from the game: the folder with eboot.bin, sce_sys, CPKs and Update, such as CUSA00242-patch.",
+      "help": "Leave it out if the update is already copied into your game folder, or sits beside it as CUSA00242-patch or CUSA00242-UPDATE (CUSA00433-patch for the European copy): setup finds it there.",
       "optional": true,
       "formats": [{ "type": "folder" }],
-      "check": { "file": "eboot.bin", "ids": ["CUSA00242"] }
+      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00433"] }
     }
   ],
   "start": {

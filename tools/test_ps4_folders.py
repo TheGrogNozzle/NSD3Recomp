@@ -38,11 +38,15 @@ class PS4FoldersTest(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         self.root = Path(scratch.name)
 
-    def folder(self, name, category=None, version="01.00", title="CUSA00242", update=False):
+    def folder(self, name, category=None, version="01.00", title="CUSA00242", update=False, last_patch=True,
+               langs=("enUS",)):
         d = self.root / name
         (d / "CPKs").mkdir(parents=True)
+        for lang in langs:
+            (d / "CPKs" / f"{lang}_Common.cpk").touch()
         if update:
             (d / "Update" / "CPKs").mkdir(parents=True)
+            (d / "Update" / "CPKs" / ("Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk")).touch()
         if category:
             (d / "sce_sys").mkdir()
             (d / "sce_sys" / "param.sfo").write_bytes(
@@ -113,12 +117,35 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertIn("wrong-input update", out)
         self.assertIn("is a game, not its update", out)
 
-    def test_wrong_update_version(self):
+    def test_update_older_than_277(self):
         game = self.folder("CUSA00242", "gd")
-        upd = self.folder("CUSA00242-patch", "gp", "01.46", update=True)
+        upd = self.folder("CUSA00242-patch", "gp", "01.46", update=True, last_patch=False)
         found, out = self.run_copy(game, upd)
         self.assertIsNone(found)
-        self.assertIn("is update 01.46", out)
+        self.assertIn("(version 01.46) is older than game version 2.7.7", out)
+
+    def test_european_copy(self):
+        # CUSA00433: its update's APP_VER need not be 1.47; the 2.7.7 patch archive is what counts.
+        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enUS", "frFR"))
+        upd = self.folder("CUSA00433-patch", "gp", "01.52", "CUSA00433", update=True)
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("CUSA00433 (European), languages deDE, enUS, frFR", out)
+
+    def test_european_update_for_american_game(self):
+        game = self.folder("CUSA00242", "gd")
+        upd = self.folder("eu-patch", "gp", "01.47", "CUSA00433", update=True)
+        found, out = self.run_copy(game, upd)
+        self.assertIsNone(found)
+        self.assertIn("is the update for CUSA00433, but the game is CUSA00242", out)
+
+    def test_no_english_archives(self):
+        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB"))
+        self.folder("CUSA00433-patch", "gp", "01.47", "CUSA00433", update=True, langs=())
+        found, out = self.run_copy(game)
+        self.assertIsNone(found)
+        self.assertIn("no English (enUS) archives", out)
+        self.assertIn("Its languages: deDE, enGB.", out)
 
     def test_update_for_another_title(self):
         game = self.folder("CUSA00242", "gd")
@@ -134,7 +161,7 @@ class PS4FoldersTest(unittest.TestCase):
 
     def test_patch_without_update_folder_ignored(self):
         game = self.folder("CUSA00242", "gd")
-        self.folder("CUSA00242-patch", "gp", "01.47")  # no Update/CPKs: not the update
+        self.folder("CUSA00242-patch", "gp", "01.47", langs=())  # no Update/CPKs: not the update
         self.assertIsNone(self.run_copy(game)[0])
 
 

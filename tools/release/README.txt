@@ -8,8 +8,9 @@ docs/INSTALL-WINDOWS.md has this guide with pictures.
 
 What you need
 -------------
-- Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242), dumped
-  from your own console: the game folder and its update to game version 2.7.7 (update 1.47).
+- Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242, or the
+  European CUSA00433, not tested yet), dumped from your own console: the game folder and its
+  update to game version 2.7.7 (update 1.47 for CUSA00242).
 - About 45 GB free on the drive this folder is on.
 - Windows 10 or 11 (x64), and a graphics card with Vulkan 1.3 (current NVIDIA, AMD and Intel
   drivers have it).
@@ -19,7 +20,7 @@ Nothing else: the compiler and every other tool the build needs are in toolchain
 With RecompLauncher
 -------------------
 Install it from RecompLauncher, pick your PS4 game folder and its update folder, and press
-Set Up. Pick the CUSA00242 folder itself as the game. You can leave the update out when it
+Set Up. Pick the CUSA00242 (or CUSA00433) folder itself as the game. You can leave the update out when it
 sits beside the game as CUSA00242-patch, or is already copied into the game folder. The first setup takes from a few minutes to an hour or more, depending on your PC.
 Then press Play.
 

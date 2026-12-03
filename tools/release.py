@@ -202,29 +202,32 @@ def missing_tools():
 
 def copy_folders(game, update):
     """The PS4 copy's folders, base game first, the update (with Update/CPKs) last. The game
-    is the CUSA00242 folder itself (or a folder holding it and its update). The update is its
-    own folder, or found beside the game (CUSA00242-patch, CUSA00242-UPDATE), or already
-    copied into the game folder. Where sce_sys/param.sfo can be read, it must say a game
-    (CATEGORY gd) for the game and update 01.47 of the same title (gp) for the update."""
-    from ps4pack import game_folders, has_update, read_sfo
+    is the CUSA00242 (American) or CUSA00433 (European) folder itself, or a folder holding it
+    and its update. The update is its own folder, or found beside the game (<game>-patch,
+    <game>-UPDATE), or already copied into the game folder, and must hold the 2.7.7 patch.
+    Where sce_sys/param.sfo can be read, it must say a game (CATEGORY gd) for the game and
+    an update of the same title (gp) for the update. The game reads the English (enUS)
+    archives, so the copy must have them."""
+    from ps4pack import LAST_PATCH, TITLES, game_folders, has_last_patch, has_update, languages, read_sfo
+    ids = " or ".join(TITLES)
     if not game or not os.path.isdir(game):
-        wrong_input("game", "Choose your PS4 game folder (CUSA00242), the one holding eboot.bin and CPKs.")
+        wrong_input("game", f"Choose your PS4 game folder ({ids}), the one holding eboot.bin and CPKs.")
     sfo = read_sfo(game)
     if sfo and str(sfo.get("CATEGORY", "")).startswith("gp"):
         wrong_input("game", f"{game} is the update (version {sfo.get('APP_VER', '?')}), not the game. Choose the "
-                            "game folder (CUSA00242) as the game, and the update as its update.")
+                            f"game folder ({ids}) as the game, and the update as its update.")
     if update:
         if not os.path.isdir(update) or not os.path.isdir(os.path.join(update, "CPKs")):
             wrong_input("update", f"No CPKs folder in {update}. Choose the dumped update folder itself.")
     found = game_folders([game] + ([update] if update else []))
     if not found:
-        wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder (CUSA00242) itself.")
+        wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder ({ids}) itself.")
     if update:
         found = [f for f in found if os.path.abspath(f) != os.path.abspath(update)] + [update]
     if not any(has_update(f) for f in found):
         wrong_input("update", "Your copy has no update. The game needs the PS4 update to game version 2.7.7 "
-                              "(update 1.47): choose its dumped folder, or put it beside the game as "
-                              "CUSA00242-patch.")
+                              "(update 1.47 for CUSA00242): choose its dumped folder, or put it beside the "
+                              "game as <game folder>-patch (CUSA00242-patch, CUSA00433-patch).")
     base = read_sfo(found[0])
     for f in found[1:]:
         upd = read_sfo(f)
@@ -235,9 +238,20 @@ def copy_folders(game, update):
                                   "CPKs and Update).")
         if base and upd.get("TITLE_ID") and base.get("TITLE_ID") and upd["TITLE_ID"] != base["TITLE_ID"]:
             wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is {base['TITLE_ID']}.")
-        if upd.get("APP_VER") and upd["APP_VER"] != "01.47":
-            wrong_input("update", f"{f} is update {upd['APP_VER']}. The game needs update 1.47 "
-                                  "(game version 2.7.7).")
+    if not has_last_patch(found):
+        version = next((s.get("APP_VER") for s in map(read_sfo, reversed(found)) if s and s.get("APP_VER")), None)
+        wrong_input("update", f"Your update{f' (version {version})' if version else ''} is older than game "
+                              f"version 2.7.7: its Update/CPKs has no {LAST_PATCH}. The game needs the last "
+                              "update (1.47 for CUSA00242).")
+    langs = languages(found)
+    if "enUS" not in langs:
+        wrong_input("game", "Your copy has no English (enUS) archives, which the game reads. Its languages: "
+                            f"{', '.join(langs) or 'none found'}. Please report this, with that list, at "
+                            "https://github.com/loremipsum1077/NSD3Recomp/issues/18.")
+    title = (base or {}).get("TITLE_ID")
+    if title:
+        print(f"Your copy: {title} ({TITLES.get(title, 'not a release this was tested with')}), "
+              f"languages {', '.join(langs)}", flush=True)
     return [os.path.abspath(f) for f in found]
 
 
@@ -399,7 +413,7 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--prepare", action="store_true", help="build the game (the only thing this does)")
-    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242)")
+    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242 or CUSA00433)")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")

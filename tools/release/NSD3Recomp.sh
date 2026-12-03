@@ -122,12 +122,12 @@ setup() {
             echo "Set up from a terminal: ./NSD3Recomp.sh --setup" >&2
             return 1
         fi
-        message info "Diablo III is built on this computer from your own PS4 copy (CUSA00242) and its
-update to game version 2.7.7 (update 1.47). It needs about 45 GB free here.
+        message info "Diablo III is built on this computer from your own PS4 copy (CUSA00242, or the
+European CUSA00433) and its update to game version 2.7.7. It needs about 45 GB free here.
 
 Next, choose your dumped PS4 game folder (the one holding eboot.bin and CPKs),
 then its update folder." || true
-        game=$(pick_folder "Your PS4 game folder (CUSA00242, holding eboot.bin and CPKs)") || return 1
+        game=$(pick_folder "Your PS4 game folder (CUSA00242 or CUSA00433, holding eboot.bin and CPKs)") || return 1
         # No question when the update is already in the game folder, or beside it as
         # <game>-patch or <game>-UPDATE (tools/ps4/ps4pack.py's patch_beside).
         beside=
@@ -135,7 +135,7 @@ then its update folder." || true
             [ -d "${game%/}$s/Update/CPKs" ] && beside=1
         done
         if [ ! -d "$game/Update/CPKs" ] && [ -z "$beside" ]; then
-            update=$(pick_folder "Its update folder (update 1.47, game version 2.7.7)") || return 1
+            update=$(pick_folder "Its update folder (game version 2.7.7)") || return 1
         fi
     fi
     set -- --game="$game"
