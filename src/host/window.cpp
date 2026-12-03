@@ -14,7 +14,8 @@
 // its player until it is unplugged; a new one takes the first free player.
 // Full screen: the window opens full screen (macOS's own, in a Space of its own) unless
 // D3_WINDOWED=1 is set or it was left windowed last time. Cmd+F or F11 switches between
-// full screen and a window; the choice is kept in <save folder>/window.txt.
+// full screen and a window; the choice is kept in <save folder>/window.txt. On Windows, a
+// full-screen window resized from outside is put back to cover its display.
 // D3_EXTRA_PADS=<n> also shows players 2 to n+1 as connected controllers that press nothing,
 // so a game with more local heroes (D3_PLAYERS) can be tried with one controller.
 #include "window.h"
@@ -711,6 +712,45 @@ void ToggleFullScreen()
     }
 }
 
+#ifdef _WIN32
+// Something outside the game (a window tool, a script) resized the full-screen window: it
+// is put back to cover its display. Windows can otherwise leave a full-screen window at a
+// size no swap chain can have, such as 1000x65535 (#15). At most once a second, so a tool
+// that keeps resizing it cannot make the window flicker without end.
+void KeepFullScreen()
+{
+    const Uint32 flags = SDL_GetWindowFlags(g_window);
+    if ((flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != SDL_WINDOW_FULLSCREEN_DESKTOP || (flags & SDL_WINDOW_MINIMIZED))
+    {
+        return;
+    }
+    SDL_Rect bounds;
+    int w = 0, h = 0;
+    const int display = SDL_GetWindowDisplayIndex(g_window);
+    if (display < 0 || SDL_GetDisplayBounds(display, &bounds) != 0)
+    {
+        return;
+    }
+    SDL_GetWindowSize(g_window, &w, &h);
+    if (w == bounds.w && h == bounds.h)
+    {
+        return;
+    }
+    static Uint32 s_lastTicks;
+    const Uint32 now = SDL_GetTicks();
+    if (s_lastTicks && now - s_lastTicks < 1000)
+    {
+        return;
+    }
+    s_lastTicks = now;
+    fprintf(stderr, "window: resized to %dx%d while full screen; back to the display's %dx%d\n", w, h, bounds.w, bounds.h);
+    // Setting full screen again does nothing while SDL thinks it is full screen, so out and
+    // back in; the window's own size and place are kept for when it is next windowed.
+    SDL_SetWindowFullscreen(g_window, 0);
+    SDL_SetWindowFullscreen(g_window, SDL_WINDOW_FULLSCREEN_DESKTOP);
+}
+#endif
+
 }  // namespace
 
 // The window carries a Vulkan surface where the Vulkan renderer is built (src/gfx/vulkan/; on
@@ -859,6 +899,16 @@ int d3_window_pump(void)
                 QueueMouse(D3_MOUSE_WHEEL, 0, e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y, x, y);
             }
             break;
+#ifdef _WIN32
+        // Only on Windows: a full-screen window on a Mac with a notch is smaller than its
+        // display, and macOS keeps its own full-screen windows' size.
+        case SDL_WINDOWEVENT:
+            if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_window)
+            {
+                KeepFullScreen();
+            }
+            break;
+#endif
         case SDL_CONTROLLERDEVICEADDED:
             OpenControllers();
             break;
