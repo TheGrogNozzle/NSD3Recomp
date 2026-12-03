@@ -264,8 +264,8 @@ decomp checkout).
 
 ### Easy install with a Switch copy
 
-No programming tools needed (on a Mac, only Apple's free Command Line Tools). Releases newer
-than v0.3.1 take a Switch copy; until one is out, use [the easy way](#the-easy-way) instead.
+No programming tools needed (on a Mac, only Apple's free Command Line Tools). Releases from
+[v0.4.0](https://github.com/loremipsum1077/NSD3Recomp/releases/tag/v0.4.0) on take a Switch copy.
 
 1. **Get your game files** as [Getting the game files](#getting-the-game-files) says: one
    folder holding `exefs/` and `romfs/`, extracted with the 2.7.7 update applied. A release
