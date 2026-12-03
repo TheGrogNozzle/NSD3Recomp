@@ -444,15 +444,22 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
 # D3_MOD_HIDE_ONLINE_ENTRIES (on unless set OFF): the main menu leaves out the entries that need
 # Nintendo's store or Blizzard's servers, which this build has neither of: "Pre-order Diablo IV"
 # (OPTION_UNK_11, which opens the store) and "Connect to Diablo servers" (OPTION_CONNECT_DEMONWARE).
+# The in-game pause menu leaves out its own "Connect to Diablo servers" (CONNECT_DEMONWARE) too.
 # Network Options, which chooses Local Communication for LAN play, stays.
-option(D3_MOD_HIDE_ONLINE_ENTRIES "Mod: hide the main menu's store and server entries" ON)
+option(D3_MOD_HIDE_ONLINE_ENTRIES "Mod: hide the main and pause menus' store and server entries" ON)
 if(D3_MOD_HIDE_ONLINE_ENTRIES)
-    message(STATUS "Mod: no store or server entries on the main menu")
+    message(STATUS "Mod: no store or server entries on the main or pause menu")
     d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
         --replace "        return eMenuLevel == MenuLevel::MAIN && !sbHaveNecroLicense$<SEMICOLON>"
                   "        return eMenuLevel == MenuLevel::MAIN && !sbHaveNecroLicense$<SEMICOLON> case OPTION_UNK_11: return FALSE$<SEMICOLON>"
         --replace "::Console::Online::LobbyService::ShouldShowReconnectOption(nProfileUserIdx))"
                   "FALSE)")
+    # The entry, and the per-frame check that rebuilds the list when the server state changes.
+    d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
+        --replace "::Console::Online::LobbyService::ShouldShowReconnectOption(sgptPauseMenuGlobals->nOpeningControllerIndex))"
+                  "FALSE)"
+        --replace "::Console::Online::LobbyService::ShouldShowReconnectOption(PrimaryUserIndex) != sgptPauseMenuGlobals->bIsShowingConnectOption"
+                  "FALSE != sgptPauseMenuGlobals->bIsShowingConnectOption")
 endif()
 
 # D3_MOD_NO_SAFE_ZONE (on unless set OFF): the UI uses the whole window. Safe Zone (how much of
