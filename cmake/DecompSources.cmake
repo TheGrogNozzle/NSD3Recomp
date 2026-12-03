@@ -441,6 +441,37 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
     --replace "        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>"
               "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
+# D3_MOD_HIDE_ONLINE_ENTRIES (on unless set OFF): the main menu leaves out the entries that need
+# Nintendo's store or Blizzard's servers, which this build has neither of: "Pre-order Diablo IV"
+# (OPTION_UNK_11, which opens the store) and "Connect to Diablo servers" (OPTION_CONNECT_DEMONWARE).
+# Network Options, which chooses Local Communication for LAN play, stays.
+option(D3_MOD_HIDE_ONLINE_ENTRIES "Mod: hide the main menu's store and server entries" ON)
+if(D3_MOD_HIDE_ONLINE_ENTRIES)
+    message(STATUS "Mod: no store or server entries on the main menu")
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
+        --replace "        return eMenuLevel == MenuLevel::MAIN && !sbHaveNecroLicense$<SEMICOLON>"
+                  "        return eMenuLevel == MenuLevel::MAIN && !sbHaveNecroLicense$<SEMICOLON> case OPTION_UNK_11: return FALSE$<SEMICOLON>"
+        --replace "::Console::Online::LobbyService::ShouldShowReconnectOption(nProfileUserIdx))"
+                  "FALSE)")
+endif()
+
+# D3_MOD_NO_SAFE_ZONE (on unless set OFF): the UI uses the whole window. Safe Zone (how much of
+# a TV's picture the UI keeps inside, 3% each side by default) is for TVs that overscan;
+# a monitor shows every pixel. The margins read as none, Video options no longer lists the
+# setting, and the first start goes straight to brightness, without the Safe Zone step.
+option(D3_MOD_NO_SAFE_ZONE "Mod: the UI uses the whole window, with no Safe Zone setting" ON)
+if(D3_MOD_NO_SAFE_ZONE)
+    message(STATUS "Mod: no Safe Zone")
+    d3_patch_source("X/Client/UserInterface/UI.cpp"
+        --replace "    return Rect2D(tVideoPrefs.flSafeZoneLeft, tVideoPrefs.flSafeZoneTop, 1.0f - tVideoPrefs.flSafeZoneRight, 1.0f - tVideoPrefs.flSafeZoneBottom)$<SEMICOLON>"
+                  "    return Rect2D(0.0f, 0.0f, 0.0f, 0.0f)$<SEMICOLON>")
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp"
+        --replace "    m_tVideo.push_back(tSafeZone)$<SEMICOLON>" "    /* no Safe Zone entry (D3_MOD_NO_SAFE_ZONE) */")
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleFirstTimeFlow.cpp"
+        --replace "    UISafeZoneSettings::Open(sgptConsoleFirstTimeFlowData->nControllerIndex)$<SEMICOLON>"
+                  "    sShowGammaAdjust()$<SEMICOLON>")
+endif()
+
 # D3_MOD_NAME_ENTRY (on unless set OFF): hero names are typed in the game, as on the PC,
 # in place of the Switch's on-screen keyboard (src/mods/name_entry.cpp). The game's request
 # for text opens its own OK/Cancel dialog with the PC's text field added, holding the

@@ -37,6 +37,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include <algorithm>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -65,7 +67,7 @@
     X(vkCreateSemaphore) X(vkCreateFence) X(vkWaitForFences) X(vkResetFences)                                     \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR)          \
     X(vkQueuePresentKHR) X(vkCreateImage) X(vkDestroyImage) X(vkGetImageMemoryRequirements) X(vkBindImageMemory)  \
-    X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateBuffer) X(vkGetBufferMemoryRequirements)                \
+    X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) \
     X(vkBindBufferMemory) X(vkAllocateMemory) X(vkFreeMemory) X(vkMapMemory) X(vkCreateSampler)                  \
     X(vkCreateShaderModule) X(vkCreateDescriptorSetLayout) X(vkCreatePipelineLayout)                             \
     X(vkCreateGraphicsPipelines) X(vkCreateDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets)  \
@@ -2533,8 +2535,126 @@ void SwapBarrier(VkCommandBuffer cb, VkImage image, VkImageLayout from, VkImageL
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+// ---- the frame-rate counter ----
+
+// The fps setting (D3_MOD_FPS; D3_FPS=1 or 0 when starting the game overrides it), as the
+// Metal renderer shows it: frames per second, the time per frame, and how much of it the
+// game's own work (CPU) and the GPU took, averaged over half a second, in a line of
+// 3x5-pixel characters on a dark box at the picture's top-left corner. Also printed every
+// ten seconds. Here the box is copied into the window's image, so it needs no shader.
+bool FpsShown()
+{
+    static const char * env = getenv("D3_FPS");
+    return env ? atoi(env) != 0 : d3_mod_on("fps") != 0;
+}
+
+double NowSeconds()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// cpu: seconds from the last present's return to this one; gpu: the last frame's wait for
+// the GPU. Returns the text, updated every half second.
+const char * FpsUpdate(double cpu, double gpu)
+{
+    static double windowStart = 0, frames = 0, cpuSum = 0, gpuSum = 0, lastLog = 0;
+    static char text[41] = "";
+    double now = NowSeconds();
+    if (windowStart == 0)
+    {
+        windowStart = lastLog = now;
+    }
+    frames++;
+    cpuSum += cpu;
+    gpuSum += gpu;
+    if (now - windowStart >= 0.5)
+    {
+        double span = now - windowStart;
+        snprintf(text, sizeof text, "%.0f FPS %.1f MS CPU %.1f GPU %.1f", frames / span, 1000 * span / frames,
+                 1000 * cpuSum / frames, 1000 * gpuSum / frames);
+        if (now - lastLog >= 10)
+        {
+            fprintf(stderr, "fps: %s\n", text);
+            lastLog = now;
+        }
+        windowStart = now;
+        frames = cpuSum = gpuSum = 0;
+    }
+    return text;
+}
+
+// Draws the text at (x, y) of the window's image, which is in TRANSFER_DST_OPTIMAL.
+void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text)
+{
+    // Each glyph is 15 bits, its top row first, in the order "0123456789. FPSGUMC" (as Metal's).
+    static const char kOrder[] = "0123456789. FPSGUMC";
+    static const uint16_t kGlyphs[19] = {31599, 11415, 29671, 29647, 23497, 31183, 31215, 29257, 31727, 31695,
+                                         2,     0,     31140, 31716, 31183, 31087, 23407, 24557, 31015};
+    static HostBuffer s_buffer;
+    int count = static_cast<int>(strlen(text));
+    if (count == 0)
+    {
+        return;
+    }
+    int scale = static_cast<int>(g_swapExtent.height) / 300 > 2 ? static_cast<int>(g_swapExtent.height) / 300 : 2;
+    int pad = 2 * scale;
+    int w = std::min(2 * pad + count * 4 * scale, static_cast<int>(g_swapExtent.width) - x);
+    int h = std::min(2 * pad + 5 * scale, static_cast<int>(g_swapExtent.height) - y);
+    if (w <= 0 || h <= 0)
+    {
+        return;
+    }
+    VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * 4;
+    if (s_buffer.size < bytes)
+    {
+        if (s_buffer.buffer)
+        {
+            vkDestroyBuffer(g_device, s_buffer.buffer, nullptr);
+            vkFreeMemory(g_device, s_buffer.memory, nullptr);
+            s_buffer = HostBuffer();
+        }
+        if (!MakeHostBuffer(s_buffer, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
+        {
+            return;
+        }
+    }
+    // The present waits for the GPU each frame, so last frame's copy is done with the buffer.
+    const bool bgra = g_swapFormat == VK_FORMAT_B8G8R8A8_UNORM;
+    const uint8_t box[4] = {24, 24, 24, 255}, ink[4] = {bgra ? uint8_t(77) : uint8_t(255), 217, bgra ? uint8_t(255) : uint8_t(77), 255};
+    for (int py = 0; py < h; py++)
+    {
+        for (int px = 0; px < w; px++)
+        {
+            const uint8_t * c = box;
+            if (px >= pad && py >= pad)
+            {
+                int gx = (px - pad) / scale, gy = (py - pad) / scale;
+                int ch = gx / 4, col = gx % 4;
+                if (ch < count && col < 3 && gy < 5)
+                {
+                    const char * at = strchr(kOrder, text[ch]);
+                    uint16_t glyph = kGlyphs[at ? at - kOrder : 11];
+                    if ((glyph >> (14 - (gy * 3 + col))) & 1)
+                    {
+                        c = ink;
+                    }
+                }
+            }
+            memcpy(s_buffer.mapped + (static_cast<size_t>(py) * w + px) * 4, c, 4);
+        }
+    }
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);  // after the picture
+    VkBufferImageCopy c = {};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageOffset = {x, y, 0};
+    c.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
+    vkCmdCopyBufferToImage(cb, s_buffer.buffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+}
+
 void PresentTexture(void * queue, WindowDesc * window, int index)
 {
+    static double s_lastPresented = 0, s_lastGpu = 0;
+    const double started = NowSeconds();
     (void)queue;
     d3_nvn_called("nvnQueuePresentTexture");
     {
@@ -2596,6 +2716,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             blit.dstOffsets[1] = {fx + fw, fy + fh, 1};
             vkCmdBlitImage(cb, source->image, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                            VK_FILTER_LINEAR);
+            if (FpsShown())
+            {
+                FpsDraw(cb, target, fx, fy, FpsUpdate(s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu));
+            }
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             vkEndCommandBuffer(cb);
             g_frameOpen = false;
@@ -2617,6 +2741,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             si.pCommandBuffers = cbs;
             si.signalSemaphoreCount = 1;
             si.pSignalSemaphores = &g_rendered;
+            const double submitted = NowSeconds();
             vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
             VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
             pi.waitSemaphoreCount = 1;
@@ -2628,6 +2753,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             // Wait for the GPU: the game writes the next frame's data into memory the
             // copies were taken from, and the per-frame buffers are reused.
             vkQueueWaitIdle(g_queue);
+            s_lastGpu = NowSeconds() - submitted;
             if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
             {
                 MakeSwapchain();
@@ -2640,6 +2766,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
     {
         d3_present_pace();
     }
+    s_lastPresented = NowSeconds();
 }
 
 // ---- start-up ----
