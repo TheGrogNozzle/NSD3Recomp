@@ -136,7 +136,7 @@ static const char * const kD3ModPictureRows[][2] = {
     {"Sharper shadows", "item* graphics Shadows"},
     {"Reflections", "item* graphics Reflections"},
     {"Controller buttons", "set* controller_icons Switch|Auto|Xbox|PlayStation"},
-    {"LAN co-op", "on* lan"},
+    {"LAN play", "on* lan"},
 };
 
 // Gameplay.

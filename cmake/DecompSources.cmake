@@ -445,7 +445,7 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
 # "Mods: Gameplay", "Mods: Picture" and "Mods: World and events", drawn by the menu's own
 # list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
 set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
-d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); CRefString D3ModOptionsTooltip(const Selection &);  // src/mods/options_page.inc
+d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &);  // src/mods/options_page.inc
 struct ConsoleOptionsDataSourceGlobals {]=])
 d3_patch_source_lines("${_options}" [=[    m_tSubMenuSelector.push_back(tController);]=]
                       [=[    m_tSubMenuSelector.push_back(tController); D3ModOptionsAddTabs(m_tSubMenuSelector);]=])
@@ -474,6 +474,12 @@ d3_patch_source_lines("${_options}" [=[    (*GetListDataSource().m_ptActiveList)
                       [=[    (*GetListDataSource().m_ptActiveList)[nIndex].m_bChecked = tCheckbox.IsChecked(); D3ModOptionsToggled((*GetListDataSource().m_ptActiveList)[nIndex], tCheckbox);]=])
 d3_patch_source_lines("${_options}" [=[    CRefString sTooltip = StringListFetch(tCurrentSelection.m_sToolTip);]=]
                       [=[    CRefString sTooltip = D3ModOptionsTooltip(tCurrentSelection);]=])
+d3_patch_source_lines("${_options}" [=[    case VIDEO:
+        OnAcceptVideo(tSelection);
+        break;]=] [=[    case VIDEO:
+        OnAcceptVideo(tSelection);
+        break;
+    default: D3ModOptionsAccept(tSelection); break;]=])
 d3_patch_source("${_options}" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/options_page.inc\"")
 
 # D3_MOD_HIDE_ONLINE_ENTRIES (on unless set OFF): the main menu leaves out the entries that need

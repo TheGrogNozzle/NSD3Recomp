@@ -175,7 +175,7 @@ The game is made for a controller. With an Xbox or PlayStation controller it sho
 controller's buttons: the bottom button (A, or cross) accepts and the right one (B, or circle)
 goes back; Menu or Options pauses. The keyboard works too: `Space` or `Return` accepts,
 `Escape` goes back (the [README's Controls](../README.md#controls) has the rest). In a game,
-the pause menu's **Mods** entry (or F8) has the PC build's own options.
+the Options menu's **Mods** pages have the PC build's own options.
 
 ### The first screens
 

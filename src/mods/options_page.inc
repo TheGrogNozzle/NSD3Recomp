@@ -11,13 +11,18 @@
 // so in its description, and its name has a " *" while a change waits. Turning off a
 // setting whose items are saved with heroes asks for a second press, as the Mods menu does.
 //
+// Each page ends with "Restart now", which saves and starts the game again (src/host/
+// restart.cpp) once pressed twice, so the changes marked " *" take effect.
+//
 // The pages' ids are past the game's own: a page's entry is MOD_TAB + page, its list is shown
-// as menu MOD_MENU + page, and its rows are MOD_ROW + page * 100 + row.
+// as menu MOD_MENU + page, and its rows are MOD_ROW + page * 100 + row; "Restart now" is
+// row RESTART_ROW.
 
 #include "mod_rows.h"
 #include <time.h>
 
 extern "C" __attribute__((weak)) void d3_present_size(int * width, int * height);  // the renderer's
+extern "C" void d3_request_restart(void);  // src/host/restart.cpp
 
 namespace UIOptions {
 namespace Console {
@@ -26,7 +31,7 @@ using namespace D3ModRows;
 
 namespace {
 
-enum { MOD_TAB = 100, MOD_MENU = 100, MOD_ROW = 1000 };
+enum { MOD_TAB = 100, MOD_MENU = 100, MOD_ROW = 1000, RESTART_ROW = 99 };
 
 struct ModPage
 {
@@ -48,6 +53,18 @@ SelectionArray sgarModLists[cnModPages];
 
 const char * sgszConfirm;  // a saved-with-heroes setting asked once to turn off, and when
 time_t sgtConfirm;
+time_t sgtRestart;         // when "Restart now" was pressed once
+
+bool sIsRestart(int32 nOptionID)
+{
+    const int32 n = nOptionID - MOD_ROW;
+    return n >= 0 && n / 100 < cnModPages && n % 100 == RESTART_ROW;
+}
+
+bool sRestartConfirming()
+{
+    return sgtRestart && time(NULL) - sgtRestart < 5;
+}
 
 // The row an option id stands for, or false when it is not one of ours.
 bool sModRow(int32 nOptionID, D3ModRow & tRow, const char ** pszLabel = NULL)
@@ -82,6 +99,22 @@ bool sWaiting(const D3ModRow & tRow)
     const bool bChanged = sIsSet(tRow) ? sSetIndex(tRow, d3_mod_str(tRow.szName)) != sSetIndex(tRow, d3_mod_start_str(tRow.szName))
                                        : sRowOn(tRow, false) != sRowOn(tRow, true);
     return tRow.bRestart && bChanged;
+}
+
+bool sAnyWaiting()
+{
+    for (int32 nPage = 0; nPage < cnModPages; nPage++)
+    {
+        for (int32 i = 0; i < sgarModPages[nPage].nRows; i++)
+        {
+            D3ModRow tRow;
+            if (sParseRow(sgarModPages[nPage].arRows[i][1], tRow) && sWaiting(tRow))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void sLabel(const D3ModRow & tRow, const char * szLabel, CRefString & sText)
@@ -138,6 +171,10 @@ void sFillList(int32 nPage)
         tSelection.m_bChecked = !sIsSet(tRow) && sRowOn(tRow, false);
         tList.push_back(tSelection);
     }
+    Selection tRestart;
+    tRestart.Initialize(TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + RESTART_ROW));
+    tRestart.m_sDisplayText = "Restart now";
+    tList.push_back(tRestart);
 }
 
 // The chosen row's description, as OnListSelectionChanged shows it.
@@ -193,6 +230,7 @@ void D3ModOptionsOpenTab(ConsoleOptionsListDataSource & tListData, OptionID eID)
         return;
     }
     sgszConfirm = NULL;
+    sgtRestart = 0;
     sFillList(nPage);
     tListData.m_ptActiveList = &sgarModLists[nPage];
     tListData.m_eCurrentMenu = (Menus)(MOD_MENU + nPage);
@@ -301,6 +339,24 @@ void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
     sRefresh(tSelection);
 }
 
+// OnAccept: A on "Restart now". The first press asks for a second within 5 s.
+void D3ModOptionsAccept(Selection & tSelection)
+{
+    if (!sIsRestart(tSelection.m_eOptionID))
+    {
+        return;
+    }
+    if (!sRestartConfirming())
+    {
+        sgtRestart = time(NULL);
+        sShowDescription(tSelection);
+        return;
+    }
+    sgtRestart = 0;
+    fprintf(stderr, "options: restart now\n");
+    d3_request_restart();
+}
+
 // OnListSelectionChanged: the chosen row's description. Ours are plain text, the game's are
 // string list labels.
 CRefString D3ModOptionsTooltip(const Selection & tSelection)
@@ -310,6 +366,14 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
     {
         CRefString sText;
         sDescription(tRow, sText);
+        return sText;
+    }
+    if (sIsRestart(tSelection.m_eOptionID))
+    {
+        CRefString sText;
+        sText = sRestartConfirming() ? "Press again to save and restart."
+              : sAnyWaiting()        ? "Saves and starts the game again, so the changes marked * take effect."
+                                     : "Saves and starts the game again. No change is waiting for it.";
         return sText;
     }
     if ((int32)tSelection.m_eOptionID >= MOD_TAB && (int32)tSelection.m_eOptionID < MOD_TAB + cnModPages)

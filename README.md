@@ -50,8 +50,8 @@ one by one yet ([Status](#status)).
 - From a PS4 copy alone, with no Switch files at all (experimental:
   [PS4-ONLY.md](docs/PS4-ONLY.md)).
 
-**Mods**, switched in the game itself: the **Mods** entry on the pause menu (or F8) opens
-a menu of them, and most change at once, while you play. All are off until you pick them;
+**Mods**, switched in the game itself: the Options menu's **Mods** pages list them, and
+most change at once, while you play. All are off until you pick them;
 [Mods](#mods) has the detail.
 - Picture: render at up to 4K, frame rates beyond 60, vsync, anisotropic filtering,
   sharper textures and shadows, a frame-rate counter, and live filters (colour looks,
@@ -452,8 +452,10 @@ has every mod's patch; each patched line asks the mod's setting whether to act
 (`src/compat/d3_mod_settings.h`), so mods are switched in the game, not by rebuilding.
 All are off by default.
 
-**The Mods menu.** In a game, choose **Mods** on the pause menu (Minus), above Quit, or
-press F8. Its pages:
+**The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
+lists **Mods: Gameplay**, **Mods: Picture** and **Mods: World and events** after Controller.
+An on/off setting is a checkbox; a setting with several values steps with left and right.
+The pages:
 
 - **Gameplay**: run speed, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
@@ -461,11 +463,19 @@ press F8. Its pages:
   corruption and the developer keys.
 - **Picture**: the frame counter, frame cap, vsync, the filters, render size, anisotropic
   filtering, sharper textures and shadows, reflections, the controller's button pictures
-  and LAN co-op.
-- **World and events**: the season, the events and the world boss on the left; the season
-  themes on the right, the one in use marked `[on]`.
-- **Cheats**, **Quests** and **Music**: the cheats (with the Cheat keys row on), and the
-  developer pages described under `D3_MOD_DEV_TOOLS`.
+  and LAN play.
+- **World and events**: the season, the events and the world boss.
+
+A setting the game only reads as it starts (render size, the season, LAN play, the sharper
+textures and shadows, among others) says so in its description, and its name has a ` *`
+while a change waits. Each page ends with **Restart now**: pressed twice, it saves and starts
+the game again, so those changes take effect. Under NSD3Recomp.exe on Windows the launcher
+starts it again; on Mac and Linux the program replaces itself.
+
+**The Mods menu.** In a game, **Mods** on the pause menu (Minus), above Quit, F8, or both
+sticks pressed in together (L3 + R3) opens the rest: **Cheats** (with the Cheat keys row
+on), **Quests**, **Season themes** (the one in use marked `[on]`) and **Music**, the
+developer pages described under `D3_MOD_DEV_TOOLS`. Its settings pages moved to Options.
 
 | | |
 |---|---|
@@ -476,9 +486,7 @@ press F8. Its pages:
 The page headings are still the designer menu's own ("Game specific console commands",
 "Quick options"): they are in the game's layout data, not its code.
 
-A press on a row steps it to its next value, and the row shows the value. Most take effect
-at once. A row that the game only reads as it starts (render size, the season, LAN co-op,
-the sharper textures and shadows, among others) says "at the next start" once changed.
+Most settings take effect at once.
 Deckard Cain's gems and the cube corruption make items that only load with the mod on, so
 turning either off asks for a second press within five seconds.
 
@@ -780,7 +788,7 @@ the stash. Choose mods in the game.
   front, for screenshots (the game's own, unsent, screenshot view); F5 again goes back.
   F6 shows the name of what the primary skill would hit at the top of the screen (the
   release build has no names, so it shows a code). F7 shows the left stick's position,
-  magnitude and dead zone. The Mods menu (F8, with or without this mod) is the designer
+  magnitude and dead zone. The Mods menu (F8 or L3 + R3, with or without this mod) is the designer
   menu, a developer menu whose layout, screen and button code the release still has: Character, Quest, Game, Console, Quick
   Options and Music pages. Its entry lists and every command they ran were dropped, so
   the entries are new: with `D3_MOD_CHEATS` they run cheats-page commands (level 70,

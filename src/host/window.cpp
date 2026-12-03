@@ -249,7 +249,7 @@ int Clamp(int value)
 
 // Scripted input, for testing without a person: D3_INPUT_SCRIPT="5:A 8.5:PLUS 12:B"
 // presses each named button for a quarter of a second at the given number of seconds
-// after the window opened. Names: A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN, and
+// after the window opened. Names: A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN L3 R3, and
 // LSUP LSDOWN LSLEFT LSRIGHT to push the left stick. "@seconds" after a name holds it
 // longer: "40:LSRIGHT@2"; RSUP RSDOWN RSLEFT RSRIGHT push the right stick. "*fraction" after
 // a stick's name pushes it only part way: "40:RSRIGHT*0.2@6". F1-F9 press that
@@ -263,12 +263,13 @@ extern "C" void d3_capture_next(const char * path);   // the renderer: save the 
 const struct { const char * name; int button; } kNames[] = {
     {"A", D3_PAD_A}, {"B", D3_PAD_B}, {"X", D3_PAD_X}, {"Y", D3_PAD_Y}, {"L", D3_PAD_L}, {"R", D3_PAD_R},
     {"ZL", D3_PAD_ZL}, {"ZR", D3_PAD_ZR}, {"PLUS", D3_PAD_PLUS}, {"MINUS", D3_PAD_MINUS},
-    {"LEFT", D3_PAD_LEFT}, {"UP", D3_PAD_UP}, {"RIGHT", D3_PAD_RIGHT}, {"DOWN", D3_PAD_DOWN}};
+    {"LEFT", D3_PAD_LEFT}, {"UP", D3_PAD_UP}, {"RIGHT", D3_PAD_RIGHT}, {"DOWN", D3_PAD_DOWN},
+    {"L3", D3_PAD_STICK_L}, {"R3", D3_PAD_STICK_R}};
 
 // Input from a file, for driving a running game by hand from a shell (two copies at once,
 // say): D3_INPUT_FILE=/path/to/file presses the button named on each line added to the
 // file, for a tenth of a second each, a quarter of a second apart, in order:
-// `echo A >> /path/to/file`. Names as in D3_INPUT_SCRIPT; a line SHOT saves the next
+// `echo A >> /path/to/file`. Names as in D3_INPUT_SCRIPT ("L3+R3" presses both); a line SHOT saves the next
 // frame shown as /path/to/file-<n>.png (on the Metal renderer).
 uint64_t FileButtons()
 {
@@ -330,13 +331,23 @@ uint64_t FileButtons()
             snprintf(shot, sizeof shot, "%s-%d.png", path, ++shots);
             d3_capture_next(shot);
         }
+        // Names joined by "+" are pressed together: "L3+R3".
         pressed = 0;
-        for (const auto & n : kNames)
+        for (char * name = line; name;)
         {
-            if (strcmp(n.name, line) == 0)
+            char * next = strchr(name, '+');
+            if (next)
             {
-                pressed = 1ull << n.button;
+                *next++ = '\0';
             }
+            for (const auto & n : kNames)
+            {
+                if (strcmp(n.name, name) == 0)
+                {
+                    pressed |= 1ull << n.button;
+                }
+            }
+            name = next;
         }
         // F1 to F9: the hotkeys, as in D3_INPUT_SCRIPT.
         if (line[0] == 'F' && line[1] >= '1' && line[1] <= '9' && line[2] == 0)
@@ -585,6 +596,25 @@ void Sample()
     s.leftY = Clamp(s.leftY + g_scriptStickY);
     s.rightX = Clamp(s.rightX + g_scriptRStickX);
     s.rightY = Clamp(s.rightY + g_scriptRStickY);
+
+    // Both sticks pressed in together (L3 + R3) is F8 for a controller: the Mods menu. The
+    // game does not see the two presses while they are held together.
+    {
+        static bool s_chord;
+        const uint64_t sticks = (1ull << D3_PAD_STICK_L) | (1ull << D3_PAD_STICK_R);
+        const bool both = (s.buttons & sticks) == sticks;
+        if (both && !s_chord)
+        {
+            pthread_mutex_lock(&g_lock);
+            g_hotkeys |= D3_HOTKEY_DESIGNER;
+            pthread_mutex_unlock(&g_lock);
+        }
+        s_chord = both;
+        if (both)
+        {
+            s.buttons &= ~sticks;
+        }
+    }
 
     pthread_mutex_lock(&g_lock);
     bool changed = s.buttons != g_state.buttons;

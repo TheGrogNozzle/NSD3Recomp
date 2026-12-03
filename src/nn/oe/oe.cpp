@@ -111,6 +111,7 @@ static std::atomic<int> g_exitSections;
 static std::atomic<bool> g_exitHandled;
 static const std::chrono::seconds kExitTimeout(10);
 
+extern "C" int d3_restart_exit_code(void);
 static void sExitWhenSaved()
 {
     const auto start = std::chrono::steady_clock::now();
@@ -127,7 +128,7 @@ static void sExitWhenSaved()
     fprintf(stderr, "exit: closing after %d ms\n", static_cast<int>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
     fflush(nullptr);
-    _exit(0);
+    _exit(d3_restart_exit_code());  // src/host/restart.cpp: starts the game again when asked
 }
 
 namespace nn { namespace oe {

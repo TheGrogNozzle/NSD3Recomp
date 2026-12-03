@@ -210,7 +210,7 @@ void WriteFile()
     Str temp = path + ".tmp";
     if (FILE * f = fopen(temp.c_str(), "w"))
     {
-        fputs("# The mods' settings, chosen in the game's Mods menu (F8) or in RecompLauncher. One\n"
+        fputs("# The mods' settings, chosen in the game's Options menu (Mods pages) or in RecompLauncher. One\n"
               "# \"name = value\" a line (\"name value\" is read too); a name left out takes the build's value.\n", f);
         for (const auto & kv : g_chosen)
         {

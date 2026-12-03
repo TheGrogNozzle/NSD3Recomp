@@ -6,14 +6,15 @@
 // opens it and handles the buttons, but the linker dropped what nothing called: the globals'
 // constructor, the list data sources' item code and the lists of entries, and every command
 // the entries ran (ProcessCompoundCommands splits its text and does nothing with it). This
-// file supplies those. The entry lists are ours: the original ones are gone. Its six pages are
-// the mods' settings (src/compat/d3_mod_settings.h) and the cheats:
-//   Cheats            the Character page's three lists
-//   Quests            the game's own quest page, filled from game data
-//   Gameplay          the Game page's list
-//   Picture           the Console page's list
-//   World and events  the Quick Options page: events on the left, season themes on the right
-//   Music             the game's own music page
+// file supplies those. The entry lists are ours: the original ones are gone. The mods'
+// settings (src/compat/d3_mod_settings.h) are pages of the game's Options menu
+// (options_page.inc); this menu keeps what is not a setting:
+//   Cheats         the Character page's three lists
+//   Quests         the game's own quest page, filled from game data
+//   Season themes  the Game page's list
+//   Music          the game's own music page
+// The Console (Picture) and Quick Options (World and events) pages' lists are still filled
+// with their settings rows, but no entry opens them.
 //
 // An entry's command goes to D3ModDesignerCommand. Settings rows show the setting's value
 // and change it, kept in <save>/mods.txt:
@@ -247,7 +248,17 @@ MultipleTypeOption::MultipleTypeOption()
 }
 
 MainMenuListDataSource::MainMenuListDataSource() {}
-int32 MainMenuListDataSource::GetNumItems() const { return NUM_MENUS; }
+// The pages on the menu: the settings pages (Gameplay, Picture, World and events) are the
+// Options menu's "Mods:" pages now (options_page.inc), so only these are left.
+static const struct { MainMenus eMenu; const UIID * pidDialog; LPCSTR szName; } sgarShownMenus[] = {
+    {MENU_CHARACTER, &UIDLG_CONSOLEDESIGNERMENU_CHARACTER, "Cheats"},
+    {MENU_QUEST, &UIDLG_CONSOLEDESIGNERMENU_QUEST, "Quests"},
+    {MENU_GAME, &UIDLG_CONSOLEDESIGNERMENU_GAME, "Season themes"},
+    {MENU_MUSIC, &UIDLG_CONSOLEDESIGNERMENU_GAME, "Music"},  // Music uses the Game page's list
+};
+static const int32 sgnShownMenus = (int32)(sizeof(sgarShownMenus) / sizeof(sgarShownMenus[0]));
+
+int32 MainMenuListDataSource::GetNumItems() const { return sgnShownMenus; }
 UIControlSourceKey MainMenuListDataSource::GetSourceKeyForItem(const int32) const { return sRowKey("MenuDialog.MenuOptionsList.MenuOptionsItem"); }
 void MainMenuListDataSource::InitializeItemUI(const UIConsoleListBox &, const UIID &, const int32) {}
 void MainMenuListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, const UIID & idItemUI, const int32 nIndex)
@@ -256,16 +267,12 @@ void MainMenuListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, con
 }
 void MainMenuListDataSource::Initialize()
 {
-    // In MainMenus order, which OnButton1's switch follows.
-    const UIID * arIDs[NUM_MENUS] = {&UIDLG_CONSOLEDESIGNERMENU_CHARACTER, &UIDLG_CONSOLEDESIGNERMENU_QUEST,
-                                     &UIDLG_CONSOLEDESIGNERMENU_GAME, &UIDLG_CONSOLEDESIGNERMENU_CONSOLE,
-                                     &UIDLG_CONSOLEDESIGNERMENU_QUICKOPTIONS, &UIDLG_CONSOLEDESIGNERMENU_GAME};  // Music uses the Game page's list
-    static LPCSTR const arNames[NUM_MENUS] = {"Cheats", "Quests", "Gameplay", "Picture", "World and events", "Music"};
-    for (int32 i = 0; i < NUM_MENUS; i++)
+    // Each entry names its page (OnButton1's switch follows m_eMenu, not the position).
+    for (int32 i = 0; i < sgnShownMenus; i++)
     {
-        m_menuOptionItems[i].m_menuID = *arIDs[i];
-        m_menuOptionItems[i].m_eMenu = (MainMenus)i;
-        m_menuOptionItems[i].m_displayText = arNames[i];
+        m_menuOptionItems[i].m_menuID = *sgarShownMenus[i].pidDialog;
+        m_menuOptionItems[i].m_eMenu = sgarShownMenus[i].eMenu;
+        m_menuOptionItems[i].m_displayText = sgarShownMenus[i].szName;
     }
 }
 
@@ -327,19 +334,41 @@ void ConsoleListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, cons
 
 // The rows are in src/mods/mod_rows.h (kD3ModPictureRows), shared with the Options menu's pages.
 
-// ---- Gameplay (the Game page) ----
+// Season themes (src/mods/theme.cpp): the first season of each, and off.
+static LPCSTR const sgarThemes[][2] = {
+    {"Theme: off", "theme off"},
+    {"Theme: the build's", "theme default"},
+    {"Theme: the season's", "theme Season"},
+    {"14: double goblins", "theme 14"},
+    {"15: double bounty caches", "theme 15"},
+    {"16: Royal Grandeur", "theme 16"},
+    {"17: Legacy of Nightmares", "theme 17"},
+    {"18: Triune's Will", "theme 18"},
+    {"19: Pandemonium", "theme 19"},
+    {"20: Kanai's powers", "theme 20"},
+    {"21: Trials of the Tempests", "theme 21"},
+    {"22: shadow clones, 4th cube slot", "theme 22"},
+    {"24: ethereal items", "theme 24"},
+    {"25: soul shards", "theme 25"},
+    {"26: swarm rifts", "theme 26"},
+    {"27: sanctified items", "theme 27"},
+    {"28: Altar of Rites", "theme 28"},
+    {"29: nesting portals", "theme 29"},
+};
+
+// ---- Season themes (the Game page) ----
 
 GameListDataSource::GameListDataSource() {}
 D3_DESIGNER_ROWS(GameListDataSource, m_consoleCommandOptionItems, "Game.GameList.GameItem", ".GameName")
 void GameListDataSource::Initialize()
 {
-    for (size_t i = 0; i < sizeof(kD3ModGameplayRows) / sizeof(kD3ModGameplayRows[0]); i++)
+    for (size_t i = 0; i < sizeof(sgarThemes) / sizeof(sgarThemes[0]); i++)
     {
-        sAdd(m_consoleCommandOptionItems, kD3ModGameplayRows[i][0], kD3ModGameplayRows[i][1]);
+        sAdd(m_consoleCommandOptionItems, sgarThemes[i][0], sgarThemes[i][1]);
     }
 }
 
-// ---- World and events (the Quick Options page) ----
+// ---- The Quick Options page: no longer on the menu, its settings being in Options ----
 
 QuickToggleListDataSource::QuickToggleListDataSource() {}
 int32 QuickToggleListDataSource::GetNumItems() const { return m_consoleCommandOptionItems.size(); }
@@ -356,30 +385,9 @@ QuickActionsListDataSource::QuickActionsListDataSource() {}
 D3_DESIGNER_ROWS(QuickActionsListDataSource, m_consoleCommandOptionItems, "QuickOptions.QuickOptionsActionsList.QuickOptionsActionsListItem", ".QuickOptionsActionsName")
 void QuickActionsListDataSource::Initialize()
 {
-    // Season themes (src/mods/theme.cpp): the first season of each, and off.
-    static LPCSTR const arThemes[][2] = {
-        {"Theme: off", "theme off"},
-        {"Theme: the build's", "theme default"},
-        {"Theme: the season's", "theme Season"},
-        {"14: double goblins", "theme 14"},
-        {"15: double bounty caches", "theme 15"},
-        {"16: Royal Grandeur", "theme 16"},
-        {"17: Legacy of Nightmares", "theme 17"},
-        {"18: Triune's Will", "theme 18"},
-        {"19: Pandemonium", "theme 19"},
-        {"20: Kanai's powers", "theme 20"},
-        {"21: Trials of the Tempests", "theme 21"},
-        {"22: shadow clones, 4th cube slot", "theme 22"},
-        {"24: ethereal items", "theme 24"},
-        {"25: soul shards", "theme 25"},
-        {"26: swarm rifts", "theme 26"},
-        {"27: sanctified items", "theme 27"},
-        {"28: Altar of Rites", "theme 28"},
-        {"29: nesting portals", "theme 29"},
-    };
-    for (size_t i = 0; i < sizeof(arThemes) / sizeof(arThemes[0]); i++)
+    for (size_t i = 0; i < sizeof(sgarThemes) / sizeof(sgarThemes[0]); i++)
     {
-        sAdd(m_consoleCommandOptionItems, arThemes[i][0], arThemes[i][1]);
+        sAdd(m_consoleCommandOptionItems, sgarThemes[i][0], sgarThemes[i][1]);
     }
 }
 

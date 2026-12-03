@@ -304,8 +304,14 @@ static int Play(int argc, wchar_t ** argv)
             AppendArg(line, 32768, argv[i]);
         }
     }
-    DWORD code = Run(exe, line, g_data, out == INVALID_HANDLE_VALUE ? NULL : out,
-                     out == INVALID_HANDLE_VALUE ? NULL : out);
+    // The game's "Restart now" (src/host/restart.cpp) ends with this code once it has saved;
+    // it is started again, into the same log.
+    SetEnvironmentVariableW(L"NSD3RECOMP_RESTART_CODE", L"75");
+    DWORD code;
+    while ((code = Run(exe, line, g_data, out == INVALID_HANDLE_VALUE ? NULL : out,
+                       out == INVALID_HANDLE_VALUE ? NULL : out)) == 75)
+    {
+    }
     if (out != INVALID_HANDLE_VALUE)
     {
         CloseHandle(out);
