@@ -376,6 +376,20 @@ d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
               "    csThis.transform.q *= csThis.qPostTransformRotation$<SEMICOLON> { void D3ModChaseCamera(CameraState &)$<SEMICOLON> D3ModChaseCamera(csThis)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/chase_camera.cpp")
 
+# Smooth actor motion above 60 frames a second. The game moves actors 60 times a second and
+# draws each one part way from its last place to its new one (CActorMovement::Interpolate),
+# timing that against the client clock. The tick and that clock are not in step, so a drawn
+# actor covered most of each step on the first frame of a tick and then stood still: at 144
+# frames a second the hero moved 0.35, 0.01, 0.30, 0.07 a frame instead of an even 0.15, which
+# reads as judder or a double image while the camera glides. The game clock knows exactly how
+# far the next tick is along (the time it has counted but not yet spent on a tick), so the
+# interpolation uses that: each actor is drawn that fraction of the way through its latest
+# step. What is drawn is up to one tick (17 ms) behind the game's own positions, as the
+# interpolation intends; the game's positions themselves are unchanged.
+d3_patch_source("X/Client/Movement/CActorMovement.cpp"
+    --replace "float flActualTime = CGameGetClientTime()$<SEMICOLON>"
+              "const GameClock & tModClock = CGameGet().tClientClock$<SEMICOLON> float flActualTime = ((float)CGameGetClientTicks() - 1.0f + Math::Pin((float)(tModClock.dwUsedClockTime - tModClock.dwUsedGameTime) * (float)tModClock.dwLastTicksPerSec / (float)GAME_CLOCK_TICKS_PER_SECOND, 0.0f, 1.0f)) * (1.0f / 60.0f)$<SEMICOLON>")
+
 # D3_MOD_SEASON=<n> (setting season, at the next start) makes a season active without the
 # online service. Normally the season's number and state arrive from the servers; here they
 # start out as "season <number>, active", the game is told the season data has arrived, and

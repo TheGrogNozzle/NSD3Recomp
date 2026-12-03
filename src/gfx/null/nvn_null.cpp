@@ -11,6 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
+#define CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 0x2
+#endif
+#endif
 
 // D3_NVN_TRACE=all prints every driver call. D3_NVN_TRACE=frames prints one line
 // per 60 frames the game presents, which is the quickest way to see that it is alive.
@@ -299,6 +307,35 @@ static void SetPresentInterval(void * window, int interval)
     g_presentInterval = interval < 1 ? 1 : interval;
 }
 
+// Waits until the monotonic clock reaches `until`. Sleeping alone is not exact enough to
+// pace frames: on Windows nanosleep rounds to the system timer's tick (15.6 ms unless
+// something has raised its resolution), so a 120 cap gave 64 frames a second. Sleep to
+// just short of the time on a high-resolution timer, then spin the rest.
+static void WaitUntil(uint64_t until)
+{
+    const uint64_t spin = 500000;   // the last half millisecond
+    uint64_t now = NowNs();
+    if (until > now + spin)
+    {
+#ifdef _WIN32
+        static HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                     TIMER_ALL_ACCESS);
+        LARGE_INTEGER due;
+        due.QuadPart = -static_cast<LONGLONG>((until - now - spin) / 100);   // relative, 100 ns units
+        if (timer && SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+        {
+            WaitForSingleObject(timer, INFINITE);
+        }
+#else
+        timespec wait = {0, static_cast<long>(until - now - spin)};
+        nanosleep(&wait, nullptr);
+#endif
+    }
+    while (NowNs() < until)
+    {
+    }
+}
+
 void d3_present_pace(void)
 {
     static uint64_t next;
@@ -315,8 +352,7 @@ void d3_present_pace(void)
     }
     else
     {
-        timespec wait = {0, static_cast<long>(next - now)};
-        nanosleep(&wait, nullptr);
+        WaitUntil(next);
     }
     next += frame;
 }
