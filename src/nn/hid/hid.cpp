@@ -136,6 +136,12 @@ int GetNpadStates(NpadFullKeyState * out, int count, const unsigned int & id)
     {
         return 0;
     }
+    if (d3_exiting())
+    {
+        // Leaving (nn/oe/oe.cpp): still connected, so no controller prompt, but idle.
+        pad.buttons = 0;
+        pad.leftX = pad.leftY = pad.rightX = pad.rightY = 0;
+    }
     out->samplingNumber = __atomic_add_fetch(&g_samplingNumber, 1, __ATOMIC_RELAXED);
     out->buttons = pad.buttons;
     out->leftX = pad.leftX;

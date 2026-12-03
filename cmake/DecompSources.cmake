@@ -739,7 +739,7 @@ endif()
 set(D3_MOD_MOUSE "" CACHE STRING "Mod: mouse input alongside the controller; 1 to turn on, empty for off")
 d3_patch_source("X/Client/Input/InputNX64.cpp"
     --replace "    if ( sCSAIsActive() )"
-              "    { void D3ModMouseUpdate()$<SEMICOLON> D3ModMouseUpdate()$<SEMICOLON> } if ( sCSAIsActive() )")
+              "    { void D3ModMouseUpdate()$<SEMICOLON> bool D3ModExiting()$<SEMICOLON> if (!D3ModExiting()) D3ModMouseUpdate()$<SEMICOLON> } if ( sCSAIsActive() )")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/mouse.cpp")
 
 # Mods that use the shared hooks (src/mods/hooks.cpp) add their name to this list.

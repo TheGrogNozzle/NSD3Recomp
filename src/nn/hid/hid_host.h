@@ -9,6 +9,9 @@ extern "C" {
 // the main thread, after d3_window_pump.
 void d3_hid_poll(void);
 
+// Whether the exit request has been sent to the game (nn/oe/oe.cpp): input is then ignored.
+int d3_exiting(void);
+
 #ifdef __cplusplus
 }
 #endif

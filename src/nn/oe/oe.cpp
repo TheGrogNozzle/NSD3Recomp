@@ -13,8 +13,13 @@
 #include <sys/syscall.h>
 #endif
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 
 #ifdef _WIN32
@@ -85,6 +90,46 @@ extern "C" void D3ModRequestExit()
     g_exitWanted = true;
 }
 
+// Once the exit request has been sent, the controllers read as idle (nn/hid/hid.cpp) and
+// the mouse is ignored (src/mods/mouse.cpp), so the menus stop moving while the game
+// saves.
+static std::atomic<bool> g_exitSent;
+extern "C" int d3_exiting(void)
+{
+    return g_exitSent.load(std::memory_order_relaxed) ? 1 : 0;
+}
+bool D3ModExiting()  // for the patched InputNX64.cpp, which declares it in a function
+{
+    return d3_exiting() != 0;
+}
+
+// The game brackets each save, and its save-on-quit, with Enter/LeaveExitRequestHandling-
+// Section; on a Switch the system waits for the last Leave before closing the program.
+// The same is done here: the process ends as soon as no section is open after the game has
+// handled the exit request, or after kExitTimeout if a save never finishes.
+static std::atomic<int> g_exitSections;
+static std::atomic<bool> g_exitHandled;
+static const std::chrono::seconds kExitTimeout(10);
+
+static void sExitWhenSaved()
+{
+    const auto start = std::chrono::steady_clock::now();
+    while (!(g_exitHandled.load() && g_exitSections.load() <= 0))
+    {
+        if (std::chrono::steady_clock::now() - start >= kExitTimeout)
+        {
+            fprintf(stderr, "exit: a save was still open after %d s; closing anyway\n",
+                    static_cast<int>(kExitTimeout.count()));
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    fprintf(stderr, "exit: closing after %d ms\n", static_cast<int>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
+    fflush(nullptr);
+    _exit(0);
+}
+
 namespace nn { namespace oe {
 
 enum OperationMode { OperationMode_Handheld = 0, OperationMode_Console = 1 };
@@ -138,7 +183,6 @@ settings::LanguageCode GetDesiredLanguage()
 // menu's Exit Game is chosen.
 bool TryPopNotificationMessage(unsigned int * message)
 {
-    static bool exitSent;
     if (!d3_is_main_thread())
     {
         return false;
@@ -146,17 +190,17 @@ bool TryPopNotificationMessage(unsigned int * message)
     int quit = d3_window_pump() || g_exitWanted;
     d3_startup_pumped();
     d3_hid_poll();
-    if (quit && !exitSent)
+    if (g_exitSent.load())
     {
-        exitSent = true;
-        // The game is told, and given a few seconds to save and leave by itself.
-        // Its own shutdown does not yet finish here, so after that the process ends.
-        pthread_t watchdog;
-        pthread_create(&watchdog, nullptr, [](void *) -> void * {
-            sleep(3);
-            _exit(0);
-        }, nullptr);
-        pthread_detach(watchdog);
+        // The game asks again only after it has handled the exit request (saved, or found
+        // nothing to save; ShellNX64.cpp's ShellEventLoop).
+        g_exitHandled = true;
+        return false;
+    }
+    if (quit)
+    {
+        g_exitSent = true;
+        std::thread(sExitWhenSaved).detach();
         *message = 4;       // MessageExitRequest
         return true;
     }
@@ -168,7 +212,14 @@ void SetFocusHandlingMode(FocusHandlingMode) {}
 void SetResumeNotificationEnabled(bool) {}
 void SetOperationModeChangedNotificationEnabled(bool) {}
 void SetPerformanceModeChangedNotificationEnabled(bool) {}
-void EnterExitRequestHandlingSection() {}
-void LeaveExitRequestHandlingSection() {}
+void EnterExitRequestHandlingSection()
+{
+    g_exitSections.fetch_add(1);
+}
+
+void LeaveExitRequestHandlingSection()
+{
+    g_exitSections.fetch_sub(1);
+}
 
 }}  // namespace nn::oe
