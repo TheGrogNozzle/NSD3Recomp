@@ -129,6 +129,18 @@ class WriterTest(unittest.TestCase):
         w.close()
         self.assertEqual(contents(self.path), {"a/one": b"second", "b/3": b"three"})
 
+    def test_adding_the_same_bytes_again_writes_nothing(self):
+        w = m.ArchiveWriter(self.path)
+        w.add("a", b"x" * 1000)
+        w.close()
+        size = os.path.getsize(self.path)
+        w = m.ArchiveWriter(self.path)
+        w.add("A", b"x" * 1000)     # same bytes, any case
+        w.add("b", b"new")
+        w.close()
+        self.assertLess(os.path.getsize(self.path), size + 200)
+        self.assertEqual(contents(self.path), {"a": b"x" * 1000, "b": b"new"})
+
     def test_compact_removes_dead_space(self):
         w = m.ArchiveWriter(self.path)
         w.add("a", b"x" * 1000)

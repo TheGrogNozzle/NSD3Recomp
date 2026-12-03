@@ -122,7 +122,22 @@ class ArchiveWriter:
         self.live += size
         self.since_commit += size
 
+    def same(self, rel, data):
+        """Whether the archive already holds exactly these bytes under this path."""
+        old = self.by_key.get(rel.lower())
+        if old is None or self.entries[old][1] != len(data):
+            return False
+        offset, size = self.entries[old]
+        self.f.seek(offset)
+        equal = self.f.read(size) == data
+        self.f.seek(0, os.SEEK_END)
+        return equal
+
     def add(self, rel, data):
+        """Adds a file; one already held with the same bytes is left where it is, so running
+        a conversion again does not write the archive a second time."""
+        if self.same(rel, data):
+            return
         at = self._start(rel)
         self.f.write(data)
         self._finish(rel, at, len(data))
@@ -286,7 +301,7 @@ def check(folder, path):
                     bad += 1
                     print(f"differs: {rel}")
     print(f"{len(entries)} files in the archive; {len(missing)} only in the folder, {len(archived_only)} only in the "
-          f"archive (expected after --move), {bad} different")
+          f"archive{' (as after --move)' if archived_only else ''}, {bad} different")
     for rel in missing[:20]:
         print(f"only in the folder: {rel}")
     return 0 if not bad else 1
