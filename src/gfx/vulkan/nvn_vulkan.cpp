@@ -77,7 +77,8 @@
     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetBlendConstants) X(vkCmdSetStencilReference)                 \
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable)              \
     X(vkCmdSetDepthCompareOp) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) X(vkCmdSetStencilCompareMask)    \
-    X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdPushConstants)
+    X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdPushConstants) \
+    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults)
 
 #define D3_VK_DECLARE(name) static PFN_##name name;
 D3_VK_GLOBAL(D3_VK_DECLARE)
@@ -360,6 +361,28 @@ Ring g_frameRing = {VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BU
 Ring g_uploadRing = {VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 64 << 20};
 Ring g_pendingUploadRing = {VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 64 << 20};   // swapped with g_uploadRing at submit
 
+// ---- occlusion queries ----
+// The game counts the samples that pass while it draws an actor's occlusion test
+// (nvnCommandBufferResetCounter, the draws, nvnCommandBufferReportCounter) and draws the
+// actor as a silhouette when walls hide it. Each draw made while a count is open gets an
+// occlusion query of its own; a report adds them up once the GPU has finished
+// (ResolveCounters) and the sum reaches the game at its next draw or count
+// (FlushCounterWrites).
+constexpr uint32_t kQueryCount = 4096;
+VkQueryPool g_queries;
+VkQueryControlFlags g_queryFlags;       // precise counts where the GPU has them
+uint32_t g_queriesUsed;                 // since the pool was last reset
+bool g_counting;
+uint32_t g_countFirst;                  // the open count's first query
+bool g_countIncomplete;                 // it ran out of queries, or lost some to a reset
+struct CounterReport {
+    uint64_t address;
+    uint32_t first, count;
+    bool incomplete;
+};
+std::vector<CounterReport> g_reports;
+std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, samples: see FlushCounterWrites
+
 VkCommandBuffer NewCommandBuffer()
 {
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
@@ -403,6 +426,10 @@ VkCommandBuffer FrameCmd()
     if (!g_frameOpen)
     {
         Begin(g_frameCmd);
+        if (g_queries)
+        {
+            vkCmdResetQueryPool(g_frameCmd, g_queries, 0, kQueryCount);
+        }
         FullBarrier(g_frameCmd);        // after this frame's uploads, submitted just before it
         g_frameOpen = true;
     }
@@ -604,6 +631,50 @@ void FlushClears()
     EndPass();
 }
 
+extern "C" void d3_nvn_write_counter(uint64_t address, uint64_t counter);     // src/gfx/null/nvn_null.cpp
+
+// Reads the sample counts reported since the last time, once the GPU has finished
+// everything recorded so far; the pool is reset before the next frame's commands. The
+// counts reach the game in FlushCounterWrites.
+void ResolveCounters()
+{
+    static std::vector<uint64_t> results;
+    results.assign(g_queriesUsed, 0);
+    if (g_queriesUsed && !g_reports.empty())
+    {
+        vkGetQueryPoolResults(g_device, g_queries, 0, g_queriesUsed, results.size() * sizeof(uint64_t), results.data(), sizeof(uint64_t),
+                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
+    }
+    for (const CounterReport & r : g_reports)
+    {
+        uint64_t samples = 0;
+        for (uint32_t i = r.first; i < r.first + r.count && i < g_queriesUsed; i++)
+        {
+            samples += results[i];
+        }
+        // A count that could not be made whole says "visible": a wall silhouette drawn
+        // over an actor in the open is worse than one missing behind a wall.
+        g_counterWrites.push_back({r.address, r.incomplete ? 1u << 24 : samples});
+    }
+    g_reports.clear();
+    g_queriesUsed = 0;
+    g_countFirst = 0;
+    g_countIncomplete = g_counting;       // an open count loses what it had
+}
+
+// The counts go to the game at its next draw or count, not as soon as they are read.
+// The game drops the queries that are finished at the end of its frame, after the frame
+// has been presented (and waited for, here): on the Switch the GPU is still working then,
+// and the game reads the counts in the next frame.
+void FlushCounterWrites()
+{
+    for (const auto & w : g_counterWrites)
+    {
+        d3_nvn_write_counter(w.first, w.second);
+    }
+    g_counterWrites.clear();
+}
+
 // Submits the uploads and the frame recorded so far and waits for them, then frees what
 // they used. `afterwards` keeps the targets for the draws that follow.
 void SubmitAndWait()
@@ -631,6 +702,7 @@ void SubmitAndWait()
         vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
         vkQueueWaitIdle(g_queue);
     }
+    ResolveCounters();
     // Both command buffers are free again; so is everything they read.
     vkResetCommandPool(g_device, g_pool, 0);
     vkResetDescriptorPool(g_device, g_descriptors, 0);
@@ -997,6 +1069,51 @@ void ClearDepthStencil(void * cb, float depth, uint8_t depthMask, int stencil, i
     {
         g_depth->clearStencil = stencil;
         g_depth->clearStencilPending = true;
+    }
+}
+
+// ---- counters ----
+// Sample counts (counter type 1, SAMPLES_PASSED) come from occlusion queries; see
+// ResolveCounters. Other counters, such as timestamps, are answered as the do-nothing
+// driver answers them.
+
+void ResetCounter(void * cb, int type)
+{
+    (void)cb;
+    d3_nvn_called("nvnCommandBufferResetCounter");
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    FlushCounterWrites();
+    if (type == 1)
+    {
+        g_counting = true;
+        g_countFirst = g_queriesUsed;
+        g_countIncomplete = false;
+    }
+}
+
+void ReportCounter(void * cb, int type, uint64_t address)
+{
+    (void)cb;
+    d3_nvn_called("nvnCommandBufferReportCounter");
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (type != 1 || !g_queries)
+    {
+        d3_nvn_write_counter(address, 0);
+        return;
+    }
+    if (address)
+    {
+        // Not finished until ResolveCounters writes it (the game looks for either field
+        // to be set).
+        memset(reinterpret_cast<void *>(address), 0, 16);
+        for (auto & w : g_counterWrites)
+        {
+            if (w.first == address)
+            {
+                w.first = 0;        // that query has been used again; its old count is not wanted
+            }
+        }
+        g_reports.push_back({address, g_countFirst, g_queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
     }
 }
 
@@ -2099,6 +2216,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     (void)cb;
     d3_nvn_called("nvnCommandBufferDrawElementsBaseVertex");
     std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (!g_counterWrites.empty())
+    {
+        FlushCounterWrites();
+    }
     g_drawIndex++;
     g_usePs4 = UsePs4();
     if (!g_draw.program[0] || !g_draw.program[1] || !ActiveShader(0) || !ActiveShader(1))
@@ -2412,7 +2533,22 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                       Compare(d.frontFunc));
     vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_BACK_BIT, StencilOp(d.backFail), StencilOp(d.backPass), StencilOp(d.backDepthFail),
                       Compare(d.backFunc));
+    bool query = g_counting && g_queries;
+    if (query && g_queriesUsed == kQueryCount)
+    {
+        g_countIncomplete = true;
+        query = false;
+    }
+    const uint32_t queryIndex = query ? g_queriesUsed++ : 0;
+    if (query)
+    {
+        vkCmdBeginQuery(cmd, g_queries, queryIndex, g_queryFlags);
+    }
     vkCmdDrawIndexed(cmd, static_cast<uint32_t>(count), 1, 0, -static_cast<int32_t>(minIndex), 0);
+    if (query)
+    {
+        vkCmdEndQuery(cmd, g_queries, queryIndex);
+    }
     g_stats[kDrawn]++;
     if (g_usePs4)
     {
@@ -2891,6 +3027,8 @@ bool Start()
     want.samplerAnisotropy = have.samplerAnisotropy;
     want.fillModeNonSolid = have.fillModeNonSolid;
     want.textureCompressionBC = have.textureCompressionBC;
+    want.occlusionQueryPrecise = have.occlusionQueryPrecise;
+    g_queryFlags = have.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0;
     g_fillNonSolid = have.fillModeNonSolid;
     // What the PS4 shaders (tools/ps4shader) use, where the GPU has it: 8-, 16- and 64-bit
     // integers, 8- and 16-bit storage access, draw parameters, gathers with offsets and
@@ -2968,6 +3106,13 @@ bool Start()
     vkCreateCommandPool(g_device, &cpi, nullptr, &g_pool);
     g_frameCmd = NewCommandBuffer();
     g_uploadCmd = NewCommandBuffer();
+    VkQueryPoolCreateInfo qpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qpi.queryType = VK_QUERY_TYPE_OCCLUSION;
+    qpi.queryCount = kQueryCount;
+    if (vkCreateQueryPool(g_device, &qpi, nullptr, &g_queries) != VK_SUCCESS)
+    {
+        g_queries = VK_NULL_HANDLE;     // every count then reads as no samples, as before
+    }
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 65536}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536},
                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 65536},
                                     {VK_DESCRIPTOR_TYPE_SAMPLER, 65536}};
@@ -3078,6 +3223,8 @@ extern "C" const d3_nvn_entry d3_nvn_metal_overrides[] = {
     {"nvnProgramSetShaders", (d3_nvn_function)ProgramSetShaders},
     {"nvnCommandBufferBindProgram", (d3_nvn_function)BindProgram},
     {"nvnCommandBufferDrawElementsBaseVertex", (d3_nvn_function)DrawElementsBaseVertex},
+    {"nvnCommandBufferResetCounter", (d3_nvn_function)ResetCounter},
+    {"nvnCommandBufferReportCounter", (d3_nvn_function)ReportCounter},
     {"nvnWindowBuilderSetDefaults", (d3_nvn_function)WindowBuilderSetDefaults},
     {"nvnWindowBuilderSetPresentInterval", (d3_nvn_function)WindowBuilderSetPresentInterval},
     {"nvnWindowBuilderSetTextures", (d3_nvn_function)WindowBuilderSetTextures},

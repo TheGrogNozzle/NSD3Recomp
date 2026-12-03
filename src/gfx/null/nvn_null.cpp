@@ -200,16 +200,22 @@ static uint64_t NowNs()
     return ts.tv_sec * 1000000000ull + ts.tv_nsec;
 }
 
-static void ReportCounter(void * commandBuffer, int counterType, uint64_t address)
+// Also how the Metal and Vulkan drivers write a sample count once the GPU has made it.
+extern "C" void d3_nvn_write_counter(uint64_t address, uint64_t counter)
 {
-    (void)commandBuffer;
-    (void)counterType;
     if (address)
     {
         CounterData * data = reinterpret_cast<CounterData *>(address);
         data->timestamp = NowNs();
-        data->counter = 0;
+        data->counter = counter;
     }
+}
+
+static void ReportCounter(void * commandBuffer, int counterType, uint64_t address)
+{
+    (void)commandBuffer;
+    (void)counterType;
+    d3_nvn_write_counter(address, 0);
 }
 
 static uint64_t GetTimestampInNanoseconds(const void * device, const CounterData * data) { (void)device; return data->timestamp; }

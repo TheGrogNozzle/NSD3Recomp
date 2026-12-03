@@ -226,6 +226,27 @@ unsigned g_frame;
 id<MTLTexture> g_depthCopy, g_depthCopyOf;      // see CopyOfDepth
 unsigned g_drawIndex, g_drawsLastFrame;      // draws so far this frame, for D3_DRAW_SWEEP and D3_DRAW_LOG
 
+// ---- occlusion queries ----
+// The game counts the samples that pass while it draws an actor's occlusion test
+// (nvnCommandBufferResetCounter, the draws, nvnCommandBufferReportCounter) and draws the
+// actor as a silhouette when walls hide it. Each draw made while a count is open counts
+// into a slot of its own in the passes' visibility result buffer; a report adds them up
+// once the GPU has finished (ResolveCounters) and the sum reaches the game at its next
+// draw or count (FlushCounterWrites). As in the Vulkan driver.
+constexpr uint32_t kQueryCount = 4096;
+id<MTLBuffer> g_visibility;             // kQueryCount sample counts
+uint32_t g_queriesUsed;                 // slots used since the counts were last read
+bool g_counting;
+uint32_t g_countFirst;                  // the open count's first slot
+bool g_countIncomplete;                 // it ran out of slots, or lost some to a read
+struct CounterReport {
+    uint64_t address;
+    uint32_t first, count;
+    bool incomplete;
+};
+std::vector<CounterReport> g_reports;
+std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, samples
+
 id<MTLTexture> Metal(const TextureState * t)
 {
     return t && t->metal ? (__bridge id<MTLTexture>)t->metal : nil;
@@ -262,6 +283,7 @@ id<MTLRenderCommandEncoder> Pass()
         return nil;
     }
     MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
+    d.visibilityResultBuffer = g_visibility;
     if (id<MTLTexture> color = Metal(g_color))
     {
         d.colorAttachments[0].texture = color;
@@ -299,6 +321,84 @@ void FlushClears()
         Pass();
     }
     EndPass();
+}
+
+// ---- counters ----
+// Sample counts (counter type 1, SAMPLES_PASSED) come from the visibility results; other
+// counters, such as timestamps, are answered as the do-nothing driver answers them.
+
+extern "C" void d3_nvn_write_counter(uint64_t address, uint64_t counter);     // src/gfx/null/nvn_null.cpp
+
+// Reads the sample counts reported since the last time. Called once the GPU has finished
+// everything committed so far, with no pass open.
+void ResolveCounters()
+{
+    const uint64_t * results = g_visibility ? static_cast<const uint64_t *>(g_visibility.contents) : nullptr;
+    for (const CounterReport & r : g_reports)
+    {
+        uint64_t samples = 0;
+        for (uint32_t i = r.first; results && i < r.first + r.count && i < g_queriesUsed; i++)
+        {
+            samples += results[i];
+        }
+        // A count that could not be made whole says "visible": a wall silhouette drawn
+        // over an actor in the open is worse than one missing behind a wall.
+        g_counterWrites.push_back({r.address, r.incomplete ? 1u << 24 : samples});
+    }
+    g_reports.clear();
+    g_queriesUsed = 0;
+    g_countFirst = 0;
+    g_countIncomplete = g_counting;       // an open count loses what it had
+}
+
+// The counts go to the game at its next draw or count, not as soon as they are read.
+// The game drops the queries that are finished at the end of its frame, after the frame
+// has been presented (and waited for, here): on the Switch the GPU is still working then,
+// and the game reads the counts in the next frame.
+void FlushCounterWrites()
+{
+    for (const auto & w : g_counterWrites)
+    {
+        d3_nvn_write_counter(w.first, w.second);
+    }
+    g_counterWrites.clear();
+}
+
+void ResetCounter(void * cb, int type)
+{
+    (void)cb;
+    d3_nvn_called("nvnCommandBufferResetCounter");
+    FlushCounterWrites();
+    if (type == 1)
+    {
+        g_counting = true;
+        g_countFirst = g_queriesUsed;
+        g_countIncomplete = false;
+    }
+}
+
+void ReportCounter(void * cb, int type, uint64_t address)
+{
+    (void)cb;
+    d3_nvn_called("nvnCommandBufferReportCounter");
+    if (type != 1 || !g_visibility)
+    {
+        d3_nvn_write_counter(address, 0);
+        return;
+    }
+    if (address)
+    {
+        // Not finished until the count is written (the game looks for either field to be set).
+        memset(reinterpret_cast<void *>(address), 0, 16);
+        for (auto & w : g_counterWrites)
+        {
+            if (w.first == address)
+            {
+                w.first = 0;        // that query has been used again; its old count is not wanted
+            }
+        }
+        g_reports.push_back({address, g_countFirst, g_queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
+    }
 }
 
 // ---- memory pools ----
@@ -1787,6 +1887,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
 {
     (void)cb;
     d3_nvn_called("nvnCommandBufferDrawElementsBaseVertex");
+    if (!g_counterWrites.empty())
+    {
+        FlushCounterWrites();
+    }
     @autoreleasepool
     {
         g_usePs4 = UsePs4();
@@ -2130,6 +2234,18 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 indexOffset = offset;
             }
         }
+        bool query = g_counting && g_visibility;
+        if (query && g_queriesUsed == kQueryCount)
+        {
+            g_countIncomplete = true;
+            query = false;
+        }
+        if (query)
+        {
+            static_cast<uint64_t *>(g_visibility.contents)[g_queriesUsed] = 0;
+            [pass setVisibilityResultMode:MTLVisibilityResultModeCounting offset:g_queriesUsed * sizeof(uint64_t)];
+            g_queriesUsed++;
+        }
         [pass drawIndexedPrimitives:type
                          indexCount:count
                           indexType:indexType == 1 ? MTLIndexTypeUInt16 : MTLIndexTypeUInt32
@@ -2138,6 +2254,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                       instanceCount:1
                          baseVertex:copied ? -static_cast<NSInteger>(minIndex) : baseVertex
                        baseInstance:0];
+        if (query)
+        {
+            [pass setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+        }
         g_stats[kDrawn]++;
         g_stats[kDrawnPs4] += g_usePs4;
     }
@@ -2164,6 +2284,7 @@ void QueueFinish(void * queue)
             [done commit];
             [done waitUntilCompleted];
         }
+        ResolveCounters();
         g_color = color;        // the next draw opens a new pass on the same targets
         g_depth = depth;
     }
@@ -2936,6 +3057,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             // on the Switch presenting holds it back long enough for that to be safe.
             [done commit];
             [done waitUntilCompleted];
+            ResolveCounters();
             lastGpu = done.GPUEndTime > done.GPUStartTime ? done.GPUEndTime - done.GPUStartTime : 0;
             if (source)
             {
@@ -3045,6 +3167,8 @@ extern "C" const d3_nvn_entry d3_nvn_metal_overrides[] = {
     {"nvnProgramSetShaders", (d3_nvn_function)ProgramSetShaders},
     {"nvnCommandBufferBindProgram", (d3_nvn_function)BindProgram},
     {"nvnCommandBufferDrawElementsBaseVertex", (d3_nvn_function)DrawElementsBaseVertex},
+    {"nvnCommandBufferResetCounter", (d3_nvn_function)ResetCounter},
+    {"nvnCommandBufferReportCounter", (d3_nvn_function)ReportCounter},
     {"nvnWindowBuilderSetDefaults", (d3_nvn_function)WindowBuilderSetDefaults},
     {"nvnWindowBuilderSetPresentInterval", (d3_nvn_function)WindowBuilderSetPresentInterval},
     {"nvnWindowBuilderSetTextures", (d3_nvn_function)WindowBuilderSetTextures},
@@ -3076,6 +3200,7 @@ extern "C" int d3_nvn_metal_start(void)
             return 0;
         }
         g_queue = [g_device newCommandQueue];
+        g_visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
         g_layer = (__bridge CAMetalLayer *)layer;
         g_layer.device = g_device;
         g_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
