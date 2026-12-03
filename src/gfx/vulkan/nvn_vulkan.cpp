@@ -2971,6 +2971,16 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             int fx, fy, fw, fh;
             d3_fit_picture(source->width, source->height, static_cast<int>(g_swapExtent.width), static_cast<int>(g_swapExtent.height),
                            &fx, &fy, &fw, &fh);
+            // The size the game draws at, and what the window shows it at (#9), whenever
+            // either changes.
+            static int s_logged[4];
+            const int now[4] = {static_cast<int>(source->width), static_cast<int>(source->height), fw, fh};
+            if (memcmp(now, s_logged, sizeof now) != 0)
+            {
+                memcpy(s_logged, now, sizeof now);
+                fprintf(stderr, "render: drawing at %dx%d, shown at %dx%d in a %ux%u swap chain (%s)\n", now[0], now[1], fw, fh,
+                        g_swapExtent.width, g_swapExtent.height, fw == now[0] && fh == now[1] ? "not scaled" : "scaled");
+            }
             VkImageBlit blit = {};
             blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             blit.srcOffsets[1] = {source->width, source->height, 1};

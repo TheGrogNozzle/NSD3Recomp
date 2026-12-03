@@ -139,6 +139,8 @@ static bool sRowOn(const D3ModRow & tRow, bool bStart)
     return (bStart ? d3_mod_start_on(tRow.szName) : d3_mod_on(tRow.szName)) != 0;
 }
 
+extern "C" __attribute__((weak)) void d3_present_size(int * width, int * height);  // the renderer's
+
 // The row's text: its label and the setting's value.
 static void sRowText(const D3ModRow & tRow, LPCSTR szLabel, CRefString & sText)
 {
@@ -159,7 +161,21 @@ static void sRowText(const D3ModRow & tRow, LPCSTR szLabel, CRefString & sText)
         sText.Format("%s: press again to turn off; heroes holding its items will not load", szLabel);
         return;
     }
-    sText.Format("%s  [%s]%s", szLabel, szShown, tRow.bRestart && bChanged ? "  at the next start" : "");
+    // Render size also says the size actually drawn (#9): the window may show it smaller or larger.
+    char szDrawn[48] = "";
+    if (strcmp(tRow.szName, "render_size") == 0)
+    {
+        int nWidth = 0, nHeight = 0;
+        if (d3_present_size)
+        {
+            d3_present_size(&nWidth, &nHeight);
+        }
+        if (nWidth > 0 && nHeight > 0)
+        {
+            snprintf(szDrawn, sizeof szDrawn, "  drawing at %dx%d", nWidth, nHeight);
+        }
+    }
+    sText.Format("%s  [%s]%s%s", szLabel, szShown, szDrawn, tRow.bRestart && bChanged ? "  at the next start" : "");
 }
 
 static void sRefreshLists()

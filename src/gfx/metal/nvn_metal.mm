@@ -3028,6 +3028,17 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             d3_fit_picture(static_cast<int>(source.width), static_cast<int>(source.height), static_cast<int>(drawable.texture.width),
                            static_cast<int>(drawable.texture.height), &fx, &fy, &fw, &fh);
             id<MTLTexture> shown = Upscaled(source, fw, fh);
+            // The size the game draws at, and what the window shows it at (#9), whenever
+            // either changes.
+            static int s_logged[5];
+            const int now[5] = {static_cast<int>(source.width), static_cast<int>(source.height), fw, fh, shown != source};
+            if (memcmp(now, s_logged, sizeof now) != 0)
+            {
+                memcpy(s_logged, now, sizeof now);
+                fprintf(stderr, "render: drawing at %dx%d, shown at %dx%d in a %dx%d drawable (%s)\n", now[0], now[1], fw, fh,
+                        static_cast<int>(drawable.texture.width), static_cast<int>(drawable.texture.height),
+                        shown != source ? "MetalFX upscaling" : fw == now[0] && fh == now[1] ? "not scaled" : "scaled");
+            }
             MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
             d.colorAttachments[0].texture = drawable.texture;
             d.colorAttachments[0].loadAction = MTLLoadActionClear;
