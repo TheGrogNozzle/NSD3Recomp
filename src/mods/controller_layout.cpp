@@ -1,0 +1,121 @@
+// Controller layout screen from the PS4's data (D3_NO_SWITCH): Options > Controller.
+//
+// The game opens ConsoleControllerLayout_NX64 (UI.cpp) and writes its labels into that
+// screen's GripContent and JoyConContent, drawn over pictures of the Switch's controllers
+// (UI:ConsoleControllerLayout_SwitchGrip_background, ..._SwitchJoycon_background). The PS4's
+// archives carry that screen, but not those two pictures, so the screen was empty (issue #4).
+// They also carry Blizzard's own PS4 screen, ConsoleControllerLayout_PS4, with the PS4
+// pad's picture (UI:ConsoleControllerLayout_PS4_background) and a label beside each button,
+// named after it (button1..button4, l1, r2, l_stick, up, options...). From the PS4's data the
+// game opens that screen instead, and D3ModControllerLayoutFill writes into it the labels the
+// Switch's screen has, by what each button does on the desktop (src/host/window.cpp maps the
+// pads onto the Switch's). The Xbox One screen is in the archives too, but not its picture,
+// so the Xbox scheme gets the PS4 screen as well; the d-pad and Share pictures beside the
+// labels still follow the scheme (src/mods/controller_icons.cpp).
+#include "X/Client/UserInterface/UIID.h"
+#include "X/Client/UserInterface/UI.h"
+#include "X/Client/UserInterface/Controls/UITextControl.h"
+#include "X/Common/Definitions/StringListDefinition.h"
+#include "X/Common/SNO/SNOFiles.h"
+#include "X/Common/SNO/SNOGroups.h"
+#include "X/Sigma/RefString.h"
+
+#include <stdio.h>
+
+UIText & UI_GetTextFromID(const UIID & id);  // X/Client/UserInterface/UI.cpp
+
+namespace {
+
+// The PS4 screen, or SNO_NONE to keep the Switch's.
+SNO Ps4Screen()
+{
+    static const SNO sno = [] {
+        const SNO s = SNOFileLookupGUID(UI_SNO, "ConsoleControllerLayout_PS4");
+        fprintf(stderr, "controller layout: %s\n", s == SNO_NONE ? "the Switch's screen" : "the PS4's screen");
+        return s;
+    }();
+    return sno;
+}
+
+struct Label
+{
+    const char * control;
+    const char * string;
+    const char * icon;  // or NULL; a button's picture after the text. The d-pad's labels
+                        // stand in a column, with one arrow to the pad for all four.
+};
+
+// What each button does, as the Switch's screen labels it (UIConsoleControllerLayout.cpp's
+// GRIP fields). The face buttons follow the host: the bottom button is the Switch's A.
+// Options is the Switch's minus (the menu); Share ("back") and the touch pad are its plus.
+const Label kLabels[] = {
+    {"l2", "Console:ControllerLayoutSkill5", NULL},
+    {"r2", "Console:ControllerLayoutSkill6", NULL},
+    {"l1", "Console:ControllerLayoutLock", NULL},
+    {"r1", "Console:ControllerLayoutPotion", NULL},
+    {"l_stick", "Console:ControllerLayoutMove", NULL},
+    {"r_stick", "Console:ControllerLayoutEvade", NULL},
+    {"up", "Console:ControllerLayoutEquip", "up"},
+    {"left", "Console:ControllerLayoutSeasonJourney", "left"},
+    {"down", "Console:ControllerLayoutMap", "down"},
+    {"right", "Console:ControllerLayoutPortal", "right"},
+    {"button1", "Console:ControllerLayoutSkill3", NULL},
+    {"button2", "Console:ControllerLayoutSkill2", NULL},
+    {"button3", "Console:ControllerLayoutSkill1", NULL},
+    {"button4", "Console:ControllerLayoutSkill4", NULL},
+    {"options", "Console:ControllerLayoutMenu", NULL},
+    {"back", "Console:ControllerLayoutInventory", "share"},
+    {"l_touchpad", "Console:ControllerLayoutInventory", NULL},
+};
+
+void SetLabel(const UIID & idRoot, const Label & label)
+{
+    UIID id;
+    id.SetFromParent(idRoot, label.control);
+    if (!UI_TestID(id))
+    {
+        return;
+    }
+    CRefString sText = StringListFetch(label.string);
+    if (label.icon)
+    {
+        sText = CRefString().Format("%s {icon:%s,1.6}", sText.str(), label.icon);
+    }
+    UI_GetTextFromID(id).SetText(sText, FALSE);
+}
+
+}  // namespace
+
+// The screen UI.cpp loads as ConsoleControllerLayout_main.
+SNO D3ModControllerLayoutSNO()
+{
+    const SNO sno = Ps4Screen();
+    return sno != SNO_NONE ? sno : SNOFileLookupGUID(UI_SNO, "ConsoleControllerLayout_NX64");
+}
+
+namespace UIControllerLayout {
+namespace Console {
+
+// Called as the screen opens (SetControllerFields, bFill) and as it updates
+// (RefreshDisplayedControllerLayout); the patch declares it in their namespace. True when
+// the screen is the PS4's: then the Switch's fields, which it does not have, are left alone.
+bool D3ModControllerLayoutFill(const UIID & idLayout, bool bFill)
+{
+    if (Ps4Screen() == SNO_NONE)
+    {
+        return false;
+    }
+    if (bFill)
+    {
+        UIID idRoot;
+        idRoot.SetFromParent(idLayout, "LayoutRoot");
+        for (const Label & label : kLabels)
+        {
+            SetLabel(idRoot, label);
+        }
+    }
+    return true;
+}
+
+}  // namespace Console
+}  // namespace UIControllerLayout

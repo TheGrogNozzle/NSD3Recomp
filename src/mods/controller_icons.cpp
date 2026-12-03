@@ -815,21 +815,59 @@ const std::unordered_map<uint32_t, int32> & SheetFrames(SNO sno)
 
 }  // namespace
 
-// Called with each picture the game looks up by name (ImageCollectionGetImageInfo): from the
-// PS4's data, a picture of the PS4 sheet becomes the scheme's (see the top).
-void D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
+// The game's own name hash for a picture (XHashKey<LPCSTR>): unlike NameHash, it keeps the
+// case, as the sheets' frames do for names such as Dpad_H_Button.
+static uint32_t ExactNameHash(const char * sz)
 {
+    uint32_t h = 0;
+    for (; *sz; ++sz)
+    {
+        h = h * 33 + (uint8_t)*sz;
+    }
+    return h;
+}
+
+// Called with each picture the game looks up by name (ImageCollectionGetImageInfo): from the
+// PS4's data, a picture of the PS4 sheet becomes the scheme's (see the top). Returns true when
+// it supplied a picture the game's list lacks, so the look-up reports it found.
+//
+// The hero creation screen's prompts (UIConsoleHeroCreate.cpp, gControllerInputIcon) name
+// l_stick_H_Button and l_stick_V_Button, which only the Switch's sheet has. The PS4's list has
+// neither, so the prompts were blank (issue #3); they show the left stick's picture.
+bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
+{
+    if (eCollection != 2 /* IMAGE_COLLECTION_UI */)
+    {
+        return false;
+    }
     const int scheme = d3_controller_scheme();
-    if (eCollection != 2 /* IMAGE_COLLECTION_UI */ || scheme == SCHEME_SWITCH || tFrame.snoTexture == SNO_NONE)
-    {
-        return;
-    }
     const ConsoleSheets & s = Sheets();
-    if (s.snoPs4 == SNO_NONE || tFrame.snoTexture != s.snoPs4)
+    if (s.snoPs4 == SNO_NONE)
     {
-        return;
+        return false;
     }
-    const SNO snoTarget = scheme == SCHEME_XBOX && s.snoXb1 != SNO_NONE ? s.snoXb1 : s.snoPs4;
+    const SNO snoScheme = scheme == SCHEME_XBOX && s.snoXb1 != SNO_NONE ? s.snoXb1 : s.snoPs4;
+    if (tFrame.snoTexture == SNO_NONE)
+    {
+        if (hImage != ExactNameHash("l_stick_H_Button") && hImage != ExactNameHash("l_stick_V_Button"))
+        {
+            return false;
+        }
+        const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoScheme);
+        auto it = frames.find(NameHash("l_stick"));
+        if (it == frames.end())
+        {
+            return false;
+        }
+        tFrame.snoTexture = snoScheme;
+        tFrame.nFrame = it->second;
+        return true;
+    }
+    if (scheme == SCHEME_SWITCH || tFrame.snoTexture != s.snoPs4)
+    {
+        return false;
+    }
+    const SNO snoTarget = snoScheme;
     uint32_t hTarget = hImage;
     if (hImage == NameHash("button1"))
     {
@@ -852,7 +890,7 @@ void D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
     }
     if (snoTarget == s.snoPs4 && hTarget == hImage)
     {
-        return;
+        return false;
     }
     const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoTarget);
     auto it = frames.find(hTarget);
@@ -866,6 +904,7 @@ void D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
         tFrame.snoTexture = snoTarget;
         tFrame.nFrame = it->second;
     }
+    return false;
 }
 
 // Called around each texture's GFXNX64NVN::LoadAllMipLevels (TextureDefinition.cpp).

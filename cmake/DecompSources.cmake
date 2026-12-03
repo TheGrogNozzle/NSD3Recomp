@@ -524,11 +524,30 @@ d3_patch_source("X/Client/Definitions/TextureDefinition.cpp"
 d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
     --replace "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON>"
               "            SigmaMemoryCopy(pInfo->tMemory.ptMemory, pBufferWalker, ptTexHeader->dataSize)$<SEMICOLON> { void D3ModIconsData(void *, uint32)$<SEMICOLON> D3ModIconsData(pInfo->tMemory.ptMemory, ptTexHeader->dataSize)$<SEMICOLON> }")
-# From the PS4's data, the PS4's own Xbox One sheet: each picture looked up by name.
+# From the PS4's data, the PS4's own Xbox One sheet: each picture looked up by name. A picture
+# the PS4's list lacks (the left stick's left/right and up/down) is found too, so it reports one.
 d3_patch_source("X/Client/ImageCollection.cpp"
     --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
-              "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { void D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> D3ModIconsImage(eCollection, hImage, tImageTexFrame)$<SEMICOLON> }")
+              "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { bool D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> if (D3ModIconsImage(eCollection, hImage, tImageTexFrame)) bResult = TRUE$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
+
+# From the PS4's data, Options > Controller opens the PS4's own controller screen: the
+# Switch's screen is there too, but not its controller pictures
+# (src/mods/controller_layout.cpp).
+if(D3_NO_SWITCH)
+    foreach(_line 1984 2288)
+        d3_patch_source_lines("X/Client/UserInterface/UI.cpp"
+            "#line ${_line}\n                { SNOFileLookupGUID(UI_SNO, \"ConsoleControllerLayout_NX64\"), FALSE, FALSE },"
+            "#line ${_line}\n                { [] { SNO D3ModControllerLayoutSNO(); return D3ModControllerLayoutSNO(); }(), FALSE, FALSE },")
+    endforeach()
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleControllerLayout.cpp"
+        "void SetControllerFields()\n\n{"
+        "void SetControllerFields()\n\n{ bool D3ModControllerLayoutFill(const UIID &, bool); if (D3ModControllerLayoutFill(UIWND_CONSOLE_CONTROLLER_LAYOUT, true)) return;")
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleControllerLayout.cpp"
+        "void RefreshDisplayedControllerLayout()\n\n{"
+        "void RefreshDisplayedControllerLayout()\n\n{ bool D3ModControllerLayoutFill(const UIID &, bool); if (D3ModControllerLayoutFill(UIWND_CONSOLE_CONTROLLER_LAYOUT, false)) return;")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_layout.cpp")
+endif()
 
 # D3_MOD_CHEATS=1 (setting cheats) puts F1 (the hero to the level cap) and F2 (100 paragon
 # levels) on the keyboard. The Mods menu's Cheats page works either way (src/mods/cheats.cpp).
