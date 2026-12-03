@@ -212,9 +212,16 @@ ${hint:-}" || true
         shift
         count=$((count - 1))
     done
+    # Under RecompLauncher: the game folder's list of the archives' paths, written again from the
+    # copy it passes, as the setup step wrote it (tools/ps4/ps4game.py --list), so a copy the
+    # player moved and picked again is read from its new place.
+    if [ -n "$RECOMPLAUNCHER_DATA" ] && [ -n "$game" ] && [ -x "$python" ]; then
+        "$python" "$here/src/recomp/tools/ps4/ps4game.py" --list --ps4 "$game" ${update:+--ps4 "$update"} \
+            --out "$D3_GAME_DIR" >"$data/logs/d3.log" 2>&1
+    fi
     cd "$data" || return 1
     in_terminal && echo "Playing. The game's output is in $data/logs/d3.log."
-    exec "$exe" "$@" >"$data/logs/d3.log" 2>&1
+    exec "$exe" "$@" >>"$data/logs/d3.log" 2>&1
 }
 
 case $mode in
