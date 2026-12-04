@@ -5,8 +5,32 @@ Steam Deck and macOS (Apple silicon), built from the decompiled source, using da
 player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
+## Next release: v0.4.4
+
+Tracked in [#26](https://github.com/loremipsum1077/NSD3Recomp/issues/26). **Not cut yet.**
+On `dev` since v0.4.3:
+
+- An experience multiplier (2, 5, 10 or 100 times) and one-hit kills, on **Options > Mods:
+  Gameplay** ([#25](https://github.com/loremipsum1077/NSD3Recomp/issues/25))
+- A **Mods: Classes** page that opens a page for each class with mods of its own; the first
+  is the Crusader's Whimsyshire Steed Charge
+- The Linux setup builds again ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27))
+- RecompLauncher's manifest offers a `.nup` first and names the AppImage as the program
+- Issue forms for bug reports and mod or cheat requests
+- A shorter README for players, with [MODS.md](MODS.md) and [BUILDING.md](BUILDING.md) split out
+
+Before it is cut (the full list is in #26): the `dev` build passes on all three systems,
+one-hit kills are tried on a boss with phases, both new settings are tried on Windows, and
+release notes are written.
+
+Known problems:
+- With a PS4 copy, the Crusader's Steed Charge horse may not be drawn, whether the
+  Whimsyshire mod is on or off. Being fixed.
+
+## Milestones
+
 Each milestone has one measurable exit test. A milestone is done when its test
-passes on a clean checkout, not before. Last reviewed 2026-12-03.
+passes on a clean checkout, not before. Last reviewed 2026-12-04.
 
 | # | Milestone | Exit test | State |
 |---|---|---|---|
@@ -18,8 +42,8 @@ passes on a clean checkout, not before. Last reviewed 2026-12-03.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher |
-| 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck set up and draw, not yet played on real hardware |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.4 in preparation |
+| 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware; the Linux setup in v0.4.2 and v0.4.3 is broken ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)), fixed on `dev` |
 
 ## 0. Foundations
 
@@ -30,7 +54,8 @@ passes on a clean checkout, not before. Last reviewed 2026-12-03.
 - [x] Check the dumps: the decomp's `tools/verify_original_inputs.py` for 2.6.2, a recorded hash for the 2.7.7 program
 - [x] Licence: GPL-3.0-or-later for this repository's own code (`LICENSE`; MIT up to 806f856); README states the project is unofficial and holds no game material
 - [ ] Pin the decomp: a submodule at a fixed commit, or a recorded commit checked at configure time. Today any checkout of its `dev` branch is used
-- [ ] Contribution rules
+- [x] Issue forms: a bug report and a mod or cheat request (`.github/ISSUE_TEMPLATE/`)
+- [ ] Contribution rules (a `CONTRIBUTING.md`)
 
 ## 1. Compiles
 
@@ -129,8 +154,12 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
 - [x] Resolution and frame-rate options beyond the Switch's
 - [x] Mouse and keyboard alongside the controller (Mouse mod)
 - [x] Mods switched in the game, from a Mods menu on the pause menu (F8), and saved per save folder; the `Mods.command` page that chose them at build time is deprecated
-- [x] Mod settings as pages of the game's own Options menu, with **Restart now** and a safe
-  start that undoes settings a failed start tried
+- [x] Mod settings as pages of the game's own Options menu, grouped by category (**Mods:
+  Gameplay**, **Picture**, **World and events** and **Classes**, which opens a page for each
+  class), with **Restart now** and a safe start that undoes settings a failed start tried
+- [x] More cheats: an experience multiplier and one-hit kills
+  ([#25](https://github.com/loremipsum1077/NSD3Recomp/issues/25)); one-hit kills still to be
+  tried on a boss with phases
 - [x] Releases for Windows, Linux (a tarball and an AppImage with update information) and
   macOS, each holding the source and every build tool, never game files: a setup step builds
   the game on the player's computer ([INSTALL.md](INSTALL.md))
@@ -150,7 +179,8 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
 
 - [ ] Linux on ARM64 and x86-64: builds, and the release sets up and draws the title through
   Mesa's software Vulkan in a container; not yet played on a GPU or a Steam Deck
-  ([LINUX.md](LINUX.md))
+  ([LINUX.md](LINUX.md)). The v0.4.2 and v0.4.3 Linux releases can't finish setting up
+  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)); fixed on `dev`
 - [x] Windows x86-64 (llvm-mingw, `windows` preset)
 - [x] A graphics driver for each: Vulkan (`src/gfx/vulkan/`) on Windows and Linux, Metal on macOS
 - [ ] Remove assumptions found to be specific to ARM or macOS

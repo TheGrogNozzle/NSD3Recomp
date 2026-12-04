@@ -129,15 +129,20 @@ has been played into Act V, and Adventure Mode, rifts, saving and sound all work
 tested on Windows and macOS, and with RecompLauncher from both a PS4 and a Switch copy.
 
 Known gaps:
-- Linux and the Steam Deck build and start, but haven't been played on real hardware yet
+- **Linux and the Steam Deck: the v0.4.2 and v0.4.3 releases stop while setting up**
+  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)). It is fixed on `dev` and
+  goes out with the next release. Linux hasn't been played on real hardware yet either
   (reports welcome in [#14](https://github.com/loremipsum1077/NSD3Recomp/issues/14)).
+- With a PS4 copy, the Crusader's Steed Charge horse may not be drawn, with or without the
+  Whimsyshire mod. A fix is being worked on.
 - With a Switch copy, a new area can miss a few effects on your first visit while its shaders
   are translated; they draw from the next start.
 - Each act's ending and bosses, Greater Rifts and the DLC content haven't been checked one by
   one.
 
-Found a problem? Open an [issue](https://github.com/loremipsum1077/NSD3Recomp/issues) with
-your system and the log from `recompdata/logs/` (never game files). The
+Found a problem? Open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
+with your system and the log from `recompdata/logs/` (never game files). Ideas for a mod or a
+cheat have a form of their own there. The
 [roadmap](docs/ROADMAP.md) has the detail.
 
 ## Screenshots
