@@ -1,0 +1,83 @@
+name: Bug report
+description: Something doesn't work, crashes or looks wrong.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. **Never attach game files**, or anything taken from your copy of the game.
+        A log and a screenshot are plenty.
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux
+        - Steam Deck
+        - macOS (Apple silicon)
+    validations:
+      required: true
+  - type: dropdown
+    id: copy
+    attributes:
+      label: Your copy of the game
+      options:
+        - PS4
+        - Switch, extracted folder
+        - Switch, .nup
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How you installed it
+      options:
+        - RecompLauncher
+        - A release download
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release (for example v0.4.3) or commit.
+      placeholder: v0.4.3
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Graphics card or Mac model
+      placeholder: RTX 3070 / M2 MacBook Air
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen
+      description: Where you were in the game, and which mods were on.
+      placeholder: |
+        1. Start a Nephalem Rift in Act II
+        2. ...
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Drag in the newest file from `recompdata/logs/`, or paste the end of it.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I checked the [troubleshooting section](https://github.com/loremipsum1077/NSD3Recomp/blob/dev/docs/INSTALL.md#troubleshooting) and the open issues.
+          required: true
+        - label: I attached no game files.
+          required: true

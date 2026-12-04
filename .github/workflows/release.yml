@@ -18,6 +18,7 @@ on:
       - "**.md"
       - "docs/**"
       - "LICENSE*"
+      - ".github/ISSUE_TEMPLATE/**"
   workflow_dispatch:
     inputs:
       decomp_ref:

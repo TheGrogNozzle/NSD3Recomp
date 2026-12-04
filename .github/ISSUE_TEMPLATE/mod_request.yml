@@ -1,0 +1,68 @@
+name: Mod or cheat request
+description: Ask for a new mod, cheat or option in Options > Mods.
+title: "Mod request: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every mod is a switch in the game's **Options > Mods** pages, off until you turn it on.
+        Please check [docs/MODS.md](https://github.com/loremipsum1077/NSD3Recomp/blob/dev/docs/MODS.md) first: it may already exist.
+        One request per issue makes each one easier to track.
+  - type: textarea
+    id: what
+    attributes:
+      label: What should it do?
+      description: Describe it as a player would see it.
+      placeholder: Every hit kills a monster in one blow.
+    validations:
+      required: true
+  - type: dropdown
+    id: page
+    attributes:
+      label: Where does it fit?
+      description: Your best guess is fine.
+      options:
+        - Cheats
+        - Game rules
+        - Gameplay and loot
+        - Picture
+        - Camera
+        - Seasons and events
+        - New content
+        - Controls or interface
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: control
+    attributes:
+      label: How would you switch it?
+      options:
+        - An on/off switch
+        - A slider or a list of values (for example XP x2 / x5 / x10)
+        - A key to press while playing
+        - Not sure
+  - type: dropdown
+    id: origin
+    attributes:
+      label: Where is it from?
+      options:
+        - A new idea
+        - Another version of Diablo III (PC, PS4, 1.0, another console)
+        - Another mod or trainer
+        - Something the game's servers used to do
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else
+      description: Values you'd want, how it should work in co-op, links or videos showing it.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I checked docs/MODS.md and the open issues, and it isn't there yet.
+          required: true

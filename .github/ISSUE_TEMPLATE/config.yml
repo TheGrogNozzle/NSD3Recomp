@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Setup help and troubleshooting
+    url: https://github.com/loremipsum1077/NSD3Recomp/blob/dev/docs/INSTALL.md#troubleshooting
+    about: Most setup problems are covered here. Check it before opening a bug report.
+  - name: The list of mods
+    url: https://github.com/loremipsum1077/NSD3Recomp/blob/dev/docs/MODS.md
+    about: Every mod that already exists, and where to switch it on in Options > Mods.
