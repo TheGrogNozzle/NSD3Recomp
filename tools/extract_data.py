@@ -164,6 +164,11 @@ def elf_symbols(path):
     return by_name, by_addr
 
 
+# Data symbols whose size csv_symbols guessed from the gap to the next known symbol. That gap
+# can take in unnamed objects after the symbol, so define() may stop such a symbol early.
+GUESSED_SIZES = set()
+
+
 def csv_symbols(data_dir, size_hints=None, base=0x7100000000):
     """The same tables as elf_symbols, for a game version without a debug file: names and
     addresses from a decomp checkout's data/<version>/functions.csv and data_symbols.csv.
@@ -183,7 +188,11 @@ def csv_symbols(data_dir, size_hints=None, base=0x7100000000):
             nxt = next((a for a, *_ in rows[i + 1:] if a > addr), addr + 8)
             gap = min(nxt - addr, 0x40000)
             hint = hints.get(name)
-            size = min(hint[1], gap) if hint and hint[1] and not hint[2] else gap
+            if hint and hint[1] and not hint[2]:
+                size = min(hint[1], gap)
+            else:
+                size = gap
+                GUESSED_SIZES.add(name)
         local = name.startswith(("_ZL", "_ZZ", "_ZGVZ", "_ZGVL")) or ".L" in name
         by_name.setdefault(name, (addr, size, is_func, not local))
         if not local or addr not in by_addr:
@@ -293,7 +302,11 @@ def main():
         return None
 
     def define(addr, size, cname, attr, owner):
-        """Append the definition of one object. False if it cannot be expressed."""
+        """Append the definition of one object. False if it cannot be expressed. An object
+        whose size was guessed (GUESSED_SIZES) ends before the first pointer that cannot be
+        expressed: past the object itself, the gap holds unnamed objects. (libtommath's
+        TOOM_SQR_CUTOFF, a 4-byte int, was given 83,300 bytes that way, running into such a
+        pointer; issue #32.)"""
         align = min(16, addr & -addr) or 16
         attr += f" __attribute__((aligned({align})))"
         raw = prog.read_object(addr, size)
@@ -312,6 +325,7 @@ def main():
             if p == addr + size:
                 break
             typ, symidx, addend = prog.rel[p]
+            reported = len(problems)
             if typ == 1027:                               # R_AARCH64_RELATIVE
                 e = ref(addend, owner)
             else:                                         # against a dynamic symbol
@@ -320,7 +334,11 @@ def main():
                 if not dv:
                     problems.append(f"{owner}: pointer to imported symbol {dn}")
             if e is None:
-                return False
+                if owner not in GUESSED_SIZES or p == addr:
+                    return False
+                del problems[reported:]                   # the pointer is not this object's
+                size = p - addr
+                break
             fields.append(f"const void * p{k};")
             values.append(e)
             k += 1
