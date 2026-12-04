@@ -5,9 +5,19 @@ Steam Deck and macOS (Apple silicon), built from the decompiled source, using da
 player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.5
+## Latest release: v0.4.6
 
-A fix release on 2026-12-04, for [#28](https://github.com/loremipsum1077/NSD3Recomp/issues/28).
+A fix release on 2026-12-04, for [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30).
+New since v0.4.5:
+
+- Setup on Linux and macOS builds when the release's folder has a space in its path, such as
+  RecompLauncher's "Recomp Library" (libc++'s header folder was split at the space, so every
+  C++ file failed)
+
+## v0.4.5
+
+[Released](https://github.com/loremipsum1077/NSD3Recomp/releases/tag/v0.4.5) on 2026-12-04,
+for [#28](https://github.com/loremipsum1077/NSD3Recomp/issues/28).
 New since v0.4.4:
 
 - With a PlayStation controller and the PS4's data, the skill bar and the skills screen show
@@ -54,7 +64,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-04.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.5 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.6 released |
 | 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware; the Linux setup in v0.4.2 and v0.4.3 is broken ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)), fixed on `dev` |
 
 ## 0. Foundations
