@@ -67,7 +67,9 @@ if(NOT D3_LIBCXX_LIB)
 endif()
 add_compile_options(
     "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-nostdinc++>"
-    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-isystem ${D3_LIBCXX_ROOT}/include/c++/v1>")
+    # Quoted: SHELL: splits on spaces, and the path can hold one (RecompLauncher's
+    # "Recomp Library" folder, issue #30).
+    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-isystem \"${D3_LIBCXX_ROOT}/include/c++/v1\">")
 endif()
 
 option(D3_NO_SWITCH "Build offline from desktop v1 inputs, without the Switch executable or RomFS" OFF)
