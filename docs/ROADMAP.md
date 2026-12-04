@@ -1,12 +1,12 @@
 # Roadmap
 
-Goal: Diablo III 2.7.7 (the Switch's last update) playable offline on macOS (Apple
-silicon), built from the decompiled source, using data from the player's own copy.
-Other platforms follow. The `2.6.2` branch, which builds the cartridge version, is kept
+Goal: Diablo III 2.7.7 (the Switch's last update) playable offline on Windows, Linux, the
+Steam Deck and macOS (Apple silicon), built from the decompiled source, using data from the
+player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
 Each milestone has one measurable exit test. A milestone is done when its test
-passes on a clean checkout, not before. Last reviewed 2026-11-30.
+passes on a clean checkout, not before. Last reviewed 2026-12-03.
 
 | # | Milestone | Exit test | State |
 |---|---|---|---|
@@ -18,15 +18,15 @@ passes on a clean checkout, not before. Last reviewed 2026-11-30.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged as an app | In progress |
-| 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux builds and draws, not yet on a GPU |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher |
+| 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck set up and draw, not yet played on real hardware |
 
 ## 0. Foundations
 
 - [x] Repository layout, build system, `game/` ignored by git
 - [x] Decomp located by path (`D3_DECOMP_DIR`, `extern/NSDiablo3Decomp`, or `../NSDiablo3Decomp`)
 - [x] Builds 2.7.7 by default on `dev`, from the decomp's `dev` branch
-- [x] Document how to produce the dumps from one's own copy (README, "Getting the game files")
+- [x] Document how to produce the dumps from one's own copy ([INSTALL.md](INSTALL.md#getting-a-switch-copy) for a Switch copy, [INSTALL.md](INSTALL.md#what-you-need) for a PS4 copy)
 - [x] Check the dumps: the decomp's `tools/verify_original_inputs.py` for 2.6.2, a recorded hash for the 2.7.7 program
 - [x] Licence: GPL-3.0-or-later for this repository's own code (`LICENSE`; MIT up to 806f856); README states the project is unofficial and holds no game material
 - [ ] Pin the decomp: a submodule at a fixed commit, or a recorded commit checked at configure time. Today any checkout of its `dev` branch is used
@@ -129,15 +129,28 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
 - [x] Resolution and frame-rate options beyond the Switch's
 - [x] Mouse and keyboard alongside the controller (Mouse mod)
 - [x] Mods switched in the game, from a Mods menu on the pause menu (F8), and saved per save folder; the `Mods.command` page that chose them at build time is deprecated
+- [x] Mod settings as pages of the game's own Options menu, with **Restart now** and a safe
+  start that undoes settings a failed start tried
+- [x] Releases for Windows, Linux (a tarball and an AppImage with update information) and
+  macOS, each holding the source and every build tool, never game files: a setup step builds
+  the game on the player's computer ([INSTALL.md](INSTALL.md))
+- [x] The setup takes a PS4 copy (`CUSA00242` or `CUSA00433`, with its 2.7.7 update), an
+  extracted Switch copy, or a Switch copy kept as a `.nup`; none needs keys or decryption
+- [x] Installable from RecompLauncher (`recomplauncher.json`), from a PS4 or a Switch copy;
+  tested with v0.4.3
+- [x] The release workflow builds all three systems on every push to `dev`, and drafts a
+  release for each `v*` tag
 - [ ] A full act played without a crash, recorded
-- [ ] Crash reports written to a local file (today they go to the terminal)
-- [ ] macOS app bundle; first-run screen that asks for the game folder
-- [ ] Automated build and tests
+- [ ] Crash reports written to a local file (today they go to the game's log)
+- [ ] macOS app bundle (today a `.command` file opens Terminal)
+- [ ] Automated tests in the workflow (today only the build runs there)
+- [ ] Linux and the Steam Deck played on real hardware ([#14](https://github.com/loremipsum1077/NSD3Recomp/issues/14))
 
 ## 9. More platforms
 
-- [ ] Linux on ARM64 and x86-64: builds, and draws the title through Mesa's software Vulkan in a
-  container; not yet run on a GPU or a Steam Deck ([LINUX.md](LINUX.md))
+- [ ] Linux on ARM64 and x86-64: builds, and the release sets up and draws the title through
+  Mesa's software Vulkan in a container; not yet played on a GPU or a Steam Deck
+  ([LINUX.md](LINUX.md))
 - [x] Windows x86-64 (llvm-mingw, `windows` preset)
 - [x] A graphics driver for each: Vulkan (`src/gfx/vulkan/`) on Windows and Linux, Metal on macOS
 - [ ] Remove assumptions found to be specific to ARM or macOS
@@ -149,6 +162,10 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
   the LAN co-op mod
 - Distributing game data, the original program, or anything from the Nintendo SDK
 - New work on 2.6.2: its branch changes only if 2.6.2 itself needs a fix
+- Building the whole game back for the Switch. Porting the gameplay mods to a modded Switch
+  as a code mod is open to contributors
+  ([#24](https://github.com/loremipsum1077/NSD3Recomp/issues/24))
+- Opening NSP or XCI files, or handling keys: players extract their own copy
 
 ## Open decisions
 

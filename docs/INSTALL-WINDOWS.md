@@ -174,7 +174,7 @@ No console window opens when you play: the game's own window does.
 The game is made for a controller. With an Xbox or PlayStation controller it shows that
 controller's buttons: the bottom button (A, or cross) accepts and the right one (B, or circle)
 goes back; Menu or Options pauses. The keyboard works too: `Space` or `Return` accepts,
-`Escape` goes back (the [README's Controls](../README.md#controls) has the rest). In a game,
+`Escape` goes back (the [Controls in INSTALL.md](INSTALL.md#controls) has the rest). In a game,
 the Options menu's **Mods** pages have the PC build's own options.
 
 ### The first screens

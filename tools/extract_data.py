@@ -207,7 +207,7 @@ def main():
     nso, nss = game / "exefs/main", game / "romfs/DiabloIIINX64r.nss"
     for p in (nso,) if a.symbols_csv else (nso, nss):
         if not p.is_file():
-            sys.exit(f"{p} not found: the data extraction needs your own game dump (see README.md)")
+            sys.exit(f"{p} not found: the data extraction needs your own game dump (see docs/BUILDING.md)")
     prog = Program(nso)
     if a.symbols_csv:
         by_name, by_addr = csv_symbols(Path(a.symbols_csv), Path(a.size_hints) if a.size_hints else None)

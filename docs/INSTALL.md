@@ -3,7 +3,8 @@
 This page is for players. It installs the game on **Windows**, **Linux**, a **Steam Deck** or a
 **Mac** with Apple silicon from your own PS4 copy or Switch copy, with no programming tools to
 install (on a Mac, only Apple's free Command Line Tools) and no command line needed.
-(Building from the source instead is in the [README](../README.md#setup).)
+The easiest way is [RecompLauncher](#with-recomplauncher), which downloads, sets up and
+updates the game for you. (Building from the source instead is in [BUILDING.md](BUILDING.md).)
 
 **Status: experimental.** Windows has been played from start to the first areas. Linux and the
 Steam Deck run the same game and set-up steps, and have been tested in containers, but not
@@ -12,12 +13,14 @@ yet on a real Steam Deck ([What has been tested](#what-has-been-tested)).
 - [How it works](#how-it-works)
 - [What you need](#what-you-need)
 - [With a Switch copy](#with-a-switch-copy)
+  - [Getting a Switch copy](#getting-a-switch-copy)
 - [Windows](#windows)
 - [Linux](#linux)
 - [Steam Deck](#steam-deck)
 - [macOS](#macos)
 - [With RecompLauncher](#with-recomplauncher)
 - [Playing](#playing)
+- [Controls](#controls)
 - [Where your files are](#where-your-files-are)
 - [Updating to a new release](#updating-to-a-new-release)
 - [Troubleshooting](#troubleshooting)
@@ -54,8 +57,8 @@ Keep the PS4 copy where it is after setup: the game reads its archives from ther
 
 The releases also take **Diablo III: Eternal Collection** for Nintendo Switch, updated to
 **2.7.7**, as a folder you extracted from your own dump: `exefs/` (with `exefs/main`) and
-`romfs/`, with the update applied. The README's [Getting the game
-files](../README.md#getting-the-game-files) says how. The release can't open an NSP or XCI
+`romfs/`, with the update applied. [Getting a Switch copy](#getting-a-switch-copy) says
+how. The release can't open an NSP or XCI
 itself: extracting one needs your console's keys, which this project never handles.
 
 A [`.nup`](https://github.com/a55uka/nup) holding the game and its 2.7.7 update works in place
@@ -79,6 +82,40 @@ about 2 GB free instead of 45. The game draws with the Switch's own shaders, tra
 meets them: a shader met for the first time is translated before the next start, so a new
 area can miss a few effects the first time you visit it. Keep the folder where it is: the game
 reads its archives from there, and the build reads `exefs/main`.
+
+### Getting a Switch copy
+
+Nothing from the game is in this project, and nobody can give it to you. You make it yourself
+from a copy you own:
+
+1. **Own the game.** Diablo III: Eternal Collection for Nintendo Switch (title ID
+   `01001B300B9BE000`), on cartridge or from the eShop.
+2. **Update it to 2.7.7 on your Switch.** The title screen shows the version in small print
+   at the bottom: it must read `C2.7.7.92380`.
+3. **Dump it from your own Switch.** This needs a console that can run homebrew and a
+   dumping tool such as nxdumptool, which reads the installed game with your console's own
+   keys. Follow that tool's documentation. This project does not provide keys, firmware or
+   instructions for getting around the console's protections; do not download the game or
+   keys from anywhere else.
+4. **Get the updated game's ExeFS and RomFS into one folder.** Either save them straight
+   from your dumping tool with the 2.7.7 update applied, if it offers that, or dump the game
+   and its update as files (XCI or NSP) and extract them with hactool and your own console's
+   keys. The decomp's
+   [AGENTS.md](https://github.com/loremipsum1077/NSDiablo3Decomp/blob/dev/AGENTS.md#1-extract-the-277-update-with-hactool)
+   lists the hactool commands. The update's RomFS is a patch on the base game's, so
+   extracting it this way needs both. Allow about 30 GB free while extracting. The folder
+   should look like this, under any name and anywhere:
+
+   ```
+   Diablo III 2.7.7/
+     exefs/main         (with main.npdm, rtld and sdk beside it)
+     romfs/             (CPKs/, Update/ and the rest: about 16 GB)
+   ```
+
+   Or pack the game and its update into a `.nup` with a tool from the
+   [nup](https://github.com/a55uka/nup) project, and use that file instead.
+
+Keep the dump private: do not upload or share it.
 
 ## Windows
 
@@ -213,10 +250,14 @@ The game draws with Metal and carries SDL inside it, so nothing else needs insta
 
 ## With RecompLauncher
 
-[RecompLauncher](https://recomplauncher.com) installs and updates releases for you on
-Windows and Linux. Install NSD3Recomp from it, pick your PS4 game folder and its update
-folder, and press **Set Up**, then **Play**. It keeps the game's files in its own data folder instead
-of `recompdata`.
+[RecompLauncher](https://recomplauncher.com/game/nsd3recomp) installs and updates releases for
+you. Install NSD3Recomp from it, then pick your copy:
+
+- **PS4**: your game folder and its update folder.
+- **Switch** (release v0.4.3 or newer): your extracted folder or your `.nup`, with no update.
+
+Press **Set Up**, then **Play**. It keeps the game's files in its own data folder instead of
+`recompdata`, and keeps your saves when it updates to a new release.
 
 ## Playing
 
@@ -229,12 +270,40 @@ buttons.
   With an Xbox or PlayStation controller the game shows its button pictures, and the
   bottom button confirms. Up to four controllers can play local co-op.
 - **Keyboard**: `W A S D` move, `Space` or `Return` confirms, `Escape` goes back; the
-  [README's Controls](../README.md#controls) has the rest.
+  [Controls](#controls) has the rest.
 - **Full screen**: the game starts full screen; `F11` switches to a window and back.
 - **Quit**: **Exit Game** at the bottom of the main menu (from a game, **Quit** in the pause
   menu first). Closing the window also saves and quits.
 - **Mods**: the Options menu's **Mods** pages; cheats and season themes are on the pause
   menu's **Mods** entry (or `F8`, or both sticks pressed in).
+
+## Controls
+
+A game controller maps by position: the right-hand face button is the Switch's A (with the
+Xbox or PlayStation button pictures, the bottom button confirms instead). Up to four players:
+the keyboard and the first controller are player 1, and each further controller is the next
+player, for local co-op (the game's own drop-in) and local PvP.
+
+| Keyboard | Switch controller |
+|---|---|
+| W A S D | Left stick |
+| I J K L | Right stick |
+| Arrow keys | D-pad |
+| Space or Return | A |
+| Escape | B |
+| E / Q | X / Y |
+| 1 / 2 / 3 / 4 | L / R / ZL / ZR |
+| Tab / Backspace | Plus / Minus |
+
+With the Mouse mod on, the mouse or trackpad works alongside these: pointing selects in
+menus and a left click chooses; in a game, holding the left button walks toward the pointer
+and the right button uses the main skill.
+
+`F11` (or `Cmd+F` on a Mac) switches between full screen and a window, and the choice is kept.
+The picture keeps its 16:9 shape, with black bars on a screen of another shape.
+
+A new hero's name is typed in the game's own dialog: type over the suggested name and press
+Return (or A), or Escape (or B) to cancel. With only a controller, A takes the suggested name.
 
 ## Where your files are
 
@@ -308,6 +377,8 @@ with your system, graphics card, the release's `release.txt`, and `recompdata/lo
 
 ## What has been tested
 
+- **RecompLauncher**: installing, setting up and playing v0.4.3, from a PS4 copy and from a
+  Switch copy.
 - **Windows 11, NVIDIA**: the release's setup from a fresh folder (10 minutes), the title
   screen, hero creation and the first area, with sound.
 - **Linux, x86-64**: the release, unpacked in a clean Arch Linux container (the base SteamOS

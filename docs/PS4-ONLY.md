@@ -10,7 +10,7 @@ This route is **experimental** (the "desktop v1" profile, `D3_NO_SWITCH`). Use i
 empty save folder. It never imports Switch, PS4 or earlier NSD3Recomp saves.
 
 If you also have the Switch dump, the main [README](../README.md) setup is the better-tested
-route. Its optional [PS4 pack](../README.md#ps4-pack) adds the PS4's larger textures,
+route. Its optional [PS4 pack](MODS.md#ps4-pack) adds the PS4's larger textures,
 films and fonts on top of the Switch data.
 
 ## Ground rules

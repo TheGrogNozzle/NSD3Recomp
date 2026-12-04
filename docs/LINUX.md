@@ -6,7 +6,7 @@ x86-64 Linux PC with an AMD GPU and Mesa's Vulkan driver (RADV), so it runs the 
 nothing in the program is specific to the Deck.
 
 Everything else is as on the other platforms: the game files come from your own copy
-([README](../README.md#getting-the-game-files), or [PS4-ONLY.md](PS4-ONLY.md) for a PS4
+([INSTALL.md](INSTALL.md#getting-a-switch-copy), or [PS4-ONLY.md](PS4-ONLY.md) for a PS4
 copy alone), and nothing from the game ever goes into git.
 
 **To install and play from a PS4 copy, use the release instead:** its
@@ -40,7 +40,7 @@ for building anywhere Docker or Podman runs (below).
 
 ## Building
 
-The same steps as the README's [Setup](../README.md#setup) or PS4-ONLY.md's, with the
+The same steps as [BUILDING.md](BUILDING.md#the-easy-way) or PS4-ONLY.md, with the
 `linux` preset:
 
 ```sh
@@ -113,7 +113,7 @@ D3_CONTROLLER_SCHEME=xbox %command%
 - **Controls**: Steam Input shows the Deck's buttons to the game as an Xbox-style
   controller, so `auto` picks the Xbox scheme (and, with PS4 data, Blizzard's Xbox One
   button pictures). The right-hand face button is the Switch's A; see the README's
-  [Controls](../README.md#controls).
+  [Controls](INSTALL.md#controls).
 - **Screen**: the game opens full screen and keeps its 16:9 shape on the Deck's 16:10
   screen, with thin black bars above and below. The Switch's handheld text sizes suit the
   Deck's 7" screen.

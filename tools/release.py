@@ -2,7 +2,7 @@
 """The release's setup step: builds the game from the player's own PS4 or Switch copy, with no window.
 
 A Switch copy is the folder the player extracted their own dump into, with the 2.7.7 update
-applied (exefs/ and romfs/; README.md, "Getting the game files"), or a .nup they packed it into
+applied (exefs/ and romfs/; docs/INSTALL.md, "Getting a Switch copy"), or a .nup they packed it into
 with its update, which is unpacked into the data folder first (tools/nup.py; no keys, nothing
 decrypted: a .nup's files are plain). For it the setup makes the
 decomp's game data from the 2.7.7 program (the decomp's AGENTS.md), builds the Switch build,
@@ -298,7 +298,7 @@ WARM_UP_SECONDS = 45
 
 def switch_copy(game, update):
     """The player's Switch copy, extracted with the 2.7.7 update applied: the folder holding
-    exefs/main and romfs/ (README.md, "Getting the game files"). None when `game` is not one
+    exefs/main and romfs/ (docs/INSTALL.md, "Getting a Switch copy"). None when `game` is not one
     (a PS4 copy is checked by copy_folders). Nothing is decrypted here: the folder is what the
     player extracted from their own console's dump."""
     if not game or not os.path.isfile(os.path.join(game, "exefs", "main")):

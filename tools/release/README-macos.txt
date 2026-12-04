@@ -52,7 +52,7 @@ A Switch copy
 -------------
 Instead of a PS4 copy you can use Diablo III: Eternal Collection for Nintendo Switch, updated
 to 2.7.7: the folder you extracted your own dump into, holding exefs/ and romfs/ with the
-update applied (README.md's "Getting the game files" at the address above says how). This
+update applied (docs/INSTALL.md's "Getting a Switch copy" at the address above says how). This
 release can't open an NSP or XCI itself: extracting one needs your console's keys, which this
 project never handles. Choose that folder as the game and leave the update out:
 
