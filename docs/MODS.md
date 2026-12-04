@@ -55,7 +55,7 @@ lists **Mods: Gameplay**, **Mods: Picture** and **Mods: World and events** after
 An on/off setting is a checkbox; a setting with several values steps with left and right.
 The pages:
 
-- **Gameplay**: run speed, camera distance, the chase camera, the mouse, the quality-of-life
+- **Gameplay**: run speed, experience, one-hit kills, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
   Challenge Rifts, the PlayStation exclusives, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
@@ -256,6 +256,17 @@ the stash. Choose mods in the game.
   Turn it off with `-DD3_MOD_FPS=`.
 - `-DD3_MOD_RUN_SPEED=2.0`: heroes walk, run and sprint at that multiple of the
   game's speed. Turn it off again with `-DD3_MOD_RUN_SPEED=`.
+- **Experience** (setting `xp_multiplier`, on the Gameplay page): every grant of
+  experience, from kills, quests, bounties and rifts, at 2, 5, 10 or 100 times the game's,
+  so levels and then paragon levels come that much faster. It changes at once. The Cheats
+  page's level and paragon rows still add exactly what they say.
+  `src/mods/cheats.cpp` (`D3ModExperience`), through `X/Server/Experience.cpp`.
+- **One-hit kills** (setting `one_hit_kill`, on the Gameplay page): any hit from a hero, or
+  from anything fighting on the heroes' side (pets, followers), takes all of a monster's
+  life. Bosses that the game holds at a set share of their life until their next phase
+  still stop there and change phase, so their fights play out in order. Other players, in
+  PvP, are hurt as usual. `src/mods/cheats.cpp` (`D3ModOneHitKill`), through
+  `X/Server/Powers/PowerAPI.cpp`.
 - `-DD3_MOD_CHEATS=1`: cheats for testing. In the game, F1 raises the hero to level 70,
   F2 adds 100 paragon levels and F3 adds 10,000,000 gold. While the game runs, the Mods
   page's Cheats tab can do the same, add any amount of gold, give any item, found

@@ -286,6 +286,16 @@ d3_patch_source("X/Server/SHero.cpp"
     --replace "pHero->flAttributesRunSpeed);" "pHero->flAttributesRunSpeed * d3_mod_float(\"run_speed\", 1.0f));"
     --replace "pHero->flAttributesSprintSpeed);" "pHero->flAttributesSprintSpeed * d3_mod_float(\"run_speed\", 1.0f));")
 
+# Experience (setting xp_multiplier) multiplies every grant of experience, and One-hit kills
+# (setting one_hit_kill) takes all of a monster's life when a hero hits it
+# (src/mods/cheats.cpp, D3ModExperience and D3ModOneHitKill).
+d3_patch_source("X/Server/Experience.cpp"
+    --replace "BOOL fAwardedToPlayer = sExperienceGrantToACD(tACDPlayer, nExpGranted, bNotifyClient, TRUE)$<SEMICOLON>"
+              "uint64 D3ModExperience(uint64)$<SEMICOLON> BOOL fAwardedToPlayer = sExperienceGrantToACD(tACDPlayer, D3ModExperience(nExpGranted), bNotifyClient, TRUE)$<SEMICOLON>")
+d3_patch_source("X/Server/Powers/PowerAPI.cpp"
+    --replace "                    tACD.SetHitPoints(flHP, TRUE, TRUE)$<SEMICOLON>"
+              "                    { float D3ModOneHitKill(const ActorCommonData &, ACDID, float)$<SEMICOLON> flHP = D3ModOneHitKill(tACD, tDamage.idACDSource, flHP)$<SEMICOLON> } tACD.SetHitPoints(flHP, TRUE, TRUE)$<SEMICOLON>")
+
 # D3_MOD_RENDER_SIZE=2560x1440 draws the game at that size instead of the Switch's docked
 # 1600x900 (setting render_size, at the next start). The window shows whatever size is
 # drawn, scaled to fit. The game gives its screen-sized buffers a fixed budget, sized for

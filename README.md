@@ -93,7 +93,7 @@ free space: about 45 GB for a PS4 copy, 2 GB for a Switch folder, 18 GB for a `.
 - A world boss: every few minutes a rift guardian waits somewhere in your area.
 
 **Gameplay and loot**
-- Run speed.
+- Run speed, and experience at up to 100 times the rate, for faster paragon levels.
 - Instant town portals, identifying and crafting.
 - Free Kanai's Cube recipes.
 - Always-successful and maxed legendary gem upgrades, and any gem in any socket.
@@ -112,7 +112,8 @@ free space: about 45 GB for a PS4 copy, 2 GB for a Switch folder, 18 GB for a `.
   of a Switch copy.
 
 **Tools**
-- Cheats: levels, paragon, gold, any item, Kanai's Cube, Horadric Caches, spawning monsters.
+- Cheats: one-hit kills, levels, paragon, gold, any item, Kanai's Cube, Horadric Caches,
+  spawning monsters.
 - Game rules: reveal the minimap, monster health bars, no durability loss, and more.
 - Blizzard's developer views and designer menu, test worlds, and the BlizzCon demo.
 - A safe start: settings that keep the game from starting are undone at the next start.

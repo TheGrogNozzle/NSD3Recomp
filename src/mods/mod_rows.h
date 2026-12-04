@@ -142,6 +142,8 @@ static const char * const kD3ModPictureRows[][2] = {
 // Gameplay.
 static const char * const kD3ModGameplayRows[][2] = {
     {"Run speed", "set run_speed 1|1.5|2|3"},
+    {"Experience", "set xp_multiplier 1=normal|2=x2|5=x5|10=x10|100=x100"},
+    {"One-hit kills", "on one_hit_kill"},
     {"Camera distance", "set camera_distance 1|1.25|1.5|2"},
     {"Chase camera on F4", "on chase_camera"},
     {"Mouse", "on mouse"},

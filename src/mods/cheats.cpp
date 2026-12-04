@@ -237,6 +237,15 @@ int Paragon(ActorCommonData & tACD)
     return tACD.AttributesGetInt(FastAttribKey(ATTRIBUTE_ALT_LEVEL));
 }
 
+// While one lives, the Experience setting (D3ModExperience) leaves grants alone: the cheats
+// grant exactly a level's experience at a time.
+int gRawExperience;
+struct RawExperience
+{
+    RawExperience() { gRawExperience++; }
+    ~RawExperience() { gRawExperience--; }
+};
+
 // One level's worth of experience at a time, through the game's own level-up path, so
 // skills, attributes and paragon points come out as if the levels had been earned.
 void RaiseLevel(ActorCommonData & tACD, int nTarget)
@@ -244,6 +253,7 @@ void RaiseLevel(ActorCommonData & tACD, int nTarget)
     int nCap = tACD.AttributesGetInt(FastAttribKey(ATTRIBUTE_LEVEL_CAP));
     nTarget = std::min(nTarget, nCap);
     int nStart = Level(tACD);
+    RawExperience raw;
     while (Level(tACD) < nTarget && !tACD.ShouldUseAltLevels())
     {
         if (!ExperienceGrantDirectly(tACD, tACD.GetExperienceNext(), Level(tACD) + 1 == nTarget, FALSE))
@@ -262,6 +272,7 @@ void AddParagon(ActorCommonData & tACD, int nLevels)
         return;
     }
     int nStart = Paragon(tACD);
+    RawExperience raw;
     for (int i = 0; i < nLevels; i++)
     {
         if (!ExperienceGrantDirectly(tACD, tACD.GetAltExperienceNext(), i + 1 == nLevels, FALSE))
@@ -837,6 +848,37 @@ bool D3ModFightFocus(float * pflXYZ)
 unsigned long long D3ModRulesApply(unsigned long long uFlags)
 {
     return (uFlags | gRulesOn.load(std::memory_order_relaxed)) & ~gRulesOff.load(std::memory_order_relaxed);
+}
+
+// Experience (setting xp_multiplier, "Experience" on the Gameplay page): every grant of
+// experience, from kills, quests, bounties and rifts alike, times the setting, so paragon
+// levels come that much faster. ExperienceGrantDirectly (X/Server/Experience.cpp, patched)
+// asks through this on the server's thread.
+uint64 D3ModExperience(uint64 nExp)
+{
+    const float flTimes = d3_mod_float("xp_multiplier", 1.0f);
+    if (gRawExperience || !(flTimes > 0.0f) || flTimes == 1.0f)
+    {
+        return nExp;
+    }
+    const double flExp = (double)nExp * std::min(flTimes, 1000.0f);
+    return flExp >= 1e18 ? (uint64)1e18 : std::max((uint64)flExp, (uint64)1);
+}
+
+// One-hit kills (setting one_hit_kill, on the Gameplay page): a monster hit by anything on
+// the heroes' team (a hero, pets, followers) loses all its life. sApplyDamageAttribute (X/Server/
+// Powers/PowerAPI.cpp, patched) asks with the life the hit would leave, on the server's
+// thread. Damage caps and frozen health still apply after (ActorCommonData::SetHitPoints),
+// so bosses whose scripts hold them at a phase's threshold still change phase.
+float D3ModOneHitKill(const ActorCommonData & tTarget, ACDID idSource, float flHP)
+{
+    if (flHP >= tTarget.GetHitPointsCurrent() || !tTarget.IsMonster() || tTarget.IsPlayerTeam() ||
+        !d3_mod_on("one_hit_kill"))
+    {
+        return flHP;
+    }
+    const ActorCommonData * ptSource = ACDTryToGet(idSource);
+    return ptSource && ptSource->IsPlayerTeam() ? 0.0f : flHP;
 }
 
 // Any thread: run a command line at the next server update.
