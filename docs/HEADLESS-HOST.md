@@ -70,8 +70,16 @@ client and server for its hero. Players reach it through the host's party connec
 before. With no client running, the server's idle loop now drives `Prefetch::Update`, which
 the client's frame normally does; without it the starting world never finished loading.
 
-Checked: one Mac guest joined and entered New Tristram, the only hero in the game.
+Once its game has started, the server's own hero leaves the party, so all four places are
+free for players. Players' lists of nearby games skip a party with no players, so until the
+first one joins the server lists a single entry under its name (`D3_PLAYER_NAME`); it holds
+no place.
 
-Not done yet: the party still lists the host's save hero, so it still takes a place; the
-server runs one core at 100% (no frame cap); only one guest has been tried; the `server:`
-trace lines for joins are debugging output and will be removed.
+The host's main loop is held to 60 updates a second (there is no vsync to wait on with
+nothing drawn); idle it uses a few percent of one core instead of all of it.
+
+Checked: the server listed as its name alone; two Mac guests joined, entered New Tristram
+as P1 and P2 with no server hero, and the server used under 4% of a core.
+
+Not done yet: three and four guests, a Windows guest, a long run; the `server:` trace lines
+for joins are debugging output and will be removed.

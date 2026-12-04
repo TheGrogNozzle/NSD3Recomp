@@ -238,6 +238,33 @@ if(D3_HEADLESS_HOST)
     d3_patch_source_lines("X/Common/Game.cpp" [=[    SNOFilesUpdate();]=] [=[    SNOFilesUpdate();
     if (getenv("D3_SERVER_NO_HERO"))
         Prefetch::Update(FALSE);]=])
+    # With nothing drawn there is no vsync to wait on, so the main loop ran one core flat out.
+    # Hold it to 60 updates a second (the game servers' own loop has its own limit).
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    uint32 dwMinFrameMs = sgtAppGlobals.dwMinFrameMs;]=]
+        [=[    uint32 dwMinFrameMs = sgtAppGlobals.dwMinFrameMs;
+    if (dwMinFrameMs == 0)
+        dwMinFrameMs = 16;]=])
+    # A server with no hero leaves the party once its game has started, so its save hero does
+    # not take one of the four places. The party and its connections stay with this copy.
+    d3_patch_source_lines("X/Client/Console/ConsoleParty.cpp" [=[        StartGameForPeer(NULL);]=]
+        [=[        StartGameForPeer(NULL);
+        if (getenv("D3_SERVER_NO_HERO"))
+        {
+            for (int32 i = GetFirstLocalPlayerIndex(); i != -1; i = GetFirstLocalPlayerIndex())
+                RemovePlayer(i);
+            fprintf(stderr, "server: the server's own hero left the party (%d players)\n", (int)m_uNumPlayers);
+        }]=])
+    # Players' lists of nearby games skip a party with no players, so while nobody has joined the
+    # server lists one entry under its own name. It is only shown; it holds no place in the party.
+    d3_patch_source_lines("X/Client/Console/ConsoleParty.cpp" [=[    tGameInfo.m_uNumPlayers = 0;]=]
+        [=[    tGameInfo.m_uNumPlayers = 0;
+    if (getenv("D3_SERVER_NO_HERO") && m_uNumPlayers == 0)
+    {
+        const char * szServerName = getenv("D3_PLAYER_NAME");
+        GameInfo::Player & tServerEntry = tGameInfo.m_tPlayers[tGameInfo.m_uNumPlayers++];
+        Blizzard::String::Copy(tServerEntry.m_tUserPresence.m_szName, szServerName ? szServerName : "Server",
+                               sizeof(tServerEntry.m_tUserPresence.m_szName));
+    }]=])
 endif()
 
 # This deliberately runs the existing hidden simulation role, not a networked game.
