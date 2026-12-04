@@ -9,7 +9,7 @@
       "role": "game",
       "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433), or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
       "help": "PS4: pick the CUSA00242 (or CUSA00433) folder itself, not its update; setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
-      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["nup"] }],
+      "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }],
       "check": { "ids": ["CUSA00242", "CUSA00433", "01001B300B9BE000"] }
     },
     {
@@ -23,11 +23,11 @@
     }
   ],
   "start": {
-    "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],
+    "program": ["NSD3Recomp.exe", "NSD3Recomp-linux-x64.AppImage", "NSD3Recomp.sh"],
     "args": ["--data={data}", "--game={input:game}", "--update={input:update}"]
   },
   "prepare": {
-    "program": ["NSD3Recomp.exe", "NSD3Recomp.sh"],
+    "program": ["NSD3Recomp.exe", "NSD3Recomp-linux-x64.AppImage", "NSD3Recomp.sh"],
     "args": ["--prepare", "--game={input:game}", "--update={input:update}", "--data={data}"],
     "label": "Building the game from your copy",
     "done": ["{data}/built.txt"]
