@@ -607,8 +607,8 @@ d3_patch_source("X/Client/ImageCollection.cpp"
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
 # From the PS4's data, the What's New pages the Switch version shows at the first start (the
 # "New on Nintendo Switch" panel, and the pages on patches and the Necromancer, whose Season
-# Features tab is the only way to the season's page) are not opened. The autosave notice is skipped too, under D3_MOD_QOL's
-# NoAutosaveNotice below. Issue #28; src/mods/switch_pages.cpp.
+# Features tab is the only way to the season's page) are not opened. Issue #28;
+# src/mods/switch_pages.cpp.
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleWhatsNewNX64.cpp"
     --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
               "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
@@ -1084,12 +1084,7 @@ d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
 # as soon as the priority loading it covers is done (about half a second). Its window must
 # still open, as its update is what moves the start-up on, but its contents (the text and
 # the spinning save icon) are hidden.
-# From the PS4's data the notice is skipped as well, its text being the Switch's
-# (src/mods/switch_pages.cpp).
-set(_qol_NoAutosaveNotice "(${_qol_NoAutosaveNotice} || D3ModNonSwitchData())")
 d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
-    --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
-              "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
     --replace "    tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
               "    if (${_qol_NoAutosaveNotice}) UI_GetWindowFromID(UIIDCreate(\"Root.NormalLayer.Console_AutosaveWarning.LayoutRoot\")).SetActive(FALSE)$<SEMICOLON> else tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
     --replace "    ::Console::UISaveIcon::ForceDraw(&vecIconCenter)$<SEMICOLON>"
