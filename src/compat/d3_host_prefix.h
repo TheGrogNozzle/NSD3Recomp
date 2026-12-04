@@ -11,10 +11,23 @@
 // the game's source relies on uint64 and `unsigned long` being the same type
 // (overloads, references, template arguments). The macOS SDK defines these two
 // typedefs behind the guards below, so claiming the guards first is enough.
+//
+// On Apple silicon, <arm_neon.h> must see the SDK's own `long long` first: with Apple clang
+// 2100.3 and later (and LLVM 23), a NEON vector of `long` crashes the compiler as it names a
+// function taking any NEON type (the Domino physics' dmMath). So it is included here with
+// the two typedefs under other names, which also claims their guards.
 #if defined(__APPLE__) && defined(__LP64__)
+#if defined(__aarch64__)
+#define int64_t d3_sdk_int64_t
+#define uint64_t d3_sdk_uint64_t
+#include <arm_neon.h>
+#undef int64_t
+#undef uint64_t
+#else
 #define _INT64_T
-typedef long int64_t;
 #define _UINT64_T
+#endif
+typedef long int64_t;
 typedef unsigned long uint64_t;
 #endif
 
