@@ -822,8 +822,11 @@ void d3_window_create(void)
     SDL_SetHint(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, "0");
     // Sizes in real pixels on Windows. Without this, display scaling (150% on a 4K screen)
     // makes Windows report a smaller window, and the Vulkan picture made at that size was
-    // shown unscaled in one corner of the screen with black around it.
+    // shown unscaled in one corner of the screen with black around it. The hint is SDL 2.24's;
+    // the Linux release builds against SDL 2.0.20's headers, which don't have it.
+#if defined(_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
