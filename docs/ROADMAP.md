@@ -7,8 +7,9 @@ as it is.
 
 ## Latest release: v0.4.7
 
-A fix release on 2026-12-04, for [#32](https://github.com/loremipsum1077/NSD3Recomp/issues/32).
-New since v0.4.6:
+A fix release on 2026-12-04, for [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30)
+and [#32](https://github.com/loremipsum1077/NSD3Recomp/issues/32). v0.4.6 was not published, so
+this is the release after v0.4.5 and carries v0.4.6's fix too. New since v0.4.6:
 
 - With the Switch's data, picking **Network Settings > Local Communication** no longer closes
   the game. Setup read one of the network crypto's settings (libtommath's `TOOM_SQR_CUTOFF`)
@@ -18,8 +19,7 @@ New since v0.4.6:
 
 ## v0.4.6
 
-[Released](https://github.com/loremipsum1077/NSD3Recomp/releases/tag/v0.4.6) on 2026-12-04,
-for [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30).
+Tagged on 2026-12-04 but not published; its fix ships in v0.4.7. For [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30).
 New since v0.4.5:
 
 - Setup on Linux and macOS builds when the release's folder has a space in its path, such as
