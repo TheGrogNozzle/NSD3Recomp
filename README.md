@@ -31,7 +31,7 @@ compile to the exact original instructions. Neither of these is translated machi
 
 | Your copy | How to get it running |
 |---|---|
-| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | **[Easy install with a Switch copy](#easy-install-with-a-switch-copy)**: extract your dump into a folder, download a release, and point it at that folder. Or build it from this repository with the setup page ([the easy way](#the-easy-way)). RecompLauncher doesn't take a Switch copy yet. |
+| **Nintendo Switch**: Diablo III: Eternal Collection, updated to 2.7.7 | **[Easy install with a Switch copy](#easy-install-with-a-switch-copy)**: extract your dump into a folder, download a release, and point it at that folder. Or build it from this repository with the setup page ([the easy way](#the-easy-way)). [RecompLauncher](https://recomplauncher.com/game/nsd3recomp) takes the folder or a `.nup` from v0.4.3 on. |
 | **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`), with its update to 2.7.7 | Download a [release](https://github.com/loremipsum1077/NSD3Recomp/releases) for Windows, Linux, the Steam Deck or a Mac with Apple silicon, or install it from [RecompLauncher](https://recomplauncher.com/game/nsd3recomp). [docs/INSTALL.md](docs/INSTALL.md) is the step-by-step guide. |
 
 Only the game updated to 2.7.7 is needed. An older 2.6.2 cartridge dump is not.
@@ -338,7 +338,8 @@ and needs far less space than a PS4 copy.
 
 - **With [RecompLauncher](https://recomplauncher.com)**: the zip carries its
   `recomplauncher.json`, so the launcher asks for your two folders, runs the setup step and
-  plays.
+  plays. From v0.4.3 on it also takes a Switch copy (its folder or a `.nup`) in place of the PS4
+  game, with no update.
 - **By itself on Windows**: unzip it, then in a command prompt there run
   `start /wait NSD3Recomp.exe --prepare --game="D:\PS4\CUSA00242" --update="D:\PS4\CUSA00242-patch"`,
   and double-click `NSD3Recomp.exe` to play.
