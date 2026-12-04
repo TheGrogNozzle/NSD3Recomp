@@ -1,65 +1,142 @@
 # Online play through a server
 
 A [server with no hero](HEADLESS-HOST.md#experimental-a-server-with-no-hero) can be played
-over the internet: players type the server's address, and everything they send goes through
-the server. Players never learn each other's addresses, and only the server needs an open
-port.
+over the internet. Players type the server's address and its passcode:
 
-This is step 1 of the plan for issue #17. Not done yet: a passcode, and encryption of the
-traffic (step 2); typing the address in the game's own menus instead of a setting (step 3).
-Until step 2, anyone who knows the address can join, as on a LAN, so share it only with
-people you trust.
+- Nobody reaches the server's game or party without the passcode. Before a player has
+  proved it, the server answers nothing but the handshake: no party, no names, no game
+  traffic.
+- Everything is encrypted: the messages that find and join the game, and every game
+  packet.
+- Everything goes through the server, so players never learn each other's addresses, and
+  only the server needs open ports.
+- A player can read only its own traffic. Each player's keys come from its own key exchange
+  with the server, not from the passcode, so knowing the passcode does not let anyone read
+  another player's traffic, live or recorded.
+
+This is steps 1 and 2 of the plan for issue #17. Step 3 (typing the address and passcode in
+the game's own menus instead of settings) is not done yet.
 
 ## Running the server
 
-Start the server as in [HEADLESS-HOST.md](HEADLESS-HOST.md), with two more settings:
+Start the server as in [HEADLESS-HOST.md](HEADLESS-HOST.md), with these settings:
 
 | Setting | Meaning |
 |---|---|
-| `D3_SERVER_RELAY=1` | relay the game's traffic: players send only to the server, which passes on what is for someone else, and tells no player anyone's address |
+| `D3_SERVER_CODE=<passcode>` | the passcode players must give. Setting it turns on encryption and relaying |
 | `D3_LDN_DATA_PORT=41758` | a fixed port for the game's traffic, so it can be forwarded |
 
 ```sh
-D3_SERVER_NO_HERO=1 D3_SERVER_RELAY=1 D3_LDN_DATA_PORT=41758 \
+D3_SERVER_NO_HERO=1 D3_SERVER_CODE='a long passcode' D3_LDN_DATA_PORT=41758 \
   tools/run_headless_host.sh build/headless-host/d3 /path/to/server-save MyServer
 ```
 
-On the router in front of the server, forward **TCP 41750**, **UDP 41750** and **UDP 41758**
-to the server's computer, and allow the same in its firewall. The log says
-`relaying the game's traffic` when the relay is on.
+On first start the server makes its key, `server-key.txt` in its save folder. Keep that file
+private and keep it: it is how players know they reached your server. The log shows the key
+and what players should set:
+
+```
+ldn: passcode required; traffic encrypted and relayed. Key fingerprint CWBN-FDEA-SAYT-FJ24
+ldn: players join with D3_ONLINE_SERVER=<this server's address>:41750#5d1c... and D3_ONLINE_CODE=<the passcode>
+```
+
+On the router in front of the server, forward **TCP 41750** and **UDP 41758** to the
+server's computer, and allow the same in its firewall. (UDP 41750 is not needed: a server
+with a passcode does not answer LAN scans.)
+
+After 5 wrong passcodes in a minute from one address, the server refuses that address for
+the rest of the minute. To change the passcode, restart the server with the new one: every
+player is disconnected and must give the new one.
 
 ## Joining
 
-Start the game with the server's address in `D3_ONLINE_SERVER` (a name or an address, and
-`:port` if the server's control port is not 41750):
+Start the game with the server's address and the passcode:
 
 ```sh
-D3_ONLINE_SERVER=play.example.net ./build/macos-277/d3
+D3_ONLINE_SERVER='play.example.net:41750#5d1c...' D3_ONLINE_CODE='a long passcode' ./build/macos-277/d3
 ```
 
-On Windows, in a Command Prompt: `set D3_ONLINE_SERVER=play.example.net` and then start the
-game from that window.
+On Windows, in a Command Prompt: `set D3_ONLINE_SERVER=...` and `set D3_ONLINE_CODE=...`,
+then start the game from that window.
 
-Then pick **Local Communication** as for LAN play. With `D3_ONLINE_SERVER` set, the game looks
-for games only at that server, not on the local network. Join its party as usual. Players
-need nothing forwarded: a home router lets the server's answers back in.
+Then pick **Local Communication** as for LAN play: the game asks only that server what it
+hosts, and lists its party if the passcode is right. Join it as usual. Players need nothing
+forwarded.
+
+The part after `#` is the server's key. With it, the game refuses any other server at that
+address before it uses the passcode. Without it, the game trusts the key it finds on the
+first visit and remembers it in `online-servers.txt` in the save folder. Check the
+fingerprint the log shows (`first visit to ...: its key's fingerprint is ...`) with the
+server's owner. If the key ever changes, the game refuses the server and says so. If the
+owner really made a new key, delete that server's line from `online-servers.txt`.
+
+Each copy also makes a key of its own, `player-key.txt` in the save folder.
+
+What the log says when joining fails:
+
+| Line | Meaning |
+|---|---|
+| `wrong passcode (D3_ONLINE_CODE)` | the server refused the passcode. The game waits 30 seconds before asking again |
+| `its key is not the one in D3_ONLINE_SERVER` | another server answered at that address |
+| `its key changed since the last visit` | see above |
+| `no answer (too many wrong passcodes ...)` | the server is refusing this address for a minute, or it has no passcode set |
+
+## Without a passcode
+
+`D3_SERVER_RELAY=1` on the server relays traffic without a passcode or encryption, and
+players then join with `D3_ONLINE_SERVER` alone (no `#key`, no `D3_ONLINE_CODE`). Anyone
+who knows the address can join that way, so use it only on networks you trust.
 
 ## How it works
 
-`src/nn/ldn/ldn.cpp`. A relaying host sends every player's address and port as 0 in its join
-answers and updates; a player that sees that knows the network is relayed. Each of the game's
-datagrams then carries three bytes in front: a mark, the node it is from and the node it is for
-(or every node). A player sends everything to the server. The server checks that the sender's
-node is a player who joined from that address, passes on what is for other players with the
-sender's node in front, and gives the rest to its own game. A player takes datagrams only from
-the server, and only those for itself or for everyone.
+`src/nn/ldn/secure.cpp` and `src/nn/ldn/ldn.cpp`.
 
-Home routers often change the port a player's datagrams come from, so the server takes a
-player's port from its datagrams, not from the join. Each player sends a small keep-alive to
-the server every 5 seconds, so its router keeps letting the server's datagrams in.
+**The handshake.** The player opens the TCP connection and runs a Noise handshake,
+`Noise_XXpsk3_25519_ChaChaPoly_BLAKE2b` ([noiseprotocol.org](https://noiseprotocol.org/)):
+the player sends a fresh key, the server answers with its own fresh key and its long-term
+key, and the player checks that key against the pin before it sends its own key and the
+proof of the passcode. The passcode goes in as the pre-shared key, after Argon2id
+(64 MiB, 3 passes) with the server's public key as the salt, so each guess costs time. A
+server that is not the pinned one learns nothing it could guess the passcode from. The
+server only learns a wrong passcode from the player's last message, says so in the clear
+(it has no key for that player), and closes the connection.
 
-Packets between two players take one extra hop through the server. Datagrams are passed on as
-the server's game reads its network, 60 times a second.
+**Control messages.** After the handshake, every finding and joining message from LAN play
+travels encrypted in frames (`[u32 length][ciphertext]`). The scan a LAN does by broadcast is
+a message on this connection. The server's party details, which include the game's own
+DemonWare key, are only sent this way.
 
-`tools/test_ldn.cpp` covers relaying with real sockets (passing on, refusing other senders,
-learning a port) and feeds random relayed datagrams to both sides.
+**Game packets.** From the same handshake, each player and the server get a pair of keys for
+game packets: `[0xd4][from][to][u64 counter][the game's packet, encrypted][tag]`, the first 11
+bytes authenticated too. The counter is the nonce, and the receiver drops any counter it has
+taken already or that is more than 64 behind the newest, so packets cannot be replayed. The
+server opens each player's packet with that player's keys, and seals what it passes on with
+the recipient's. It learns a player's port (home routers change it) only from packets that
+open. A packet in the clear is dropped.
+
+**Relaying.** The server tells players no one's address (every player's address is sent as
+0), and each player sends everything to the server, which passes on what is for someone
+else. The server checks that a packet comes from the address its player joined from and
+opens with its keys. Players send a keep-alive every 5 seconds so their routers keep letting
+the server's packets in. Packets between two players take one extra hop. They are passed on
+as the server's game reads its network, 60 times a second.
+
+**Cryptography.** The primitives (X25519, ChaCha20, Poly1305, BLAKE2b, Argon2id) come from
+[Monocypher](https://monocypher.org/) 4.0, in `src/nn/ldn/monocypher/` (BSD-2-Clause or
+CC0). `tools/test_secure.py` checks the handshake's messages and keys, the encryption and the
+passcode's key against an independent Python implementation built on the `cryptography`
+package.
+
+**Tests.** `tools/test_secure.cpp` covers the handshake (a wrong passcode, a wrong key, every
+damaged byte of every message), the encryption and the packet counters.
+`tools/test_ldn.cpp` runs a server with a passcode in a child process against a player
+through the game's own calls: scans without the passcode find nothing, a join in the clear is
+not answered, a wrong pin and a wrong passcode are refused, the right one finds, joins and
+exchanges sealed packets, and a packet in the clear is dropped. It also feeds random
+handshakes to the server and random packets to both sides.
+
+## Not done yet
+
+- Entering the server and passcode in the game's menus (step 3).
+- New keys during long sessions (rekeying), banning players by key, and invite codes
+  (step 4).

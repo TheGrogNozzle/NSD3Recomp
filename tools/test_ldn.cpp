@@ -1,15 +1,23 @@
 // Feeds LAN play's finding and joining messages (src/nn/ldn/ldn.cpp) to their checks, with
-// no game: valid messages first, then random, cut short, lengthened and damaged ones. Run
-// it with the address and undefined-behaviour sanitizers, which stop at the first bad read:
+// no game: valid messages first, then random, cut short, lengthened and damaged ones. Also
+// relays datagrams over loopback sockets, and runs a server with a passcode in a child
+// process against this one as its player (docs/ONLINE.md). Run it with the address and
+// undefined-behaviour sanitizers, which stop at the first bad read:
 //
+//   cc -O2 -c src/nn/ldn/monocypher/monocypher.c -o build/monocypher.o
 //   c++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -I src \
-//       tools/test_ldn.cpp -o build/test_ldn
+//       tools/test_ldn.cpp src/nn/ldn/secure.cpp build/monocypher.o -o build/test_ldn
 //   build/test_ldn [iterations] [seed]
 //
-// POSIX only (it uses socketpair for the host's side).
+// POSIX only (it uses socketpair and fork). Uses ports 42000-43999 on 127.0.0.1 and
+// 127.0.0.2-127.0.0.4.
 #include "nn/ldn/ldn.cpp"
 
+extern "C" const char * d3_save_dir(void) { return getenv("D3_TEST_SAVE_DIR") ? getenv("D3_TEST_SAVE_DIR") : "/tmp"; }
+
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -450,6 +458,169 @@ void TestRelay()
     ResetHost();
 }
 
+// A server with a passcode in a child process, and this process as its player: the whole
+// path through the real calls (CreateNetwork, Scan, Connect), then sealed datagrams. The child
+// echoes each game datagram it receives back to its sender, with "echo:" in front.
+void TestPasscode()
+{
+    char dir[] = "/tmp/test_ldn_XXXXXX";
+    if (!mkdtemp(dir))
+    {
+        CHECK(false);
+        return;
+    }
+    setenv("D3_TEST_SAVE_DIR", dir, 1);
+    const int port = 42000 + static_cast<int>(getpid() % 2000);
+    setenv("D3_LDN_PORT", std::to_string(port).c_str(), 1);
+    setenv("D3_SERVER_CODE", "open sesame", 1);
+    int ready[2];
+    CHECK(pipe(ready) == 0);
+    pid_t child = fork();
+    if (child == 0)
+    {
+        close(ready[0]);
+        NetworkConfig config = {};
+        config.localCommunicationId = 0x01001b300b9be000ull;
+        config.nodeCountMax = 4;
+        SecurityConfig security = {};
+        UserConfig user = {};
+        snprintf(user.userName, sizeof(user.userName), "Server");
+        bool ok = Initialize().value == 0 && OpenAccessPoint().value == 0 &&
+                  CreateNetwork(config, security, user).value == 0;
+        char key = ok ? 'k' : 'x';
+        (void)!write(ready[1], &key, 1);
+        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+        while (ok && std::chrono::steady_clock::now() < end)
+        {
+            char b[2048];
+            uint32_t from = 0;
+            long n = d3_ldn_receive(b, sizeof(b) - 5, &from);
+            if (n < 0)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+                continue;
+            }
+            std::string reply = "echo:" + std::string(b, static_cast<size_t>(n));
+            d3_ldn_send(reply.data(), reply.size(), from);
+        }
+        _exit(0);
+    }
+    close(ready[1]);
+    char key = 0;
+    CHECK(read(ready[0], &key, 1) == 1 && key == 'k');
+    close(ready[0]);
+    unsetenv("D3_SERVER_CODE");
+
+    std::string serverKey;
+    {
+        FILE * f = fopen((std::string(dir) + "/server-key.txt").c_str(), "rb");
+        char text[80] = {};
+        CHECK(f && fread(text, 1, 64, f) == 64);
+        if (f)
+        {
+            fclose(f);
+        }
+        uint8_t secret[32], pub[32];
+        CHECK(d3secure::FromHex(std::string(text, 64), secret, 32));
+        d3secure::PublicKey(secret, pub);
+        serverKey = d3secure::Hex(pub, 32);
+    }
+    const std::string address = "127.0.0.1:" + std::to_string(port);
+    ScanFilter filter = {};
+    NetworkInfo found[4];
+    int count = 0;
+
+    // Before the handshake the server says nothing: a LAN scan finds no game, and a join in
+    // the clear is not answered.
+    unsetenv("D3_ONLINE_CODE");
+    setenv("D3_ONLINE_SERVER", address.c_str(), 1);
+    CHECK(Initialize().value == 0 && OpenStation().value == 0);
+    CHECK(Scan(found, &count, 4, filter, 0).value == 0 && count == 0);
+    {
+        RawSocket s = ConnectTcp(htonl(INADDR_LOOPBACK), htons(static_cast<uint16_t>(port)), 2000);
+        SecurityConfig none = {};
+        CHECK(s != kNoSocket && SendAll(s, JoinMessage(none)));
+        std::vector<uint8_t> input, frame;
+        CHECK(!ReadFrame(s, input, &frame, std::chrono::steady_clock::now() + std::chrono::milliseconds(500)));
+        CloseSocket(s);
+    }
+
+    // A pinned key that is not the server's: refused before the passcode is used.
+    {
+        OnlineServer server;
+        CHECK(ParseOnlineServer(address + "#" + std::string(64, 'a'), &server) && server.pinned);
+        Connection c;
+        std::string why;
+        bool again = true;
+        CHECK(!OpenSecure(htonl(INADDR_LOOPBACK), server, "open sesame", &c, &why, &again) && !again);
+        CHECK(why.find("not the one") != std::string::npos);
+    }
+    // The wrong passcode: the server says so in the clear, and nothing else.
+    {
+        OnlineServer server;
+        CHECK(ParseOnlineServer(address + "#" + serverKey, &server));
+        Connection c;
+        std::string why;
+        bool again = true;
+        CHECK(OpenSecure(htonl(INADDR_LOOPBACK), server, "open says me", &c, &why, &again));
+        Writer w(MSG_SCAN);
+        uint64_t any = 0;
+        w.Put(&any, sizeof(any));
+        CHECK(SendMessage(c, w.Done()));
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (c.plainReject < 0 && std::chrono::steady_clock::now() < deadline)
+        {
+            pollfd p = {c.socket, POLLIN, 0};
+            poll(&p, 1, 50);
+            if (!Pump(c, [](uint8_t, Reader &) { return false; }))
+            {
+                break;
+            }
+        }
+        CHECK(c.plainReject == 1);
+        CloseSocket(c.socket);
+    }
+
+    // The right passcode (the key learned on this first visit): the game is found and joined.
+    setenv("D3_ONLINE_CODE", "open sesame", 1);
+    CHECK(Scan(found, &count, 4, filter, 0).value == 0 && count == 1);
+    CHECK(count == 1 && strcmp(found[0].nodes[0].userName, "Server") == 0);
+    uint8_t remembered[32];
+    CHECK(KnownKey(address, remembered) && d3secure::Hex(remembered, 32) == serverKey);
+    SecurityConfig security = {};
+    UserConfig user = {};
+    snprintf(user.userName, sizeof(user.userName), "Player");
+    CHECK(count == 1 && Connect(found[0], security, user, 0, ConnectOption_None).value == 0);
+    CHECK(g_seals[0].on && g_relay && g_ownNode == 1);
+    // Sealed datagrams both ways.
+    d3_ldn_send("ping", 4, NetworkOrder(SessionAddress(0)));
+    std::string text;
+    uint32_t from = 0;
+    long n = -1;
+    for (int i = 0; i < 40 && n < 0; i++)
+    {
+        n = GameReceives(&text, &from);
+    }
+    CHECK(n == 9 && text == "echo:ping" && from == NetworkOrder(SessionAddress(0)));
+    // A datagram in the clear (no seal) to the server is dropped, and so is one replayed.
+    {
+        uint8_t plain[] = {kRelayMark, 1, 0, 'x'};
+        SendTo(g_peers[0], plain, sizeof(plain));
+        n = GameReceives(&text, &from);
+        CHECK(n < 0);
+    }
+    Disconnect();
+    CloseStation();
+    Finalize();
+    kill(child, SIGTERM);
+    waitpid(child, nullptr, 0);
+    unsetenv("D3_ONLINE_SERVER");
+    unsetenv("D3_ONLINE_CODE");
+    unsetenv("D3_LDN_PORT");
+    std::string clean = std::string("rm -rf ") + dir;
+    (void)!system(clean.c_str());
+}
+
 }  // namespace
 
 int main(int argc, char ** argv)
@@ -543,6 +714,52 @@ int main(int argc, char ** argv)
     CHECK(!StationReceives(PeersMessage(three, 1, lan, 0x1), three.sessionId, lan));   // the host at no port
     g_relay = false;
     TestRelay();
+    Quiet();
+    TestPasscode();
+    // A server with a passcode fed random and damaged handshakes: nothing is taken, and
+    // nothing joins.
+    {
+        uint8_t player[32];
+        for (int i = 0; i < 32; i++)
+        {
+            g_serverSecret[i] = static_cast<uint8_t>(i + 1);
+            g_serverPsk[i] = static_cast<uint8_t>(i + 7);
+            player[i] = static_cast<uint8_t>(i + 50);
+        }
+        d3secure::PublicKey(g_serverSecret, g_serverPublic);
+        for (long i = 0; i < iterations / 20; i++)
+        {
+            ResetHost();
+            g_secureHost = true;
+            Pair pair;
+            Connection c;
+            c.socket = pair.ends[0];
+            c.address = htonl(0x7f000002);
+            c.stage = STAGE_WAIT_1;
+            d3secure::Handshake real(true, player, kPrologue, sizeof(kPrologue) - 1);
+            std::vector<uint8_t> m1;
+            real.Write(nullptr, 0, &m1);
+            std::vector<uint8_t> bytes(4 + m1.size());
+            uint32_t length = static_cast<uint32_t>(m1.size());
+            memcpy(bytes.data(), &length, 4);
+            memcpy(bytes.data() + 4, m1.data(), m1.size());
+            bytes = Damage(bytes);
+            if (Random(2))
+            {
+                std::vector<uint8_t> more = Damage(JoinMessage(g_security));
+                bytes.insert(bytes.end(), more.begin(), more.end());
+            }
+            c.input = bytes;
+            int joined = -1;
+            Drain(c, [&](uint8_t type, Reader & r) { return type == MSG_JOIN && HandleJoin(c, r) && (joined = c.node) > 0; });
+            CHECK(joined < 0 && c.stage != STAGE_SECURE);
+            pair.Discard();
+            c.socket = kNoSocket;
+        }
+        g_secureHost = false;
+        g_wrongPasscodes.clear();
+    }
+    Loud();
 
     Quiet();
     // Random relayed datagrams, as host and as station: only well-formed ones from players in

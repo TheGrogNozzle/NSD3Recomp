@@ -30,6 +30,7 @@
 #include "compat/d3_mod_settings.h"
 #include "nn/nn_types.h"
 #include "ldn_lan.h"
+#include "secure.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -63,6 +64,7 @@ static const RawSocket kNoSocket = -1;
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <stdarg.h>
@@ -182,6 +184,8 @@ enum ConnectOption { ConnectOption_None };
 
 using namespace nn::ldn;
 
+extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
+
 namespace {
 
 const int kNodes = 8;
@@ -269,6 +273,20 @@ const size_t kRelayHeader = 3;
 const uint8_t kRelayAll = 0xff;
 const uint8_t kRelayKeepAlive = 0xfe;
 const int kKeepAliveMs = 5000;
+// A server with a passcode (D3_SERVER_CODE, docs/ONLINE.md) speaks only after a Noise
+// handshake (secure.h) on its TCP connection: frames [u32 length][bytes], first the three
+// handshake messages, then each message above encrypted. Its game datagrams are sealed:
+// [kSealedMark][from][to][u64 counter][the game's datagram, encrypted][tag]; the first 11
+// bytes are authenticated too.
+const uint8_t kSealedMark = 0xd4;
+const size_t kSealedHeader = kRelayHeader + 8;
+const size_t kMaxFrame = kMaxMessage + d3secure::kTagSize;
+const char kPrologue[] = "D3LN online 1";
+// A server refuses an address for a minute after this many wrong passcodes in one, and
+// keeps at most this many connections per address that have not joined.
+const int kMaxFailures = 5;
+const int kFailureWindowMs = 60000;
+const int kMaxPendingPerAddress = 4;
 enum : uint8_t { MSG_SCAN = 1, MSG_SCAN_REPLY = 2, MSG_JOIN = 3, MSG_ACCEPT = 4, MSG_UPDATE = 5, MSG_REJECT = 6 };
 // The exact sizes of the UDP messages, length field included: a scan reply is the header,
 // the control port, the network and the kind of build; a scan request is padded to the same
@@ -295,18 +313,29 @@ struct Peer {                         // where a node's session address really i
     uint16_t port = 0;                // network byte order
 };
 
+// A connection's stage, with a server that has a passcode.
+enum Stage { STAGE_PLAIN, STAGE_WAIT_1, STAGE_WAIT_3, STAGE_SECURE };
+
 struct Connection {                   // a TCP control connection
     RawSocket socket = kNoSocket;
-    std::vector<uint8_t> input;
+    std::vector<uint8_t> input;       // as it arrived
     int node = -1;                    // the host's: which node it is, once joined
     uint32_t address = 0;
     std::chrono::steady_clock::time_point opened = std::chrono::steady_clock::now();
+    Stage stage = STAGE_PLAIN;
+    std::shared_ptr<d3secure::Handshake> handshake;
+    d3secure::Cipher send, receive;   // once STAGE_SECURE
+    d3secure::DatagramKeys datagrams;
+    std::vector<uint8_t> clear;       // decrypted messages, once STAGE_SECURE
+    int plainReject = -1;             // player: a server's reason given in the clear (a wrong passcode)
+    bool closing = false;             // host: refused; open a moment longer, so the refusal is read
 };
 
 struct Found {                        // a network a scan found
     NetworkInfo info;
     uint32_t address;                 // where its host answered from (network order)
     uint16_t port;                    // its control port (network order)
+    bool secure = false;              // a server with a passcode (D3_ONLINE_CODE)
 };
 
 std::recursive_mutex g_lock;
@@ -315,6 +344,19 @@ bool g_host = false;
 int g_ownNode = -1;
 NetworkInfo g_info;
 Peer g_peers[kNodes];
+// The keys of each player's game datagrams (host: per player; station: [0], with the host).
+d3secure::DatagramKeys g_seals[kNodes];
+// Host with a passcode: its key pair and the passcode's key.
+bool g_secureHost = false;
+uint8_t g_serverSecret[32];
+uint8_t g_serverPublic[32];
+uint8_t g_serverPsk[32];
+struct Failures {
+    uint32_t address;
+    int count;
+    std::chrono::steady_clock::time_point since;
+};
+std::vector<Failures> g_wrongPasscodes;
 int8_t g_changes[kNodes];
 uint8_t g_advertise[384];
 uint16_t g_advertiseSize = 0;
@@ -656,29 +698,129 @@ bool SendAll(RawSocket s, const std::vector<uint8_t> & bytes)
 // Passes the complete messages in c.input to handle, and keeps what is left of an
 // incomplete one. False when something is malformed or handle refuses a message.
 template <typename Handle>
-bool Drain(Connection & c, Handle handle)
+bool DrainBuffer(std::vector<uint8_t> & input, Handle handle)
 {
-    while (c.input.size() >= 4)
+    while (input.size() >= 4)
     {
         uint32_t length;
-        memcpy(&length, c.input.data(), 4);
+        memcpy(&length, input.data(), 4);
         if (length < kHeaderSize - 4 || length > kMaxMessage)
         {
             return false;
         }
-        if (c.input.size() < 4 + static_cast<size_t>(length))
+        if (input.size() < 4 + static_cast<size_t>(length))
         {
             break;
         }
-        Reader r(c.input.data() + 4, length);
+        Reader r(input.data() + 4, length);
         uint8_t type;
         if (!Header(r, &type) || !handle(type, r))
         {
             return false;
         }
-        c.input.erase(c.input.begin(), c.input.begin() + 4 + length);
+        input.erase(input.begin(), input.begin() + 4 + length);
     }
     return true;
+}
+
+// Takes one whole frame ([u32 length][bytes]) from the front of input. False when none is
+// complete yet; *bad when the length cannot be right.
+bool TakeFrame(std::vector<uint8_t> & input, std::vector<uint8_t> * frame, bool * bad)
+{
+    *bad = false;
+    if (input.size() < 4)
+    {
+        return false;
+    }
+    uint32_t length;
+    memcpy(&length, input.data(), 4);
+    if (length == 0 || length > kMaxFrame)
+    {
+        *bad = true;
+        return false;
+    }
+    if (input.size() < 4 + static_cast<size_t>(length))
+    {
+        return false;
+    }
+    frame->assign(input.begin() + 4, input.begin() + 4 + length);
+    input.erase(input.begin(), input.begin() + 4 + length);
+    return true;
+}
+
+bool SendFrame(RawSocket s, const std::vector<uint8_t> & bytes)
+{
+    std::vector<uint8_t> frame(4 + bytes.size());
+    uint32_t length = static_cast<uint32_t>(bytes.size());
+    memcpy(frame.data(), &length, 4);
+    if (!bytes.empty())
+    {
+        memcpy(frame.data() + 4, bytes.data(), bytes.size());
+    }
+    return SendAll(s, frame);
+}
+
+// A message (as Writer makes it) to the other side of the connection: encrypted once the
+// connection is secure.
+bool SendMessage(Connection & c, const std::vector<uint8_t> & message)
+{
+    if (c.stage == STAGE_SECURE)
+    {
+        return SendFrame(c.socket, c.send.Encrypt(message.data(), message.size()));
+    }
+    return SendAll(c.socket, message);
+}
+
+// A secure connection: the frames that arrived, decrypted into c.clear. False when one does
+// not decrypt. (A server that refused a passcode cannot encrypt its answer: it says so in the
+// clear, which c.plainReject records.)
+bool DecryptFrames(Connection & c)
+{
+    std::vector<uint8_t> frame, clear;
+    bool bad = false;
+    while (TakeFrame(c.input, &frame, &bad))
+    {
+        if (!c.receive.Decrypt(frame.data(), frame.size(), &clear))
+        {
+            Reader r(frame.data(), frame.size());
+            uint8_t type;
+            if (frame.size() == kHeaderSize - 4 + 1 && Header(r, &type) && type == MSG_REJECT)
+            {
+                c.plainReject = r.Get8();
+            }
+            return false;
+        }
+        c.clear.insert(c.clear.end(), clear.begin(), clear.end());
+        if (c.clear.size() > 4 * kMaxMessage)
+        {
+            return false;
+        }
+    }
+    return !bad;
+}
+
+bool HostHandshake(Connection & c);
+
+// The connection's messages: those that arrived in the clear, or (secure) decrypted.
+template <typename Handle>
+bool Drain(Connection & c, Handle handle)
+{
+    if (c.stage == STAGE_WAIT_1 || c.stage == STAGE_WAIT_3)
+    {
+        if (!HostHandshake(c))
+        {
+            return false;
+        }
+    }
+    if (c.stage == STAGE_PLAIN)
+    {
+        return DrainBuffer(c.input, handle);
+    }
+    if (c.stage == STAGE_SECURE)
+    {
+        return DecryptFrames(c) && DrainBuffer(c.clear, handle);
+    }
+    return true;     // still in the handshake
 }
 
 // Reads what has arrived; complete messages are passed to handle. False when the
@@ -692,6 +834,10 @@ bool Pump(Connection & c, Handle handle)
         long n = recv(c.socket, reinterpret_cast<char *>(chunk), sizeof(chunk), 0);
         if (n == 0)
         {
+            if (c.stage == STAGE_SECURE)
+            {
+                DecryptFrames(c);     // a server's last word before it closed: c.plainReject
+            }
             return false;
         }
         if (n < 0)
@@ -704,10 +850,14 @@ bool Pump(Connection & c, Handle handle)
             {
                 break;
             }
+            if (c.stage == STAGE_SECURE)
+            {
+                DecryptFrames(c);
+            }
             return false;
         }
         c.input.insert(c.input.end(), chunk, chunk + n);
-        if (c.input.size() > 4 * kMaxMessage)
+        if (c.input.size() > 4 * kMaxFrame)
         {
             return false;
         }
@@ -749,7 +899,7 @@ void SendUpdate()
     {
         if (c.node > 0)
         {
-            SendAll(c.socket, bytes);
+            SendMessage(c, bytes);
         }
     }
 }
@@ -773,6 +923,7 @@ void RemoveNode(int node)
     Log("'%s' left (node %d)", g_info.nodes[node].userName, node);
     memset(&g_info.nodes[node], 0, sizeof(NodeInfo));
     g_peers[node] = Peer();
+    g_seals[node].Wipe();
     g_changes[node] |= 2;
     RecountNodes();
 }
@@ -804,7 +955,7 @@ bool HandleJoin(Connection & c, Reader & r)
     char build[16];
     r.Get(build, sizeof(build));
     build[15] = '\0';
-    if (!r.ok || r.left != 0 || c.node >= 0 || dataPort == 0)
+    if (!r.ok || r.left != 0 || c.node >= 0 || dataPort == 0 || (g_secureHost && c.stage != STAGE_SECURE))
     {
         return false;
     }
@@ -839,7 +990,7 @@ bool HandleJoin(Connection & c, Reader & r)
     {
         Writer w(MSG_REJECT);
         w.Put8(reason);
-        SendAll(c.socket, w.Done());
+        SendMessage(c, w.Done());
         Log("refused '%s' from %s (%s)", name, AddressText(c.address, 0).c_str(), RejectText(reason, build).c_str());
         return false;
     }
@@ -858,10 +1009,14 @@ bool HandleJoin(Connection & c, Reader & r)
     g_changes[node] |= 1;
     c.node = node;
     RecountNodes();
+    if (c.stage == STAGE_SECURE)
+    {
+        g_seals[node] = c.datagrams;
+    }
     Writer w(MSG_ACCEPT);
     w.Put8(static_cast<uint8_t>(node));
     PutPeers(w);
-    SendAll(c.socket, w.Done());
+    SendMessage(c, w.Done());
     SendUpdate();
     Log("'%s' joined as node %d from %s", name, node, AddressText(c.address, dataPort).c_str());
     return true;
@@ -936,6 +1091,123 @@ bool ReadPeers(Reader & r, uint32_t hostAddress, const uint8_t sessionId[16])
     return true;
 }
 
+// ---- A server with a passcode ----
+
+// Whether the address gave too many wrong passcodes in the last minute.
+bool Blocked(uint32_t address)
+{
+    const auto now = std::chrono::steady_clock::now();
+    for (const Failures & f : g_wrongPasscodes)
+    {
+        if (f.address == address && f.count >= kMaxFailures && now - f.since < std::chrono::milliseconds(kFailureWindowMs))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void WrongPasscode(uint32_t address)
+{
+    const auto now = std::chrono::steady_clock::now();
+    for (Failures & f : g_wrongPasscodes)
+    {
+        if (f.address != address)
+        {
+            continue;
+        }
+        if (now - f.since >= std::chrono::milliseconds(kFailureWindowMs))
+        {
+            f.count = 0;
+            f.since = now;
+        }
+        if (++f.count == kMaxFailures)
+        {
+            Log("%d wrong passcodes from %s: refusing it for a minute", kMaxFailures, AddressText(address, 0).c_str());
+        }
+        return;
+    }
+    if (g_wrongPasscodes.size() > 1024)
+    {
+        g_wrongPasscodes.erase(g_wrongPasscodes.begin());
+    }
+    g_wrongPasscodes.push_back({address, 1, now});
+}
+
+// Host: the handshake's messages as they arrive. Nothing about the game is sent before it
+// is done; with the wrong passcode the player is told so (in the clear: there is no key for
+// it) and the connection closes. False to close it.
+bool HostHandshake(Connection & c)
+{
+    std::vector<uint8_t> frame, payload, reply;
+    bool bad = false;
+    if (c.closing)
+    {
+        c.input.clear();
+        return true;
+    }
+    while ((c.stage == STAGE_WAIT_1 || c.stage == STAGE_WAIT_3) && TakeFrame(c.input, &frame, &bad))
+    {
+        if (c.stage == STAGE_WAIT_1)
+        {
+            if (frame.size() != d3secure::Handshake::kMessage1)
+            {
+                return false;
+            }
+            c.handshake = std::make_shared<d3secure::Handshake>(false, g_serverSecret, kPrologue, sizeof(kPrologue) - 1);
+            c.handshake->SetPsk(g_serverPsk);
+            if (!c.handshake->Read(frame.data(), frame.size(), &payload) || !c.handshake->Write(nullptr, 0, &reply) ||
+                !SendFrame(c.socket, reply))
+            {
+                return false;
+            }
+            c.stage = STAGE_WAIT_3;
+            continue;
+        }
+        if (frame.size() != d3secure::Handshake::kMessage3 || !c.handshake->Read(frame.data(), frame.size(), &payload))
+        {
+            WrongPasscode(c.address);
+            Log("refused a player at %s: wrong passcode", AddressText(c.address, 0).c_str());
+            Writer w(MSG_REJECT);
+            w.Put8(1);
+            SendAll(c.socket, w.Done());
+            // Closing now, with what the player sent since still unread, would reset the
+            // connection and could lose the refusal: the host stops sending and waits for the
+            // player to close (kJoinTimeoutMs at most).
+#ifdef _WIN32
+            shutdown(c.socket, SD_SEND);
+#else
+            shutdown(c.socket, SHUT_WR);
+#endif
+            c.closing = true;
+            c.handshake.reset();
+            c.input.clear();
+            return true;
+        }
+        c.handshake->Split(&c.send, &c.receive, &c.datagrams);
+        c.handshake.reset();
+        c.stage = STAGE_SECURE;
+    }
+    return !bad;
+}
+
+// Host with a passcode: a player that passed the handshake asks what is hosted here (the
+// scan the LAN does by broadcast). The answer is the scan reply, encrypted.
+bool AnswerSecureScan(Connection & c, Reader & r)
+{
+    uint64_t wanted;
+    r.Get(&wanted, sizeof(wanted));
+    if (!r.ok || c.node >= 0 || c.stage != STAGE_SECURE || (wanted && wanted != g_info.localCommunicationId))
+    {
+        return false;
+    }
+    Writer w(MSG_SCAN_REPLY);
+    w.Put16(g_controlPort);
+    w.Put(&g_info, sizeof(g_info));
+    w.Put(BuildKind(), kBuildSize);
+    return SendMessage(c, w.Done());
+}
+
 // ---- The background thread: answers scans, takes in players, follows the host ----
 
 void AnswerScans()
@@ -957,6 +1229,10 @@ void AnswerScans()
             return;
         }
         uint64_t wanted;
+        if (g_secureHost)
+        {
+            continue;     // a server with a passcode answers only players that passed the handshake
+        }
         if (!ParseScan(buffer, static_cast<size_t>(n), &wanted) || from.sin_port == 0 ||
             (wanted && wanted != g_info.localCommunicationId))
         {
@@ -988,12 +1264,26 @@ void HostStep()
             d3_close_socket(s);
             continue;
         }
+        if (g_secureHost)
+        {
+            int pending = 0;
+            for (const Connection & other : g_connections)
+            {
+                pending += other.node < 0 && other.address == from.sin_addr.s_addr;
+            }
+            if (pending >= kMaxPendingPerAddress || Blocked(from.sin_addr.s_addr))
+            {
+                d3_close_socket(s);
+                continue;
+            }
+        }
         NonBlocking(s);
         int on = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
         Connection c;
         c.socket = s;
         c.address = from.sin_addr.s_addr;
+        c.stage = g_secureHost ? STAGE_WAIT_1 : STAGE_PLAIN;
         g_connections.push_back(c);
     }
     bool changed = false;
@@ -1003,7 +1293,9 @@ void HostStep()
         Connection & c = g_connections[i];
         // A connection that has not asked to join in time is closed, so that idle ones
         // cannot fill the host's places.
-        bool keep = Pump(c, [&](uint8_t type, Reader & r) { return type == MSG_JOIN && HandleJoin(c, r); }) &&
+        bool keep = Pump(c, [&](uint8_t type, Reader & r) {
+                        return (type == MSG_JOIN && HandleJoin(c, r)) || (type == MSG_SCAN && g_secureHost && AnswerSecureScan(c, r));
+                    }) &&
                     (c.node >= 0 || now - c.opened < std::chrono::milliseconds(kJoinTimeoutMs));
         if (keep)
         {
@@ -1126,6 +1418,11 @@ void CloseNetwork()
     g_ownNode = -1;
     g_host = false;
     g_relay = false;
+    g_secureHost = false;
+    for (d3secure::DatagramKeys & seal : g_seals)
+    {
+        seal.Wipe();
+    }
 }
 
 bool OpenData()
@@ -1273,6 +1570,397 @@ std::vector<sockaddr_in> ScanTargets()
     return targets;
 }
 
+// ---- Online play with a passcode: the player's side ----
+
+std::string SavePath(const char * name)
+{
+    return std::string(d3_save_dir()) + "/" + name;
+}
+
+// A TCP connection to the address, made within the time; non-blocking, without delay.
+RawSocket ConnectTcp(uint32_t address, uint16_t port, int timeoutMs)
+{
+    RawSocket s = socket(AF_INET, SOCK_STREAM, 0);
+    if (s == kNoSocket)
+    {
+        return kNoSocket;
+    }
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = port;
+    to.sin_addr.s_addr = address;
+    NonBlocking(s);
+    connect(s, reinterpret_cast<sockaddr *>(&to), sizeof(to));
+    pollfd p = {s, POLLOUT, 0};
+    int error = 0;
+    socklen_t length = sizeof(error);
+    if (d3_poll(&p, 1, timeoutMs) != 1 ||
+        getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&error), &length) != 0 || error != 0)
+    {
+        CloseSocket(s);
+        return kNoSocket;
+    }
+    int on = 1;
+    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
+    return s;
+}
+
+// Waits for one frame, until the deadline. False when it did not come, or the connection
+// closed or sent something malformed.
+bool ReadFrame(RawSocket s, std::vector<uint8_t> & input, std::vector<uint8_t> * frame,
+               std::chrono::steady_clock::time_point deadline)
+{
+    for (;;)
+    {
+        bool bad = false;
+        if (TakeFrame(input, frame, &bad))
+        {
+            return true;
+        }
+        if (bad || std::chrono::steady_clock::now() >= deadline)
+        {
+            return false;
+        }
+        pollfd p = {s, POLLIN, 0};
+        d3_poll(&p, 1, 50);
+        uint8_t chunk[4096];
+        long n = recv(s, reinterpret_cast<char *>(chunk), sizeof(chunk), 0);
+        if (n == 0)
+        {
+            return false;
+        }
+        if (n > 0)
+        {
+            input.insert(input.end(), chunk, chunk + n);
+            if (input.size() > 4 * kMaxFrame)
+            {
+                return false;
+            }
+        }
+    }
+}
+
+// D3_ONLINE_SERVER: "host[:port][#key]", the key as 64 hex digits (the server prints it).
+struct OnlineServer {
+    std::string name;                 // host:port, as online-servers.txt keeps it
+    std::string host;
+    uint16_t port = 0;                // host byte order
+    bool pinned = false;
+    uint8_t pin[32];
+};
+
+bool ParseOnlineServer(const std::string & text, OnlineServer * out)
+{
+    std::string rest = text;
+    size_t hash = rest.find('#');
+    out->pinned = false;
+    if (hash != std::string::npos)
+    {
+        if (!d3secure::FromHex(rest.substr(hash + 1), out->pin, 32))
+        {
+            return false;
+        }
+        out->pinned = true;
+        rest = rest.substr(0, hash);
+    }
+    while (!rest.empty() && rest[0] == ' ')
+    {
+        rest.erase(0, 1);
+    }
+    out->port = EnvPort("D3_LDN_PORT", 41750);
+    size_t colon = rest.rfind(':');
+    if (colon != std::string::npos)
+    {
+        long port = strtol(rest.c_str() + colon + 1, nullptr, 10);
+        if (port <= 0 || port > 65535)
+        {
+            return false;
+        }
+        out->port = static_cast<uint16_t>(port);
+        rest = rest.substr(0, colon);
+    }
+    out->host = rest;
+    out->name = rest + ":" + std::to_string(out->port);
+    return !rest.empty();
+}
+
+// Whether this copy plays online with a passcode: D3_ONLINE_SERVER and D3_ONLINE_CODE set.
+bool OnlineWithPasscode(OnlineServer * server, std::string * passcode)
+{
+    const char * text = getenv("D3_ONLINE_SERVER");
+    const char * code = getenv("D3_ONLINE_CODE");
+    if (!text || !*text || !code || !*code)
+    {
+        return false;
+    }
+    std::string first = text;
+    first = first.substr(0, first.find(','));
+    if (!ParseOnlineServer(first, server))
+    {
+        static bool told = false;
+        if (!told)
+        {
+            Log("D3_ONLINE_SERVER: cannot read '%s' (host[:port][#key])", first.c_str());
+            told = true;
+        }
+        return false;
+    }
+    *passcode = code;
+    return true;
+}
+
+// online-servers.txt in the save folder: "host:port key" for each server visited, so that
+// a server that changes its key (or one pretending to be it) is noticed.
+bool KnownKey(const std::string & name, uint8_t key[32])
+{
+    FILE * f = fopen(SavePath("online-servers.txt").c_str(), "rb");
+    if (!f)
+    {
+        return false;
+    }
+    char line[512];
+    bool found = false;
+    while (!found && fgets(line, sizeof(line), f))
+    {
+        std::string l = line;
+        while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+        {
+            l.pop_back();
+        }
+        size_t space = l.find(' ');
+        found = space != std::string::npos && l.substr(0, space) == name && d3secure::FromHex(l.substr(space + 1), key, 32);
+    }
+    fclose(f);
+    return found;
+}
+
+void RememberKey(const std::string & name, const uint8_t key[32])
+{
+    if (FILE * f = fopen(SavePath("online-servers.txt").c_str(), "ab"))
+    {
+        fprintf(f, "%s %s\n", name.c_str(), d3secure::Hex(key, 32).c_str());
+        fclose(f);
+    }
+}
+
+// This copy's own key (player-key.txt in the save folder, made on first use).
+bool PlayerKey(uint8_t secret[32])
+{
+    static uint8_t key[32];
+    static bool have = false;
+    if (!have)
+    {
+        have = d3secure::LoadOrMakeKey(SavePath("player-key.txt"), key);
+        if (!have)
+        {
+            Log("cannot read or make player-key.txt in the save folder");
+            return false;
+        }
+    }
+    memcpy(secret, key, 32);
+    return true;
+}
+
+// The passcode's key for a server; kept for the last server and passcode (it takes a
+// fraction of a second to make).
+bool PasscodeKeyFor(const std::string & passcode, const uint8_t serverPublic[32], uint8_t psk[32])
+{
+    static std::string lastCode;
+    static uint8_t lastPublic[32], lastPsk[32];
+    static bool have = false;
+    if (!have || passcode != lastCode || !d3secure::Equal32(serverPublic, lastPublic))
+    {
+        if (!d3secure::PasscodeKey(passcode, serverPublic, lastPsk))
+        {
+            have = false;
+            return false;
+        }
+        lastCode = passcode;
+        memcpy(lastPublic, serverPublic, 32);
+        have = true;
+    }
+    memcpy(psk, lastPsk, 32);
+    return true;
+}
+
+// Player: opens a connection to the server and finishes the handshake with it: the
+// server's key is checked against its pin (in D3_ONLINE_SERVER, or online-servers.txt
+// from an earlier visit) before the passcode is used. *why says what went wrong; *again
+// whether trying again soon could help.
+bool OpenSecure(uint32_t address, const OnlineServer & server, const std::string & passcode, Connection * c,
+                std::string * why, bool * again)
+{
+    *again = true;
+    const uint16_t port = htons(server.port);
+    uint8_t own[32];
+    if (!PlayerKey(own))
+    {
+        *why = "this copy has no key of its own (see the save folder)";
+        *again = false;
+        return false;
+    }
+    RawSocket s = ConnectTcp(address, port, 3000);
+    if (s == kNoSocket)
+    {
+        *why = "cannot reach it";
+        return false;
+    }
+    auto handshake = std::make_shared<d3secure::Handshake>(true, own, kPrologue, sizeof(kPrologue) - 1);
+    d3secure::Wipe(own, sizeof(own));
+    std::vector<uint8_t> message, payload, input, frame;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    if (!handshake->Write(nullptr, 0, &message) || !SendFrame(s, message) || !ReadFrame(s, input, &frame, deadline))
+    {
+        *why = "no answer (too many wrong passcodes from here in the last minute, or not a server with a passcode)";
+        CloseSocket(s);
+        return false;
+    }
+    if (frame.size() != d3secure::Handshake::kMessage2 || !handshake->Read(frame.data(), frame.size(), &payload))
+    {
+        *why = "it does not speak this version of online play";
+        *again = false;
+        CloseSocket(s);
+        return false;
+    }
+    const uint8_t * key = handshake->RemoteStatic();
+    uint8_t known[32];
+    if (server.pinned && !d3secure::Equal32(key, server.pin))
+    {
+        *why = "its key is not the one in D3_ONLINE_SERVER (fingerprint " + d3secure::Fingerprint(key) + ")";
+        *again = false;
+        CloseSocket(s);
+        return false;
+    }
+    if (!server.pinned)
+    {
+        if (KnownKey(server.name, known))
+        {
+            if (!d3secure::Equal32(key, known))
+            {
+                *why = "its key changed since the last visit (fingerprint now " + d3secure::Fingerprint(key) +
+                       "). If its owner made a new key, remove its line from online-servers.txt in the save folder";
+                *again = false;
+                CloseSocket(s);
+                return false;
+            }
+        }
+        else
+        {
+            RememberKey(server.name, key);
+            Log("first visit to %s: its key's fingerprint is %s; check it with the server's owner", server.name.c_str(),
+                d3secure::Fingerprint(key).c_str());
+        }
+    }
+    uint8_t psk[32];
+    if (!PasscodeKeyFor(passcode, key, psk))
+    {
+        *why = "not enough memory to use the passcode";
+        CloseSocket(s);
+        return false;
+    }
+    handshake->SetPsk(psk);
+    d3secure::Wipe(psk, sizeof(psk));
+    if (!handshake->Write(nullptr, 0, &message) || !SendFrame(s, message))
+    {
+        *why = "the connection closed";
+        CloseSocket(s);
+        return false;
+    }
+    c->socket = s;
+    c->address = address;
+    c->input = input;
+    c->stage = STAGE_SECURE;
+    handshake->Split(&c->send, &c->receive, &c->datagrams);
+    return true;
+}
+
+// Says what happened with the online server, once for each new outcome (scans repeat).
+void TellOnline(const std::string & text)
+{
+    static std::string last;
+    if (text != last)
+    {
+        Log("%s", text.c_str());
+        last = text;
+    }
+}
+
+// Player with a passcode: the scan. Asks the server, over a connection that passed the
+// handshake, what it hosts. After a wrong passcode or key, waits 30 seconds before asking
+// again (the server counts wrong passcodes).
+std::vector<Found> SecureScan(const OnlineServer & server, const std::string & passcode, uint64_t wanted)
+{
+    std::vector<Found> found;
+    static auto waitUntil = std::chrono::steady_clock::time_point();
+    if (std::chrono::steady_clock::now() < waitUntil)
+    {
+        return found;
+    }
+    addrinfo hints = {};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo * list = nullptr;
+    if (getaddrinfo(server.host.c_str(), nullptr, &hints, &list) != 0 || !list)
+    {
+        TellOnline("D3_ONLINE_SERVER: cannot find '" + server.host + "'");
+        return found;
+    }
+    const uint32_t address = reinterpret_cast<sockaddr_in *>(list->ai_addr)->sin_addr.s_addr;
+    freeaddrinfo(list);
+    Connection c;
+    std::string why;
+    bool again = true;
+    if (!OpenSecure(address, server, passcode, &c, &why, &again))
+    {
+        TellOnline("online server " + server.name + ": " + why);
+        if (!again)
+        {
+            waitUntil = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        }
+        return found;
+    }
+    Writer w(MSG_SCAN);
+    w.Put(&wanted, sizeof(wanted));
+    std::vector<uint8_t> frame, reply;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    bool answered = SendMessage(c, w.Done()) && ReadFrame(c.socket, c.input, &frame, deadline);
+    bool opened = answered && c.receive.Decrypt(frame.data(), frame.size(), &reply);
+    CloseSocket(c.socket);
+    if (!opened)
+    {
+        Reader r(frame.data(), frame.size());
+        uint8_t type = 0;
+        if (answered && frame.size() == kHeaderSize - 4 + 1 && Header(r, &type) && type == MSG_REJECT && r.Get8() == 1)
+        {
+            TellOnline("online server " + server.name + ": wrong passcode (D3_ONLINE_CODE)");
+            waitUntil = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        }
+        else
+        {
+            TellOnline("online server " + server.name + ": no answer");
+        }
+        return found;
+    }
+    Found f;
+    char build[16];
+    if (!ParseScanReply(reply.data(), reply.size(), &f.port, &f.info, build))
+    {
+        TellOnline("online server " + server.name + ": sent something this copy cannot read");
+        return found;
+    }
+    if (strcmp(build, BuildKind()) != 0)
+    {
+        TellOnline("online server " + server.name + ": it is a " + KindText(build) + ", and this is a " + KindText(BuildKind()));
+        return found;
+    }
+    f.address = address;
+    f.port = htons(server.port);
+    f.secure = true;
+    found.push_back(f);
+    TellOnline("online server " + server.name + ": found '" + std::string(f.info.nodes[0].userName) + "'");
+    return found;
+}
+
 }  // namespace
 
 // ---- For nn::socket (ldn_lan.h) ----
@@ -1294,22 +1982,74 @@ void SendTo(const Peer & p, const void * data, size_t size)
     sendto(g_data, static_cast<const char *>(data), static_cast<int>(size), 0, reinterpret_cast<sockaddr *>(&to), sizeof(to));
 }
 
-// A relayed datagram: the header, then the game's datagram.
-void SendRelayed(const Peer & p, uint8_t from, uint8_t to, const void * data, size_t size)
+void Put64(uint8_t * out, uint64_t v)
 {
-    uint8_t packet[kRelayHeader + 65507];
-    if (size > sizeof(packet) - kRelayHeader)
+    for (int i = 0; i < 8; i++)
+    {
+        out[i] = static_cast<uint8_t>(v >> (8 * i));
+    }
+}
+
+uint64_t Get64(const uint8_t * in)
+{
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; i--)
+    {
+        v = v << 8 | in[i];
+    }
+    return v;
+}
+
+// A relayed datagram: the header, then the game's datagram; sealed with the keys of
+// g_seals[keys] when there are any (a server with a passcode, and its players).
+void SendRelayed(const Peer & p, int keys, uint8_t from, uint8_t to, const void * data, size_t size)
+{
+    static uint8_t packet[kSealedHeader + 65507 + d3secure::kTagSize];
+    if (size > 65507 - kSealedHeader - d3secure::kTagSize)
     {
         return;
     }
-    packet[0] = kRelayMark;
     packet[1] = from;
     packet[2] = to;
+    d3secure::DatagramKeys & seal = g_seals[keys];
+    if (seal.on)
+    {
+        packet[0] = kSealedMark;
+        Put64(packet + kRelayHeader, seal.sent++);
+        d3secure::Seal(seal.send, Get64(packet + kRelayHeader), packet, kSealedHeader, static_cast<const uint8_t *>(data),
+                       size, packet + kSealedHeader);
+        SendTo(p, packet, kSealedHeader + size + d3secure::kTagSize);
+        return;
+    }
+    packet[0] = kRelayMark;
     if (size)
     {
         memcpy(packet + kRelayHeader, data, size);
     }
     SendTo(p, packet, kRelayHeader + size);
+}
+
+// A sealed datagram from the holder of g_seals[keys]: opened into a buffer of its own (in
+// *payload), if it is genuine and not seen before.
+bool Unseal(int keys, const uint8_t * packet, size_t size, const uint8_t ** payload, size_t * payloadSize)
+{
+    static std::vector<uint8_t> opened(65536);
+    d3secure::DatagramKeys & seal = g_seals[keys];
+    if (!seal.on || size < kSealedHeader + d3secure::kTagSize || packet[0] != kSealedMark)
+    {
+        return false;
+    }
+    const uint64_t counter = Get64(packet + kRelayHeader);
+    const size_t sealedSize = size - kSealedHeader;
+    if (!seal.Fresh(counter) || sealedSize - d3secure::kTagSize > opened.size() ||
+        !d3secure::Open(seal.receive, counter, packet, kSealedHeader, packet + kSealedHeader, sealedSize, opened.data()))
+    {
+        return false;
+    }
+    seal.Accept(counter);
+    *payload = opened.data();
+    *payloadSize = sealedSize - d3secure::kTagSize;
+    return true;
 }
 
 // Station in a relayed network: tells the host where this player's datagrams come from (a
@@ -1319,7 +2059,7 @@ void SendKeepAlive()
 {
     if (g_data != kNoSocket && g_ownNode > 0 && g_peers[0].used)
     {
-        SendRelayed(g_peers[0], static_cast<uint8_t>(g_ownNode), kRelayKeepAlive, nullptr, 0);
+        SendRelayed(g_peers[0], 0, static_cast<uint8_t>(g_ownNode), kRelayKeepAlive, nullptr, 0);
     }
     g_keptAlive = std::chrono::steady_clock::now();
 }
@@ -1337,12 +2077,19 @@ bool OtherPlayer(int node)
 bool HostRelays(const uint8_t * packet, size_t size, const sockaddr_in & source, int * fromNode,
                 const uint8_t ** payload, size_t * payloadSize)
 {
-    if (size < kRelayHeader || packet[0] != kRelayMark)
+    if (size < kRelayHeader || packet[0] != (g_secureHost ? kSealedMark : kRelayMark))
     {
         return false;
     }
     const int from = packet[1], to = packet[2];
     if (from == 0 || !OtherPlayer(from) || g_peers[from].address != source.sin_addr.s_addr)
+    {
+        return false;
+    }
+    const uint8_t * data = packet + kRelayHeader;
+    size_t dataSize = size - kRelayHeader;
+    // Sealed: only the player's own keys open it, so its port can be trusted too.
+    if (g_secureHost && !Unseal(from, packet, size, &data, &dataSize))
     {
         return false;
     }
@@ -1352,8 +2099,6 @@ bool HostRelays(const uint8_t * packet, size_t size, const sockaddr_in & source,
         Log("'%s' (node %d) sends from port %u", g_info.nodes[from].userName, from, ntohs(source.sin_port));
         p.port = source.sin_port;
     }
-    const uint8_t * data = packet + kRelayHeader;
-    const size_t dataSize = size - kRelayHeader;
     if (to == kRelayKeepAlive)
     {
         return false;
@@ -1364,7 +2109,7 @@ bool HostRelays(const uint8_t * packet, size_t size, const sockaddr_in & source,
         {
             if (node != from && OtherPlayer(node))
             {
-                SendRelayed(g_peers[node], static_cast<uint8_t>(from), kRelayAll, data, dataSize);
+                SendRelayed(g_peers[node], node, static_cast<uint8_t>(from), kRelayAll, data, dataSize);
             }
         }
     }
@@ -1372,7 +2117,7 @@ bool HostRelays(const uint8_t * packet, size_t size, const sockaddr_in & source,
     {
         if (to != from && OtherPlayer(to))
         {
-            SendRelayed(g_peers[to], static_cast<uint8_t>(from), static_cast<uint8_t>(to), data, dataSize);
+            SendRelayed(g_peers[to], to, static_cast<uint8_t>(from), static_cast<uint8_t>(to), data, dataSize);
         }
         return false;
     }
@@ -1388,8 +2133,9 @@ bool StationUnwraps(const uint8_t * packet, size_t size, const sockaddr_in & sou
                     const uint8_t ** payload, size_t * payloadSize)
 {
     const Peer & host = g_peers[0];
-    if (size < kRelayHeader || packet[0] != kRelayMark || !host.used || host.address != source.sin_addr.s_addr ||
-        host.port != source.sin_port)
+    const bool sealed = g_seals[0].on;
+    if (size < kRelayHeader || packet[0] != (sealed ? kSealedMark : kRelayMark) || !host.used ||
+        host.address != source.sin_addr.s_addr || host.port != source.sin_port)
     {
         return false;
     }
@@ -1398,9 +2144,13 @@ bool StationUnwraps(const uint8_t * packet, size_t size, const sockaddr_in & sou
     {
         return false;
     }
-    *fromNode = from;
     *payload = packet + kRelayHeader;
     *payloadSize = size - kRelayHeader;
+    if (sealed && !Unseal(0, packet, size, payload, payloadSize))
+    {
+        return false;
+    }
+    *fromNode = from;
     return true;
 }
 
@@ -1425,7 +2175,7 @@ extern "C" void d3_ldn_send(const void * data, size_t size, uint32_t address)
         }
         if (to >= 0 && g_peers[0].used)
         {
-            SendRelayed(g_peers[0], static_cast<uint8_t>(g_ownNode), static_cast<uint8_t>(to), data, size);
+            SendRelayed(g_peers[0], 0, static_cast<uint8_t>(g_ownNode), static_cast<uint8_t>(to), data, size);
         }
         return;
     }
@@ -1438,7 +2188,7 @@ extern "C" void d3_ldn_send(const void * data, size_t size, uint32_t address)
         }
         if (g_relay)
         {
-            SendRelayed(p, 0, broadcast ? kRelayAll : static_cast<uint8_t>(node), data, size);
+            SendRelayed(p, node, 0, broadcast ? kRelayAll : static_cast<uint8_t>(node), data, size);
         }
         else
         {
@@ -1662,9 +2412,34 @@ Result CreateNetwork(const NetworkConfig & config, const SecurityConfig & securi
     g_ownNode = 0;
     const char * relay = getenv("D3_SERVER_RELAY");
     g_relay = relay && *relay && strcmp(relay, "0") != 0;
+    const char * code = getenv("D3_SERVER_CODE");
+    g_secureHost = code && *code;
+    if (g_secureHost)
+    {
+        // The server's key (server-key.txt in its save folder, made on first start) and the
+        // passcode's key; players reach nothing here without both.
+        if (!d3secure::LoadOrMakeKey(SavePath("server-key.txt"), g_serverSecret) ||
+            (d3secure::PublicKey(g_serverSecret, g_serverPublic), !d3secure::PasscodeKey(code, g_serverPublic, g_serverPsk)))
+        {
+            Log("cannot host with a passcode: cannot read or make server-key.txt in the save folder, or not enough memory");
+            g_secureHost = false;
+            CloseSocket(g_discovery);
+            CloseSocket(g_listen);
+            CloseSocket(g_data);
+            memset(&g_info, 0, sizeof(g_info));
+            return Unavailable();
+        }
+        g_relay = true;
+    }
     g_state = State_AccessPointCreated;
     Log("hosting '%s' on port %u (game traffic on port %u)", self.userName, port, ntohs(g_dataPort));
-    if (g_relay)
+    if (g_secureHost)
+    {
+        Log("passcode required; traffic encrypted and relayed. Key fingerprint %s", d3secure::Fingerprint(g_serverPublic).c_str());
+        Log("players join with D3_ONLINE_SERVER=<this server's address>:%u#%s and D3_ONLINE_CODE=<the passcode>", port,
+            d3secure::Hex(g_serverPublic, 32).c_str());
+    }
+    else if (g_relay)
     {
         Log("relaying the game's traffic: players reach each other only through this host, and see no one's address");
     }
@@ -1731,6 +2506,23 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
         }
     }
     uint64_t wanted = (filter.flag & 1) ? filter.localCommunicationId : 0;
+    OnlineServer server;
+    std::string passcode;
+    if (OnlineWithPasscode(&server, &passcode))
+    {
+        std::vector<Found> found = SecureScan(server, passcode, wanted);
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        g_found = found;
+        for (const Found & f : found)
+        {
+            if (*count < capacity && (!wanted || f.info.localCommunicationId == wanted) &&
+                memcmp(f.info.sessionId, ownSession, sizeof(ownSession)) != 0)
+            {
+                out[(*count)++] = f.info;
+            }
+        }
+        return ResultSuccess();
+    }
     RawSocket s = OpenUdp(0, nullptr, true);
     if (s == kNoSocket)
     {
@@ -1859,32 +2651,34 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
             return Unavailable();
         }
     }
-    RawSocket s = socket(AF_INET, SOCK_STREAM, 0);
-    bool reached = false;
-    if (s != kNoSocket)
+    Connection c;
+    c.address = target.address;
+    if (target.secure)
     {
-        sockaddr_in to = {};
-        to.sin_family = AF_INET;
-        to.sin_port = target.port;
-        to.sin_addr.s_addr = target.address;
-        NonBlocking(s);
-        connect(s, reinterpret_cast<sockaddr *>(&to), sizeof(to));
-        pollfd p = {s, POLLOUT, 0};
-        int error = 0;
-        socklen_t length = sizeof(error);
-        reached = d3_poll(&p, 1, 3000) == 1 &&
-                  getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char *>(&error), &length) == 0 && error == 0;
+        OnlineServer server;
+        std::string passcode, why;
+        bool again = true;
+        if (!OnlineWithPasscode(&server, &passcode) || !OpenSecure(target.address, server, passcode, &c, &why, &again))
+        {
+            Log("cannot join the online server at %s: %s", AddressText(target.address, target.port).c_str(),
+                why.empty() ? "D3_ONLINE_SERVER or D3_ONLINE_CODE changed" : why.c_str());
+            std::lock_guard<std::recursive_mutex> lock(g_lock);
+            CloseSocket(g_data);
+            return ConnectionFailed();
+        }
     }
-    if (!reached)
+    else
     {
-        Log("cannot reach the host at %s", AddressText(target.address, target.port).c_str());
-        CloseSocket(s);
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        CloseSocket(g_data);
-        return ConnectionFailed();
+        c.socket = ConnectTcp(target.address, target.port, 3000);
+        if (c.socket == kNoSocket)
+        {
+            Log("cannot reach the host at %s", AddressText(target.address, target.port).c_str());
+            std::lock_guard<std::recursive_mutex> lock(g_lock);
+            CloseSocket(g_data);
+            return ConnectionFailed();
+        }
     }
-    int on = 1;
-    setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
+    RawSocket s = c.socket;
     Writer w(MSG_JOIN);
     {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
@@ -1895,13 +2689,10 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     w.Put(security.passphrase, sizeof(security.passphrase));
     w.Put(user.userName, sizeof(user.userName));
     w.Put(BuildKind(), kBuildSize);
-    Connection c;
-    c.socket = s;
-    c.address = target.address;
     int node = -1;
     bool refused = false;
     uint8_t reason = 0;
-    if (SendAll(s, w.Done()))
+    if (SendMessage(c, w.Done()))
     {
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         while (node < 0 && !refused && std::chrono::steady_clock::now() < deadline)
@@ -1943,6 +2734,10 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
             Log("the host at %s refused to let us join (%s)", AddressText(target.address, target.port).c_str(),
                 reason == 4 ? "a different kind of build, or different mods that add items" : RejectText(reason, "").c_str());
         }
+        else if (c.plainReject == 1)
+        {
+            Log("the online server at %s refused the passcode (D3_ONLINE_CODE)", AddressText(target.address, target.port).c_str());
+        }
         else
         {
             Log("no answer from the host at %s", AddressText(target.address, target.port).c_str());
@@ -1958,6 +2753,10 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     }
     g_connections.clear();
     g_connections.push_back(c);
+    if (c.stage == STAGE_SECURE)
+    {
+        g_seals[0] = c.datagrams;
+    }
     g_ownNode = node;
     g_host = false;
     memset(g_changes, 0, sizeof(g_changes));
@@ -1970,7 +2769,8 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     }
     g_state = State_StationConnected;
     Log("joined '%s' at %s as node %d%s", g_info.nodes[0].userName, AddressText(target.address, target.port).c_str(), node,
-        g_relay ? " (the host relays the game's traffic)" : "");
+        g_seals[0].on ? " (passcode accepted; traffic encrypted and relayed by the server)"
+                      : g_relay ? " (the host relays the game's traffic)" : "");
     if (g_relay)
     {
         SendKeepAlive();
