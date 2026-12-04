@@ -139,6 +139,12 @@ static const char * const kD3ModPictureRows[][2] = {
     {"LAN play", "on* lan"},
 };
 
+// The classes' own mods: the Options menu's "Mods: Classes" lists the classes that have some,
+// and each opens a page of its rows. The Mods menu shows them at the end of its Picture page.
+static const char * const kD3ModCrusaderRows[][2] = {
+    {"Whimsyshire Steed Charge", "on* whimsy_steed"},
+};
+
 // Gameplay.
 static const char * const kD3ModGameplayRows[][2] = {
     {"Run speed", "set run_speed 1|1.5|2|3"},

@@ -918,6 +918,8 @@ void D3ModIconsBegin(const TextureDefinition * pdef)
 void D3ModIconsData(void * pTexels, uint32 dwSize)
 {
     const TextureDefinition * pdef = tpdefLoading;
+    void D3ModSteedTexture(const TextureDefinition *, void *, uint32);  // src/mods/steed.cpp
+    D3ModSteedTexture(pdef, pTexels, dwSize);
     const int scheme = d3_controller_scheme();
     if (!pdef || !pTexels || scheme == SCHEME_SWITCH || ConsoleSheet(pdef->tHeader.snoHandle))
     {

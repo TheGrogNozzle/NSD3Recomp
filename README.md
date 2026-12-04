@@ -105,6 +105,7 @@ free space: about 45 GB for a PS4 copy, 2 GB for a Switch folder, 18 GB for a `.
 **New content**
 - Deckard Cain back in New Tristram, selling custom legendary gems.
 - Kanai's Cube corrupting legendaries with a random boss skill.
+- The Crusader's Steed Charge horse in Whimsyshire's rainbow colours.
 - The PlayStation-only Last of Us rift and Guise of the Colossi transmog.
 - 1.0's PvP: team deathmatch with the announcer, Griffyth's arena tokens and rewards, and
   1.0's arenas ported into 2.7.7 (from your own 1.0 discs).

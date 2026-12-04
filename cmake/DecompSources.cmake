@@ -466,7 +466,7 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
               "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
 # The mods' settings are pages of the game's own Options menu too (#10), after Controller:
-# "Mods: Gameplay", "Mods: Picture" and "Mods: World and events", drawn by the menu's own
+# "Mods: Gameplay", "Mods: Picture", "Mods: World and events" and "Mods: Classes", drawn by the menu's own
 # list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
 set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
 d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &);  // src/mods/options_page.inc
@@ -505,6 +505,16 @@ d3_patch_source_lines("${_options}" [=[    case VIDEO:
         break;
     default: D3ModOptionsAccept(tSelection); break;]=])
 d3_patch_source("${_options}" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/options_page.inc\"")
+# B on a class's page ("Mods: Classes", then Crusader) goes back to the classes, not to the
+# first list.
+set(_options_screen "X/Client/UserInterface/Console/UIConsoleOptions.cpp")
+d3_patch_source_lines("${_options_screen}" [=[void SetToSubmenuSelector(); void SaveData();]=]
+                      [=[void SetToSubmenuSelector(); void SaveData(); bool D3ModOptionsBack();  // src/mods/options_page.inc]=])
+d3_patch_source_lines("${_options_screen}" [=[    else {
+        SetToSubmenuSelector();
+    }]=] [=[    else if (!D3ModOptionsBack()) {
+        SetToSubmenuSelector();
+    }]=])
 
 # D3_MOD_HIDE_ONLINE_ENTRIES (on unless set OFF): the main menu leaves out the entries that need
 # Nintendo's store or Blizzard's servers, which this build has neither of: "Pre-order Diablo IV"
@@ -595,6 +605,9 @@ d3_patch_source("X/Client/ImageCollection.cpp"
     --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
               "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { bool D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> if (D3ModIconsImage(eCollection, hImage, tImageTexFrame)) bResult = TRUE$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
+# The Whimsyshire steed (setting whimsy_steed, at the next start) recolours the Crusader's
+# Steed Charge textures through the same hook (src/mods/steed.cpp).
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/steed.cpp")
 
 # From the PS4's data, Options > Controller opens the PS4's own controller screen: the
 # Switch's screen is there too, but not its controller pictures

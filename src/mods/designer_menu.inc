@@ -332,7 +332,8 @@ void ConsoleListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, cons
     sSetCommandRow(tListBox, idItemUI, nIndex, ".ConsoleName", tOption.m_displayText, tOption.m_command, tOption.bHasBeenSelected);
 }
 
-// The rows are in src/mods/mod_rows.h (kD3ModPictureRows), shared with the Options menu's pages.
+// The rows are in src/mods/mod_rows.h (kD3ModPictureRows, then the classes' rows such as
+// kD3ModCrusaderRows), shared with the Options menu's pages.
 
 // Season themes (src/mods/theme.cpp): the first season of each, and off.
 static LPCSTR const sgarThemes[][2] = {
@@ -416,6 +417,13 @@ DesignerMenuGlobals::DesignerMenuGlobals()
         MultipleTypeOption tOption;
         tOption.m_displayText = kD3ModPictureRows[i][0];
         tOption.m_command = kD3ModPictureRows[i][1];
+        listDataConsoleMenu.m_MultipleTypeItems.push_back(tOption);
+    }
+    for (size_t i = 0; i < sizeof(kD3ModCrusaderRows) / sizeof(kD3ModCrusaderRows[0]); i++)
+    {
+        MultipleTypeOption tOption;
+        tOption.m_displayText = kD3ModCrusaderRows[i][0];
+        tOption.m_command = kD3ModCrusaderRows[i][1];
         listDataConsoleMenu.m_MultipleTypeItems.push_back(tOption);
     }
     m_selectedMenu = UIDLG_CONSOLEDESIGNERMENU_CHARACTER;

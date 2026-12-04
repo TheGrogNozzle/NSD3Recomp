@@ -1,7 +1,7 @@
 # Mods
 
 Every mod is off until you switch it on, in the game: **Options > Mods: Gameplay**,
-**Mods: Picture** and **Mods: World and events**. Cheats, quests and season themes are on the
+**Mods: Picture**, **Mods: World and events** and **Mods: Classes**. Cheats, quests and season themes are on the
 pause menu's **Mods** entry (or `F8`, or both sticks pressed in). Most changes take effect at
 once; the few read only at start-up say so, and **Restart now** at the end of each page
 applies them.
@@ -51,7 +51,8 @@ has every mod's patch; each patched line asks the mod's setting whether to act
 All are off by default.
 
 **The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
-lists **Mods: Gameplay**, **Mods: Picture** and **Mods: World and events** after Controller.
+lists **Mods: Gameplay**, **Mods: Picture**, **Mods: World and events** and **Mods: Classes**
+after Controller.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
 The pages:
 
@@ -63,6 +64,8 @@ The pages:
   filtering, sharper textures and shadows, reflections, the controller's button pictures
   and LAN play.
 - **World and events**: the season, the events and the world boss.
+- **Classes**: the classes with mods of their own. Choose one to open its page, and **B** to
+  go back to the classes. **Crusader**: the Whimsyshire Steed Charge.
 
 A setting the game only reads as it starts (render size, the season, LAN play, the sharper
 textures and shadows, among others) says so in its description, and its name has a ` *`
@@ -267,6 +270,13 @@ the stash. Choose mods in the game.
   still stop there and change phase, so their fights play out in order. Other players, in
   PvP, are hurt as usual. `src/mods/cheats.cpp` (`D3ModOneHitKill`), through
   `X/Server/Powers/PowerAPI.cpp`.
+- **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods: Classes >
+  Crusader**, at the next start): the Crusader's Steed Charge spirit horse, and its rider, in Whimsyshire's bright
+  pastel rainbow instead of the skill's blue (or a rune's colour). Bands of pink, lemon,
+  mint, sky blue and violet run across it, and its swirling energy keeps its pattern in the
+  same colours. Only the two textures that colour the steed change, for every rune, as the
+  game loads them; the horse's shape, its animation and the skill are the game's.
+  `src/mods/steed.cpp`.
 - `-DD3_MOD_CHEATS=1`: cheats for testing. In the game, F1 raises the hero to level 70,
   F2 adds 100 paragon levels and F3 adds 10,000,000 gold. While the game runs, the Mods
   page's Cheats tab can do the same, add any amount of gold, give any item, found

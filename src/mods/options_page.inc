@@ -2,9 +2,11 @@
 // patched copy of X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp, so it sees
 // the file's own classes. cmake/DecompSources.cmake adds the hooks that call it.
 //
-// The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets three
+// The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets four
 // more entries, "Mods: Gameplay", "Mods: Picture" and "Mods: World and events", with the same
-// rows as the Mods menu's pages of those names (src/mods/mod_rows.h). Each opens a list drawn
+// rows as the Mods menu's pages of those names (src/mods/mod_rows.h), and "Mods: Classes",
+// which lists the classes that have mods of their own; choosing one (Crusader) opens its page,
+// and B goes back to the classes. Each opens a list drawn
 // by the game's own Options code: an on/off setting is a checkbox, a setting with several
 // values a selector that left and right step through, as the game's volume rows do. A change
 // is saved to mods.txt and takes effect at once; a setting that needs the next start says
@@ -16,7 +18,8 @@
 //
 // The pages' ids are past the game's own: a page's entry is MOD_TAB + page, its list is shown
 // as menu MOD_MENU + page, and its rows are MOD_ROW + page * 100 + row; "Restart now" is
-// row RESTART_ROW.
+// row RESTART_ROW. A class's page has no entry in the first list: "Mods: Classes" lists it with
+// the id its entry would have.
 
 #include "mod_rows.h"
 #include <time.h>
@@ -38,13 +41,18 @@ struct ModPage
     const char * szTitle;
     const char * const (*arRows)[2];
     int32 nRows;
+    int32 nParent;  // the page listing this one, or -1 for an entry of the first list
 };
 
-#define D3_MOD_PAGE(Title, Rows) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0]))}
+enum { PAGE_CLASSES = 3 };
+
+#define D3_MOD_PAGE(Title, Rows, Parent) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent}
 const ModPage sgarModPages[] = {
-    D3_MOD_PAGE("Mods: Gameplay", kD3ModGameplayRows),
-    D3_MOD_PAGE("Mods: Picture", kD3ModPictureRows),
-    D3_MOD_PAGE("Mods: World and events", kD3ModWorldRows),
+    D3_MOD_PAGE("Mods: Gameplay", kD3ModGameplayRows, -1),
+    D3_MOD_PAGE("Mods: Picture", kD3ModPictureRows, -1),
+    D3_MOD_PAGE("Mods: World and events", kD3ModWorldRows, -1),
+    {"Mods: Classes", NULL, 0, -1},  // PAGE_CLASSES: the pages below
+    D3_MOD_PAGE("Crusader", kD3ModCrusaderRows, PAGE_CLASSES),
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
@@ -156,6 +164,21 @@ void sFillList(int32 nPage)
 {
     SelectionArray & tList = sgarModLists[nPage];
     tList.clear();
+    if (!sgarModPages[nPage].arRows)
+    {
+        // A list of pages: an entry for each.
+        for (int32 i = 0; i < cnModPages; i++)
+        {
+            if (sgarModPages[i].nParent == nPage)
+            {
+                Selection tPage;
+                tPage.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + i));
+                tPage.m_sDisplayText = sgarModPages[i].szTitle;
+                tList.push_back(tPage);
+            }
+        }
+        return;
+    }
     for (int32 i = 0; i < sgarModPages[nPage].nRows; i++)
     {
         const OptionID eID = (OptionID)(MOD_ROW + nPage * 100 + i);
@@ -207,6 +230,35 @@ void sRefresh(Selection & tSelection)
     sShowDescription(tSelection);
 }
 
+void sOpen(ConsoleOptionsListDataSource & tListData, int32 nPage)
+{
+    sgszConfirm = NULL;
+    sgtRestart = 0;
+    sFillList(nPage);
+    tListData.m_ptActiveList = &sgarModLists[nPage];
+    tListData.m_eCurrentMenu = (Menus)(MOD_MENU + nPage);
+}
+
+// The page a menu shows, or -1 when it is not one of ours.
+int32 sMenuPage(int32 nMenu)
+{
+    const int32 nPage = nMenu - MOD_MENU;
+    return nPage >= 0 && nPage < cnModPages ? nPage : -1;
+}
+
+// From a list of pages to one of them, or back: the list drawn again with nIndex chosen.
+void sShowList(ConsoleOptionsListDataSource & tListData, int32 nIndex, bool bOpen)
+{
+    SoundManager::PlaySound(GlobalSNOGet(bOpen ? GLOBALSNO_SOUND_PANEL_GENERIC_OPEN : GLOBALSNO_SOUND_PANEL_GENERIC_CLOSE), cgtPSODefaults);
+    UIConsoleListBox & tList = UI_GetConsoleListBoxFromID(tListData.m_idList);
+    tListData.m_selectorData.m_nCurrentListItemIndex = nIndex;
+    tList.ResetAllItems();
+    if (nIndex < tList.GetNumItems())
+    {
+        tList.SetSelectedIndex(nIndex);
+    }
+}
+
 }  // namespace
 
 // RefreshSelections: the pages' entries, after the game's own.
@@ -214,6 +266,10 @@ void D3ModOptionsAddTabs(SelectionArray & tTabs)
 {
     for (int32 i = 0; i < cnModPages; i++)
     {
+        if (sgarModPages[i].nParent >= 0)
+        {
+            continue;
+        }
         Selection tTab;
         tTab.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + i));
         tTab.m_sDisplayText = sgarModPages[i].szTitle;
@@ -225,24 +281,48 @@ void D3ModOptionsAddTabs(SelectionArray & tTabs)
 void D3ModOptionsOpenTab(ConsoleOptionsListDataSource & tListData, OptionID eID)
 {
     const int32 nPage = (int32)eID - MOD_TAB;
-    if (nPage < 0 || nPage >= cnModPages)
+    if (nPage < 0 || nPage >= cnModPages || sgarModPages[nPage].nParent >= 0)
     {
         return;
     }
-    sgszConfirm = NULL;
-    sgtRestart = 0;
-    sFillList(nPage);
-    tListData.m_ptActiveList = &sgarModLists[nPage];
-    tListData.m_eCurrentMenu = (Menus)(MOD_MENU + nPage);
+    sOpen(tListData, nPage);
+}
+
+// OnBack, in one of our menus: from a class's page back to "Mods: Classes", with that class
+// chosen. False for the others, which go back to the first list.
+bool D3ModOptionsBack()
+{
+    ConsoleOptionsListDataSource & tListData = GetListDataSource();
+    const int32 nPage = sMenuPage(tListData.m_eCurrentMenu);
+    if (nPage < 0 || sgarModPages[nPage].nParent < 0)
+    {
+        return false;
+    }
+    const int32 nParent = sgarModPages[nPage].nParent;
+    sOpen(tListData, nParent);
+    int32 nIndex = 0;
+    for (uint32 i = 0; i < sgarModLists[nParent].size(); i++)
+    {
+        if (sgarModLists[nParent][i].m_eOptionID == (OptionID)(MOD_TAB + nPage))
+        {
+            nIndex = (int32)i;
+        }
+    }
+    sShowList(tListData, nIndex, false);
+    return true;
 }
 
 // SetToSubmenuSelector: which entry of the first list to choose again on the way back.
 int32 D3ModOptionsTabIndex(int32 nMenu)
 {
-    const int32 nPage = nMenu - MOD_MENU;
-    if (nPage < 0 || nPage >= cnModPages)
+    int32 nPage = sMenuPage(nMenu);
+    if (nPage < 0)
     {
         return nMenu;
+    }
+    while (sgarModPages[nPage].nParent >= 0)
+    {
+        nPage = sgarModPages[nPage].nParent;  // a class's page: its list's entry
     }
     const SelectionArray & tTabs = GetListDataSource().m_tSubMenuSelector;
     for (uint32 i = 0; i < tTabs.size(); i++)
@@ -339,9 +419,18 @@ void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
     sRefresh(tSelection);
 }
 
-// OnAccept: A on "Restart now". The first press asks for a second within 5 s.
+// OnAccept: A on a class in "Mods: Classes", which opens its page, or on "Restart now". The
+// first press of "Restart now" asks for a second within 5 s.
 void D3ModOptionsAccept(Selection & tSelection)
 {
+    const int32 nPage = (int32)tSelection.m_eOptionID - MOD_TAB;
+    if (nPage >= 0 && nPage < cnModPages && sgarModPages[nPage].nParent >= 0)
+    {
+        ConsoleOptionsListDataSource & tListData = GetListDataSource();
+        sOpen(tListData, nPage);
+        sShowList(tListData, 0, true);
+        return;
+    }
     if (!sIsRestart(tSelection.m_eOptionID))
     {
         return;
@@ -379,6 +468,12 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
     if ((int32)tSelection.m_eOptionID >= MOD_TAB && (int32)tSelection.m_eOptionID < MOD_TAB + cnModPages)
     {
         CRefString sText;
+        const ModPage & tPage = sgarModPages[(int32)tSelection.m_eOptionID - MOD_TAB];
+        if (tPage.nParent >= 0)
+        {
+            sText.Format("The %s's own mods.", tPage.szTitle);
+            return sText;
+        }
         sText = d3_mods_reverted() == 1 ? "The game didn't start with your last changes, so they were undone. They're kept in mods-failed.txt."
               : d3_mods_reverted() == 2 ? "The game didn't start with your settings, so the defaults are used. Yours are in mods-failed.txt."
                                         : "The mods' settings, kept in mods.txt in your save folder.";
