@@ -187,26 +187,88 @@ namespace {
 const int kNodes = 8;
 const int kControlPorts = 8;       // hosts on one computer take the next free port
 const uint32_t kMagic = 0x4e4c3344;   // "D3LN"
-// 2: scan replies and joins carry kBuild. 3: a scan request is as large as its reply, so a
-// host's answer to a forged request is no larger than the request (no amplification).
+// 2: scan replies and joins carry the kind of build (BuildKind). 3: a scan request is as large
+// as its reply, so a host's answer to a forged request is no larger than the request (no
+// amplification).
 const uint8_t kVersion = 3;
 // Which game data this copy runs. A Switch build and a PS4-only build number the game's
 // data differently (generated from different files), so one cannot play in the other's
 // game: scans leave out games of the other kind, and hosts refuse their players.
 #ifdef D3_NO_SWITCH
-const char kBuild[16] = "PS4-only";
+const char kBuildBase[] = "PS4-only";
 #else
-const char kBuild[16] = "Switch";
+const char kBuildBase[] = "Switch";
 #endif
+// The mods whose items are saved with heroes (the Mods rows marked "!", src/mods/mod_rows.h).
+// Each adds things of its own to the game: Cain's gems put a vendor in New Tristram and new
+// items in the item table. Copies that differ in them cannot share a game (a player without
+// the vendor mod is sent Cain's stock but has no shop for it), so they count as part of the
+// kind of build: "PS4-only+V" is a PS4-only build with Cain's gems on.
+struct ItemMod {
+    const char * setting;
+    char letter;
+    const char * label;
+};
+const ItemMod kItemMods[] = {
+    {"vendor", 'V', "Deckard Cain's gems"},
+    {"corrupt", 'C', "Kanai's Cube corruption"},
+};
+const size_t kBuildSize = 16;
+// This copy's kind of build, as scan replies and joins carry it (kBuildSize bytes, ending in
+// zeros). The mods are read as the game started, as they stay until the next start.
+const char * BuildKind()
+{
+    static const std::string kind = [] {
+        std::string s = kBuildBase;
+        std::string letters;
+        for (const ItemMod & m : kItemMods)
+        {
+            if (d3_mod_start_on(m.setting))
+            {
+                letters += m.letter;
+            }
+        }
+        if (!letters.empty())
+        {
+            s += "+" + letters;
+        }
+        s.resize(kBuildSize, '\0');
+        return s;
+    }();
+    return kind.c_str();
+}
+// A kind of build for people: "PS4-only build with Deckard Cain's gems on".
+std::string KindText(const char * kind)
+{
+    std::string text(kind, strnlen(kind, kBuildSize));
+    size_t plus = text.find('+');
+    if (plus == std::string::npos)
+    {
+        return text + " build";
+    }
+    std::string mods;
+    for (size_t i = plus + 1; i < text.size(); i++)
+    {
+        const char * label = nullptr;
+        for (const ItemMod & m : kItemMods)
+        {
+            label = m.letter == text[i] ? m.label : label;
+        }
+        mods += (mods.empty() ? "" : " and ") + std::string(label ? label : "an unknown mod");
+    }
+    return text.substr(0, plus) + " build with " + mods + " on";
+}
 const size_t kMaxMessage = 8192;
 enum : uint8_t { MSG_SCAN = 1, MSG_SCAN_REPLY = 2, MSG_JOIN = 3, MSG_ACCEPT = 4, MSG_UPDATE = 5, MSG_REJECT = 6 };
 // The exact sizes of the UDP messages, length field included: a scan reply is the header,
-// the control port, the network and kBuild; a scan request is padded to the same size.
+// the control port, the network and the kind of build; a scan request is padded to the same
+// size.
 const size_t kHeaderSize = 4 + 4 + 1 + 1;
-const size_t kScanReplySize = kHeaderSize + 2 + sizeof(NetworkInfo) + sizeof(kBuild);
+const size_t kScanReplySize = kHeaderSize + 2 + sizeof(NetworkInfo) + kBuildSize;
 const size_t kScanSize = kScanReplySize;
-// A player's join message: data port, version, passphrase size and passphrase, name, kBuild.
-const size_t kJoinBody = 2 + 2 + 2 + 64 + 33 + sizeof(kBuild);
+// A player's join message: data port, version, passphrase size and passphrase, name, kind of
+// build.
+const size_t kJoinBody = 2 + 2 + 2 + 64 + 33 + kBuildSize;
 // How long a connection may stay open on the host without asking to join.
 const int kJoinTimeoutMs = 5000;
 
@@ -697,7 +759,7 @@ void RemoveNode(int node)
     RecountNodes();
 }
 
-// Why a host refused a player (MSG_REJECT's reason). `build` is the other copy's kBuild.
+// Why a host refused a player (MSG_REJECT's reason). `build` is the other copy's kind.
 std::string RejectText(uint8_t reason, const char * build)
 {
     switch (reason)
@@ -705,7 +767,7 @@ std::string RejectText(uint8_t reason, const char * build)
     case 1: return "wrong passphrase";
     case 2: return "different game version";
     case 3: return "the game is full";
-    case 4: return std::string("a ") + build + " build; this is a " + kBuild + " build";
+    case 4: return "a " + KindText(build) + "; this is a " + KindText(BuildKind());
     default: return "reason " + std::to_string(reason);
     }
 }
@@ -730,7 +792,7 @@ bool HandleJoin(Connection & c, Reader & r)
     }
     uint8_t reason = 0;
     int node = -1;
-    if (strcmp(build, kBuild) != 0)
+    if (strcmp(build, BuildKind()) != 0)
     {
         reason = 4;
     }
@@ -871,7 +933,7 @@ void AnswerScans()
         Writer w(MSG_SCAN_REPLY);
         w.Put16(g_controlPort);
         w.Put(&g_info, sizeof(g_info));
-        w.Put(kBuild, sizeof(kBuild));
+        w.Put(BuildKind(), kBuildSize);
         const std::vector<uint8_t> & bytes = w.Done();
         sendto(g_discovery, reinterpret_cast<const char *>(bytes.data()), static_cast<int>(bytes.size()), 0,
                reinterpret_cast<sockaddr *>(&from), length);
@@ -1508,7 +1570,7 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
             {
                 continue;
             }
-            if (strcmp(build, kBuild) != 0)
+            if (strcmp(build, BuildKind()) != 0)
             {
                 // Said once for each such game, not on every scan.
                 static std::vector<std::string> told;
@@ -1517,8 +1579,8 @@ Result Scan(NetworkInfo * out, int * count, int capacity, const ScanFilter & fil
                 {
                     told.push_back(key);
                     f.info.nodes[0].userName[32] = '\0';
-                    Log("not listing '%s' at %s: a %s build cannot play with this %s build", f.info.nodes[0].userName,
-                        AddressText(f.address, 0).c_str(), build, kBuild);
+                    Log("not listing '%s' at %s: it is a %s, and this is a %s", f.info.nodes[0].userName,
+                        AddressText(f.address, 0).c_str(), KindText(build).c_str(), KindText(BuildKind()).c_str());
                 }
                 continue;
             }
@@ -1614,7 +1676,7 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     w.Put16(security.passphraseSize);
     w.Put(security.passphrase, sizeof(security.passphrase));
     w.Put(user.userName, sizeof(user.userName));
-    w.Put(kBuild, sizeof(kBuild));
+    w.Put(BuildKind(), kBuildSize);
     Connection c;
     c.socket = s;
     c.address = target.address;
@@ -1661,7 +1723,7 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
         if (refused)
         {
             Log("the host at %s refused to let us join (%s)", AddressText(target.address, target.port).c_str(),
-                reason == 4 ? "a different kind of build" : RejectText(reason, "").c_str());
+                reason == 4 ? "a different kind of build, or different mods that add items" : RejectText(reason, "").c_str());
         }
         else
         {
