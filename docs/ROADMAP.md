@@ -15,6 +15,7 @@ On `dev` since v0.4.3:
 - A **Mods: Classes** page that opens a page for each class with mods of its own; the first
   is the Crusader's Whimsyshire Steed Charge
 - The Linux setup builds again ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27))
+- macOS builds compile with newer Apple clang (2100.3 and later), which crashed on the physics code
 - RecompLauncher's manifest offers a `.nup` first and names the AppImage as the program
 - Issue forms for bug reports and mod or cheat requests
 - A shorter README for players, with [MODS.md](MODS.md) and [BUILDING.md](BUILDING.md) split out
@@ -23,9 +24,8 @@ Before it is cut (the full list is in #26): the `dev` build passes on all three 
 one-hit kills are tried on a boss with phases, both new settings are tried on Windows, and
 release notes are written.
 
-Known problems:
-- With a PS4 copy, the Crusader's Steed Charge horse may not be drawn, whether the
-  Whimsyshire mod is on or off. Being fixed.
+Fixed before release: with a PS4 copy and the Whimsyshire mod on, effect cards over the Steed
+Charge horse showed as rainbow squares and hid it; the mod now recolours only the horse's Glow.
 
 ## Milestones
 
