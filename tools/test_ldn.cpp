@@ -81,11 +81,12 @@ std::vector<uint8_t> ScanReplyMessage(const NetworkInfo & info)
     Writer w(MSG_SCAN_REPLY);
     w.Put16(htons(41750));
     w.Put(&info, sizeof(info));
-    w.Put(kBuild, sizeof(kBuild));
+    w.Put(BuildKind(), kBuildSize);
     return w.Done();
 }
 
-std::vector<uint8_t> JoinMessage(const SecurityConfig & security)
+// kind: the player's kind of build (kBuildSize bytes); this copy's when null.
+std::vector<uint8_t> JoinMessage(const SecurityConfig & security, const char * kind = nullptr)
 {
     Writer w(MSG_JOIN);
     w.Put16(htons(50000));
@@ -94,7 +95,7 @@ std::vector<uint8_t> JoinMessage(const SecurityConfig & security)
     w.Put(security.passphrase, sizeof(security.passphrase));
     char name[33] = "Guest";
     w.Put(name, sizeof(name));
-    w.Put(kBuild, sizeof(kBuild));
+    w.Put(kind ? kind : BuildKind(), kBuildSize);
     return w.Done();
 }
 
@@ -309,7 +310,11 @@ int main(int argc, char ** argv)
     uint16_t port = 0;
     char build[16];
     CHECK(reply.size() == kScanReplySize && ParseScanReply(reply.data(), reply.size(), &port, &parsed, build));
-    CHECK(ntohs(port) == 41750 && strcmp(build, kBuild) == 0 && parsed.nodeCount == 2);
+    CHECK(ntohs(port) == 41750 && strcmp(build, BuildKind()) == 0 && parsed.nodeCount == 2);
+    // Every mod setting reads as on here (d3_mod_start_on above), so the kind names both item mods.
+    CHECK(strcmp(BuildKind(), (std::string(kBuildBase) + "+VC").c_str()) == 0);
+    CHECK(KindText(BuildKind()) == std::string(kBuildBase) + " build with Deckard Cain's gems and Kanai's Cube corruption on");
+    CHECK(KindText(kBuildBase) == std::string(kBuildBase) + " build");
     CheckClean(parsed);
 
     Quiet();
@@ -320,6 +325,12 @@ int main(int argc, char ** argv)
     SecurityConfig wrong = g_security;
     wrong.passphrase[0] ^= 1;
     CHECK(!HostReceives(JoinMessage(wrong), &joined) && joined < 0);     // refused
+    // A player of the same kind but without the item mods is refused: it would be sent items
+    // (Cain's stock) that it has no place for.
+    ResetHost();
+    char plain[kBuildSize] = {};
+    memcpy(plain, kBuildBase, sizeof(kBuildBase));
+    CHECK(!HostReceives(JoinMessage(g_security, plain), &joined) && joined < 0);
     Loud();
 
     memset(&g_info, 0, sizeof(g_info));

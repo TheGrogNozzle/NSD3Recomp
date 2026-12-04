@@ -26,6 +26,12 @@ Every player needs:
 - a build of the same game version (2.7.7) and release, with LAN play on (the default);
 - the same kind of build: a Switch build and a PS4-only build cannot play together (they
   number the game's data differently). Each lists only games of its own kind;
+- the same choice for the mods that add items: **Deckard Cain's gems** and **Kanai's Cube
+  corruption** (the Mods rows whose items are saved with heroes) must be on for every
+  player or off for every player. A copy with one of them on counts as another kind of
+  build, so it lists only games with the same ones on;
+- the same season (Season on the Mods menu's World page): the game itself refuses a
+  player whose season differs when they choose **Enter Game**;
 - their own hero and save folder. Saves are never shared or sent.
 
 Then:
@@ -79,7 +85,8 @@ The game prints what it does in lines starting with `ldn:` (on the terminal; a r
 |---|---|
 | `hosting 'Name' on port 41750` | this copy is in Local Communication and can be joined |
 | `scan found 1 game` | how many games the last look found |
-| `not listing 'Name' at ...: a PS4-only build cannot play with this Switch build` | a game of the other kind of build was found and left out |
+| `not listing 'Name' at ...: it is a PS4-only build, and this is a Switch build` | a game of the other kind of build was found and left out |
+| `not listing 'Name' at ...: it is a PS4-only build with Deckard Cain's gems on, and this is a PS4-only build` | the host has a mod that adds items on and this copy has it off (or the other way round); turn it the same way on both |
 | `not listing a game at ...: it runs an older build of this game` | a copy of another release was found and left out |
 | `joined 'Name' at ... as node 1` | the join worked |
 | `the host at ... refused to let us join (...)` | the host said no, and why |
@@ -108,7 +115,8 @@ those addresses over UDP, encrypted with a key in the advertised party data.
 
 - Hosting listens on the control port: UDP to answer scans, TCP for players joining. Each
   scan reply carries the host's network information (with the game's advertised party
-  data) and the kind of build.
+  data) and the kind of build: Switch or PS4-only, and which of the mods that add items
+  are on ("PS4-only+V" for a PS4-only build with Cain's gems).
 - Joining connects over TCP. The host checks the kind of build, the passphrase, the
   local-wireless version and room in the party, then gives the player a node number and
   keeps every player told who is in the network. When the TCP connection closes, the
@@ -163,6 +171,12 @@ on your router, and allow it through the firewall on private networks only.
   and random scans, answered a full-size one, and closed an idle connection after 5 seconds
   and one that announced an oversized message. With the LAN co-op row off, Local
   Communication opened nothing on the network.
+- A Mac host with Deckard Cain's gems on and a Windows guest with them off (PS4-only
+  builds): before the mods that add items counted as part of the kind of build, the guest
+  was sent Cain's stock and crashed entering the host's game. With the mod on for both, the
+  Windows guest entered the Mac's game. With this change, two copies on one Windows PC, one
+  with the mod on and one with it off, left each other's game out (`not listing ... with
+  Deckard Cain's gems on`); with it on for both, one joined the other and entered its game.
 
 Not yet checked: a VPN, Linux, Switch builds on two computers, four players, and long
 sessions.
@@ -172,4 +186,6 @@ sessions.
 Copies whose finding and joining messages differ (version 3 since the checks above; LAN
 co-op builds before them used version 2) do not list each other; the game logs
 `not listing a game at ...: it runs an older build of this game` (or newer). Every player
-needs the same release.
+needs the same release. Releases from before the mods that add items counted as part of
+the kind of build always report a plain kind, so a newer copy with one of those mods on
+leaves them out.
