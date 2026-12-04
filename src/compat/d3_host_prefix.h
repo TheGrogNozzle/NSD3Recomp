@@ -12,6 +12,7 @@
 // (overloads, references, template arguments). The macOS SDK defines these two
 // typedefs behind the guards below, so claiming the guards first is enough.
 #if defined(__APPLE__) && defined(__LP64__)
+#define D3_SWITCH_LP64_TYPES 1
 #define _INT64_T
 typedef long int64_t;
 #define _UINT64_T

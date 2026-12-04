@@ -8,7 +8,18 @@
 #pragma once
 
 #if defined(__aarch64__) || defined(__arm__)
+#if defined(D3_SWITCH_LP64_TYPES)
+// Darwin's compiler intrinsics require the native long-long type, especially
+// for the mangling of poly64 vectors. Keep the game typedefs outside this header.
+#include <stdint.h>
+#define int64_t __INT64_TYPE__
+#define uint64_t __UINT64_TYPE__
 #include_next <arm_neon.h>
+#undef uint64_t
+#undef int64_t
+#else
+#include_next <arm_neon.h>
+#endif
 #else
 
 #include <math.h>
