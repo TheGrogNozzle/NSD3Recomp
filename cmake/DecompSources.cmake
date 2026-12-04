@@ -110,6 +110,51 @@ function(d3_apply_patches)
     set(D3_DECOMP_SOURCES "${D3_DECOMP_SOURCES}" PARENT_SCOPE)
 endfunction()
 
+# This deliberately runs the existing hidden simulation role, not a networked game.
+# Its fresh run has no host hero and never starts the LAN or Battle.net paths.
+if(D3_DEDICATED_PROBE)
+    d3_patch_source_lines("X/Common/Shell/MainNX64.cpp" [=[        if (AppIsBlizzardServer())
+        {
+            GameStartServer();
+        }]=] [=[        if (true)
+        {
+            void D3ProbeStartGame();
+            D3ProbeStartGame();
+        }]=])
+    d3_patch_source_lines("X/Common/Shell/MainNX64.cpp" [=[        AppIdle();
+    }]=] [=[        AppIdle();
+        extern int d3_probe_poll();
+        if (d3_probe_poll() >= 0)
+            SHELL_APP_STATE_SET(APPSTATE_FINISHED);
+    }]=])
+    d3_patch_source_lines("X/Common/Game.cpp" [=[void GameStartServer()
+{]=] [=[void D3ProbeStartGame()
+{
+    GameParams params;
+    GameParamsSetDefault(params, GT_DIABLO3);
+    params.bValid = TRUE;
+    params.bResumeFromSave = FALSE;
+    params.snoInitialWorld = GlobalSNOGet(cgeGlobalSnoDefaultStartWorld);
+    params.dwSeed = GameParamsGetGameSeed();
+    params.eMode = GAMEMODE_PLAYING;
+    params.nGameParts = GAME_PARTS_HIDDEN_SERVER;
+    params.dwInitialUpdateCount = INITIAL_UPDATE_COUNT_DEFAULT;
+    params.dwMaxGameTime = (uint32)-1;
+    strcpy(params.szGameName, "DedicatedProbe");
+    GameQueueGameStart(params);
+}
+
+void GameStartServer()
+{]=])
+    d3_patch_source("X/Server/SGame.cpp"
+        --replace "if (GameGetParts() != GAME_PARTS_HIDDEN_SERVER && !(tParams.dwCreationFlags"
+                  "if (!(tParams.dwCreationFlags"
+        --replace "    sSGameProcessPendingPlayers()$<SEMICOLON>@D3_PATCH_NEWLINE@}@D3_PATCH_NEWLINE@#include"
+                  "    sSGameProcessPendingPlayers()$<SEMICOLON>@D3_PATCH_NEWLINE@    extern void d3_probe_world(int)$<SEMICOLON>@D3_PATCH_NEWLINE@    d3_probe_world(idSWorld != SWORLDID_INVALID)$<SEMICOLON>@D3_PATCH_NEWLINE@}@D3_PATCH_NEWLINE@#include"
+        --replace "        tGCD.dwServerTime++$<SEMICOLON>"
+                  "        tGCD.dwServerTime++$<SEMICOLON>@D3_PATCH_NEWLINE@        extern void d3_probe_tick(unsigned int, int)$<SEMICOLON>@D3_PATCH_NEWLINE@        d3_probe_tick(tGCD.dwServerTime, PlayerGetFirstAll() != NULL)$<SEMICOLON>")
+endif()
+
 # Host adaptations for the PS4-backed desktop profile. Keep the console decomp
 # unchanged; its original auth, achievement and save paths still build normally.
 if(D3_NO_SWITCH)
@@ -772,9 +817,11 @@ if(TRUE)
                   "    tBuffStartData.bFailsIfImmobilizeImmune = FALSE$<SEMICOLON> if (snoBuff == SNO_NONE) return$<SEMICOLON>"
         --replace "    tBuffStartData.pOnGetHitEffect = sEnrageBuffUpdateDOT$<SEMICOLON>"
                   "    tBuffStartData.pOnGetHitEffect = sEnrageBuffUpdateDOT$<SEMICOLON> if (snoBuff == SNO_NONE) return$<SEMICOLON>")
-    d3_patch_source("X/Common/Shell/MainNX64.cpp"
-        --replace "    if (gtCmdLineParams.eTestType != TESTTYPE_NONE)"
-                  "    { void D3ModDevStartup(CmdLineParams &)$<SEMICOLON> D3ModDevStartup(gtCmdLineParams)$<SEMICOLON> } if (gtCmdLineParams.eTestType != TESTTYPE_NONE)")
+    if(NOT D3_DEDICATED_PROBE)
+        d3_patch_source("X/Common/Shell/MainNX64.cpp"
+            --replace "    if (gtCmdLineParams.eTestType != TESTTYPE_NONE)"
+                      "    { void D3ModDevStartup(CmdLineParams &)$<SEMICOLON> D3ModDevStartup(gtCmdLineParams)$<SEMICOLON> } if (gtCmdLineParams.eTestType != TESTTYPE_NONE)")
+    endif()
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dev.cpp")
 endif()
 

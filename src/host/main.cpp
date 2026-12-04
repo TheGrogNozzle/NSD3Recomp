@@ -5,6 +5,9 @@
 #include <cstring>
 #include <filesystem>
 #include "startup.h"
+#ifdef D3_DEDICATED_PROBE
+#include "dedicated_probe.h"
+#endif
 #ifdef D3_NO_SWITCH
 #include <fstream>
 #include <string>
@@ -103,6 +106,11 @@ static bool prepare_desktop_save()
 
 int main(int argc, char ** argv)
 {
+#ifdef D3_DEDICATED_PROBE
+    if (!d3_probe_prepare(argc, argv))
+        return 2;
+    argc = 1; // The probe switch belongs to the host, not the console command line.
+#endif
 #ifdef D3_WITH_GAME
     d3_startup_begin();
 #endif
@@ -151,7 +159,11 @@ int main(int argc, char ** argv)
     nninitStartup();
     d3_startup_mark("the game's main");
     nnMain();
+#ifdef D3_DEDICATED_PROBE
+    return d3_probe_poll() == 0 ? 0 : 1;
+#else
     return 0;
+#endif
 #else
     (void)argc;
     (void)argv;

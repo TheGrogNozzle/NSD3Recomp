@@ -460,6 +460,11 @@ extern "C" int d3_mod_start_dim(const char * name, int index, int fallback)
 
 extern "C" int d3_mod_start_on(const char * name)
 {
+#ifdef D3_DEDICATED_PROBE
+    // The simulation probe intentionally has no transport, regardless of settings.
+    if (std::strcmp(name, "lan") == 0)
+        return 0;
+#endif
     return IsOn(d3_mod_start_str(name));
 }
 
