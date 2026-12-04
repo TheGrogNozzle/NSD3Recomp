@@ -10,6 +10,7 @@
 #include "nn/ldn/ldn.cpp"
 
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -99,8 +100,9 @@ std::vector<uint8_t> JoinMessage(const SecurityConfig & security, const char * k
     return w.Done();
 }
 
-// MSG_ACCEPT (with node) or MSG_UPDATE (node < 0): the network and where its players are.
-std::vector<uint8_t> PeersMessage(const NetworkInfo & info, int node, uint32_t playerAddress)
+// MSG_ACCEPT (with node) or MSG_UPDATE (node < 0): the network and where its players are. A
+// relaying host gives players as address and port 0; `relayed` says which (bit i: node i).
+std::vector<uint8_t> PeersMessage(const NetworkInfo & info, int node, uint32_t playerAddress, unsigned relayed = 0)
 {
     Writer w(node >= 0 ? MSG_ACCEPT : MSG_UPDATE);
     if (node >= 0)
@@ -110,9 +112,10 @@ std::vector<uint8_t> PeersMessage(const NetworkInfo & info, int node, uint32_t p
     w.Put(&info, sizeof(info));
     for (int i = 0; i < kNodes; i++)
     {
+        const bool hidden = (relayed >> i) & 1;
         w.Put8(info.nodes[i].isConnected);
-        w.Put32(i == 0 ? 0 : playerAddress);
-        w.Put16(info.nodes[i].isConnected ? htons(static_cast<uint16_t>(50000 + i)) : 0);
+        w.Put32(i == 0 || hidden ? 0 : playerAddress);
+        w.Put16(info.nodes[i].isConnected && !hidden ? htons(static_cast<uint16_t>(50000 + i)) : 0);
     }
     return w.Done();
 }
@@ -286,10 +289,165 @@ bool StationReceives(const std::vector<uint8_t> & bytes, const uint8_t sessionId
         for (int i = 0; i < kNodes; i++)
         {
             CHECK(g_peers[i].used == g_info.nodes[i].isConnected);
-            CHECK(!g_peers[i].used || i == 0 || (g_peers[i].port != 0 && UsableAddress(g_peers[i].address)));
+            // A relayed network's players are at no address: the game's traffic goes to the host.
+            const bool shown = g_peers[i].port != 0 && UsableAddress(g_peers[i].address);
+            const bool hidden = g_peers[i].port == 0 && g_peers[i].address == 0;
+            CHECK(!g_peers[i].used || i == 0 || (g_relay ? hidden : shown));
         }
     }
     return ok;
+}
+
+// A UDP socket on a loopback address (127.0.0.x), non-blocking; its port in *port.
+int Udp(uint8_t last, uint16_t * port)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    sockaddr_in a = {};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(0x7f000000u | last);
+    socklen_t length = sizeof(a);
+    bind(s, reinterpret_cast<sockaddr *>(&a), sizeof(a));
+    getsockname(s, reinterpret_cast<sockaddr *>(&a), &length);
+    NonBlocking(s);
+    *port = a.sin_port;
+    return s;
+}
+
+void SendFrom(int s, uint8_t toLast, uint16_t toPort, const std::vector<uint8_t> & bytes)
+{
+    sockaddr_in to = {};
+    to.sin_family = AF_INET;
+    to.sin_port = toPort;
+    to.sin_addr.s_addr = htonl(0x7f000000u | toLast);
+    sendto(s, bytes.data(), bytes.size(), 0, reinterpret_cast<sockaddr *>(&to), sizeof(to));
+}
+
+// What arrived at the socket (a short wait first): one datagram, empty when none.
+std::vector<uint8_t> Arrived(int s)
+{
+    pollfd p = {s, POLLIN, 0};
+    poll(&p, 1, 50);
+    uint8_t b[70000];
+    long n = recv(s, b, sizeof(b), 0);
+    return n < 0 ? std::vector<uint8_t>() : std::vector<uint8_t>(b, b + n);
+}
+
+std::vector<uint8_t> Relayed(uint8_t from, uint8_t to, const char * text)
+{
+    std::vector<uint8_t> m = {kRelayMark, from, to};
+    m.insert(m.end(), text, text + strlen(text));
+    return m;
+}
+
+// The game's side of the host or station: one d3_ldn_receive after a short wait.
+long GameReceives(std::string * text, uint32_t * from)
+{
+    pollfd p = {g_data, POLLIN, 0};
+    poll(&p, 1, 50);
+    char b[2048];
+    long n = d3_ldn_receive(b, sizeof(b), from);
+    *text = n >= 0 ? std::string(b, static_cast<size_t>(n)) : std::string();
+    return n;
+}
+
+// The relay with real sockets: a host at 127.0.0.1 and players at 127.0.0.2 and 127.0.0.3
+// (the host is this process, the players plain sockets); then a station in a relayed network.
+void TestRelay()
+{
+    std::string text;
+    uint32_t from = 0;
+    uint16_t hostPort, port1, port2, port3;
+    // ---- Host ----
+    ResetHost();
+    g_info = HostNetwork(2);
+    g_relay = true;
+    g_data = Udp(1, &hostPort);
+    int one = Udp(2, &port1), two = Udp(3, &port2), stranger = Udp(4, &port3);
+    g_peers[1] = {true, htonl(0x7f000002), htons(1)};     // the port its join named: not where it sends from
+    g_peers[2] = {true, htonl(0x7f000003), port2};
+    // An update names no one's address.
+    {
+        Writer w(MSG_UPDATE);
+        PutPeers(w);
+        Connection c;
+        c.input = w.Done();
+        uint8_t * peers = c.input.data() + 4 + kHeaderSize - 4 + sizeof(NetworkInfo);
+        CHECK(memcmp(peers + 7, "\x01\0\0\0\0\0\0", 7) == 0 && memcmp(peers + 14, "\x01\0\0\0\0\0\0", 7) == 0);
+    }
+    // A keep-alive teaches the host player 1's real port, and is not for the game.
+    SendFrom(one, 1, hostPort, Relayed(1, kRelayKeepAlive, ""));
+    CHECK(GameReceives(&text, &from) < 0 && g_peers[1].port == port1);
+    // For the host's game.
+    SendFrom(one, 1, hostPort, Relayed(1, 0, "hello host"));
+    CHECK(GameReceives(&text, &from) == 10 && text == "hello host" && from == NetworkOrder(SessionAddress(1)));
+    // For player 2: passed on, naming player 1 as the sender; not for the host's game.
+    SendFrom(one, 1, hostPort, Relayed(1, 2, "to two"));
+    CHECK(GameReceives(&text, &from) < 0 && Arrived(two) == Relayed(1, 2, "to two"));
+    // For everyone: player 2 and the host's game have it, player 1 does not get it back.
+    SendFrom(one, 1, hostPort, Relayed(1, kRelayAll, "all"));
+    CHECK(GameReceives(&text, &from) == 3 && text == "all" && Arrived(two) == Relayed(1, kRelayAll, "all") && Arrived(one).empty());
+    // Refused: claiming to be player 2 from player 1's address, a stranger, no mark, a player
+    // not in the network, a datagram for its own sender, a header cut short.
+    SendFrom(one, 1, hostPort, Relayed(2, 0, "spoof"));
+    SendFrom(stranger, 1, hostPort, Relayed(1, 0, "stranger"));
+    SendFrom(one, 1, hostPort, {0x00, 1, 0, 'x'});
+    SendFrom(one, 1, hostPort, Relayed(3, 0, "nobody"));
+    SendFrom(one, 1, hostPort, Relayed(1, 1, "self"));
+    SendFrom(one, 1, hostPort, {kRelayMark, 1});
+    CHECK(GameReceives(&text, &from) < 0 && Arrived(two).empty() && Arrived(one).empty() && g_peers[2].port == port2);
+    // The host's game sends: wrapped, as from node 0.
+    d3_ldn_send("down", 4, NetworkOrder(SessionAddress(2)));
+    CHECK(Arrived(two) == Relayed(0, 2, "down") && Arrived(one).empty());
+    d3_ldn_send("both", 4, htonl(0xffffffffu));
+    CHECK(Arrived(one) == Relayed(0, kRelayAll, "both") && Arrived(two) == Relayed(0, kRelayAll, "both"));
+    // A large datagram for a small buffer is cut short, as recvfrom does.
+    {
+        std::string big(1500, 'b');
+        SendFrom(one, 1, hostPort, Relayed(1, 0, big.c_str()));
+        pollfd p = {g_data, POLLIN, 0};
+        poll(&p, 1, 50);
+        char small[100];
+        CHECK(d3_ldn_receive(small, sizeof(small), &from) == 100 && small[99] == 'b');
+    }
+    CloseSocket(g_data);
+
+    // ---- Station (player 1) in a relayed network: the host is the socket `two` here ----
+    ResetHost();
+    g_host = false;
+    g_ownNode = 1;
+    g_info = HostNetwork(2);
+    g_relay = true;
+    g_data = Udp(2, &port1);
+    int host = two;
+    g_peers[0] = {true, htonl(0x7f000003), port2};
+    g_peers[1] = {true, 0, 0};
+    g_peers[2] = {true, 0, 0};
+    d3_ldn_send("up", 2, NetworkOrder(SessionAddress(2)));      // to player 2: by way of the host
+    CHECK(Arrived(host) == Relayed(1, 2, "up"));
+    d3_ldn_send("up", 2, NetworkOrder(SessionAddress(0)));
+    CHECK(Arrived(host) == Relayed(1, 0, "up"));
+    d3_ldn_send("all", 3, htonl(0xffffffffu));
+    CHECK(Arrived(host) == Relayed(1, kRelayAll, "all"));
+    d3_ldn_send("x", 1, NetworkOrder(SessionAddress(3)));      // no such player: nothing sent
+    CHECK(Arrived(host).empty());
+    SendKeepAlive();
+    CHECK(Arrived(host) == Relayed(1, kRelayKeepAlive, ""));
+    SendFrom(host, 2, port1, Relayed(2, 1, "from two"));
+    CHECK(GameReceives(&text, &from) == 8 && text == "from two" && from == NetworkOrder(SessionAddress(2)));
+    SendFrom(host, 2, port1, Relayed(0, kRelayAll, "from host"));
+    CHECK(GameReceives(&text, &from) == 9 && from == NetworkOrder(SessionAddress(0)));
+    // Refused: not from the host, for another player, from this player, from no one.
+    SendFrom(stranger, 2, port1, Relayed(2, 1, "stranger"));
+    SendFrom(host, 2, port1, Relayed(0, 2, "not mine"));
+    SendFrom(host, 2, port1, Relayed(1, 1, "echo"));
+    SendFrom(host, 2, port1, Relayed(5, 1, "ghost"));
+    CHECK(GameReceives(&text, &from) < 0);
+    CloseSocket(g_data);
+    close(one);
+    close(two);
+    close(stranger);
+    g_relay = false;
+    ResetHost();
 }
 
 }  // namespace
@@ -377,6 +535,60 @@ int main(int argc, char ** argv)
     CHECK(!StationReceives(PeersMessage(hosted, 1, htonl(0xffffffff)), hosted.sessionId, lan));  // broadcast
     CHECK(!StationReceives(PeersMessage(hosted, 3, lan), hosted.sessionId, lan));  // a node that is not in the network
 
+    // A relaying host names no player's address: the network is then relayed.
+    NetworkInfo three = HostNetwork(2);
+    CHECK(StationReceives(PeersMessage(three, 1, internet, 0x6), three.sessionId, internet) && g_relay);
+    CHECK(StationReceives(PeersMessage(three, 1, lan), three.sessionId, lan) && !g_relay);
+    CHECK(!StationReceives(PeersMessage(three, 1, lan, 0x2), three.sessionId, lan));   // some hidden, some not
+    CHECK(!StationReceives(PeersMessage(three, 1, lan, 0x1), three.sessionId, lan));   // the host at no port
+    g_relay = false;
+    TestRelay();
+
+    Quiet();
+    // Random relayed datagrams, as host and as station: only well-formed ones from players in
+    // the network are taken, and what is taken lies inside the datagram.
+    for (long i = 0; i < iterations / 4; i++)
+    {
+        ResetHost();
+        g_info = HostNetwork(2);
+        g_relay = true;
+        g_host = Random(2) == 0;
+        g_ownNode = g_host ? 0 : 1;
+        g_peers[0] = {true, htonl(0x7f000001), htons(41758)};
+        g_peers[1] = {true, htonl(0x7f000002), htons(50001)};
+        g_peers[2] = {true, htonl(0x7f000003), htons(50002)};
+        std::vector<uint8_t> d(Random(12));
+        for (uint8_t & b : d)
+        {
+            b = static_cast<uint8_t>(Random(256));
+        }
+        if (Random(2) && d.size() >= 3)
+        {
+            d[0] = kRelayMark;
+            d[1] = static_cast<uint8_t>(Random(5));
+            d[2] = Random(4) == 0 ? kRelayAll : static_cast<uint8_t>(Random(5));
+        }
+        sockaddr_in source = {};
+        source.sin_family = AF_INET;
+        source.sin_addr.s_addr = htonl(0x7f000000u | (1 + Random(3)));
+        source.sin_port = Random(2) ? htons(static_cast<uint16_t>(50000 + Random(3))) : htons(41758);
+        int node = -1;
+        const uint8_t * payload = nullptr;
+        size_t payloadSize = 0;
+        bool taken = g_host ? HostRelays(d.data(), d.size(), source, &node, &payload, &payloadSize)
+                            : StationUnwraps(d.data(), d.size(), source, &node, &payload, &payloadSize);
+        if (taken)
+        {
+            CHECK(d.size() >= kRelayHeader && d[0] == kRelayMark && node >= 0 && node <= 2 && node != g_ownNode);
+            CHECK(payload == d.data() + kRelayHeader && payloadSize == d.size() - kRelayHeader);
+            CHECK(g_peers[node].address == (g_host ? source.sin_addr.s_addr : g_peers[node].address));
+            CHECK(g_host || (source.sin_addr.s_addr == htonl(0x7f000001) && source.sin_port == htons(41758)));
+        }
+    }
+    g_relay = false;
+    ResetHost();
+    Loud();
+
     // A connection that never asks to join is closed after kJoinTimeoutMs.
     {
         Pair pair;
@@ -443,10 +655,11 @@ int main(int argc, char ** argv)
             memset(&g_info, 0, sizeof(g_info));
             memset(g_peers, 0, sizeof(g_peers));
             NetworkInfo network = HostNetwork(1 + static_cast<int>(Random(3)));
-            std::vector<uint8_t> d = Damage(PeersMessage(network, 1, Random(2) ? lan : htonl(0x0a000002)));
+            const unsigned relayed = Random(2) ? 0u : 0xfeu;
+            std::vector<uint8_t> d = Damage(PeersMessage(network, 1, Random(2) ? lan : htonl(0x0a000002), relayed));
             if (Random(3) == 0)
             {
-                std::vector<uint8_t> more = Damage(PeersMessage(network, -1, lan));
+                std::vector<uint8_t> more = Damage(PeersMessage(network, -1, lan, relayed));
                 d.insert(d.end(), more.begin(), more.end());
             }
             taken[3] += StationReceives(d, network.sessionId, lan);
