@@ -167,6 +167,15 @@ def elf_symbols(path):
 # Data symbols whose size csv_symbols guessed from the gap to the next known symbol. That gap
 # can take in unnamed objects after the symbol, so define() may stop such a symbol early.
 GUESSED_SIZES = set()
+# Sizes known without a debug file, for symbols whose guessed gap runs into other code's data.
+# libtommath's cutoffs are ints; TOOM_SQR_CUTOFF's gap took in libcurl's protocol tables,
+# whose function pointers the build does not have (issue #32).
+KNOWN_SIZES = {
+    "KARATSUBA_MUL_CUTOFF": 4,
+    "KARATSUBA_SQR_CUTOFF": 4,
+    "TOOM_MUL_CUTOFF": 4,
+    "TOOM_SQR_CUTOFF": 4,
+}
 
 
 def csv_symbols(data_dir, size_hints=None, base=0x7100000000):
@@ -190,6 +199,8 @@ def csv_symbols(data_dir, size_hints=None, base=0x7100000000):
             hint = hints.get(name)
             if hint and hint[1] and not hint[2]:
                 size = min(hint[1], gap)
+            elif name in KNOWN_SIZES:
+                size = min(KNOWN_SIZES[name], gap)
             else:
                 size = gap
                 GUESSED_SIZES.add(name)
