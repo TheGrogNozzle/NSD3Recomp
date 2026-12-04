@@ -604,6 +604,13 @@ d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
 d3_patch_source("X/Client/ImageCollection.cpp"
     --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
               "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { bool D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> if (D3ModIconsImage(eCollection, hImage, tImageTexFrame)) bResult = TRUE$<SEMICOLON> }")
+# The skill bar's and skills screen's button under each skill: the Switch's button map names
+# the Switch's own pictures, which the formatted text then swaps again as if Xbox-named, so
+# the bottom and right buttons came out the wrong way round there (issue #28). The mod gives
+# the text the Xbox names instead, as every other prompt is written (src/mods/controller_icons.cpp).
+d3_patch_source("X/Client/Definitions/ControllerSchemeDefinition.cpp"
+    --replace "    CRefString result = InputButtonFindActionIconName(eButton, fLabelVersion, ptPlayer)$<SEMICOLON>"
+              "    CRefString result = InputButtonFindActionIconName(eButton, fLabelVersion, ptPlayer)$<SEMICOLON> { const char * D3ModIconsActionName(const char *)$<SEMICOLON> if (const char * szXbox = D3ModIconsActionName(result.str())) result = szXbox$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
 # The Whimsyshire steed (setting whimsy_steed, at the next start) recolours the Crusader's
 # Steed Charge textures through the same hook (src/mods/steed.cpp).
