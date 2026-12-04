@@ -606,8 +606,8 @@ d3_patch_source("X/Client/ImageCollection.cpp"
               "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { bool D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> if (D3ModIconsImage(eCollection, hImage, tImageTexFrame)) bResult = TRUE$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
 # From the PS4's data, the What's New pages the Switch version shows at the first start (the
-# "New on Nintendo Switch" panel, and the pages on patches and the Necromancer) are not
-# opened; the season's own stays. The autosave notice is skipped too, under D3_MOD_QOL's
+# "New on Nintendo Switch" panel, and the pages on patches and the Necromancer, whose Season
+# Features tab is the only way to the season's page) are not opened. The autosave notice is skipped too, under D3_MOD_QOL's
 # NoAutosaveNotice below. Issue #28; src/mods/switch_pages.cpp.
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleWhatsNewNX64.cpp"
     --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""

@@ -7,8 +7,8 @@
 // made it look as though the wrong version had been built (issue #28). From the PS4's data
 // the What's New pages are not opened, and the autosave notice is skipped as the Quality of
 // life mod's NoAutosaveNotice does (cmake/DecompSources.cmake patches the three files). The
-// season's own What's New stays, as it tells of the season being played. From the Switch's
-// data nothing changes.
+// season's What's New page opens only from the patch pages' Season Features tab, so it is
+// not shown either. From the Switch's data nothing changes.
 #include "X/Common/SNO/SNOFiles.h"
 #include "X/Common/SNO/SNOGroups.h"
 
