@@ -39,6 +39,23 @@ touch "$T/saves/existing"
 D3_SAVE_DIR="$T/saves" "$T/test" bad-save
 ```
 
+## Validation
+
+The macOS arm64 PS4-backed build passed through the launcher with its null
+renderer, dummy audio driver, network denied and a fresh save. The engine
+reported both checkpoints in order and the child exited 0:
+
+```text
+dedicated probe: starting world created
+dedicated probe: starting world + 120 simulation ticks with zero players
+```
+
+No hero or account save was created. The separate normal build was also
+configured and the settings and CGame objects compiled with the probe off;
+its LAN default remained on. Normal gameplay and LAN were not rerun for
+this change. The tests below cover marker ordering, failing exits,
+unexpected players, world failure and rejection of an existing save.
+
 ## Why not just use the existing server mode?
 
 The console's hidden server initializes simulation and skips client-game
