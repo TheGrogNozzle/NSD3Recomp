@@ -80,6 +80,19 @@ class Program:
                 return b[addr - moff:addr - moff + size]
         return None
 
+    def read_object(self, addr, size):
+        """An object's starting bytes: as read(), except that an object that starts in a
+        segment and runs past its end is read to there and padded with zeros. Sizes guessed
+        from the gap to the next symbol can run past the end of .data into .bss, which starts
+        as zero. (Treating such an object as wholly zero made libtommath's TOOM_SQR_CUTOFF 0
+        in builds without size hints, and the network's crypto then recursed until the stack
+        overflowed when Local Communication started: issue #32.)"""
+        for moff, b in self.seg:
+            if moff <= addr < moff + len(b):
+                raw = b[addr - moff:addr - moff + size]
+                return raw + bytes(size - len(raw))
+        return None
+
     def kind(self, addr):
         for name, (moff, b) in zip(("text", "rodata", "data"), self.seg):
             if moff <= addr < moff + len(b):
@@ -283,8 +296,8 @@ def main():
         """Append the definition of one object. False if it cannot be expressed."""
         align = min(16, addr & -addr) or 16
         attr += f" __attribute__((aligned({align})))"
-        raw = prog.read(addr, size)
-        if raw is None:                                   # starts as zero
+        raw = prog.read_object(addr, size)
+        if raw is None:                                   # starts as zero (in .bss)
             body.append(f"unsigned char {cname}[{size}] {attr};")
             counts["zero"] += 1
             return True
