@@ -380,8 +380,7 @@ with your system, graphics card, the release's `release.txt`, and `recompdata/lo
 - **RecompLauncher**: installing, setting up and playing v0.4.3, from a PS4 copy and from a
   Switch copy.
 - **Linux releases v0.4.2 and v0.4.3**: the setup stops while it builds the game
-  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)). Fixed on `dev`; use the
-  next release.
+  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)). Fixed in v0.4.4.
 - **Windows 11, NVIDIA**: the release's setup from a fresh folder (10 minutes), the title
   screen, hero creation and the first area, with sound.
 - **Linux, x86-64**: the release, unpacked in a clean Arch Linux container (the base SteamOS

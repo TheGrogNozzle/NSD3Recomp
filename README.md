@@ -130,11 +130,9 @@ tested on Windows and macOS, and with RecompLauncher from both a PS4 and a Switc
 
 Known gaps:
 - **Linux and the Steam Deck: the v0.4.2 and v0.4.3 releases stop while setting up**
-  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)). It is fixed on `dev` and
-  goes out with the next release. Linux hasn't been played on real hardware yet either
-  (reports welcome in [#14](https://github.com/loremipsum1077/NSD3Recomp/issues/14)).
-- With a PS4 copy, the Crusader's Steed Charge horse may not be drawn, with or without the
-  Whimsyshire mod. A fix is being worked on.
+  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)); use v0.4.4 or newer.
+  Linux hasn't been played on real hardware yet either (reports welcome in
+  [#14](https://github.com/loremipsum1077/NSD3Recomp/issues/14)).
 - With a Switch copy, a new area can miss a few effects on your first visit while its shaders
   are translated; they draw from the next start.
 - Each act's ending and bosses, Greater Rifts and the DLC content haven't been checked one by
