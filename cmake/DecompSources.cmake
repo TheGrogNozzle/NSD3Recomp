@@ -110,6 +110,136 @@ function(d3_apply_patches)
     set(D3_DECOMP_SOURCES "${D3_DECOMP_SOURCES}" PARENT_SCOPE)
 endfunction()
 
+# The headless LAN host (D3_HEADLESS_HOST): nobody presses anything, so the start screen
+# signs in by itself and the main menu switches to Local Communication, then continues into
+# the game once local wireless is up. Guests join it through the normal LAN play menus.
+if(D3_HEADLESS_HOST)
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleStartScreen.cpp" [=[void OnUpdate(
+    const UIID &)
+{]=] [=[void OnUpdate(
+    const UIID & d3HostId)
+{
+    if (!s_bSigningIn && !::Console::Screens::IsScreenTransitioning() &&
+        !::Console::Screens::GetModalNotificationManager().IsNotificationShowing())
+    {
+        OnButtonPress(d3HostId, 0);
+    }]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp" [=[    UpdateQuestPrefetch();
+]=] [=[    UpdateQuestPrefetch();
+    {
+        // Headless host: Local Communication first, then Continue once it is running.
+        static int s_nHostStep = 0;
+        static int s_nHostWait = 0;
+        if (!::Console::Screens::IsModalDialogVisible() && !::Console::Screens::IsScreenTransitioning())
+        {
+            if (s_nHostStep == 0)
+            {
+                fputs("server: switching to Local Communication\n", stderr);
+                ::Console::Online::PartySwitchOnlineState((::Console::Online::PartyOnlineState)1);
+                s_nHostStep = 1;
+            }
+            else if (s_nHostStep == 1 && ::Console::Online::GetNetworkMode() == ::Console::Online::NET_ADHOC &&
+                     ++s_nHostWait > 120)
+            {
+                fputs("server: entering the game\n", stderr);
+                s_nHostStep = 2;
+                OnStartOrContinue(FALSE, FALSE);
+            }
+        }
+    }
+]=])
+endif()
+
+if(D3_HEADLESS_HOST)
+    # D3_SERVER_NO_HERO=1 (experimental): when the party's host starts the game, start only its
+    # server, networked, as Blizzard's game servers ran (GAME_PARTS_BATTLENET_NETWORK), instead
+    # of a client and server for the host's hero. Guests still reach it through the host's
+    # party connections (XServerSocket takes them from GameGetServerPendingConnection).
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    tParams.nGameParts = bIsHost ? GAME_PARTS_CLIENT_SERVER_NETWORK : GAME_PARTS_CLIENT_NETWORK;]=]
+        [=[    tParams.nGameParts = bIsHost ? GAME_PARTS_CLIENT_SERVER_NETWORK : GAME_PARTS_CLIENT_NETWORK;
+    if (bIsHost && getenv("D3_SERVER_NO_HERO"))
+    {
+        fputs("server: starting the game as a server only, with no hero\n", stderr);
+        tParams.nGameParts = GAME_PARTS_BATTLENET_NETWORK;
+    }]=])
+    # Blizzard's servers made each game when Battle.net asked; here the one game starts at once,
+    # with no players yet, and is kept while it has none.
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER || tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK ||
+        tParams.nGameParts == GAME_PARTS_HIDDEN_SERVER) {]=] [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER || tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK ||
+        tParams.nGameParts == GAME_PARTS_HIDDEN_SERVER || tParams.nGameParts == GAME_PARTS_BATTLENET_NETWORK) {]=])
+    d3_patch_source("X/Server/SGame.cpp"
+        --replace "        sSGameCleanupGamesWithoutPlayers()$<SEMICOLON>"
+                  "        if (!getenv(\"D3_SERVER_NO_HERO\")) sSGameCleanupGamesWithoutPlayers()$<SEMICOLON>")
+    # Where a guest's game connection goes (server: lines in the log).
+    d3_patch_source_lines("X/Client/Console/ConsoleGameConnection.cpp" [=[        stServerIncomingConnectionQueue.enqueue(ptGameConnection);]=]
+        [=[        stServerIncomingConnectionQueue.enqueue(ptGameConnection);
+        fputs("server: a player's game connection is waiting\n", stderr);]=])
+    d3_patch_source_lines("X/Server/Network/XServerSocket.cpp" [=[        tServerSocket.ptConnection = ptConnection;]=]
+        [=[        tServerSocket.ptConnection = ptConnection;
+        fputs("server: the game server took a player's connection\n", stderr);]=])
+    d3_patch_source_lines("X/Server/Network/XServerSocket.cpp" [=[    sgtAppGlobals.ptXServerAppGlobals->bListening = TRUE;]=]
+        [=[    sgtAppGlobals.ptXServerAppGlobals->bListening = TRUE;
+    fputs("server: the game server is listening\n", stderr);]=])
+    d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp" [=[            JoinConsoleGameMessage * ptJoinGameMsg = (JoinConsoleGameMessage *)pMessage;
+]=] [=[            JoinConsoleGameMessage * ptJoinGameMsg = (JoinConsoleGameMessage *)pMessage;
+            fprintf(stderr, "server: a player asks to join (%d in the game)\n", (int)PlayersGetCount());
+]=])
+    d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp" [=[    SGameID idSGame = AppServerGetFirstGame();
+
+    if (nErrorCode != 0 ||]=] [=[    SGameID idSGame = AppServerGetFirstGame();
+    fprintf(stderr, "server: player resolved (error %d, game %d)\n", (int)nErrorCode, (int)idSGame);
+
+    if (nErrorCode != 0 ||]=])
+    d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp" [=[        tQuitMessage.eReason = QUIT_REASON_JOIN_FAILED;
+        ServerSendOutOfGameMessage(idServerSocket, &tQuitMessage, SMSG_QUIT, sizeof(tQuitMessage));
+
+        XServerSocketDisconnect(idServerSocket, SDR_JOIN_FAILED);
+        return;
+    }]=] [=[        tQuitMessage.eReason = QUIT_REASON_JOIN_FAILED;
+        ServerSendOutOfGameMessage(idServerSocket, &tQuitMessage, SMSG_QUIT, sizeof(tQuitMessage));
+        fputs("server: the join failed\n", stderr);
+
+        XServerSocketDisconnect(idServerSocket, SDR_JOIN_FAILED);
+        return;
+    }
+    fputs("server: the player was added to the game\n", stderr);]=])
+    d3_patch_source_lines("X/Server/SGame.cpp" [=[        OnlineService::PlayerResolveData & tResolvedPlayer = tPendingPlayers[i];
+
+        if (tResolvedPlayer.uJoinFlags & (1 << OnlineService::PLAYER_JOIN_CONNECTED_BIT))]=] [=[        OnlineService::PlayerResolveData & tResolvedPlayer = tPendingPlayers[i];
+        {
+            static uint32 s_uLastFlags = 0xffffffff;
+            if (s_uLastFlags != tResolvedPlayer.uJoinFlags)
+            {
+                s_uLastFlags = tResolvedPlayer.uJoinFlags;
+                fprintf(stderr, "server: pending player flags %#x primary %d exploitable %d creator %llx this %llx creator-joined %d\n",
+                    (unsigned)tResolvedPlayer.uJoinFlags, (int)tResolvedPlayer.bIsPrimary, (int)SQuestStateIsExploitable(),
+                    (unsigned long long)SGameGlobalsGet().uHeroIdCreator,
+                    (unsigned long long)tResolvedPlayer.tHeroDefinition.digest().hero_id().id_low(),
+                    (int)((SGameGlobalsGet().dwFlags & (1 << SGAMEGLOBALS_GAME_CREATOR_JOINED_BIT)) != 0));
+            }
+        }
+
+        if (tResolvedPlayer.uJoinFlags & (1 << OnlineService::PLAYER_JOIN_CONNECTED_BIT))]=])
+    d3_patch_source_lines("X/Server/SGame.cpp" [=[    PlayerWarpReason)
+
+{
+    BOOL bInitiateTesting = FALSE;]=] [=[    PlayerWarpReason)
+
+{
+    fprintf(stderr, "server: the starting world is created (%d)\n", (int)idSWorld);
+    BOOL bInitiateTesting = FALSE;]=])
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK) {
+
+        SNetworkStart();]=] [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK || tParams.nGameParts == GAME_PARTS_BATTLENET_NETWORK) {
+
+        SNetworkStart();]=])
+    # The client's frame drives Prefetch::Update, which finishes the server's SNO loads too; with
+    # no client nothing ran it and the starting world waited for its files forever.
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    SNOFilesUpdate();]=] [=[    SNOFilesUpdate();
+    if (getenv("D3_SERVER_NO_HERO"))
+        Prefetch::Update(FALSE);]=])
+endif()
+
 # This deliberately runs the existing hidden simulation role, not a networked game.
 # Its fresh run has no host hero and never starts the LAN or Battle.net paths.
 if(D3_DEDICATED_PROBE)

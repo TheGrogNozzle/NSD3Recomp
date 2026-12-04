@@ -111,6 +111,16 @@ int main(int argc, char ** argv)
         return 2;
     argc = 1; // The probe switch belongs to the host, not the console command line.
 #endif
+#ifdef D3_HEADLESS_HOST
+    // A LAN host with nobody at it: no window, no sound device. The game's start screen and
+    // main menu are patched to sign in, pick Local Communication and enter the game.
+    setenv("D3_HEADLESS", "1", 1);
+    setenv("SDL_AUDIODRIVER", "dummy", 0);
+    // SDL turns SIGINT and SIGTERM into a quit event, which only the window's event loop
+    // reads; with no window the server would ignore Ctrl-C and kill. Let them stop it.
+    setenv("SDL_NO_SIGNAL_HANDLERS", "1", 1);
+    std::fputs("server: headless LAN host; nothing is drawn and no sound plays\n", stderr);
+#endif
 #ifdef D3_WITH_GAME
     d3_startup_begin();
 #endif
