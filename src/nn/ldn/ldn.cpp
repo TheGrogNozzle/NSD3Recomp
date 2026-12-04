@@ -1430,6 +1430,10 @@ Result CreateNetwork(const NetworkConfig & config, const SecurityConfig & securi
     FillRandom(g_info.serverRandom, sizeof(g_info.serverRandom));
     g_info.securityMode = security.securityMode;
     g_info.nodeCountMax = static_cast<int8_t>(config.nodeCountMax < 1 || config.nodeCountMax > kNodes ? kNodes : config.nodeCountMax);
+    // A server with no hero (the headless host's D3_SERVER_NO_HERO) is a node of its own but
+    // not a player, so the game's four players need one node more than it asks for.
+    if (getenv("D3_SERVER_NO_HERO") && g_info.nodeCountMax < kNodes)
+        g_info.nodeCountMax++;
     NodeInfo & self = g_info.nodes[0];
     self.ipv4Address = SessionAddress(0);
     memcpy(self.macAddress, g_info.bssid, sizeof(self.macAddress));

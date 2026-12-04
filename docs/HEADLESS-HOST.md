@@ -78,8 +78,13 @@ no place.
 The host's main loop is held to 60 updates a second (there is no vsync to wait on with
 nothing drawn); idle it uses a few percent of one core instead of all of it.
 
-Checked: the server listed as its name alone; two Mac guests joined, entered New Tristram
-as P1 and P2 with no server hero, and the server used under 4% of a core.
+The server is a LAN node of its own but not a player, so it allows one node more than the
+game asks for (`src/nn/ldn/ldn.cpp`); otherwise the fourth player was refused as "the game is
+full".
 
-Not done yet: three and four guests, a Windows guest, a long run; the `server:` trace lines
+Checked: the server listed as its name alone; three Mac guests and a Windows guest played
+as P1 to P4 with no server hero, and the server ran 22 minutes without errors at a few
+percent of a core.
+
+Not done yet: a run of hours, and a server hosted on Windows; the `server:` trace lines
 for joins are debugging output and will be removed.
