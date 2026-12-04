@@ -5,10 +5,10 @@ Steam Deck and macOS (Apple silicon), built from the decompiled source, using da
 player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Next release: v0.4.4
+## Latest release: v0.4.4
 
-Tracked in [#26](https://github.com/loremipsum1077/NSD3Recomp/issues/26). **Not cut yet.**
-On `dev` since v0.4.3:
+[Released](https://github.com/loremipsum1077/NSD3Recomp/releases/tag/v0.4.4) on 2026-12-04,
+tracked in [#26](https://github.com/loremipsum1077/NSD3Recomp/issues/26). New since v0.4.3:
 
 - An experience multiplier (2, 5, 10 or 100 times) and one-hit kills, on **Options > Mods:
   Gameplay** ([#25](https://github.com/loremipsum1077/NSD3Recomp/issues/25))
@@ -20,9 +20,8 @@ On `dev` since v0.4.3:
 - Issue forms for bug reports and mod or cheat requests
 - A shorter README for players, with [MODS.md](MODS.md) and [BUILDING.md](BUILDING.md) split out
 
-Before it is cut (the full list is in #26): the `dev` build passes on all three systems,
-one-hit kills are tried on a boss with phases, both new settings are tried on Windows, and
-release notes are written.
+Its build passed on all three systems. Not yet tried: one-hit kills on a boss with phases,
+and both new settings on Windows.
 
 Fixed before release: with a PS4 copy and the Whimsyshire mod on, effect cards over the Steed
 Charge horse showed as rainbow squares and hid it; the mod now recolours only the horse's Glow.
@@ -42,7 +41,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-04.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.4 in preparation |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.4 released |
 | 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware; the Linux setup in v0.4.2 and v0.4.3 is broken ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)), fixed on `dev` |
 
 ## 0. Foundations
