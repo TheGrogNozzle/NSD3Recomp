@@ -84,7 +84,12 @@ full".
 
 Checked: the server listed as its name alone; three Mac guests and a Windows guest played
 as P1 to P4 with no server hero, and the server ran 22 minutes without errors at a few
-percent of a core.
+percent of a core. A Windows PC hosted it too (built with the same options; run it with
+`D3_SAVE_DIR`, `D3_PLAYER_NAME` and `D3_SERVER_NO_HERO=1` set, and allow it through the
+firewall on private networks): two Windows and two Mac players played as P1 to P4.
 
-Not done yet: a run of hours, and a server hosted on Windows; the `server:` trace lines
+The party counts as seasonal or not from the hero selected in the server's save folder,
+although that hero leaves: select a hero of the kind the players use.
+
+Not done yet: a run of hours; the `server:` trace lines
 for joins are debugging output and will be removed.

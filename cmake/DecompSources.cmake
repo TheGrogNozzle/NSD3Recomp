@@ -96,9 +96,19 @@ function(d3_apply_patches)
         set(_patched "${CMAKE_BINARY_DIR}/generated/mods/${relative}")
         string(MAKE_C_IDENTIFIER "${relative}" _key)
         get_property(_replacements GLOBAL PROPERTY "D3_PATCH_${_key}")
+        # The replacements go to patch_source.py in a file, one argument a line, not on the
+        # command line: Windows' cmd.exe cannot quote source text with quotes and brackets
+        # in it, and long patches would pass its command-line limit.
+        set(_args "${_patched}.args")
+        set(_lines "")
+        foreach(_arg IN LISTS _replacements)
+            string(REPLACE "\n" "@D3_PATCH_NEWLINE@" _arg "${_arg}")
+            string(APPEND _lines "${_arg}\n")
+        endforeach()
+        file(GENERATE OUTPUT "${_args}" CONTENT "${_lines}")
         add_custom_command(OUTPUT "${_patched}"
-            COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/patch_source.py" "${_original}" "${_patched}" ${_replacements}
-            DEPENDS "${_original}" "${PROJECT_SOURCE_DIR}/tools/patch_source.py"
+            COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/patch_source.py" "${_original}" "${_patched}" --args-file "${_args}"
+            DEPENDS "${_original}" "${PROJECT_SOURCE_DIR}/tools/patch_source.py" "${_args}"
             COMMENT "Mod: patching a copy of ${relative}" VERBATIM)
         list(FIND D3_DECOMP_SOURCES "${_original}" _at)
         list(REMOVE_AT D3_DECOMP_SOURCES ${_at})

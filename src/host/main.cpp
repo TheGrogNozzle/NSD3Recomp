@@ -104,6 +104,20 @@ static bool prepare_desktop_save()
 }
 #endif
 
+#ifdef D3_HEADLESS_HOST
+// setenv for every system: Windows has _putenv_s. With overwrite 0, a value already set wins.
+static void sSetEnv(const char * name, const char * value, bool overwrite)
+{
+    if (!overwrite && std::getenv(name))
+        return;
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+#endif
+
 int main(int argc, char ** argv)
 {
 #ifdef D3_DEDICATED_PROBE
@@ -114,11 +128,11 @@ int main(int argc, char ** argv)
 #ifdef D3_HEADLESS_HOST
     // A LAN host with nobody at it: no window, no sound device. The game's start screen and
     // main menu are patched to sign in, pick Local Communication and enter the game.
-    setenv("D3_HEADLESS", "1", 1);
-    setenv("SDL_AUDIODRIVER", "dummy", 0);
+    sSetEnv("D3_HEADLESS", "1", true);
+    sSetEnv("SDL_AUDIODRIVER", "dummy", false);
     // SDL turns SIGINT and SIGTERM into a quit event, which only the window's event loop
     // reads; with no window the server would ignore Ctrl-C and kill. Let them stop it.
-    setenv("SDL_NO_SIGNAL_HANDLERS", "1", 1);
+    sSetEnv("SDL_NO_SIGNAL_HANDLERS", "1", true);
     std::fputs("server: headless LAN host; nothing is drawn and no sound plays\n", stderr);
 #endif
 #ifdef D3_WITH_GAME

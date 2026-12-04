@@ -12,13 +12,33 @@ Use @D3_PATCH_NEWLINE@ for newlines in replacements passed through CMake/Ninja.
 
 --append adds a line after the end of the file (an #include of a mod's own code, say),
 so the original's lines keep their numbers.
+
+--args-file FILE reads more arguments from FILE, one a line, in its place (the build
+uses it so that no shell has to quote source text).
 """
 import argparse
 import pathlib
 import sys
 
 
+def expand_args_files(argv):
+    out = []
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--args-file" and i + 1 < len(argv):
+            lines = pathlib.Path(argv[i + 1]).read_text(encoding="utf-8").split("\n")
+            if lines and lines[-1] == "":
+                lines.pop()
+            out.extend(lines)
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out
+
+
 def main():
+    sys.argv[1:] = expand_args_files(sys.argv[1:])
     ap = argparse.ArgumentParser()
     ap.add_argument("source", type=pathlib.Path)
     ap.add_argument("output", type=pathlib.Path)
