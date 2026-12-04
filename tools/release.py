@@ -43,6 +43,10 @@ that is not the game, ends with the reason when it fails, and exits 0 when the g
 Run again with the same release and copy, it prints `progress 1 Already built`; each step it
 does is skipped once done, so a run that was cut short goes on where it stopped.
 
+`--check` does only the folders' checks and the free-space check, with nothing built, and
+prints `ok <summary>` when they pass: the Windows setup window (tools/release/launcher.c) runs
+it when the player picks a folder, and before it starts the setup.
+
 It runs on macOS and Linux too (with the tools installed there), which is how it is tested
 without a Windows machine.
 """
@@ -617,6 +621,103 @@ def unpack_nup(game, data):
         wrong_input("game", f"{game}: {e}")
 
 
+# --- checking the folders before a setup ---------------------------------------------------
+
+SWITCH_SPACE = 2 << 30      # free space a Switch build wants
+PS4_SPACE = 45 << 30        # free space a PS4 build wants, its converted copy included
+
+
+def gb(n):
+    return f"{n / (1 << 30):.0f} GB"
+
+
+def check_place(data):
+    """The data folder can be written to: not inside Program Files without rights, nor a
+    read-only folder."""
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        probe = data / ".write-test"
+        probe.write_text("ok\n")
+        probe.unlink()
+    except OSError as e:
+        raise Stop(f"Can't write to {data} ({e.strerror or e}). Move the release's folder somewhere you can write "
+                   "to, such as C:\\Games\\NSD3Recomp (not Program Files), and start it from there.")
+
+
+def check_space(data, need, what):
+    free = shutil.disk_usage(data).free
+    if free < need:
+        raise Stop(f"{what} needs about {gb(need)} free on the drive of {data}; it has {gb(free)}. Free some "
+                   "space (or move the release's folder to a bigger drive), then check again.")
+
+
+def check_switch_program(folder):
+    """Whether the Switch copy's program is 2.7.7's, before the build reads it (switch_program)."""
+    tools = decomp_source() / "tools"
+    if not (tools / "nso2elf.py").is_file():
+        return
+    sys.path.insert(0, str(tools))
+    import nso2elf
+    main = pathlib.Path(folder, "exefs", "main")
+    try:
+        image = nso2elf.convert(main.read_bytes())
+    except (ValueError, IndexError, struct.error) as e:
+        wrong_input("game", f"Could not read {main}: {e}. Extract it again from your dump.")
+    if SWITCH_VERSION not in image:
+        wrong_input("game", f"{main} is not the 2.7.7 update's program. Extract the game with its 2.7.7 update "
+                            "applied (the update's ExeFS replaces the base game's).")
+
+
+def check(args):
+    """--check: the folders' checks the setup starts with, and the free space it needs, with
+    nothing built or unpacked, so a setup window can say what is wrong before the long build.
+    Prints `wrong-input <id> <reason>` and the reason, as --prepare does, or `ok <summary>`."""
+    data = pathlib.Path(args.data).resolve()
+    check_place(data)
+    built = (data / "built.txt").exists() and (data / "build" / mp.EXE).exists()
+    game = args.game
+    if not game:
+        wrong_input("game", "Choose your game folder first.")
+    if not os.path.exists(game):
+        wrong_input("game", f"{game} doesn't exist (or can't be read). Choose it again.")
+    if is_nup(game):
+        if args.update:
+            wrong_input("update", "A .nup holds its update: leave the update out.")
+        try:
+            container = nup.Nup(game)
+            files, used = container.game()
+        except nup.NupError as e:
+            wrong_input("game", f"{game}: {e}")
+        if "exefs/main" not in files:
+            wrong_input("game", f"{game} holds no game program (exefs/main). Make it from your extracted game with "
+                                "its 2.7.7 update.")
+        out = data / NUP_FOLDER / container.uuid.hex()
+        if not nup.unpacked(container, out):
+            check_space(data, sum(r.size for r in files.values()) + NUP_SPACE + SWITCH_SPACE, "Unpacking your .nup")
+        print(f"ok A Switch .nup: {', '.join(p.name for p in used)}", flush=True)
+        return
+    if os.path.isfile(game):
+        wrong_input("game", f"{game} is a file, not a folder or a .nup. Choose the folder holding eboot.bin and CPKs "
+                            "(PS4), or exefs and romfs (Switch).")
+    switch = switch_copy(game, args.update)
+    if switch:
+        check_switch_program(switch)
+        if not built:
+            check_space(data, SWITCH_SPACE, "The setup")
+        print(f"ok A Switch copy at game version 2.7.7, in {switch}", flush=True)
+        return
+    if os.path.isdir(os.path.join(game, "exefs")) or os.path.isdir(os.path.join(game, "romfs")):
+        wrong_input("game", f"{game} has no exefs\\main. Extract both the game's ExeFS (exefs) and RomFS (romfs) "
+                            "into this folder, with the 2.7.7 update applied.")
+    folders = copy_folders(game, args.update)
+    if not built and not mp.check_pack(data / "pack"):
+        check_space(data, PS4_SPACE, "The setup")
+    from ps4pack import read_sfo
+    title = (read_sfo(folders[0]) or {}).get("TITLE_ID", "")
+    print(f"ok A PS4 copy{f' ({title})' if title else ''} with the 2.7.7 update, in "
+          f"{', '.join(folders)}", flush=True)
+
+
 def prepare(args):
     data = pathlib.Path(args.data).resolve()
     data.mkdir(parents=True, exist_ok=True)
@@ -694,6 +795,8 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--prepare", action="store_true", help="build the game")
+    ap.add_argument("--check", action="store_true",
+                    help="only check the folders and the free space, as the setup window does before it builds")
     ap.add_argument("--shaders", action="store_true",
                     help="a Switch build: translate the shaders the game met since the last time (the program "
                          "runs this before each start)")
@@ -704,8 +807,8 @@ def main():
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")
     args = ap.parse_args()
-    if not (args.prepare or args.shaders):
-        ap.error("only --prepare and --shaders are handled here; NSD3Recomp.exe starts the game")
+    if not (args.prepare or args.shaders or args.check):
+        ap.error("only --prepare, --check and --shaders are handled here; NSD3Recomp.exe starts the game")
     args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
     if args.shaders:
         data = pathlib.Path(args.data).resolve()
@@ -713,6 +816,17 @@ def main():
             return 0
         use_data_folder(data)
         return 0 if translate_shaders(data) else 1
+    if args.check:
+        try:
+            check(args)
+        except Stop as e:
+            print(str(e), flush=True)
+            return 1
+        except Exception:
+            traceback.print_exc(file=sys.stdout)
+            print("The check stopped with the error above.", flush=True)
+            return 1
+        return 0
     started = time.monotonic()
     try:
         prepare(args)
