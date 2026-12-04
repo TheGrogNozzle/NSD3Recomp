@@ -247,6 +247,11 @@ set(D3_MOD_VSYNC "" CACHE STRING "Mod: vsync; 1 to turn on, empty for off")
 #   Sharpen        a sharpening filter on the finished picture.
 # The first two apply at the next start, Sharpen at once.
 
+if(D3_DEDICATED_PROBE)
+    # No LAN, even if the normal default or the build cache enables it.
+    set(D3_MOD_LAN "")
+endif()
+
 # The mods' settings start from the D3_MOD_* options' values (src/host/mod_settings.cpp);
 # the game's Mods menu changes them from there, in <save>/mods.txt.
 set(_mod_defaults "")
