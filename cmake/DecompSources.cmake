@@ -605,6 +605,21 @@ d3_patch_source("X/Client/ImageCollection.cpp"
     --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
               "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { bool D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> if (D3ModIconsImage(eCollection, hImage, tImageTexFrame)) bResult = TRUE$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
+# From the PS4's data, the What's New pages the Switch version shows at the first start (the
+# "New on Nintendo Switch" panel, and the pages on patches and the Necromancer) are not
+# opened; the season's own stays. The autosave notice is skipped too, under D3_MOD_QOL's
+# NoAutosaveNotice below. Issue #28; src/mods/switch_pages.cpp.
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleWhatsNewNX64.cpp"
+    --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
+              "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
+    --replace "    return Prefs::GetWhatsNewSeenNX64() < LATEST_WHATS_NEW_VERSION_NX64$<SEMICOLON>"
+              "    return !D3ModNonSwitchData() && Prefs::GetWhatsNewSeenNX64() < LATEST_WHATS_NEW_VERSION_NX64$<SEMICOLON>")
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleWhatsNew.cpp"
+    --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
+              "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
+    --replace "    return Prefs::GetWhatsNewSeen() < LATEST_WHATS_NEW_VERSION$<SEMICOLON>"
+              "    return !D3ModNonSwitchData() && Prefs::GetWhatsNewSeen() < LATEST_WHATS_NEW_VERSION$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/switch_pages.cpp")
 # The Whimsyshire steed (setting whimsy_steed, at the next start) recolours the Crusader's
 # Steed Charge textures through the same hook (src/mods/steed.cpp).
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/steed.cpp")
@@ -1069,7 +1084,12 @@ d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
 # as soon as the priority loading it covers is done (about half a second). Its window must
 # still open, as its update is what moves the start-up on, but its contents (the text and
 # the spinning save icon) are hidden.
+# From the PS4's data the notice is skipped as well, its text being the Switch's
+# (src/mods/switch_pages.cpp).
+set(_qol_NoAutosaveNotice "(${_qol_NoAutosaveNotice} || D3ModNonSwitchData())")
 d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
+    --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
+              "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
     --replace "    tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
               "    if (${_qol_NoAutosaveNotice}) UI_GetWindowFromID(UIIDCreate(\"Root.NormalLayer.Console_AutosaveWarning.LayoutRoot\")).SetActive(FALSE)$<SEMICOLON> else tText.SetText(StringListFetch(\"ConsoleUI:AutosaveWarningScreenText_Switch\"), FALSE)$<SEMICOLON>"
     --replace "    ::Console::UISaveIcon::ForceDraw(&vecIconCenter)$<SEMICOLON>"

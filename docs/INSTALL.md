@@ -262,9 +262,10 @@ Press **Set Up**, then **Play**. It keeps the game's files in its own data folde
 ## Playing
 
 The first start shows the licence agreement and the brightness screen, then the title
-screen. Some screens still come from the Switch version, which the code is built from: a
-"New on Nintendo Switch" panel shows once for a new save, and a few hints mention Switch
-buttons.
+screen. The game's code is the Switch version's, whichever copy supplies the data. From a
+Switch copy a "New on Nintendo Switch" panel shows once for a new save; from a PS4 copy that
+panel, the other What's New pages and the Switch's autosave notice are left out. A few hints
+still mention Switch buttons.
 
 - **Controller**: any controller SDL knows works: Xbox, PlayStation, Switch Pro and others.
   With an Xbox or PlayStation controller the game shows its button pictures, and the
