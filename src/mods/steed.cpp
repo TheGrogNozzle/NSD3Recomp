@@ -2,17 +2,19 @@
 // horse in Whimsyshire's colours instead of its spirit blue.
 //
 // The steed is a see-through spirit horse and rider (Actor X1_Crusader_SteedCharge_Pony and
-// its rune and female versions). Its colour comes from two small textures per rune: a flat
-// Glow colour (blue, or orange for the Fire rune, and so on) and an EnvMap of swirling energy.
-// As the game copies one of those into GPU memory (D3ModIconsData in controller_icons.cpp,
-// which calls D3ModSteedTexture first), this mod recolours it in place with bands of
-// Whimsyshire's pastel rainbow (pink, lemon, mint, sky blue, violet) across the texture: the
-// Glow takes the bands at its own strength, and the EnvMap's energy keeps its pattern and
-// brightness, its colour moving along the rainbow with both, and its brightest wisps white.
-// The model, the animation and the skill itself are unchanged, and nothing is read from or
-// written to disk.
+// its rune and female versions). Its colour comes from a small flat Glow texture per rune
+// (blue, or orange for the Fire rune, and so on). As the game copies one into GPU memory
+// (D3ModIconsData in controller_icons.cpp, which calls D3ModSteedTexture first), this mod
+// recolours it in place with bands of Whimsyshire's pastel rainbow (pink, lemon, mint, sky
+// blue, violet) across the texture, at the Glow's own strength. The model, the animation and
+// the skill itself are unchanged, and nothing is read from or written to disk.
 //
-// Both textures are DXT5 (DXT1 is handled too). The colour part of each block is two RGB565
+// The rune's EnvMap of swirling energy is left as it is. The PS4's steed multiplies the Glow by
+// it, and the PS4's effect cards around the horse read its red and green as offsets into
+// their own textures: recoloured, those cards came out as solid rainbow squares over the
+// horse.
+//
+// The Glow is DXT5 (DXT1 is handled too). The colour part of each block is two RGB565
 // end points and a 2-bit index per pixel; recolouring the two end points recolours the
 // block. A block's place in the texture, for the bands, comes from the Switch GPU's
 // block-linear layout (as tools/port10/texture.py's swizzle), level after level. Should the
@@ -34,9 +36,9 @@
 
 namespace {
 
-enum Kind { KIND_NONE, KIND_GLOW, KIND_ENERGY };
+enum Kind { KIND_NONE, KIND_GLOW };
 
-// The steed's textures by name, for each rune (the base skill, knockback, duration, drag,
+// The steed's Glow textures by name, for each rune (the base skill, knockback, duration, drag,
 // heal and fire).
 const struct
 {
@@ -49,12 +51,6 @@ const struct
     {"X1_Crusader_SteedCharge_Glow_drag", KIND_GLOW},
     {"X1_Crusader_SteedCharge_Glow_steedCharge_heal", KIND_GLOW},
     {"X1_Crusader_SteedCharge_Glow_Fire", KIND_GLOW},
-    {"X1_Crusader_SteedCharge_EnvMap", KIND_ENERGY},
-    {"X1_Crusader_SteedCharge_EnvMap_knockback", KIND_ENERGY},
-    {"X1_Crusader_SteedCharge_EnvMap_duration", KIND_ENERGY},
-    {"X1_Crusader_SteedCharge_EnvMap_drag", KIND_ENERGY},
-    {"X1_Crusader_SteedCharge_EnvMap_heal", KIND_ENERGY},
-    {"X1_Crusader_SteedCharge_EnvMap_Fire", KIND_ENERGY},
 };
 
 Kind KindOf(SNO sno)
@@ -111,19 +107,11 @@ Rgb Cycle(float t)
 }
 
 // A colour of the steed's at (u, v) across its texture (0 to 1).
-Rgb Recolour(Kind eKind, Rgb c, float u, float v)
+Rgb Recolour(Kind, Rgb c, float u, float v)
 {
     const float l = std::max(c.r, std::max(c.g, c.b));  // the blue's glow counts fully
-    const float band = u * 1.5f + v * 0.9f;
-    if (eKind == KIND_GLOW)
-    {
-        const Rgb r = Cycle(band);
-        return {r.r * l, r.g * l, r.b * l};
-    }
-    const Rgb r = Cycle(band + l * 0.8f);
-    const float k = std::min(1.0f, l * 1.3f);
-    const float w = std::max(0.0f, std::min(1.0f, (l - 0.75f) / 0.25f));  // the brightest go white
-    return {(r.r + (1 - r.r) * w) * k, (r.g + (1 - r.g) * w) * k, (r.b + (1 - r.b) * w) * k};
+    const Rgb r = Cycle(u * 1.5f + v * 0.9f);
+    return {r.r * l, r.g * l, r.b * l};
 }
 
 void RecolourBlock(Kind eKind, uint8_t * pColour, bool bDxt1, float u, float v)
