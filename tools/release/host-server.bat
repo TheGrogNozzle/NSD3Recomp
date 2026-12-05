@@ -28,7 +28,7 @@ echo.
 start /wait /b "" "%~dp0NSD3Recomp.exe" --prepare --server "--data=%DATA%"
 if not exist "%DATA%\built-server.txt" (
     echo.
-    echo The server's build stopped: the lines above say why.
+    echo The server could not be set up: the lines above say why.
     pause
     exit /b 1
 )

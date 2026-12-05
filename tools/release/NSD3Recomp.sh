@@ -295,7 +295,7 @@ host() {
             setup || return 1
         fi
         echo "Building the server (once; it takes about as long as the game's build)."
-        prepare --server || { message error "The server's build stopped: the lines above say why." || true; return 1; }
+        prepare --server || { message error "The server could not be set up: the lines above say why." || true; return 1; }
     fi
     save=$data/server-save
     mkdir -p "$save"
