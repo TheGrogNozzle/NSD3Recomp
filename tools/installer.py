@@ -21,9 +21,10 @@ walks through each step and does the ones it can by itself:
                  protoc 2.6.0 built from Google's pinned release). For PS4 files this is
                  part of the build (tools/mods.py's set_up_ps4).
   5. Build       configures and builds the game.
-  6. Graphics    runs the game once with a hidden window so it meets its first shaders,
-                 then translates them. After each game the new shaders it met are
-                 translated, and they draw from the next start.
+  6. Graphics    translates every shader program in the copy's shader files
+                 (tools/switch_shaders.py), before the game first starts. Should the game
+                 still meet one that is not translated, it is translated after that game
+                 and draws from the next start.
 
 "Set up everything" does every step not done yet, in order; after that the page is where
 the game is started from. Mods are chosen in the game itself (the pause menu's Mods entry).
@@ -447,6 +448,15 @@ def translate(values):
     return mp.run(command)
 
 
+def all_shaders(values):
+    """Every shader program in the copy's shader files, written to the cache and translated
+    (tools/switch_shaders.py). Should the copy's files hold none, the game is started hidden
+    once, so it meets its first shaders (warm_up)."""
+    from switch_shaders import extract
+    found, _ = extract(str(pathlib.Path(values["switch_dir"]) / "romfs"), str(shader_cache(values)), mp.say)
+    return translate(values) if found else warm_up(values)
+
+
 def warm_up(values, seconds=50):
     """Runs the game with a window that is never shown, and a throwaway save folder, so it
     meets the shaders of its intro and menus; then translates them."""
@@ -592,11 +602,10 @@ def set_up(only=None):
             if needed("build") and not build_switch(values):
                 return False
             if needed("graphics"):
-                done, _ = shader_counts(values)
                 if not exe(values).exists():
                     mp.say("Build the game first.")
                     return False
-                if not (warm_up(values) if done == 0 or only == "graphics" else translate(values)):
+                if not all_shaders(values):
                     return False
         elif needed("build") and not build_ps4(values):
             return False

@@ -50,6 +50,17 @@ typedef unsigned long uint64_t;
 #undef ntohl
 #endif
 
+// Android (bionic): glibc's name for mbstate_t (blz/char_traits.h), and aligned_alloc, which
+// bionic declares only from API 28 (the game defines it; MainNX64.cpp).
+#ifdef __ANDROID__
+#include <wchar.h>
+typedef mbstate_t __mbstate_t;
+#ifdef __cplusplus
+extern "C"
+#endif
+void * aligned_alloc(size_t alignment, size_t size);
+#endif
+
 // Windows (MinGW): names the source takes from the Switch's newlib or from glibc.
 #ifdef _WIN32
 #include <wchar.h>

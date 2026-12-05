@@ -121,6 +121,19 @@ driver binds the pool as buffer 1.
 So the translator needs forward-only structure recovery plus a general fallback for
 the two loops.
 
+## Every shader, up front
+
+The compiled shaders live in the game's shader files (`Shaders/*.shd` in the RomFS's
+archives): each pass holds a vertex and a pixel program as GLSLC output, the same blob the
+game hands to the driver. `tools/switch_shaders.py --romfs <dump>/romfs --cache <cache>`
+reads them all and writes each program as `<hash>.code`, named and cut exactly as the
+renderers write one they meet (FNV-1a of the GPU code; the code up to the end of its
+instructions), so `shader_translate.py --cache` translates all of them before the game
+first starts. In 2.7.7 that is 1,315 programs in 1,569 files (checked 2026-12-05: the 1,300
+`.code` files a desktop build had written while playing are all among them, byte for byte),
+and all 1,315 translate. The release's Switch setup does this instead of starting the game
+hidden to meet its first shaders.
+
 ## The translator
 
 `python3 tools/shader_translate.py FILE.glslc` prints a shader as Metal shading

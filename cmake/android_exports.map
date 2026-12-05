@@ -1,0 +1,8 @@
+/* Android: libmain.so exports nothing but SDL_main, which SDL's activity calls, as the
+   Linux program exports only main (linux_exports.map). The game defines malloc, free,
+   operator new and more; exported, they would replace bionic's for the system's
+   libraries (the GPU driver, SDL) as well. */
+{
+    global: SDL_main;
+    local: *;
+};

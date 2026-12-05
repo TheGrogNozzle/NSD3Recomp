@@ -6,7 +6,7 @@ applied (exefs/ and romfs/; docs/INSTALL.md, "Getting a Switch copy"), or a .nup
 with its update, which is unpacked into the data folder first (tools/nup.py; no keys, nothing
 decrypted: a .nup's files are plain). For it the setup makes the
 decomp's game data from the 2.7.7 program (the decomp's AGENTS.md), builds the Switch build,
-starts it once hidden so it meets its first shaders and translates them; then
+and translates every shader program in the copy's shader files (tools/switch_shaders.py); then
 `release.py --shaders`, run by the program before each start, translates the ones met since.
 The rest of this describes the PS4 copy's steps.
 
@@ -193,6 +193,8 @@ def cmake_values():
     headers = TOOLCHAIN / "vulkan-headers" / "include"
     if headers.is_dir():
         values["D3_VULKAN_INCLUDE"] = str(headers)
+    elif os.environ.get("D3_VULKAN_INCLUDE"):   # a checkout: the Vulkan headers on this computer
+        values["D3_VULKAN_INCLUDE"] = os.environ["D3_VULKAN_INCLUDE"]
     # The Linux and macOS releases' libc++ (make_release_linux.py, make_release_macos.py),
     # linked into the game.
     if (TOOLCHAIN / "llvm" / "include" / "c++" / "v1").is_dir():
@@ -402,6 +404,21 @@ def translate_shaders(data):
     return mp.run(command)
 
 
+def switch_shaders(data, folder):
+    """Every shader program in the copy's shader files (tools/switch_shaders.py), translated
+    before the game first starts, so that it draws everything from the first start and the
+    Android step has them all. Should the copy's files hold none, the game is started hidden
+    once, so that it meets its first shaders (warm_up)."""
+    from switch_shaders import extract
+    found, _ = extract(os.path.join(folder, "romfs"), shader_cache(data), say)
+    if not found:
+        warm_up(data)
+    if not translate_shaders(data):
+        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    if not list(shader_cache(data).glob("*.metal" if mp.HOST == "macos" else "*.spv")):
+        raise Stop(f"No shader was translated into {shader_cache(data)}: the lines above say why.")
+
+
 def warm_up(data):
     """Starts the game once with no window, a throwaway save folder and no sound, so that it
     meets the shaders of its first screens, which are then translated. Nothing is pressed."""
@@ -448,12 +465,14 @@ def prepare_switch(data, folder):
     if not (mp.run(switch_configure(decomp, folder)) and mp.run(["cmake", "--build", mp.PS4_BUILD])) \
             or not exe.exists():
         raise Stop("The build failed: the lines above say why.")
+    if mp.HOST != "macos" and mp.cache_value(mp.PS4_BUILD, "D3_VULKAN_INCLUDE").endswith("NOTFOUND"):
+        raise Stop("The build found no Vulkan headers, so the game would draw nothing. "
+                   + ("The release is incomplete: download it again." if IN_RELEASE else
+                      "Set D3_VULKAN_INCLUDE to a folder holding vulkan/vulkan.h, then set up again."))
     (mp.PS4_BUILD / SWITCH_MARK).write_text(folder + "\n")
 
-    progress.stage(0.92, 0.99, "Meeting and translating the game's first shaders")
-    warm_up(data)
-    if not translate_shaders(data):
-        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    progress.stage(0.92, 0.99, "Translating the game's shaders")
+    switch_shaders(data, folder)
     built.write_text(stamp([folder]))
     progress.stage(1.0, 1.0, "Ready to play")
 
@@ -737,7 +756,11 @@ def prepare(args):
         game = unpack_nup(game, data)
     switch = switch_copy(game, args.update)
     if switch:
-        return prepare_switch(data, switch)
+        prepare_switch(data, switch)
+        return switch
+    if args.android:
+        wrong_input("game", "The Android step needs a Switch copy (exefs/ and romfs/, or a .nup of it): Android "
+                            "runs the Switch build only (docs/ANDROID.md).")
     folders = copy_folders(args.game, args.update)
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
@@ -816,9 +839,17 @@ def main():
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")
+    ap.add_argument("--android", action="store_true",
+                    help="beta: after the setup, build the game for the Android device connected with USB and put "
+                         "it there with your copy's files and the translated shaders (tools/android_setup.py, "
+                         "docs/ANDROID.md); a Switch copy only")
+    ap.add_argument("--accept-android-licence", action="store_true",
+                    help="with --android: accept Google's licence for the Android SDK, which is shown first")
+    ap.add_argument("--android-device", help="with --android: the device's serial (adb devices), when several "
+                                             "are connected")
     args = ap.parse_args()
-    if not (args.prepare or args.shaders or args.check):
-        ap.error("only --prepare, --check and --shaders are handled here; NSD3Recomp.exe starts the game")
+    if not (args.prepare or args.shaders or args.check or args.android):
+        ap.error("only --prepare, --check, --shaders and --android are handled here; NSD3Recomp.exe starts the game")
     args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
     if args.shaders:
         data = pathlib.Path(args.data).resolve()
@@ -839,7 +870,12 @@ def main():
         return 0
     started = time.monotonic()
     try:
-        prepare(args)
+        switch = prepare(args)
+        if args.android:
+            from android_setup import Android
+            data = pathlib.Path(args.data).resolve()
+            use_data_folder(data)
+            Android(sys.modules[__name__], data, switch, args.android_device, args.accept_android_licence).all()
     except Stop as e:
         print(str(e), flush=True)
         return 1

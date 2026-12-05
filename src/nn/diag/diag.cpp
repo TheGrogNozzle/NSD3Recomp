@@ -4,7 +4,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
 #include <errno.h>
 #include <sys/random.h>
 #endif
@@ -90,7 +90,7 @@ namespace nn { namespace crypto {
 
 void GenerateCryptographicallyRandomBytes(void * buffer, unsigned long size)
 {
-#if defined(__linux__)
+#if defined(__linux__) && !defined(__ANDROID__)
     // glibc has arc4random_buf only from 2.36; the Linux release builds against 2.35
     // (tools/release/make_release_linux.py). getrandom reads the same kernel source.
     unsigned char * at = static_cast<unsigned char *>(buffer);

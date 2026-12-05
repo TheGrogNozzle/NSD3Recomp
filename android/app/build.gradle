@@ -1,0 +1,80 @@
+// The game's APK: SDL's Java activity (from the SDL source the CMake build downloaded) and the
+// native libraries the CMake builds made (gradle.properties: d3.nativeBuilds). Debug-signed
+// only. The APK holds code generated from your own game dump: keep it to yourself.
+plugins {
+    id 'com.android.application'
+}
+
+def nativeBuilds = (project.findProperty('d3.nativeBuilds') ?: '../build/android-x64').toString().split(',')
+        .collect { rootProject.file(it.trim()) }
+nativeBuilds.each { dir ->
+    if (!new File(dir, 'CMakeCache.txt').exists()) {
+        throw new GradleException("No CMake build in ${dir}: build it first (docs/ANDROID.md)")
+    }
+}
+def sdlSource = new File(nativeBuilds[0], 'sdl2-source.txt').text.trim()
+def stagedLibs = layout.buildDirectory.dir('d3-jniLibs')
+
+// Copies each build's libmain.so and libSDL2.so to jniLibs/<its ABI>/.
+def stageNativeLibs = tasks.register('stageNativeLibs') {
+    nativeBuilds.each { dir ->
+        inputs.file(new File(dir, 'libmain.so'))
+    }
+    outputs.dir(stagedLibs)
+    doLast {
+        def out = stagedLibs.get().asFile
+        project.delete(out)
+        nativeBuilds.each { dir ->
+            def abi = new File(dir, 'CMakeCache.txt').readLines().find { it.startsWith('ANDROID_ABI:') }?.split('=', 2)?.getAt(1)
+            if (!abi) {
+                throw new GradleException("${dir}: no ANDROID_ABI in its CMakeCache.txt")
+            }
+            def sdl = fileTree(dir) { include '**/libSDL2.so' }.files
+            if (sdl.isEmpty()) {
+                throw new GradleException("${dir}: no libSDL2.so")
+            }
+            project.copy {
+                from new File(dir, 'libmain.so')
+                from sdl.first()
+                into new File(out, abi)
+            }
+        }
+    }
+}
+
+android {
+    namespace 'com.nsd3recomp.game'
+    compileSdk 35
+    ndkVersion project.findProperty('d3.ndkVersion') ?: '28.2.13676358'
+
+    defaultConfig {
+        applicationId 'com.nsd3recomp.game'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1-android'
+    }
+    buildTypes {
+        debug {
+            debuggable true
+            jniDebuggable true
+        }
+    }
+    sourceSets {
+        main {
+            java.srcDirs += ["${sdlSource}/android-project/app/src/main/java"]
+            jniLibs.srcDirs = [stagedLibs]
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging false
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild') { dependsOn stageNativeLibs }
