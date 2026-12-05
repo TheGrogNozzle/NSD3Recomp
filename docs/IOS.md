@@ -162,9 +162,11 @@ those bars and the corners. They stay clear of the Dynamic Island and of the gam
 - Touches anywhere else do nothing.
 
 A tap on a d-pad button is one short press, however long the finger stays on the glass up
-to about half a second; held longer, it presses again and stays down, so the game's menus
-scroll. (The menus repeat a held direction after about a fifth of a second, so a plain tap
-often moved two places.) Every button stays down at least 80 ms, so a quick tap is not missed.
+to about 0.7 s; held longer, it presses again and stays down, so the game's menus scroll.
+(The menus repeat a held direction after about a fifth of a second, so a plain tap often
+moved two places.) The home indicator hides, but the system's edge gestures are not deferred:
+deferring them made iOS hold back the lift of a finger near the bottom edge, where the d-pad
+is, by up to a second, and a tap stepped twice. Every button stays down at least 80 ms, so a quick tap is not missed.
 
 ### Changing the layout
 

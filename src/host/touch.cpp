@@ -97,8 +97,9 @@ const Uint32 kDoubleTapMs = 300;
 // The game's menus repeat a held d-pad direction after about a fifth of a second, and a tap
 // on glass often lasts that long, so one tap moved two places. A d-pad button sends a short
 // press (kTapMs) for a tap; held past kHoldMs it presses again and stays down, so holding
-// still scrolls. Other buttons stay down for as long as they are touched.
-const Uint32 kTapMs = 80, kHoldMs = 450;
+// still scrolls. Other buttons stay down for as long as they are touched. kHoldMs leaves room
+// for a finger lift that the system reports a little late.
+const Uint32 kTapMs = 80, kHoldMs = 700;
 const float kMinR = 0.03f, kMaxR = 0.25f;
 
 struct Control {

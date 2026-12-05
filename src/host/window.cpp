@@ -892,10 +892,13 @@ void d3_window_create(void)
     const bool hidden = getenv("D3_WINDOW_HIDDEN") && atoi(getenv("D3_WINDOW_HIDDEN")) != 0;
 #if TARGET_OS_IPHONE
     // iOS: the whole screen, in landscape, at the display's own pixels; the home indicator
-    // hides until the screen is swiped from its edge twice (docs/IOS.md).
+    // hides ("1"). Not "2", which also defers the system's edge gestures: iOS then holds back
+    // touches near the screen's edges while it decides whether they are a swipe home, and the
+    // on-screen d-pad along the bottom saw its finger lift up to a second late (held that
+    // long, the game's menus stepped again).
     (void)hidden;
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
-    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1");
     g_window = SDL_CreateWindow("Diablo III", 0, 0, 0, 0,
                                 SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER);
 #else
