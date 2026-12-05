@@ -1,8 +1,10 @@
 # Android
 
-**Status: bring-up.** The game builds for Android (x86-64 for the Android Studio emulator,
-ARM64 for phones and tablets) and runs from a Switch copy only. See
-[What has been checked](#what-has-been-checked).
+**Status: beta** (since v0.4.8; testers report in
+[#41](https://github.com/loremipsum1077/NSD3Recomp/issues/41)). The game builds for Android
+(x86-64 for the Android Studio emulator, ARM64 for phones and tablets) and runs from a Switch
+copy only. No release holds an APK: the Windows release builds a personal one from your copy.
+See [What has been checked](#what-has-been-checked).
 
 Android runs the same program as Linux, built with the Android NDK into one shared library,
 `libmain.so`, inside a small app: SDL's Java activity (`android/`) loads SDL and the game and

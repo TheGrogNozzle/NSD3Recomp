@@ -2,7 +2,8 @@
 
 Goal: Diablo III 2.7.7 (the Switch's last update) playable offline on Windows, Linux, the
 Steam Deck and macOS (Apple silicon), built from the decompiled source, using data from the
-player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
+player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built on the player's
+own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
 ## Latest release: v0.4.9
@@ -118,7 +119,7 @@ Charge horse showed as rainbow squares and hid it; the mod now recolours only th
 ## Milestones
 
 Each milestone has one measurable exit test. A milestone is done when its test
-passes on a clean checkout, not before. Last reviewed 2026-12-04.
+passes on a clean checkout, not before. Last reviewed 2026-12-05.
 
 | # | Milestone | Exit test | State |
 |---|---|---|---|
@@ -130,8 +131,8 @@ passes on a clean checkout, not before. Last reviewed 2026-12-04.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.7 released |
-| 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware; the Linux setup in v0.4.2 and v0.4.3 is broken ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)), fixed on `dev` |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.9 released |
+| 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
 
@@ -239,12 +240,19 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
   Communication (`D3_MOD_LAN`, [LAN-COOP.md](LAN-COOP.md)); a Mac and a Windows PC have
   cleared a rift together, and the finding and joining messages' checks are fuzzed
   (`tools/test_ldn.cpp`). Still to do: a passphrase of the players' own, and a VPN
+- [x] Online servers (beta, v0.4.8, [#42](https://github.com/loremipsum1077/NSD3Recomp/issues/42)):
+  a server with no hero of its own, joined from **Network Settings** with its address and a
+  passcode, everything encrypted and relayed through it; the release's **Host Server**
+  builds and starts one and maps its ports with UPnP ([HOSTING.md](HOSTING.md)). Still to do:
+  joining from another network, rekeying, bans and invites
 - [x] Resolution and frame-rate options beyond the Switch's
 - [x] Mouse and keyboard alongside the controller (Mouse mod)
 - [x] Mods switched in the game, from a Mods menu on the pause menu (F8), and saved per save folder; the `Mods.command` page that chose them at build time is deprecated
 - [x] Mod settings as pages of the game's own Options menu, grouped by category (**Mods:
   Gameplay**, **Picture**, **World and events** and **Classes**, which opens a page for each
-  class), with **Restart now** and a safe start that undoes settings a failed start tried
+  class), with **Restart now** (**Save and close** on iOS and Android, which can't restart
+  an app) and a safe start that undoes settings a failed start tried
+- [x] Stick dead zone and sensitivity on **Options > Mods: Gameplay** (v0.4.9)
 - [x] More cheats: an experience multiplier and one-hit kills
   ([#25](https://github.com/loremipsum1077/NSD3Recomp/issues/25)); one-hit kills still to be
   tried on a boss with phases
@@ -255,6 +263,8 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
   extracted Switch copy, or a Switch copy kept as a `.nup`; none needs keys or decryption
 - [x] Installable from RecompLauncher (`recomplauncher.json`), from a PS4 or a Switch copy;
   tested with v0.4.3
+- [x] A setup window on Windows when the game isn't built yet, without RecompLauncher or a
+  command line (v0.4.8, [#35](https://github.com/loremipsum1077/NSD3Recomp/issues/35))
 - [x] The release workflow builds all three systems on every push to `dev`, and drafts a
   release for each `v*` tag
 - [ ] A full act played without a crash, recorded
@@ -268,10 +278,22 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
 - [ ] Linux on ARM64 and x86-64: builds, and the release sets up and draws the title through
   Mesa's software Vulkan in a container; not yet played on a GPU or a Steam Deck
   ([LINUX.md](LINUX.md)). The v0.4.2 and v0.4.3 Linux releases can't finish setting up
-  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)); fixed on `dev`
+  ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)); fixed in v0.4.4
 - [x] Windows x86-64 (llvm-mingw, `windows` preset)
 - [x] A graphics driver for each: Vulkan (`src/gfx/vulkan/`) on Windows and Linux, Metal on macOS
 - [ ] Remove assumptions found to be specific to ARM or macOS
+- [ ] Android (beta, [#41](https://github.com/loremipsum1077/NSD3Recomp/issues/41),
+  [ANDROID.md](ANDROID.md)): Switch copy only; the Windows release builds a personal APK and
+  installs it with the game files over USB (`NSD3Recomp.exe --android`). Reaches hero creation
+  in the Android Studio emulator. Still to do: a real phone, Linux and macOS hosts, and
+  RecompLauncher (asked upstream)
+- [ ] iOS and iPadOS (beta, sideload only, [#44](https://github.com/loremipsum1077/NSD3Recomp/issues/44),
+  [IOS.md](IOS.md)): Switch copy only, Metal renderer; `tools/ios_setup.py` builds, signs with
+  the player's Apple ID and installs from a Mac, and `--no-build` renews a free Apple ID's
+  7-day signing. Runs on an iPhone 18 Pro. Never on the App Store, and no release holds an app.
+  Still to do: other devices (BC fallback on GPUs without BC), sound, performance and heat
+- [x] On-screen touch controls for both, one shared implementation, with a layout editor
+  (v0.4.9)
 
 ## Not goals
 
@@ -284,6 +306,7 @@ Window mode and the mods' settings (`mods.txt`) are kept there too.
   as a code mod is open to contributors
   ([#24](https://github.com/loremipsum1077/NSD3Recomp/issues/24))
 - Opening NSP or XCI files, or handling keys: players extract their own copy
+- An App Store or Play Store app, or any prebuilt phone app: each player builds their own
 
 ## Open decisions
 
