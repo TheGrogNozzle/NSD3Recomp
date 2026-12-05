@@ -164,7 +164,9 @@ if(ANDROID)
     include(FetchContent)
     set(D3_SDL2_URL "https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz"
         CACHE STRING "SDL2 source archive for Android")
-    FetchContent_Declare(SDL2 URL "${D3_SDL2_URL}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    set(D3_SDL2_SHA256 "ac356ea55e8b9dd0b2d1fa27da40ef7e238267ccf9324704850d5d47375b48ea"
+        CACHE STRING "SHA-256 of D3_SDL2_URL")
+    FetchContent_Declare(SDL2 URL "${D3_SDL2_URL}" URL_HASH "SHA256=${D3_SDL2_SHA256}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
     set(SDL_SHARED ON CACHE BOOL "" FORCE)
     set(SDL_STATIC OFF CACHE BOOL "" FORCE)
     set(SDL_TEST OFF CACHE BOOL "" FORCE)

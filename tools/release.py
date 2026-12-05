@@ -737,7 +737,11 @@ def prepare(args):
         game = unpack_nup(game, data)
     switch = switch_copy(game, args.update)
     if switch:
-        return prepare_switch(data, switch)
+        prepare_switch(data, switch)
+        return switch
+    if args.android:
+        wrong_input("game", "The Android step needs a Switch copy (exefs/ and romfs/, or a .nup of it): Android "
+                            "runs the Switch build only (docs/ANDROID.md).")
     folders = copy_folders(args.game, args.update)
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
@@ -816,9 +820,17 @@ def main():
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")
+    ap.add_argument("--android", action="store_true",
+                    help="beta: after the setup, build the game for the Android device connected with USB and put "
+                         "it there with your copy's files and the translated shaders (tools/android_setup.py, "
+                         "docs/ANDROID.md); a Switch copy only")
+    ap.add_argument("--accept-android-licence", action="store_true",
+                    help="with --android: accept Google's licence for the Android SDK, which is shown first")
+    ap.add_argument("--android-device", help="with --android: the device's serial (adb devices), when several "
+                                             "are connected")
     args = ap.parse_args()
-    if not (args.prepare or args.shaders or args.check):
-        ap.error("only --prepare, --check and --shaders are handled here; NSD3Recomp.exe starts the game")
+    if not (args.prepare or args.shaders or args.check or args.android):
+        ap.error("only --prepare, --check, --shaders and --android are handled here; NSD3Recomp.exe starts the game")
     args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
     if args.shaders:
         data = pathlib.Path(args.data).resolve()
@@ -839,7 +851,12 @@ def main():
         return 0
     started = time.monotonic()
     try:
-        prepare(args)
+        switch = prepare(args)
+        if args.android:
+            from android_setup import Android
+            data = pathlib.Path(args.data).resolve()
+            use_data_folder(data)
+            Android(sys.modules[__name__], data, switch, args.android_device, args.accept_android_licence).all()
     except Stop as e:
         print(str(e), flush=True)
         return 1

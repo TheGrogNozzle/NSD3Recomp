@@ -15,6 +15,7 @@
 #include <SDL_system.h>
 #include <android/log.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -103,12 +104,58 @@ void ReadConfig(const std::string & path)
     fclose(f);
 }
 
+bool IsFolder(const std::string & path)
+{
+    struct stat st;
+    return stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+// Whether the folder holds any translated shader (<hash>.spv).
+bool HasShaders(const std::string & folder)
+{
+    DIR * dir = opendir(folder.c_str());
+    if (!dir)
+        return false;
+    bool found = false;
+    while (dirent * e = readdir(dir))
+    {
+        size_t n = strlen(e->d_name);
+        if (n > 4 && strcmp(e->d_name + n - 4, ".spv") == 0)
+        {
+            found = true;
+            break;
+        }
+    }
+    closedir(dir);
+    return found;
+}
+
+// What is missing from the device, said on screen: the PC puts it there (docs/ANDROID.md).
+bool CheckFiles(const std::string & base)
+{
+    const std::string game = getenv("D3_GAME_DIR"), shaders = getenv("D3_SHADER_CACHE");
+    std::string missing;
+    if (!IsFolder(game + "/romfs/CPKs"))
+        missing += "- the game's files (" + game + "/romfs)\n";
+    if (!HasShaders(shaders))
+        missing += "- the translated shaders (" + shaders + ")\n";
+    if (missing.empty())
+        return true;
+    fprintf(stderr, "android: missing:\n%s", missing.c_str());
+    const std::string text = "This device does not have:\n\n" + missing +
+        "\nConnect it to your PC with USB debugging on and run the PC setup's Android step "
+        "(NSD3Recomp.exe --android, see docs/ANDROID.md). It copies them into\n" + base + "\n\n"
+        "Nothing of the game is downloaded: it comes from your own copy.";
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Diablo III (NSD3Recomp)", text.c_str(), nullptr);
+    return false;
+}
+
 }  // namespace
 
 // The thread running SDL_main, where the window and input live (src/nn/oe/oe.cpp).
 extern "C" long d3_android_main_thread = 0;
 
-extern "C" void d3_android_prepare(void)
+extern "C" int d3_android_prepare(void)
 {
     d3_android_main_thread = gettid();
     const char * external = SDL_AndroidGetExternalStoragePath();
@@ -139,5 +186,6 @@ extern "C" void d3_android_prepare(void)
     }
     fprintf(stderr, "android: files in %s; game %s, save %s, shaders %s\n", base.c_str(), getenv("D3_GAME_DIR"),
             save.c_str(), getenv("D3_SHADER_CACHE"));
+    return CheckFiles(base) ? 1 : 0;
 }
 #endif

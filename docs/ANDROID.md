@@ -12,9 +12,47 @@ Vulkan 1.3.
 As everywhere, the game's files come from your own copy and nothing from the game goes into
 git. The APK holds code made from your own dump (`tools/extract_data.py`): keep it to yourself.
 
+## From the Windows release (beta)
+
+The release's setup can put the game on an Android phone or tablet connected to the PC with
+USB. It is a **beta**: it needs players to test it on their devices, and its option may change.
+It only uses your own Switch copy (the folder with `exefs/` and `romfs/`, or a `.nup` of it).
+
+1. On the device, turn on Developer options (Settings > About > tap Build number seven
+   times), then USB debugging in them. Connect it to the PC and allow the PC when it asks.
+2. From a command prompt in the release's folder:
+
+   ```
+   NSD3Recomp.exe --android --game=<your extracted Switch game, or its .nup>
+   ```
+
+It first does the usual setup for the PC (skipped when done), then:
+
+- downloads the Android tools into `recompdata\android\tools` (about 4 GB: a Java runtime
+  from Eclipse Temurin, Google's Android SDK command-line tools, and with them the NDK, CMake,
+  the platform and the build tools). They are not in the release, which does not grow for
+  players who don't use this. Google's licence for the SDK is shown first: type `y` to
+  accept it, or pass `--accept-android-licence` once you have read it. Without it nothing
+  is downloaded from Google;
+- builds the game for the device's processor (ARM64 on phones and tablets, x86-64 in the
+  emulator) and makes the APK, `recompdata\android\NSD3Recomp.apk`, signed with a key made on
+  your PC (`recompdata\android\key.jks`; keep it: a newer build signed with it installs over
+  the app and keeps the save);
+- installs it, and copies your copy's RomFS (about 17 GB) and the translated shaders onto
+  the device, then a `d3.cfg` with only comments. Run again, it copies only what changed.
+  Shaders the game met on the device and could not draw yet are brought back, translated on
+  the PC, and copied again.
+
+The APK holds code made from your own copy: keep it to yourself, don't share it. With several
+devices connected, choose one with `--android-device=<serial>` (`adb devices` lists them).
+The step runs `tools/android_setup.py` (through `tools/release.py --android`); on Linux and
+macOS, build by hand as below for now.
+
+If the app starts without its files (or shaders), it says what is missing and closes.
+
 ## What you need
 
-On the PC that builds (Windows, Linux or macOS):
+To build by hand, on the PC that builds (Windows, Linux or macOS):
 
 - Everything [BUILDING.md](BUILDING.md) lists for the Switch route: the decomp checkout with
   its generated bindings, your Switch dump (`exefs/main` is read at build time), Python 3.
@@ -43,7 +81,9 @@ gradle assembleDebug
 `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 The CMake build downloads SDL2's source (2.30.12) and bcdec (a BC texture decoder, see
-below); the Gradle project takes SDL's Java files from that same SDL download.
+below), each checked against its SHA-256; the Gradle project takes SDL's Java files from that
+same SDL download. The release's Android step makes the same APK without Gradle, with the
+SDK's own tools (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner`).
 
 ## Putting the game on the device
 
@@ -131,3 +171,12 @@ and the shader cache from the Windows build: the game starts in about 30 seconds
 intro video with sound, draws the title screen and takes input through the gamma screen to
 hero creation. The ARM64 build compiles and links but has not been run on a device yet, and
 the CPU BC decoding has not been exercised on a GPU without BC.
+
+The release's Android step was run from a checkout (`tools/release.py --android`) on Windows
+against that emulator, from an empty data folder and with the app uninstalled: it showed
+Google's licence and stopped without `--accept-android-licence`, then downloaded the tools,
+built for x86-64, made and installed the APK, copied the RomFS (16 GB, about 9 minutes) and
+the shaders, and the game started into its intro. Run again, it rebuilt nothing, copied
+nothing and the app kept its files. Started without the files, the app shows what is
+missing. `NSD3Recomp.exe --android` itself (the release's launcher) and a real phone over USB
+have not been tried yet.

@@ -5,6 +5,11 @@
 //   NSD3Recomp.exe --prepare --game=<extracted Switch game: exefs and romfs, or a .nup> [--data=<folder>]
 //       builds the game from the player's copy: runs tools/release.py with the release's
 //       Python, passing its output through, and exits with its exit code.
+//   NSD3Recomp.exe --android --game=<extracted Switch game, or a .nup> [--accept-android-licence]
+//                  [--android-device=<serial>] [--data=<folder>]
+//       beta: the same, then builds the game for the Android device connected with USB and
+//       puts it there with the copy's files and the translated shaders (tools/android_setup.py,
+//       docs/ANDROID.md). Google's licence for the Android tools is shown first.
 //   NSD3Recomp.exe --setup [--data=<folder>]
 //       the setup window (below): picks the player's folders, checks them, runs the setup step
 //       with a progress bar, and plays when the player presses Play.
@@ -1503,7 +1508,7 @@ int wmain(int argc, wchar_t ** argv)
     g_data[0] = 0;
     for (int i = 1; i < argc; i++)
     {
-        if (wcscmp(argv[i], L"--prepare") == 0)
+        if (wcscmp(argv[i], L"--prepare") == 0 || wcscmp(argv[i], L"--android") == 0)
         {
             prepare = 1;
         }
