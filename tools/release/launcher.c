@@ -1402,10 +1402,13 @@ static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
     _snwprintf(exe, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES && !GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", NULL, 0)
-        && SetupReady() && SetupWindow())
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES && !GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", NULL, 0))
     {
-        // Built in the setup window, and the player pressed Play.
+        // The setup window. Closed without Play (or not able to open, which it says): exit.
+        if (!SetupReady() || !SetupWindow())
+        {
+            return 1;
+        }
     }
     else if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES)
     {
