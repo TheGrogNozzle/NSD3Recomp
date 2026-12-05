@@ -13,6 +13,7 @@ The zip holds no game files and no built game. Inside its one top folder:
 
     NSD3Recomp.exe            the program players start (tools/release/launcher.c): its
                               --prepare step builds the game from their copy, otherwise it plays
+    Host Server.bat           hosts an online server (tools/release/host-server.bat, docs/HOSTING.md)
     recomplauncher.json       for RecompLauncher (recomplauncher.json at the top of the repo)
     README.txt, LICENSE.txt, THIRD-PARTY.txt
     release.txt               the version, and the commits of both repositories
@@ -309,6 +310,7 @@ def main():
                                        f"NSDiablo3Decomp {decomp_commit}\n")
     shutil.copy2(ROOT / "recomplauncher.json", stage / "recomplauncher.json")
     shutil.copy2(HERE / "README.txt", stage / "README.txt")
+    shutil.copy2(HERE / "host-server.bat", stage / "Host Server.bat")     # docs/HOSTING.md
     shutil.copy2(ROOT / "LICENSE", stage / "LICENSE.txt")
 
     lines = ["Third-party programs in toolchain/",

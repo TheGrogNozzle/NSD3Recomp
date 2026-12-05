@@ -15,96 +15,97 @@ addresses.
   the two cannot play together).
 - **A computer that stays on** while people play: Mac, Linux or Windows. The server uses
   a few percent of one processor core and no graphics card.
-- **The game already set up on that computer** (with the setup or RecompLauncher), so the
-  build tools and your converted game files are there.
+- **The game already set up on that computer** from a [release](../README.md#play-it), and
+  played once with a hero (the server copies your saves; see step 2).
 - **A router that lets the server in.** The server asks your router to open its ports by
   itself (UPnP, which most home routers have on). If yours does not, you forward two ports
   by hand. A connection behind carrier-grade NAT (some mobile and satellite providers)
   cannot be reached from outside either way; ask your provider for a public IPv4 address,
   or host on a rented server.
 
-## 1. Build the server copy
+## 1. Start Host Server
 
-The server is a separate build of the same source with `D3_HEADLESS_HOST=ON`, in its own
-build folder, so your normal copy is not touched. Use the same game data and the same mod
-build options as your players' copies.
+In the folder you unpacked the release into:
 
-On a Mac or Linux, in the NSD3Recomp folder, with `$DECOMP`, `$GAME` and `$PACK` set to the
-decomp, game and pack folders your own build uses (its `CMakeCache.txt` lists them as
-`D3_DECOMP_DIR`, `D3_GAME_DIR` and `D3_SNO_DIR`):
+| System | Start |
+|---|---|
+| Windows | double-click **Host Server.bat** |
+| macOS | double-click **Host Server.command** |
+| Linux | `./NSD3Recomp.sh --host` in a terminal |
 
-```sh
-cmake -S . -B build/server -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DD3_HEADLESS_HOST=ON -DD3_NO_SWITCH=ON -DD3_SIZE_HINTS= -DD3_MOD_LOOSE_FILES=1 \
-  -DD3_DECOMP_DIR="$DECOMP" -DD3_GAME_DIR="$GAME" -DD3_SNO_DIR="$PACK"
-cmake --build build/server --target d3
+The first time, it builds the server copy, which takes about as long as the game's own
+build did. It is a second build of the same game with no window and no sound, kept in
+`recompdata/build-server` next to the game's. It reads the game files your setup already
+converted, so it needs no extra copy of them: only its build folder, a few GB. (From a
+command line: `NSD3Recomp.exe --prepare --server`, or `./NSD3Recomp.sh --prepare --server`.)
+
+Then it asks for two things, once:
+
+- **The server's name**, which players see in their list of games.
+- **A passcode** of a few words. Anyone who has it can join, so share it only with the
+  people you want.
+
+Both are kept in `recompdata/server-save` (`server-name.txt` and `passcode.txt`). To change
+one, edit or delete its file and start Host Server again.
+
+The server then runs in that window. It shows its important lines (the rest go to
+`recompdata/logs/server.log`), and after a minute or so:
+
+```
+ldn: passcode required; traffic encrypted and relayed. Key fingerprint CWBN-FDEA-SAYT-FJ24
+ldn: hosting 'My Server' on port 41750
+ldn: router: opened TCP 41750 and UDP 41758 to 192.168.0.74; closed again when the server stops
+ldn: router: players add 203.0.113.7:41750#5d1c...e9
 ```
 
-For Switch data, leave out `-DD3_NO_SWITCH=ON -DD3_MOD_LOOSE_FILES=1 -DD3_SNO_DIR=...` and
-point `-DD3_GAME_DIR` at your Switch folder. On Windows, run the same commands from a
-command prompt with the build tools on the `PATH`, as [BUILDING.md](BUILDING.md) describes;
-the program is `build\server\d3.exe`.
+Write down the **fingerprint**, and the address in the last line.
 
-[HEADLESS-HOST.md](HEADLESS-HOST.md) has more on this build.
+On Windows, the first start asks whether `d3.exe` may use the network: allow it on
+**Private** and **Public** networks (players come from the internet). On a Mac, if it asks
+whether `d3` may accept incoming connections, choose **Allow**.
 
-## 2. Give the server a save folder
+To stop the server, press **Ctrl-C** or close its window. It closes the ports it opened on
+the router before it ends. Start it the same way next time.
 
-The server needs a save folder of its own. Never use the one you play with.
+The server makes its key the first time, `server-key.txt` in `recompdata/server-save`. Keep
+that file private, and keep it: it is how players' games know they reached your server and
+not someone pretending to be it. If you lose it, the server makes a new one and every player
+has to remove the server and add it again.
 
-1. Copy your save folder (where it is: [INSTALL.md](INSTALL.md#where-your-files-are)) to a
-   new folder, for example `server-save`.
-2. In the copy, the selected hero decides whether the game counts as **seasonal**. Pick a
-   hero of the kind your players use (play the copy once with the normal game to change it,
-   if needed). The hero leaves when the game starts, so all four places are free.
-3. Match your players' Mods choices that change items: **Season** (Mods, World page),
-   **Deckard Cain's gems** and **Kanai's Cube corruption**. They are in `mods.txt` in the
-   save folder. A player whose choices differ cannot see or enter the game
-   ([LAN-COOP.md](LAN-COOP.md#playing)).
+If you play through RecompLauncher, the game is in RecompLauncher's own data folder, not in
+`recompdata`. Start Host Server with `RECOMPLAUNCHER_DATA` set to that folder.
 
-## 3. Pick a passcode and start the server
+## 2. Match your players
 
-Choose a passcode of at least a few words. Anyone who has it can join, so share it only with
-the people you want.
+The server's save folder, `recompdata/server-save`, is a copy of your saves made the first
+time. Your own saves are never used by the server.
 
-On a Mac or Linux:
+- The hero selected in it decides whether the game counts as **seasonal**. Select a hero of
+  the kind your players use (in the normal game, before the first Host Server, or delete
+  `server-save` and start Host Server again to copy your saves afresh). The hero leaves
+  when the game starts, so all four places are free.
+- Its Mods choices that change items must match your players': **Season** (Mods, World
+  page), **Deckard Cain's gems** and **Kanai's Cube corruption**. They are copied from your
+  own, in `mods.txt`. A player whose choices differ cannot see or enter the game
+  ([LAN-COOP.md](LAN-COOP.md#playing)).
+- Everyone must play the same release, and the same kind of copy (PS4 or Switch data).
+
+## 3. From a source checkout
+
+Without a release, configure a second build with `D3_HEADLESS_HOST=ON` and the same settings
+as your game's build, then start it with the server settings:
 
 ```sh
+cmake -S . -B build/server -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DD3_HEADLESS_HOST=ON \
+  <the D3_ settings of your game's build>
+cmake --build build/server --target d3
 D3_SERVER_NO_HERO=1 D3_SERVER_CODE='three long words' D3_LDN_DATA_PORT=41758 \
   tools/run_headless_host.sh build/server/d3 /path/to/server-save "My Server"
 ```
 
-On Windows, in a command prompt in the NSD3Recomp folder:
-
-```bat
-tools\run_headless_host.bat build\server\d3.exe C:\path\to\server-save "My Server"
-```
-
-after setting the same three settings first:
-
-```bat
-set D3_SERVER_NO_HERO=1
-set D3_SERVER_CODE=three long words
-set D3_LDN_DATA_PORT=41758
-```
-
-The last argument is the name players see. The server writes its log to `server.log` in its
-save folder. After a minute or so it shows:
-
-```
-ldn: passcode required; traffic encrypted and relayed. Key fingerprint CWBN-FDEA-SAYT-FJ24
-ldn: players join with D3_ONLINE_SERVER=<this server's address>:41750#5d1c...e9 and D3_ONLINE_CODE=<the passcode>
-ldn: hosting 'My Server' on port 41750
-```
-
-Write down the **fingerprint** and the long **key** after `#`.
-
-On first start the server makes its key, `server-key.txt` in its save folder. Keep that file
-private and keep it: it is how players' games know they reached your server and not
-someone pretending to be it. If you lose it, the server makes a new one and every player has
-to remove the server and add it again.
-
-To stop the server, press Ctrl-C in its window (or close the window). Start it the same way
-next time.
+On Windows, set the same variables with `set`, then run
+`tools\run_headless_host.bat build\server\d3.exe C:\path\to\server-save "My Server"`.
+[HEADLESS-HOST.md](HEADLESS-HOST.md) has more on this build.
 
 ## 4. Check the ports are open
 
@@ -150,7 +151,7 @@ Allow the server through the computer's firewall too:
 
 Your players need two things:
 
-- **The address**: the one in the log's `router: players add ...` line. Without that line,
+- **The address**: the one in the `router: players add ...` line. Without that line,
   it is your public IP address (search "what is my IP" from the server's network) or a
   domain name that points to it, with the port and the key: `203.0.113.7:41750#5d1c...e9`. If your provider changes your IP address now and then, a
   free dynamic DNS name keeps the address the same.
@@ -196,5 +197,5 @@ and join again; **Local Communication** goes back to playing on your own network
   the game is disconnected; players type the new passcode when the game asks.
 - **New key**: delete `server-key.txt` from the server's save folder and restart. Every
   player then has to remove the server and add it again with the new key.
-- **Updating**: when you update the game, update the server's build too (run step 1's
-  `cmake --build` again), and players must be on the same release.
+- **Updating**: after you update the game, start Host Server: it builds the server again for
+  the new release. Players must be on the same release.

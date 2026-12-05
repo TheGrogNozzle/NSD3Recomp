@@ -37,6 +37,19 @@ build("ps4")), with everything it makes in the data folder: RecompLauncher's {da
     logs/      the game's output (NSD3Recomp.exe writes it)
     built.txt  written last: the release and the copy the game was built from
 
+With --server as well (`NSD3Recomp.exe --prepare --server`, after the game is built, or with
+the game's own arguments to build both), it also builds the copy that hosts an online server
+(docs/HOSTING.md): the same build with D3_HEADLESS_HOST on, no window and no sound, reading
+the same converted files. It adds
+
+    build-server/   that build; build-server/d3.exe is the server, built-server.txt its stamp
+    server-save/    the server's save folder, copied from saves/ the first time (its selected
+                    hero decides whether the game counts as seasonal; its mods.txt, which
+                    item mods are on)
+
+"Host Server.bat" (Windows), "Host Server.command" (macOS) and `./NSD3Recomp.sh --host`
+(Linux) start it.
+
 It follows RecompLauncher's rules for a setup step (its docs/DEVELOPERS.md, "prepare"): it asks
 nothing, prints `progress <0..1> <text>` lines, prints `wrong-input <id> <reason>` for a folder
 that is not the game, ends with the reason when it fails, and exits 0 when the game is built.
@@ -688,6 +701,72 @@ def prepare(args):
     progress.stage(1.0, 1.0, "Ready to play")
 
 
+SERVER_BUILD = "build-server"
+SERVER_SAVE = "server-save"
+# The game's build settings the server's build takes too: every D3_ setting but the ones that
+# make it the server, and the compiler.
+SERVER_OWN = {"D3_HEADLESS_HOST", "D3_DEDICATED_PROBE", "D3_SAVE_DIR"}
+SERVER_SHARED = {"CMAKE_BUILD_TYPE", "CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER", "Python3_EXECUTABLE",
+                 "CMAKE_OSX_ARCHITECTURES", "CMAKE_OSX_DEPLOYMENT_TARGET", "CMAKE_OSX_SYSROOT"}
+
+
+def server_configure(data):
+    """The server's configure command: the game's own settings (its CMakeCache.txt), with the
+    headless host on and the server's save folder."""
+    game_build = data / "build"
+    command = ["cmake", "-S", ROOT, "-B", data / SERVER_BUILD, "-G", "Ninja"]
+    for line in mp.cache_text(game_build).splitlines():
+        found = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):([A-Z]+)=(.*)$", line)
+        if not found or found[2] in ("INTERNAL", "STATIC", "UNINITIALIZED"):
+            continue
+        name, value = found[1], found[3]
+        if (name.startswith("D3_") and name not in SERVER_OWN) or name in SERVER_SHARED:
+            command.append(f"-D{name}={value}")
+    return command + ["-DD3_HEADLESS_HOST=ON", f"-DD3_SAVE_DIR={data / SERVER_SAVE}"]
+
+
+def server_save(data):
+    """The server's save folder: a copy of the player's, made once (never their own folder)."""
+    target = data / SERVER_SAVE
+    if target.exists():
+        return
+    source = data / "saves"
+    if not source.is_dir():
+        raise Stop(f"No saves in {source}: play the game once and make a hero, then set the server up again.")
+    say(f"Copying your saves to {target} for the server (your own saves are not used by it).")
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("loose", "*.log", "cache"))
+
+
+def prepare_server(data):
+    """The server's build, beside the game's (docs/HOSTING.md)."""
+    built = data / "built.txt"
+    game_exe = data / "build" / mp.EXE
+    if not (built.exists() and game_exe.exists() and mp.cache_text(data / "build")):
+        raise Stop("Set the game up first, then set up the server.")
+    server = data / SERVER_BUILD
+    stamp_file = data / "built-server.txt"
+    wanted = built.read_text()
+    server_save(data)
+    if stamp_file.exists() and (server / mp.EXE).exists() and stamp_file.read_text() == wanted:
+        progress.stage(1.0, 1.0, "The server is already built")
+        return
+    check_tools(switch=(data / "build" / SWITCH_MARK).exists())
+    if stamp_file.exists():
+        stamp_file.unlink()
+    mark = server / ".release"
+    if server.exists() and not (mark.exists() and mark.read_text() == wanted):
+        say(f"A new release or copy: building the server afresh in {server}.")
+        shutil.rmtree(server)
+    server.mkdir(parents=True, exist_ok=True)
+    mark.write_text(wanted)
+    progress.stage(0.0, 0.99, "Building the server")
+    if not (mp.run(server_configure(data)) and mp.run(["cmake", "--build", server, "--target", "d3"])) \
+            or not (server / mp.EXE).exists():
+        raise Stop("The server's build failed: the lines above say why.")
+    stamp_file.write_text(wanted)
+    progress.stage(1.0, 1.0, "The server is ready: start it with Host Server (docs/HOSTING.md)")
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
@@ -701,6 +780,9 @@ def main():
                                    "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/), "
                                    "or a .nup holding it")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
+    ap.add_argument("--server", action="store_true",
+                    help="with --prepare: also build the copy that hosts an online server (docs/HOSTING.md); "
+                         "without --game, the game must be built already")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")
     args = ap.parse_args()
@@ -715,7 +797,10 @@ def main():
         return 0 if translate_shaders(data) else 1
     started = time.monotonic()
     try:
-        prepare(args)
+        if args.game or not args.server:
+            prepare(args)
+        if args.server:
+            prepare_server(pathlib.Path(args.data).resolve())
     except Stop as e:
         print(str(e), flush=True)
         return 1

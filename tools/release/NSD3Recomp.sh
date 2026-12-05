@@ -12,6 +12,14 @@
 #       the same, asking for the folders it is not given (a folder picker on a desktop, else a
 #       question in the terminal) and showing its progress in a window. Without --game it reuses
 #       the folders of the last setup when there was one.
+#   ./NSD3Recomp.sh --prepare --server [--data=<folder>]
+#       also builds the copy that hosts an online server (docs/HOSTING.md), once the game is
+#       built (with --game, both).
+#   ./NSD3Recomp.sh --host [--data=<folder>]
+#       hosts an online server: builds it first if needed, asks for its name and passcode the
+#       first time (kept in <data>/server-save), and runs it in this terminal until Ctrl-C.
+#       Its output is in <data>/logs/server.log; the lines that matter are shown here.
+#       (On macOS, "Host Server.command" runs this in Terminal.)
 #   ./NSD3Recomp.sh [--data=<folder>] [arguments for the game]
 #       plays: starts <data>/build/d3 with its folders set from <data> and its output in
 #       <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log). When the game is not
@@ -26,11 +34,13 @@ script=$here/src/recomp/tools/release.py
 title="Diablo III (NSD3Recomp)"
 export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
 
-mode=play data= game= update=
+mode=play data= game= update= server=
 for arg in "$@"; do
     case $arg in
         --prepare) mode=prepare ;;
         --setup) mode=setup ;;
+        --host) mode=host ;;
+        --server) server=1 ;;
         --data=*) data=${arg#--data=} ;;
         --game=*) game=${arg#--game=} ;;
         --update=*) update=${arg#--update=} ;;
@@ -268,12 +278,84 @@ ${hint:-}" || true
     exec "$exe" "$@" >>"$data/logs/d3.log" 2>&1
 }
 
+# --- hosting an online server (docs/HOSTING.md) --------------------------------------------
+
+# ask QUESTION -> the answer on stdout (empty when there is no one to ask)
+ask() {
+    [ -t 0 ] && [ -t 2 ] || return 1    # (its own output is the answer, not the terminal)
+    printf '%s ' "$1" >&2
+    IFS= read -r answer || return 1
+    printf '%s\n' "$answer"
+}
+
+host() {
+    exe=$data/build-server/d3
+    if [ ! -x "$exe" ] || [ ! -f "$data/built-server.txt" ]; then
+        if ! built; then
+            setup || return 1
+        fi
+        echo "Building the server (once; it takes about as long as the game's build)."
+        prepare --server || { message error "The server's build stopped: the lines above say why." || true; return 1; }
+    fi
+    save=$data/server-save
+    mkdir -p "$save"
+    if [ ! -s "$save/server-name.txt" ]; then
+        name=$(ask "The server's name, as players' lists show it [Diablo Server]:") || name=
+        [ -n "$name" ] || name="Diablo Server"
+        printf '%s\n' "$name" >"$save/server-name.txt"
+    fi
+    if [ ! -s "$save/passcode.txt" ]; then
+        code=
+        while [ -z "$code" ]; do
+            code=$(ask "Choose a passcode players must type to join (a few words; share it only with them):") || {
+                message error "Host from a terminal the first time, to choose the passcode: ./NSD3Recomp.sh --host" || true
+                return 1
+            }
+        done
+        (umask 077; printf '%s\n' "$code" >"$save/passcode.txt")
+    fi
+    D3_PLAYER_NAME=$(sed -n 1p "$save/server-name.txt")
+    D3_SERVER_CODE=$(sed -n 1p "$save/passcode.txt")
+    export D3_PLAYER_NAME D3_SERVER_CODE
+    export D3_SERVER_NO_HERO=1 D3_SAVE_DIR="$save"
+    [ -n "$D3_LDN_DATA_PORT" ] || export D3_LDN_DATA_PORT=41758
+    default D3_GAME_DIR work/game
+    default D3_SNO_DIR pack
+    mkdir -p "$data/logs"
+    log=$data/logs/server.log
+    [ -f "$log" ] && mv -f "$log" "$data/logs/server-1.log"
+    : >"$log"
+    echo "Hosting '$D3_PLAYER_NAME'. The passcode and name are in $save (passcode.txt, server-name.txt):"
+    echo "change them there, then start the server again. Ctrl-C stops it. Its full output: $log"
+    echo
+    cd "$data" || return 1
+    "$exe" >>"$log" 2>&1 &
+    pid=$!
+    # Ctrl-C reaches the server too; a stop asked for another way is passed on to it. Either
+    # way it closes the router's ports before it ends.
+    trap 'kill -TERM "$pid" 2>/dev/null' INT TERM HUP
+    { tail -n +1 -f "$log" 2>/dev/null & echo $! >"$data/logs/.server-tail"; wait; } |
+        grep --line-buffered -E '^(ldn|server|online):' &
+    while kill -0 "$pid" 2>/dev/null; do
+        wait "$pid"
+    done
+    sleep 1
+    kill "$(cat "$data/logs/.server-tail" 2>/dev/null)" 2>/dev/null
+    rm -f "$data/logs/.server-tail"
+    echo
+    echo "The server stopped."
+}
+
 case $mode in
     prepare)
         set --
         [ -n "$game" ] && set -- "$@" --game="$game"
         [ -n "$update" ] && set -- "$@" --update="$update"
+        [ -n "$server" ] && set -- "$@" --server
         prepare "$@"
+        ;;
+    host)
+        host
         ;;
     setup)
         setup
