@@ -731,7 +731,7 @@ PROFILE = "44330000000000000000000000000001"   # the one local user's save folde
 def has_hero(saves):
     """A profile that has played: its prefs (licence accepted, the hero selected) and a hero."""
     profile = saves / PROFILE
-    return (profile / "prefs.dat").is_file() and any(p.is_file() and p.name != "prefs.dat" for p in profile.iterdir())
+    return (profile / "prefs.dat").is_file() and any((profile / "heroes").glob("*.dat"))
 
 
 def server_save(data):
@@ -746,7 +746,8 @@ def server_save(data):
         raise Stop("The server copies your saves, and they have no hero yet: play the game once and make a hero "
                    "(of the kind your friends play, seasonal or not), then start Host Server again.")
     say(f"Copying your saves to {target} for the server (your own saves are not used by it).")
-    shutil.copytree(source, target, ignore=shutil.ignore_patterns("loose", "*.log", "cache"), dirs_exist_ok=True)
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("loose", "*.log", "cache", "servers.txt", "online-servers.txt", "player-key.txt"),
+                    dirs_exist_ok=True)   # not the servers this player joins, or its own key
 
 
 def prepare_server(data):
