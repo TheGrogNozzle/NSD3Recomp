@@ -66,6 +66,9 @@ free space: about 45 GB for a PS4 copy, 2 GB for a Switch folder, 18 GB for a `.
 - Hero names typed on the keyboard.
 - Up to four players on one computer: local co-op and PvP.
 - [LAN play](docs/LAN-COOP.md): play together on different computers on one network or VPN.
+- [Online servers](docs/HOSTING.md): host a server that friends join over the internet with
+  a passcode, picked in the game's Network Settings. Traffic is encrypted and goes through
+  the server, so players never see each other's addresses.
 - Set up from a PS4 copy, an extracted Switch copy or a `.nup`, through RecompLauncher or
   a release.
 

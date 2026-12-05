@@ -92,7 +92,8 @@ The party counts as seasonal or not from the hero selected in the server's save 
 although that hero leaves: select a hero of the kind the players use.
 
 To play it over the internet, with the server relaying all traffic so that players never see
-each other's addresses, see [ONLINE.md](ONLINE.md).
+each other's addresses, follow [HOSTING.md](HOSTING.md) (the reference is
+[ONLINE.md](ONLINE.md)).
 
 Not done yet: a run of hours; the `server:` trace lines
 for joins are debugging output and will be removed.

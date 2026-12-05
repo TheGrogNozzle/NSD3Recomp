@@ -15,7 +15,8 @@ over the internet. Players type the server's address and its passcode:
   another player's traffic, live or recorded.
 
 This is steps 1 to 3 of the plan for issue #17: players pick the server in the game's
-Network Settings, or with settings.
+Network Settings, or with settings. **To host a server, follow [HOSTING.md](HOSTING.md)**;
+this page is the reference and the design.
 
 ## Running the server
 
