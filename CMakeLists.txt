@@ -3,6 +3,9 @@ project(NSD3Recomp LANGUAGES C CXX)
 if(APPLE)
     enable_language(OBJCXX)   # the Metal driver (src/gfx/metal/nvn_metal.mm)
 endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    enable_language(OBJC)     # SDL's UIKit code (.m), built here for iOS; else compiled as Objective-C++
+endif()
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,8 +42,16 @@ endif()
 # below): a Windows program's symbols are never shared with the system's DLLs.
 # On Android the NDK's own libc++ is linked statically (ANDROID_STL=c++_static, the
 # android-* presets), and libmain.so exports only SDL_main (cmake/android_exports.map).
+# iOS and the iOS Simulator have no such LLVM installation: tools/ios_setup.py builds libc++
+# and libc++abi from LLVM's source for the iOS SDK (docs/IOS.md) into build/ios-deps/.
 if(WIN32 OR ANDROID)
     set(D3_LIBCXX_LIB "")
+elseif(IOS)
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(_libcxx_root "${PROJECT_SOURCE_DIR}/build/ios-deps/libcxx-iossim")
+    else()
+        set(_libcxx_root "${PROJECT_SOURCE_DIR}/build/ios-deps/libcxx-ios")
+    endif()
 elseif(APPLE)
     set(_libcxx_root "/opt/homebrew/opt/llvm")
 else()
@@ -63,6 +74,10 @@ foreach(_dir "${D3_LIBCXX_ROOT}/lib/c++" "${D3_LIBCXX_ROOT}/lib" ${_libcxx_targe
         set(D3_LIBCXX_LIB "${_dir}")
     endif()
 endforeach()
+if(NOT D3_LIBCXX_LIB AND IOS)
+    message(FATAL_ERROR "No static libc++ for iOS in ${D3_LIBCXX_ROOT}. Build it with "
+        "python3 tools/ios_setup.py --libcxx-only (docs/IOS.md) or set D3_LIBCXX_ROOT.")
+endif()
 if(NOT D3_LIBCXX_LIB)
     message(FATAL_ERROR "No static libc++ in ${D3_LIBCXX_ROOT}. Install LLVM's libc++ (macOS: brew install llvm; "
         "Ubuntu: apt install libc++-18-dev libc++abi-18-dev) or set D3_LIBCXX_ROOT.")
@@ -84,6 +99,12 @@ if(ANDROID)
     foreach(_flags CMAKE_C_FLAGS CMAKE_CXX_FLAGS)
         string(REPLACE "-D_FORTIFY_SOURCE=2" "" ${_flags} "${${_flags}}")
     endforeach()
+endif()
+
+# iOS and iPadOS (the ios-sim and ios-arm64 presets, docs/IOS.md): an app bundle drawing with
+# the Metal renderer, its files in the app's Documents folder (src/host/ios.mm).
+if(IOS)
+    add_compile_definitions(D3_IOS=1)
 endif()
 
 option(D3_NO_SWITCH "Build offline from desktop v1 inputs, without the Switch executable or RomFS" OFF)
@@ -142,6 +163,8 @@ if(D3_DEDICATED_PROBE)
 elseif(D3_HEADLESS_HOST)
     message(STATUS "Renderer: none (headless LAN host)")
     list(APPEND D3_PLATFORM_SOURCES src/gfx/headless/nvn_headless.cpp)
+elseif(IOS)
+    list(APPEND D3_PLATFORM_SOURCES src/gfx/metal/nvn_metal.mm src/host/ios.mm)
 elseif(APPLE AND NOT D3_MAC_VULKAN)
     list(APPEND D3_PLATFORM_SOURCES src/gfx/metal/nvn_metal.mm)
 elseif(D3_VULKAN_INCLUDE)
@@ -172,18 +195,27 @@ endif()
 # Window and input. SDL2 must be installed (on macOS: Homebrew's sdl2). For Android it is
 # built here from SDL's source, downloaded at configure time, as the shared library
 # libSDL2.so that SDL's Java activity loads; the Gradle project (android/) takes SDL's Java
-# files from the same download.
-if(ANDROID)
+# files from the same download. For iOS it is built here the same way, as a static library
+# with SDL2main, whose UIKit start-up calls the game's SDL_main.
+if(ANDROID OR IOS)
     include(FetchContent)
     set(D3_SDL2_URL "https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz"
         CACHE STRING "SDL2 source archive for Android")
     set(D3_SDL2_SHA256 "ac356ea55e8b9dd0b2d1fa27da40ef7e238267ccf9324704850d5d47375b48ea"
         CACHE STRING "SHA-256 of D3_SDL2_URL")
     FetchContent_Declare(SDL2 URL "${D3_SDL2_URL}" URL_HASH "SHA256=${D3_SDL2_SHA256}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
-    set(SDL_SHARED ON CACHE BOOL "" FORCE)
-    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    if(IOS)
+        set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+        set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    else()
+        set(SDL_SHARED ON CACHE BOOL "" FORCE)
+        set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    endif()
     set(SDL_TEST OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(SDL2)
+    if(IOS AND NOT TARGET SDL2::SDL2)
+        add_library(SDL2::SDL2 ALIAS SDL2-static)
+    endif()
     # Where the Gradle project finds SDL's Java files (android/app/build.gradle).
     file(WRITE "${CMAKE_BINARY_DIR}/sdl2-source.txt" "${sdl2_SOURCE_DIR}")
 else()
@@ -437,6 +469,14 @@ else()
 set(_d3_sound_target)
 if(CMAKE_C_COMPILER_TARGET)
     set(_d3_sound_target "--target=${CMAKE_C_COMPILER_TARGET}")
+elseif(IOS)
+    # CMake passes the iOS target as -arch, -isysroot and a minimum version, not --target.
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(_d3_sound_target "--target=arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}-simulator")
+    else()
+        set(_d3_sound_target "--target=arm64-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    endif()
+    list(APPEND _d3_sound_target -isysroot "${CMAKE_OSX_SYSROOT}")
 endif()
 add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
     COMMAND "${CMAKE_C_COMPILER}" ${_d3_sound_target} -r -nostdlib -o "${D3_SOUND_OBJECT}" $<TARGET_OBJECTS:d3_sound>
@@ -456,11 +496,11 @@ endif()
 
 # The program: host entry point + game + middleware + platform layer + gap-fillers
 # + the selected data profile. Without a profile, only the data check is defined.
-if(NOT ANDROID)
+if(NOT ANDROID AND NOT IOS)
 add_executable(d3_check src/host/main.cpp)
 target_compile_definitions(d3_check PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}")
 endif()
-if(ANDROID)
+if(ANDROID OR IOS)
 elseif(WIN32)
     target_link_options(d3_check PRIVATE -static)
 elseif(NOT APPLE)
@@ -483,6 +523,18 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
         # libmain.so, beside libSDL2.so in the APK (android/).
         add_library(d3 SHARED ${_d3_parts})
         set_target_properties(d3 PROPERTIES OUTPUT_NAME main)
+    elseif(IOS)
+        # D3.app: the program and cmake/ios/Info.plist.in. Nothing of the game goes into the
+        # bundle; its files are copied into the app's Documents folder (tools/ios_setup.py).
+        add_executable(d3 MACOSX_BUNDLE ${_d3_parts})
+        set(D3_IOS_BUNDLE_ID "com.nsd3recomp.game" CACHE STRING "iOS app bundle identifier")
+        set_target_properties(d3 PROPERTIES
+            OUTPUT_NAME D3
+            MACOSX_BUNDLE_INFO_PLIST "${PROJECT_SOURCE_DIR}/cmake/ios/Info.plist.in"
+            MACOSX_BUNDLE_GUI_IDENTIFIER "${D3_IOS_BUNDLE_ID}"
+            MACOSX_BUNDLE_BUNDLE_NAME "Diablo III"
+            MACOSX_BUNDLE_BUNDLE_VERSION "1"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1")
     else()
         add_executable(d3 ${_d3_parts})
     endif()
@@ -523,6 +575,14 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
             # A console program, so Ctrl-C and closing its window reach it (and it closes the
             # router's ports first). Last on the line, after SDL2's -mwindows.
             target_link_libraries(d3 PRIVATE -Wl,--subsystem,console)
+        endif()
+    elseif(IOS)
+        # main is SDL2main's, which starts UIKit and calls the game's SDL_main.
+        target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
+        target_link_libraries(d3 PRIVATE SDL2::SDL2main SDL2::SDL2 "-framework Metal" "-framework QuartzCore"
+            "-framework Foundation" "-framework UIKit" "-framework ImageIO" "-framework CoreGraphics")
+        if(NOT CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+            target_link_libraries(d3 PRIVATE "-framework MetalFX")   # not in the Simulator's SDK
         endif()
     elseif(APPLE)
         target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")

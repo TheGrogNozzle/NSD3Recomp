@@ -27,11 +27,21 @@
 
 #include <unordered_map>
 #include <vector>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>    // iOS and iPadOS (docs/IOS.md)
+#else
 #import <AppKit/AppKit.h>
+#endif
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
+// The iOS Simulator's SDK has no MetalFX: there the "upscale" filter falls back to the
+// present pass's plain stretch.
+#if __has_include(<MetalFX/MetalFX.h>)
 #import <MetalFX/MetalFX.h>
+#define D3_METALFX 1
+#endif
 #include <atomic>
 #include <math.h>
 #include <mutex>
@@ -49,6 +59,18 @@
 extern "C" void d3_fit_picture(int pictureWidth, int pictureHeight, int width, int height, int * x, int * y, int * w, int * h);
 
 namespace {
+
+// The display's vsync switch. iOS has none: its layer always presents in step with the
+// display (CADisplayLink paces it), so vsync reads as on there and cannot be turned off.
+#if TARGET_OS_IPHONE
+inline BOOL LayerSync(CAMetalLayer *) { return YES; }
+inline void SetLayerSync(CAMetalLayer *, BOOL) {}
+inline long DisplayMaxFps() { return static_cast<long>([UIScreen mainScreen].maximumFramesPerSecond); }
+#else
+inline BOOL LayerSync(CAMetalLayer * layer) { return layer.displaySyncEnabled; }
+inline void SetLayerSync(CAMetalLayer * layer, BOOL on) { layer.displaySyncEnabled = on; }
+inline long DisplayMaxFps() { return static_cast<long>([NSScreen mainScreen].maximumFramesPerSecond); }
+#endif
 
 // ---- statistics (D3_METAL_STATS=1) ----
 
@@ -2624,8 +2646,10 @@ void SceneFilters(const D3SceneFilters & f)
 // to the window's size by Apple's spatial upscaler instead of the present pass's bilinear
 // stretch. Only when the window is larger than the picture.
 std::atomic<int> g_upscale;
+#if D3_METALFX
 id<MTLFXSpatialScaler> g_scaler;
 id<MTLTexture> g_upscaled;
+#endif
 
 id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger height)
 {
@@ -2633,6 +2657,11 @@ id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger heig
     {
         return source;
     }
+#if !D3_METALFX
+    fprintf(stderr, "filters: MetalFX upscaling is not available here\n");
+    g_upscale = 0;
+    return source;
+#else
     if (!g_scaler || g_scaler.inputWidth != source.width || g_scaler.inputHeight != source.height ||
         g_scaler.outputWidth != width || g_scaler.outputHeight != height || g_scaler.colorTextureFormat != source.pixelFormat)
     {
@@ -2664,6 +2693,7 @@ id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger heig
     g_scaler.inputContentHeight = source.height;
     [g_scaler encodeToCommandBuffer:Commands()];
     return g_upscaled;
+#endif
 }
 
 // ---- presenting ----
@@ -3049,11 +3079,11 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             [pass setRenderPipelineState:g_presentPipeline];
             [pass setFragmentTexture:shown atIndex:0];
             // The vsync setting can change while the game runs.
-            static BOOL s_bSync = g_layer.displaySyncEnabled;
+            static BOOL s_bSync = LayerSync(g_layer);
             if ((d3_vsync() ? YES : NO) != s_bSync)
             {
                 s_bSync = d3_vsync() ? YES : NO;
-                g_layer.displaySyncEnabled = s_bSync;
+                SetLayerSync(g_layer, s_bSync);
                 fprintf(stderr, "metal: vsync %s\n", s_bSync ? "on" : "off");
             }
             FpsOverlay overlay = {};
@@ -3232,9 +3262,9 @@ extern "C" int d3_nvn_metal_start(void)
         g_layer.framebufferOnly = getenv("D3_SCREENSHOT_WINDOW") ? NO : YES;  // the window's image can be read back
         // Presenting is paced by d3_present_pace (nvn_null.cpp), as the Switch's display does,
         // or with vsync on by the display itself.
-        g_layer.displaySyncEnabled = d3_vsync() ? YES : NO;
+        SetLayerSync(g_layer, d3_vsync() ? YES : NO);
         fprintf(stderr, "metal: vsync %s; the display refreshes up to %ld times a second\n", d3_vsync() ? "on" : "off",
-                static_cast<long>([NSScreen mainScreen].maximumFramesPerSecond));
+                DisplayMaxFps());
 
         NSError * error = nil;
         id<MTLLibrary> library = [g_device newLibraryWithSource:@(kPresentSource) options:nil error:&error];

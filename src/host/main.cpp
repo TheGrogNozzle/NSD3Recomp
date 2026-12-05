@@ -13,6 +13,11 @@
 #include <SDL_main.h>
 extern "C" int d3_android_prepare(void);   // src/host/android.cpp
 #endif
+#ifdef D3_IOS
+// SDL's UIKit start-up (SDL2main) runs the app and calls SDL_main, which this makes of main.
+#include <SDL_main.h>
+extern "C" int d3_ios_prepare(void);       // src/host/ios.mm
+#endif
 #ifdef D3_NO_SWITCH
 #include <fstream>
 #include <string>
@@ -197,6 +202,11 @@ int main(int argc, char ** argv)
     // Settings from d3.cfg, folders and the log, before anything reads them; false when the
     // game's files are not on the device yet (the player has been told).
     if (!d3_android_prepare())
+        return 0;
+#endif
+#ifdef D3_IOS
+    // The same from the app's Documents folder (src/host/ios.mm).
+    if (!d3_ios_prepare())
         return 0;
 #endif
 #ifdef D3_DEDICATED_PROBE

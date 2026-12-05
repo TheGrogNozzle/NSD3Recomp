@@ -21,6 +21,9 @@
 #include "window.h"
 
 #include <SDL.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 #include <ctype.h>
 #include <pthread.h>
@@ -836,9 +839,19 @@ void d3_window_create(void)
     // D3_WINDOW_HIDDEN=1 keeps the window off the screen (tests that drive the game with
     // D3_INPUT_FILE and read its screenshots).
     const bool hidden = getenv("D3_WINDOW_HIDDEN") && atoi(getenv("D3_WINDOW_HIDDEN")) != 0;
+#if TARGET_OS_IPHONE
+    // iOS: the whole screen, in landscape, at the display's own pixels; the home indicator
+    // hides until the screen is swiped from its edge twice (docs/IOS.md).
+    (void)hidden;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "2");
+    g_window = SDL_CreateWindow("Diablo III", 0, 0, 0, 0,
+                                SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER);
+#else
     g_window = SDL_CreateWindow("Diablo III", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER |
                                     (hidden ? SDL_WINDOW_HIDDEN : StartFullScreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+#endif
     if (!g_window)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
