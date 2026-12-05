@@ -161,6 +161,16 @@ if(D3_HEADLESS_HOST)
 endif()
 
 if(D3_HEADLESS_HOST)
+    # Nobody answers the offer to get a missing language's files, and while it is up the start
+    # screen signs in again and again: a server never makes it (seen on Windows with a PS4 copy
+    # holding English only).
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    bool bPrompt = false;
+    XLocale eXLocale]=] [=[    if (getenv("D3_HEADLESS"))
+    {
+        return false;
+    }
+    bool bPrompt = false;
+    XLocale eXLocale]=])
     # D3_SERVER_NO_HERO=1 (experimental): when the party's host starts the game, start only its
     # server, networked, as Blizzard's game servers ran (GAME_PARTS_BATTLENET_NETWORK), instead
     # of a client and server for the host's hero. Guests still reach it through the host's

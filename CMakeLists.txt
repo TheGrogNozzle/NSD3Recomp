@@ -435,6 +435,11 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
         target_link_options(d3 PRIVATE -Wl,--error-limit=0)
         add_custom_command(TARGET d3 POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:d3>)
+        if(D3_HEADLESS_HOST)
+            # A console program, so Ctrl-C and closing its window reach it (and it closes the
+            # router's ports first). Last on the line, after SDL2's -mwindows.
+            target_link_libraries(d3 PRIVATE -Wl,--subsystem,console)
+        endif()
     elseif(APPLE)
         target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
         target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"

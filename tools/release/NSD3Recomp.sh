@@ -324,24 +324,16 @@ host() {
     mkdir -p "$data/logs"
     log=$data/logs/server.log
     [ -f "$log" ] && mv -f "$log" "$data/logs/server-1.log"
-    : >"$log"
     echo "Hosting '$D3_PLAYER_NAME'. The passcode and name are in $save (passcode.txt, server-name.txt):"
     echo "change them there, then start the server again. Ctrl-C stops it. Its full output: $log"
     echo
     cd "$data" || return 1
-    "$exe" >>"$log" 2>&1 &
-    pid=$!
-    # Ctrl-C reaches the server too; a stop asked for another way is passed on to it. Either
-    # way it closes the router's ports before it ends.
-    trap 'kill -TERM "$pid" 2>/dev/null' INT TERM HUP
-    { tail -n +1 -f "$log" 2>/dev/null & echo $! >"$data/logs/.server-tail"; wait; } |
-        grep --line-buffered -E '^(ldn|server|online):' &
-    while kill -0 "$pid" 2>/dev/null; do
-        wait "$pid"
-    done
-    sleep 1
-    kill "$(cat "$data/logs/.server-tail" 2>/dev/null)" 2>/dev/null
-    rm -f "$data/logs/.server-tail"
+    # The server writes everything to the log and shows the lines that matter here itself
+    # (D3_SERVER_LOG). Ctrl-C stops it, and it closes the router's ports first; this script
+    # waits for it rather than stopping with it.
+    trap ':' INT
+    D3_SERVER_LOG=$log "$exe"
+    trap - INT
     echo
     echo "The server stopped."
 }

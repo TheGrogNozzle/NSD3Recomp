@@ -4,8 +4,8 @@ rem Host Server.bat: hosts an online server from the Windows release (docs/HOSTI
 rem Double-click it. The first time it builds the server (NSD3Recomp.exe --prepare --server)
 rem and asks for the server's name and passcode, kept in recompdata\server-save. The server
 rem runs in this window until Ctrl-C or the window is closed; it then closes the ports it
-rem opened on the router. Its output is in recompdata\logs\server.log; the lines that matter
-rem are shown here.
+rem opened on the router. Its output is in recompdata\logs\server.log; the server shows the
+rem lines that matter here.
 setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
 set "DATA=%~dp0recompdata"
@@ -57,19 +57,18 @@ if not defined D3_GAME_DIR set "D3_GAME_DIR=%DATA%\work\game"
 if not defined D3_SNO_DIR set "D3_SNO_DIR=%DATA%\pack"
 
 if not exist "%DATA%\logs" mkdir "%DATA%\logs"
-set "LOG=%DATA%\logs\server.log"
-if exist "%LOG%" move /y "%LOG%" "%DATA%\logs\server-1.log" >nul
-type nul > "%LOG%"
+set "D3_SERVER_LOG=%DATA%\logs\server.log"
+if exist "%D3_SERVER_LOG%" move /y "%D3_SERVER_LOG%" "%DATA%\logs\server-1.log" >nul
 echo Hosting '!D3_PLAYER_NAME!'. The name and passcode are in %SAVE%
 echo (server-name.txt, passcode.txt): change them there, then start Host Server again.
-echo Ctrl-C or closing this window stops the server. Its full output: %LOG%
+echo Ctrl-C or closing this window stops the server. Its full output: %D3_SERVER_LOG%
 echo The first time, Windows asks whether d3.exe may use the network: allow it.
 echo.
-rem The lines that matter, from the log as it grows.
-start "" /b powershell -NoProfile -Command "Get-Content -LiteralPath $env:LOG -Wait | Where-Object { $_ -match '^(ldn|server|online):' }"
+rem The server shows the lines that matter here itself (D3_SERVER_LOG), and closes the
+rem router's ports when it is stopped. After Ctrl-C, Windows may ask whether to end this
+rem batch job: either answer is fine.
 cd /d "%DATA%"
-"%SERVER%" >> "%LOG%" 2>&1
+"%SERVER%"
 echo.
 echo The server stopped.
-taskkill /f /fi "WINDOWTITLE eq Diablo III server*" /im powershell.exe >nul 2>&1
 pause

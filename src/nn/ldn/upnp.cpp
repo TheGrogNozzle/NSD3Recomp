@@ -355,6 +355,7 @@ volatile sig_atomic_t g_signal = 0;
 BOOL WINAPI OnConsoleClose(DWORD)
 {
     Stop();
+    Sleep(300);         // for its last line to reach the window (main.cpp's D3_SERVER_LOG)
     return FALSE;       // then Windows' own handling: the process ends
 }
 #else

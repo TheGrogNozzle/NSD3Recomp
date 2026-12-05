@@ -12,6 +12,16 @@
 #include <fstream>
 #include <string>
 #endif
+#ifdef D3_HEADLESS_HOST
+#include <fcntl.h>
+#include <string>
+#include <thread>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#endif
 
 namespace fs = std::filesystem;
 
@@ -116,6 +126,64 @@ static void sSetEnv(const char * name, const char * value, bool overwrite)
     setenv(name, value, 1);
 #endif
 }
+
+// D3_SERVER_LOG=<file> (Host Server sets it): everything the server prints goes to that file,
+// and only the lines its owner needs (ldn:, server:, online:) to the console. Done here, with a
+// pipe, so that Host Server needs nothing running beside the server to show them.
+static void sServerLog()
+{
+    const char * path = std::getenv("D3_SERVER_LOG");
+    if (!path || !*path)
+        return;
+    FILE * file = std::fopen(path, "ab");
+    if (!file)
+        return;
+    int pipeEnds[2];
+#ifdef _WIN32
+    if (_pipe(pipeEnds, 1 << 16, _O_BINARY) != 0)
+#else
+    if (pipe(pipeEnds) != 0)
+#endif
+    {
+        std::fclose(file);
+        return;
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
+    const int console = dup(fileno(stderr));
+    dup2(pipeEnds[1], fileno(stderr));
+    dup2(pipeEnds[1], fileno(stdout));
+    close(pipeEnds[1]);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
+    const int input = pipeEnds[0];
+    std::thread([input, console, file]() {
+        std::string line;
+        char buffer[4096];
+        for (;;)
+        {
+            const int n = static_cast<int>(read(input, buffer, sizeof(buffer)));
+            if (n <= 0)
+                break;
+            std::fwrite(buffer, 1, static_cast<size_t>(n), file);
+            std::fflush(file);
+            for (int i = 0; i < n; i++)
+            {
+                line += buffer[i];
+                if (buffer[i] != '\n')
+                    continue;
+                if (line.compare(0, 4, "ldn:") == 0 || line.compare(0, 7, "server:") == 0 ||
+                    line.compare(0, 7, "online:") == 0)
+                {
+                    if (write(console, line.data(), static_cast<unsigned>(line.size())) < 0)
+                    {
+                    }
+                }
+                line.clear();
+            }
+        }
+    }).detach();
+}
 #endif
 
 int main(int argc, char ** argv)
@@ -133,6 +201,7 @@ int main(int argc, char ** argv)
     // SDL turns SIGINT and SIGTERM into a quit event, which only the window's event loop
     // reads; with no window the server would ignore Ctrl-C and kill. Let them stop it.
     sSetEnv("SDL_NO_SIGNAL_HANDLERS", "1", true);
+    sServerLog();
     std::fputs("server: headless LAN host; nothing is drawn and no sound plays\n", stderr);
 #endif
 #ifdef D3_WITH_GAME
