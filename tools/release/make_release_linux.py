@@ -372,6 +372,7 @@ def main():
     shutil.copytree(vk / "include", toolchain / "vulkan-headers" / "include")
     shutil.copy2(vk / "LICENSE.md", toolchain / "vulkan-headers" / "LICENSE.md")
     notices.append(("vulkan-headers", tag, commit, "Apache-2.0 OR MIT", f"{repo}/tree/{tag}"))
+    mr.add_zstd(toolchain, cache, notices)
 
     env = dict(os.environ)
     env["PATH"] = os.pathsep.join(str(toolchain / p) for p in (

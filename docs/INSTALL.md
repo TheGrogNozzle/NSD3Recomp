@@ -352,6 +352,15 @@ stops if the update was picked as the game, a game was picked as the update, or 
 for the other region's copy. The game reads the English (`enUS`) archives, so setup also stops
 if your copy has none, and lists the languages it found.
 
+**A PS4 copy kept as a `.zar`.** A game kept as one ZArchive file, as shadPS4 runs it
+(`CUSA00242.zar`, or `CUSA00433.zar`), works in place of its folder: pick the `.zar` as the
+game (the setup window's **A .zar...** button, or `--game=D:\PS4\CUSA00242.zar`). Its
+update can be a folder or a `.zar` too, picked as the update or found beside the game as
+`CUSA00242-patch.zar` or `CUSA00242-UPDATE.zar` (or the folders named above). The same
+checks apply. Nothing is unpacked: the setup and the game read the archives straight from
+the `.zar`, so keep it where it is after setup, as you would the folder. Make the `.zar`
+from your own decrypted dump with shadPS4 or Exzap's `zarchive` tool.
+
 **Setup stopped.** The last lines it printed say why; everything it printed is in
 `recompdata/logs/setup.log` on Linux, or in the console on Windows. Running setup again
 continues where it stopped. The most common causes are too little free space (it checks

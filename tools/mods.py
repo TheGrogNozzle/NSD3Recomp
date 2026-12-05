@@ -559,7 +559,8 @@ def set_up_ps4(values):
     copy = pathlib.Path(values.get("D3_PS4_DIR") or PS4_DEFAULT_COPY)
     sys.path.insert(0, str(ROOT / "tools" / "ps4"))
     from ps4pack import game_folders
-    folders = game_folders([str(copy)]) if copy.is_dir() else []
+    import zar   # a copy kept as a .zar (tools/ps4/zar.py), as shadPS4 runs it
+    folders = game_folders([str(copy)]) if copy.is_dir() or zar.is_zar(copy) else []
     if not folders:
         say(f"Your PS4 copy was not found in {copy}: set Your PS4 copy to the folder holding the base game's "
             "and the update's folders (each with CPKs/), or put them in game/ps4.")

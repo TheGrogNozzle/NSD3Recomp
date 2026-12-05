@@ -167,9 +167,15 @@ Switch folder; for a PS4 copy, then its update folder." || true
         # (tools/ps4/ps4pack.py's patch_beside).
         beside=
         [ -f "$game/exefs/main" ] && beside=1
-        [ -f "$game" ] && beside=1    # a .nup, which holds its update
+        case $game in *.zar|*.ZAR) ;; *) [ -f "$game" ] && beside=1 ;; esac   # a .nup holds its update
+        # A PS4 game kept as a .zar (as shadPS4 runs it; read in place): its update beside it is a
+        # folder or a .zar too (CUSA00242-patch.zar, CUSA00242-UPDATE.zar). The setup step reads
+        # the .zar to see whether the update is already in it.
+        stem=${game%/}
+        case $stem in *.zar|*.ZAR) stem=${stem%.*}; beside=1 ;; esac
         for s in -patch -PATCH -UPDATE -update _patch _update; do
-            [ -d "${game%/}$s/Update/CPKs" ] && beside=1
+            [ -d "$stem$s/Update/CPKs" ] && beside=1
+            [ -f "$stem$s.zar" ] && beside=1
         done
         if [ ! -d "$game/Update/CPKs" ] && [ -z "$beside" ]; then
             update=$(pick_folder "Its update folder (game version 2.7.7)") || return 1

@@ -251,9 +251,10 @@ def switch_files(folder):
 
 
 def ps4_files(folder):
-    if not folder or not pathlib.Path(folder).is_dir():
-        return False, "Choose the folder holding your PS4 copy's base game and update folders."
     sys.path.insert(0, str(ROOT / "tools" / "ps4"))
+    import zar   # a copy kept as a .zar (tools/ps4/zar.py), as shadPS4 runs it
+    if not folder or not (pathlib.Path(folder).is_dir() or zar.is_zar(folder)):
+        return False, "Choose the folder holding your PS4 copy's base game and update folders."
     try:
         from ps4pack import game_folders
         found = game_folders([str(folder)])

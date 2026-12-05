@@ -48,6 +48,10 @@ From Terminal you can also give the folders yourself:
 
     ./NSD3Recomp.sh --prepare --game=/path/to/CUSA00242 --update=/path/to/CUSA00242-patch
 
+A PS4 game kept as one .zar file, as shadPS4 runs it, works too (--game=/path/to/CUSA00242.zar),
+with its update as a folder or a .zar (CUSA00242-patch.zar beside it is found). Nothing is
+unpacked: keep the .zar where it is after setup.
+
 A Switch copy
 -------------
 Instead of a PS4 copy you can use Diablo III: Eternal Collection for Nintendo Switch, updated
