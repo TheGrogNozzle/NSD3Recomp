@@ -20,11 +20,21 @@ static const char * ExceptionName(DWORD code)
     }
 }
 
+// One line for an address: an offset into d3.exe, or the bare address in another module.
+static void PrintFrame(HMODULE exe, DWORD64 pc)
+{
+    HMODULE module = NULL;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCWSTR)(ULONG_PTR)pc, &module);
+    if (module == exe)
+        fprintf(stderr, "  d3.exe+0x%llx\n", (unsigned long long)(pc - (DWORD64)(ULONG_PTR)exe));
+    else
+        fprintf(stderr, "  %p\n", (void *)(ULONG_PTR)pc);
+}
+
 static LONG WINAPI OnCrash(EXCEPTION_POINTERS * info)
 {
     HMODULE exe = GetModuleHandleW(NULL);
-    void * frames[48];
-    USHORT count = RtlCaptureStackBackTrace(0, 48, frames, NULL);
     fprintf(stderr, "\nCrash: %s (0x%08lx) at %p (d3.exe+0x%llx)\nCall stack (offsets into d3.exe):\n",
             ExceptionName(info->ExceptionRecord->ExceptionCode), (unsigned long)info->ExceptionRecord->ExceptionCode,
             info->ExceptionRecord->ExceptionAddress,
@@ -40,15 +50,30 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS * info)
                     "  rsi %016llx rdi %016llx rbp %016llx rsp %016llx\n"
                     "  r8  %016llx r9  %016llx r10 %016llx r11 %016llx\n",
             c->Rax, c->Rbx, c->Rcx, c->Rdx, c->Rsi, c->Rdi, c->Rbp, c->Rsp, c->R8, c->R9, c->R10, c->R11);
-    for (USHORT i = 0; i < count; i++)
+    fflush(stderr);
+    // The stack of the code that crashed, unwound from its registers with the unwind tables
+    // in d3.exe (RtlCaptureStackBackTrace here would only show this handler and Windows'
+    // exception dispatch, as v0.4.9's logs did).
+    CONTEXT walk = *info->ContextRecord;
+    for (int i = 0; i < 48 && walk.Rip; i++)
     {
-        HMODULE module = NULL;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           (LPCWSTR)frames[i], &module);
-        if (module == exe)
-            fprintf(stderr, "  d3.exe+0x%llx\n", (unsigned long long)((char *)frames[i] - (char *)exe));
+        PrintFrame(exe, walk.Rip);
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(walk.Rip, &base, NULL);
+        if (function)
+        {
+            PVOID handlerData = NULL;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, walk.Rip, function, &walk, &handlerData, &establisher, NULL);
+        }
         else
-            fprintf(stderr, "  %p\n", frames[i]);
+        {
+            // A leaf function: its return address is on top of the stack.
+            if (!walk.Rsp || (walk.Rsp & 7))
+                break;
+            walk.Rip = *(DWORD64 *)(ULONG_PTR)walk.Rsp;
+            walk.Rsp += 8;
+        }
     }
     fflush(stderr);
     return EXCEPTION_EXECUTE_HANDLER;
@@ -134,5 +159,39 @@ __attribute__((constructor(101))) static void InstallCrashHandler(void)
     sigaction(SIGFPE, &action, NULL);
     sigaction(SIGTRAP, &action, NULL);
     sigaction(SIGABRT, &action, NULL);
+}
+#endif
+
+// The game's own fatal checks (DisplayInternalError, patched in cmake/DecompSources.cmake)
+// end in ExitProgram's trap with no message of their own: this names the check's source line
+// and the code that failed it, before the crash report.
+#ifdef _WIN32
+void d3_report_fatal(const char * message, int line, int code, void * caller)
+{
+    HMODULE module = NULL;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (LPCWSTR)caller, &module);
+    fprintf(stderr, "\nGame check failed: line %d, error %d%s%s, called from d3.exe+0x%llx\n", line, code,
+            message ? ": " : "", message ? message : "",
+            (unsigned long long)((char *)caller - (char *)(module ? module : GetModuleHandleW(NULL))));
+    fflush(stderr);
+}
+#else
+#include <stdio.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+void d3_report_fatal(const char * message, int line, int code, void * caller)
+{
+#ifdef __APPLE__
+    // Without the slide, for atos -o d3 <address>.
+    fprintf(stderr, "\nGame check failed: line %d, error %d%s%s, called from %p (0x%lx without the image slide)\n", line,
+            code, message ? ": " : "", message ? message : "", caller,
+            (unsigned long)((char *)caller - (char *)_dyld_get_image_vmaddr_slide(0)));
+#else
+    fprintf(stderr, "\nGame check failed: line %d, error %d%s%s, called from %p\n", line, code,
+            message ? ": " : "", message ? message : "", caller);
+#endif
+    fflush(stderr);
 }
 #endif

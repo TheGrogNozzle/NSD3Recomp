@@ -514,6 +514,13 @@ endif()
 # setting each time it runs, with d3_mod_on/d3_mod_has/d3_mod_float (src/compat/d3_mod_settings.h),
 # or, for what the game sets up only as it starts, the d3_mod_start_* value.
 
+# The game's fatal checks (DisplayInternalError, then ExitProgram's trap) carry no message:
+# the log names the check's line and its caller first (d3_report_fatal, src/host/crash.c), so
+# a crash report like issue 46's can be traced to the check that failed.
+d3_patch_source("X/Sigma/ErrorManager/ErrorManager.cpp"
+    --replace "void DisplayInternalError(LPCSTR pszMessage, LPCSTR szFile, int32 nLine, ErrorCode eErrorCode)@D3_PATCH_NEWLINE@{"
+              "extern \"C\" void d3_report_fatal(const char *, int, int, void *)$<SEMICOLON> void DisplayInternalError(LPCSTR pszMessage, LPCSTR szFile, int32 nLine, ErrorCode eErrorCode)@D3_PATCH_NEWLINE@{ d3_report_fatal(pszMessage, nLine, (int)eErrorCode, __builtin_return_address(0))$<SEMICOLON>")
+
 # D3_MOD_RUN_SPEED=2 makes heroes walk, run and sprint at twice the game's speed (setting
 # run_speed; a hero takes it on entering a game).
 set(D3_MOD_RUN_SPEED "" CACHE STRING "Mod: multiply the heroes' movement speed by this number (empty: unchanged)")
