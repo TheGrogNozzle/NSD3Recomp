@@ -108,7 +108,10 @@ const int kToolLabels[kTools] = {D3_TOUCH_LABEL_RESET, D3_TOUCH_LABEL_UNDO, D3_T
                                  D3_TOUCH_LABEL_FADE, D3_TOUCH_LABEL_SENS3, D3_TOUCH_LABEL_DEAD3,
                                  D3_TOUCH_LABEL_DONE};
 // A strip along the top, between the shoulder buttons, narrowed to fit a squarer screen.
-const float kToolY = 0.10f, kToolR = 0.072f, kToolStep = 0.19f;
+const float kToolR = 0.072f, kToolStep = 0.19f;
+// Where the strip may sit, best first: if a control is moved under it, it goes to the next.
+const float kToolYs[] = {0.10f, 0.40f, 0.90f};
+float g_toolY = 0.10f;
 const float kFades[] = {0.3f, 0.45f, 0.6f, 0.8f, 1.0f};
 
 const float kStickGrab = 1.3f;      // a touch this many radii from a stick's centre takes it
@@ -349,6 +352,40 @@ float CY(int i) { return g_layout[i].fy; }
 float ToolStep() { return fminf(kToolStep, (g_aspect - 0.5f) / (kTools - 1)); }
 float ToolR() { return fminf(kToolR, ToolStep() * 0.42f); }
 float ToolX(int t) { return g_aspect * 0.5f + (t - (kTools - 1) * 0.5f) * ToolStep(); }
+
+// Puts the toolbar where it covers the fewest controls (not while one is being moved, so
+// it never jumps under a finger).
+void PlaceToolbar()
+{
+    for (const Finger & f : g_fingers)
+    {
+        if (f.kind == kDrag || f.kind == kPinch)
+        {
+            return;
+        }
+    }
+    int best = -1;
+    for (float y : kToolYs)
+    {
+        int covered = 0;
+        for (int i = 0; i < kControls; i++)
+        {
+            for (int t = 0; t < kTools; t++)
+            {
+                if (hypotf(CX(i) - ToolX(t), CY(i) - y) < g_layout[i].r + ToolR())
+                {
+                    covered++;
+                    break;
+                }
+            }
+        }
+        if (best < 0 || covered < best)
+        {
+            best = covered;
+            g_toolY = y;
+        }
+    }
+}
 
 bool Within(float x, float y, float cx, float cy, float r, float * d2)
 {
@@ -669,7 +706,7 @@ void EditDown(Finger * f)
     float d2;
     for (int t = 0; t < kTools; t++)
     {
-        if (Within(f->x, f->y, ToolX(t), kToolY, ToolR() * 1.15f, &d2))
+        if (Within(f->x, f->y, ToolX(t), g_toolY, ToolR() * 1.15f, &d2))
         {
             f->kind = kTool;
             UseTool(t);
@@ -1012,9 +1049,10 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
     add(kGearX, kGearY, kGearR, D3_TOUCH_LABEL_EDIT, 0, D3_TOUCH_BUTTON);
     if (g_editing)
     {
+        PlaceToolbar();
         for (int t = 0; t < kTools; t++)
         {
-            add(ToolX(t), kToolY, ToolR(), ToolLabel(t), t == kToolDone, D3_TOUCH_BUTTON);
+            add(ToolX(t), g_toolY, ToolR(), ToolLabel(t), t == kToolDone, D3_TOUCH_BUTTON);
         }
         if (g_guideX >= 0)
         {

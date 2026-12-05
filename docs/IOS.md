@@ -193,7 +193,8 @@ gets no input from the touch controls, and the controls are drawn more strongly.
   step), as far back as when the editor was opened.
 - **Reset** puts every control back where it started. **Done** saves and locks the layout.
 
-The editor's buttons sit in a strip along the top, between the shoulder buttons.
+The editor's buttons sit in a strip along the top, between the shoulder buttons. If a control
+is moved under the strip, it moves to the middle or the bottom, wherever it covers least.
 
 The layout is saved in `save/touch_layout.cfg`, as fractions of the screen, so it fits any
 device. It stays through restarts and reinstalls. Delete the file to go back to the
