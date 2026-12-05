@@ -551,8 +551,7 @@ void TestPasscode()
         CHECK(ParseOnlineServer(address + "#" + std::string(64, 'a'), &server) && server.pinned);
         Connection c;
         std::string why;
-        bool again = true;
-        CHECK(!OpenSecure(htonl(INADDR_LOOPBACK), server, "open sesame", &c, &why, &again) && !again);
+        CHECK(OpenSecure(htonl(INADDR_LOOPBACK), server, "open sesame", &c, &why, true, nullptr) == D3_ONLINE_KEY_CHANGED);
         CHECK(why.find("not the one") != std::string::npos);
     }
     // The wrong passcode: the server says so in the clear, and nothing else.
@@ -561,8 +560,7 @@ void TestPasscode()
         CHECK(ParseOnlineServer(address + "#" + serverKey, &server));
         Connection c;
         std::string why;
-        bool again = true;
-        CHECK(OpenSecure(htonl(INADDR_LOOPBACK), server, "open says me", &c, &why, &again));
+        CHECK(OpenSecure(htonl(INADDR_LOOPBACK), server, "open says me", &c, &why, true, nullptr) == D3_ONLINE_OK);
         Writer w(MSG_SCAN);
         uint64_t any = 0;
         w.Put(&any, sizeof(any));
@@ -579,6 +577,43 @@ void TestPasscode()
         }
         CHECK(c.plainReject == 1);
         CloseSocket(c.socket);
+    }
+
+    // The game's menu asks first (d3_online_check): a first visit stops before the passcode,
+    // with the key; with the key, a wrong passcode and the right one; another key; nonsense.
+    {
+        d3_online_result r;
+        d3_online_check(address.c_str(), "open sesame", &r);
+        CHECK(r.status == D3_ONLINE_NEW_KEY && r.key == serverKey && strlen(r.fingerprint) == 19);
+        uint8_t ignored[32];
+        CHECK(!KnownKey(address, ignored));     // not remembered: the player decides
+        d3_online_check((address + "#" + serverKey).c_str(), "wrong", &r);
+        CHECK(r.status == D3_ONLINE_WRONG_CODE);
+        d3_online_check((address + "#" + serverKey).c_str(), "open sesame", &r);
+        CHECK(r.status == D3_ONLINE_OK && strcmp(r.name, "Server") == 0);
+        d3_online_check((address + "#" + std::string(64, 'b')).c_str(), "open sesame", &r);
+        CHECK(r.status == D3_ONLINE_KEY_CHANGED);
+        d3_online_check("", "open sesame", &r);
+        CHECK(r.status == D3_ONLINE_BAD_ADDRESS);
+        d3_online_check("127.0.0.1:1#zz", "open sesame", &r);
+        CHECK(r.status == D3_ONLINE_BAD_ADDRESS);
+        // The menu's way: on a thread of its own, polled; one at a time.
+        CHECK(!d3_online_check_poll(&r));
+        CHECK(d3_online_check_start((address + "#" + serverKey).c_str(), "open sesame"));
+        CHECK(!d3_online_check_start(address.c_str(), "open sesame"));
+        int polls = 0;
+        while (!d3_online_check_poll(&r) && polls++ < 3000)
+        {
+            usleep(10000);
+        }
+        CHECK(r.status == D3_ONLINE_OK && strcmp(r.name, "Server") == 0);
+        CHECK(!d3_online_check_poll(&r));
+        // A server chosen in the menu takes the place of the settings (none are set here).
+        unsetenv("D3_ONLINE_SERVER");
+        d3_online_select((address + "#" + serverKey).c_str(), "open sesame");
+        CHECK(Scan(found, &count, 4, filter, 0).value == 0 && count == 1);
+        d3_online_select(nullptr, nullptr);
+        setenv("D3_ONLINE_SERVER", address.c_str(), 1);
     }
 
     // The right passcode (the key learned on this first visit): the game is found and joined.

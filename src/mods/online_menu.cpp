@@ -1,0 +1,541 @@
+// Online servers in the game's Network Settings (docs/ONLINE.md): the list shows the
+// servers this copy knows, "Add online server", "Remove an online server" (when there are
+// any) and Local Communication. Blizzard's own Online, which a computer cannot reach, is not
+// offered.
+//
+//  - Add asks for the server's address, then its passcode, in the console's OK/Cancel dialog
+//    with a text field (src/mods/name_entry.cpp; the passcode shows as stars). The game then
+//    checks both with the server (src/nn/ldn/online.h) while a "Connecting" message is up.
+//    On a first visit with no key in the address, it shows the server's key fingerprint and
+//    asks whether to trust it before the passcode is used; trusted, the key is kept with the
+//    address, and the server is refused if its key ever changes.
+//  - A server in the list is checked the same way with its saved passcode (asked again if
+//    the server refuses it), then chosen: the game switches to Local Communication, which
+//    then asks only that server for games.
+//  - The list is servers.txt in the save folder, a line for each: name, address (with its
+//    #key) and passcode, separated by tabs. Passcodes are remembered, as asked; the file
+//    stays on this computer.
+//
+// The patched UIConsoleNetworkOptionsNX64.cpp (cmake/DecompSources.cmake) calls the
+// D3OnlineMenu functions below; the dialogs' per-frame work comes through name_entry.cpp's
+// g_d3ModalUpdateHook.
+#include "X/Client/Battlenet/Subsystems/ModalNotificationManager.h"
+#include "X/Client/Console/GamerProfile.h"
+#include "X/Client/UserInterface/Console/ConsoleModalNotificationManager.h"
+#include "X/Client/UserInterface/Console/ConsoleScreenManager.h"
+#include "X/Client/UserInterface/UIID.h"
+#include "X/Common/OnlineService/Callback/Callback.h"
+#include "X/Sigma/RefString.h"
+
+#include "../nn/ldn/online.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include <string>
+#include <vector>
+
+extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
+bool D3TextPromptShow(int32 nUserIndex, const char * szTitle, const char * szMessage, const char * szInitial, int nMaxChars,
+                      bool bSecret, void (*done)(bool accepted, const char * text));  // name_entry.cpp
+extern void (*g_d3ModalUpdateHook)();                                                  // name_entry.cpp
+void D3OnlineUseLocalCommunication();   // the patched UIConsoleNetworkOptionsNX64.cpp
+
+namespace {
+
+struct Server {
+    std::string name;
+    std::string address;      // host[:port][#key]
+    std::string passcode;
+};
+
+enum Kind { KIND_SERVER, KIND_ADD, KIND_REMOVE, KIND_LOCAL };
+enum { NETWORK_STATE_ONLINE = 0, NETWORK_STATE_LOCAL = 1 };   // the file's NetworkState
+const int kPartyAdHoc = 1;                                     // Console::Online::PARTY_ADHOC
+
+std::string ListPath()
+{
+    return std::string(d3_save_dir()) + "/servers.txt";
+}
+
+// No tabs or line breaks in what is kept in the list; spaces around it go too, except in
+// a passcode.
+std::string Clean(const char * text, bool trim = true)
+{
+    std::string s;
+    for (const char * p = text ? text : ""; *p; p++)
+    {
+        if (*p != '\t' && *p != '\n' && *p != '\r')
+        {
+            s += *p;
+        }
+    }
+    while (trim && !s.empty() && s[0] == ' ')
+    {
+        s.erase(0, 1);
+    }
+    while (trim && !s.empty() && s[s.size() - 1] == ' ')
+    {
+        s.erase(s.size() - 1);
+    }
+    return s;
+}
+
+std::vector<Server> Load()
+{
+    std::vector<Server> list;
+    FILE * f = fopen(ListPath().c_str(), "rb");
+    if (!f)
+    {
+        return list;
+    }
+    char line[1024];
+    while (fgets(line, sizeof(line), f))
+    {
+        std::string l = line;
+        while (!l.empty() && (l[l.size() - 1] == '\n' || l[l.size() - 1] == '\r'))
+        {
+            l.erase(l.size() - 1);
+        }
+        size_t a = l.find('\t');
+        size_t b = a == std::string::npos ? std::string::npos : l.find('\t', a + 1);
+        if (b == std::string::npos)
+        {
+            continue;
+        }
+        Server s;
+        s.name = l.substr(0, a);
+        s.address = l.substr(a + 1, b - a - 1);
+        s.passcode = l.substr(b + 1);
+        if (!s.address.empty())
+        {
+            list.push_back(s);
+        }
+    }
+    fclose(f);
+    return list;
+}
+
+void Save(const std::vector<Server> & list)
+{
+    FILE * f = fopen(ListPath().c_str(), "wb");
+    if (!f)
+    {
+        fprintf(stderr, "online: cannot write %s\n", ListPath().c_str());
+        return;
+    }
+    for (const Server & s : list)
+    {
+        fprintf(f, "%s\t%s\t%s\n", s.name.c_str(), s.address.c_str(), s.passcode.c_str());
+    }
+    fclose(f);
+}
+
+// The address without its key, for people.
+std::string Shown(const std::string & address)
+{
+    return address.substr(0, address.find('#'));
+}
+
+// What the dialog shows (read when it opens).
+std::vector<Server> g_list;
+// The server chosen last (its address), shown as selected when the dialog opens again.
+std::string g_chosen;
+
+// The dialog being worked through.
+struct Flow {
+    int32 controller = 0;
+    int pendingKind = -1;          // chosen in the list, started once it closed
+    int pendingIndex = -1;
+    int editing = -1;              // the list's server being joined, or -1 for a new one
+    int removing = -1;             // Remove: the server being asked about
+    std::string address, passcode;
+    ModalNotificationId waiting = INVALID_MODAL_NOTIFICATION_ID;
+    bool checking = false;
+    d3_online_result result;
+};
+Flow g;
+
+ConsoleModalNotificationManager & Manager()
+{
+    return ::Console::Screens::GetModalNotificationManager();
+}
+
+template <void (*Fn)(const UIID &)>
+NotificationCallback Button()
+{
+    return OnlineService::internal::function_bind_0_1<void, const UIID &, Fn>();
+}
+
+void Nothing(const UIID &) {}
+
+// An OK message, or an OK/Cancel question when there is a cancel.
+void Tell(const char * title, const std::string & message, NotificationCallback ok, const NotificationCallback * cancel)
+{
+    NotificationCreationParams tParams;
+    tParams.nControllerIndex = g.controller;
+    tParams.uszTitle = title;
+    tParams.uszMessage = message.c_str();
+    tParams.tCallbacks.pfnOnClickOkButton = ok;
+    if (cancel)
+    {
+        tParams.tCallbacks.pfnOnClickCancelButton = *cancel;
+        Manager().SetOkCancelNotification(tParams);
+    }
+    else
+    {
+        Manager().SetOkNotification(tParams);
+    }
+}
+
+void StartCheck();
+void AskPasscode();
+
+void StartCheck()
+{
+    if (!d3_online_check_start(g.address.c_str(), g.passcode.c_str()))
+    {
+        return;
+    }
+    NotificationCreationParams tParams;
+    tParams.nControllerIndex = g.controller;
+    tParams.uszTitle = "Online";
+    const std::string message = "Connecting to " + Shown(g.address) + "...";
+    tParams.uszMessage = message.c_str();
+    g.waiting = Manager().SetMessageOnlyNotification(tParams);
+    g.checking = true;
+}
+
+void OnPasscode(bool accepted, const char * text)
+{
+    if (!accepted)
+    {
+        return;
+    }
+    g.passcode = Clean(text, false);
+    StartCheck();
+}
+
+void AskPasscode()
+{
+    const std::string message = "Type the passcode for " + Shown(g.address) + ".";
+    if (!D3TextPromptShow(g.controller, "Passcode", message.c_str(), "", 64, true, OnPasscode))
+    {
+        fprintf(stderr, "online: cannot ask for the passcode now\n");
+    }
+}
+
+void OnAddress(bool accepted, const char * text)
+{
+    if (!accepted)
+    {
+        return;
+    }
+    g.address = Clean(text);
+    // A link as some servers' owners may write it: d3s://host:port#key.
+    if (g.address.compare(0, 6, "d3s://") == 0)
+    {
+        g.address.erase(0, 6);
+    }
+    if (g.address.empty())
+    {
+        return;
+    }
+    g.editing = -1;
+    for (size_t i = 0; i < g_list.size(); i++)
+    {
+        if (Shown(g_list[i].address) == Shown(g.address))
+        {
+            g.editing = (int)i;     // already in the list: that entry is updated
+            if (g.address.find('#') == std::string::npos)
+            {
+                g.address = g_list[i].address;     // with the key trusted before
+            }
+        }
+    }
+    AskPasscode();
+}
+
+void OnTrust(const UIID &)
+{
+    g.address = Shown(g.address) + "#" + g.result.key;
+    StartCheck();
+}
+
+void OnRetryPasscode(const UIID &)
+{
+    AskPasscode();
+}
+
+void Chosen()
+{
+    // Named by its address; a name can be given in servers.txt, and is kept.
+    Server s;
+    s.name = Shown(g.address);
+    s.address = g.address;
+    s.passcode = g.passcode;
+    g_list = Load();
+    int at = -1;
+    for (size_t i = 0; i < g_list.size(); i++)
+    {
+        if (Shown(g_list[i].address) == Shown(s.address))
+        {
+            at = (int)i;
+        }
+    }
+    if (at >= 0)
+    {
+        if (!g_list[at].name.empty())
+        {
+            s.name = g_list[at].name;
+        }
+        g_list[at] = s;
+    }
+    else
+    {
+        g_list.push_back(s);
+    }
+    Save(g_list);
+    g_chosen = s.address;
+    d3_online_select(s.address.c_str(), s.passcode.c_str());
+    fprintf(stderr, "online: chose '%s' (%s)\n", s.name.c_str(), Shown(s.address).c_str());
+    D3OnlineUseLocalCommunication();
+    Tell("Online", "Connected to " + s.name + ". Its game is listed with the games nearby.", Button<Nothing>(), NULL);
+}
+
+void Checked()
+{
+    g.checking = false;
+    if (g.waiting != INVALID_MODAL_NOTIFICATION_ID)
+    {
+        Manager().RemoveNotification(g.waiting);
+        g.waiting = INVALID_MODAL_NOTIFICATION_ID;
+    }
+    const d3_online_result & r = g.result;
+    const NotificationCallback kCancel = Button<Nothing>();
+    switch (r.status)
+    {
+    case D3_ONLINE_OK:
+        Chosen();
+        break;
+    case D3_ONLINE_NEW_KEY:
+        Tell("New server",
+             "This is the first visit to " + Shown(g.address) + ". Its key's fingerprint is " + r.fingerprint +
+                 ". Check it with the server's owner. Trust this server?",
+             Button<OnTrust>(), &kCancel);
+        break;
+    case D3_ONLINE_WRONG_CODE:
+        Tell("Wrong passcode", "The server refused the passcode. Type it again?", Button<OnRetryPasscode>(), &kCancel);
+        break;
+    case D3_ONLINE_KEY_CHANGED:
+        Tell("Server key changed",
+             "The server at " + Shown(g.address) + " is not the one you trusted before (its key's fingerprint is now " +
+                 r.fingerprint + "). If its owner made a new key, remove the server and add it again.",
+             Button<Nothing>(), NULL);
+        break;
+    default:
+        Tell("Cannot connect", "Cannot connect to " + Shown(g.address) + ": " + r.message, Button<Nothing>(), NULL);
+        break;
+    }
+}
+
+void AskRemove();
+
+void OnRemoveYes(const UIID &)
+{
+    g_list = Load();
+    if (g.removing >= 0 && g.removing < (int)g_list.size())
+    {
+        if (g_list[g.removing].address == g_chosen)
+        {
+            g_chosen.clear();
+            d3_online_select(NULL, NULL);
+        }
+        g_list.erase(g_list.begin() + g.removing);
+        Save(g_list);
+    }
+    AskRemove();
+}
+
+void OnRemoveNo(const UIID &)
+{
+    g.removing++;
+    AskRemove();
+}
+
+// One server at a time: Yes removes it, Cancel keeps it and asks about the next.
+void AskRemove()
+{
+    g_list = Load();
+    if (g.removing < 0 || g.removing >= (int)g_list.size())
+    {
+        return;
+    }
+    const Server & s = g_list[g.removing];
+    const NotificationCallback no = Button<OnRemoveNo>();
+    const std::string shown = s.name.empty() || s.name == Shown(s.address) ? Shown(s.address) : s.name + " (" + Shown(s.address) + ")";
+    Tell("Remove an online server", "Remove " + shown + " from the list?", Button<OnRemoveYes>(), &no);
+}
+
+void Update()
+{
+    if (g.checking && d3_online_check_poll(&g.result))
+    {
+        Checked();
+    }
+}
+
+struct Install {
+    Install() { g_d3ModalUpdateHook = Update; }
+} g_install;
+
+Kind KindOf(int index)
+{
+    const int n = (int)g_list.size();
+    if (index < n)
+    {
+        return KIND_SERVER;
+    }
+    if (index == n)
+    {
+        return KIND_ADD;
+    }
+    if (n > 0 && index == n + 1)
+    {
+        return KIND_REMOVE;
+    }
+    return KIND_LOCAL;
+}
+
+}  // namespace
+
+// The dialog is opening: the list is read again (the file may have been changed by hand).
+void D3OnlineMenuOpen()
+{
+    g_list = Load();
+}
+
+// The list's length: the servers, Add, Remove (when there are servers), Local Communication.
+int D3OnlineMenuItemCount()
+{
+    return (int)g_list.size() + (g_list.empty() ? 2 : 3);
+}
+
+// Which of the file's two pictures the item shows: Online's or Local Communication's.
+int D3OnlineMenuIconKind(int index)
+{
+    return KindOf(index) == KIND_LOCAL ? NETWORK_STATE_LOCAL : NETWORK_STATE_ONLINE;
+}
+
+// The item's words (Local Communication keeps the game's own).
+void D3OnlineMenuLabel(int index, CRefString & sText)
+{
+    switch (KindOf(index))
+    {
+    case KIND_SERVER:
+        if (g_list[index].name.empty() || g_list[index].name == Shown(g_list[index].address))
+        {
+            sText = Shown(g_list[index].address).c_str();
+        }
+        else
+        {
+            sText = (g_list[index].name + "  (" + Shown(g_list[index].address) + ")").c_str();
+        }
+        break;
+    case KIND_ADD:
+        sText = "Add online server";
+        break;
+    case KIND_REMOVE:
+        sText = "Remove an online server";
+        break;
+    case KIND_LOCAL:
+        break;
+    }
+}
+
+// The item selected when the dialog opens: the server chosen, or Local Communication.
+int D3OnlineMenuSelectedIndex(int bAdHoc)
+{
+    const int count = D3OnlineMenuItemCount();
+    if (bAdHoc && !g_chosen.empty())
+    {
+        for (size_t i = 0; i < g_list.size(); i++)
+        {
+            if (g_list[i].address == g_chosen)
+            {
+                return (int)i;
+            }
+        }
+    }
+    return count - 1;
+}
+
+// What the game's own code does with the item: Local Communication's state (the only one
+// left to it).
+int D3OnlineMenuState(int index)
+{
+    (void)index;
+    return kPartyAdHoc;
+}
+
+// The player accepted an item. True when it is this mod's (a server, Add, Remove): the
+// patched code closes the dialog and calls D3OnlineMenuStart. Local Communication goes
+// back to the LAN and is left to the game.
+bool D3OnlineMenuAccept(int32 nControllerIndex, int index)
+{
+    const Kind kind = KindOf(index);
+    if (kind == KIND_LOCAL)
+    {
+        g_chosen.clear();
+        d3_online_select(NULL, NULL);
+        return false;
+    }
+    if (g.checking)
+    {
+        return true;     // still connecting: nothing more until that is answered
+    }
+    g.controller = nControllerIndex;
+    g.pendingKind = kind;
+    g.pendingIndex = index;
+    return true;
+}
+
+void D3OnlineMenuStart()
+{
+    const int kind = g.pendingKind;
+    g.pendingKind = -1;
+    switch (kind)
+    {
+    case KIND_SERVER:
+        if (g.pendingIndex < 0 || g.pendingIndex >= (int)g_list.size())
+        {
+            return;
+        }
+        g.editing = g.pendingIndex;
+        g.address = g_list[g.pendingIndex].address;
+        g.passcode = g_list[g.pendingIndex].passcode;
+        if (g.passcode.empty())
+        {
+            AskPasscode();
+        }
+        else
+        {
+            StartCheck();
+        }
+        break;
+    case KIND_ADD:
+        if (!D3TextPromptShow(g.controller, "Add online server",
+                              "Type the server's address (host or host:port), or the link its owner gave you.", "", 200, false,
+                              OnAddress))
+        {
+            fprintf(stderr, "online: cannot ask for the address now\n");
+        }
+        break;
+    case KIND_REMOVE:
+        g.removing = 0;
+        AskRemove();
+        break;
+    default:
+        break;
+    }
+}

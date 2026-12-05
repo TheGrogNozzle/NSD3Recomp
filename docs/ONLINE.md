@@ -14,8 +14,8 @@ over the internet. Players type the server's address and its passcode:
   with the server, not from the passcode, so knowing the passcode does not let anyone read
   another player's traffic, live or recorded.
 
-This is steps 1 and 2 of the plan for issue #17. Step 3 (typing the address and passcode in
-the game's own menus instead of settings) is not done yet.
+This is steps 1 to 3 of the plan for issue #17: players pick the server in the game's
+Network Settings, or with settings.
 
 ## Running the server
 
@@ -48,9 +48,37 @@ After 5 wrong passcodes in a minute from one address, the server refuses that ad
 the rest of the minute. To change the passcode, restart the server with the new one: every
 player is disconnected and must give the new one.
 
-## Joining
+## Joining from the game's menu
 
-Start the game with the server's address and the passcode:
+Open **Network Settings** (the main menu's network button). In place of Blizzard's Online,
+which a computer cannot reach, it lists:
+
+- each server you added, by name and address;
+- **Add online server**: type the server's address (`host`, `host:port`, or the
+  `host:port#key` the owner gave you), then its passcode. The passcode shows as stars;
+- **Remove an online server** (once you have one): asks about each server in turn;
+- **Local Communication**: LAN play, as before.
+
+While "Connecting" shows, the game checks the passcode with the server. Then it switches to
+Local Communication, which now lists only that server's game: join it as usual. Picking
+Local Communication goes back to the LAN.
+
+On a first visit without a `#key`, the game shows the server's key fingerprint before it
+sends the passcode. Check it with the server's owner (the server's log shows it), then
+accept: the key is kept with the address, and the game refuses the server if its key ever
+changes. A wrong passcode asks you to type it again.
+
+The list is `servers.txt` in the save folder, a line for each server: its name, its
+address with the key, and the passcode, separated by tabs. Passcodes are remembered so you
+are not asked again; the file stays on your computer, so keep the save folder private. A
+saved server whose passcode stopped working asks for it again.
+
+The mod is `D3_MOD_ONLINE_MENU` (on unless built with `-DD3_MOD_ONLINE_MENU=OFF`; it needs
+`D3_MOD_NAME_ENTRY`).
+
+## Joining with settings
+
+Or start the game with the server's address and the passcode:
 
 ```sh
 D3_ONLINE_SERVER='play.example.net:41750#5d1c...' D3_ONLINE_CODE='a long passcode' ./build/macos-277/d3
@@ -138,6 +166,5 @@ handshakes to the server and random packets to both sides.
 
 ## Not done yet
 
-- Entering the server and passcode in the game's menus (step 3).
 - New keys during long sessions (rekeying), banning players by key, and invite codes
   (step 4).

@@ -205,11 +205,13 @@ hotkeys), `D3_WINDOW_HIDDEN=1` (a window that is never shown, so a test driven b
 through a server, [ONLINE.md](ONLINE.md)).
 
 `D3_WINDOWED=1` always starts in a window, and `0` full screen (otherwise the last choice,
-kept in `window.txt` in the save folder). Two mods are on unless you build without them:
+kept in `window.txt` in the save folder). Three mods are on unless you build without them:
 `D3_MOD_EXIT_GAME` (`-DD3_MOD_EXIT_GAME=OFF`) turns the Switch's unused "Quit Demo" entry into
 the main menu's **Exit Game**, and `D3_MOD_NAME_ENTRY` (`-DD3_MOD_NAME_ENTRY=OFF`,
 `src/mods/name_entry.cpp`) types hero names in the game's own dialog; without it, or with
-`D3_HERO_NAME` set, the name is `D3_HERO_NAME` (or "Hero").
+`D3_HERO_NAME` set, the name is `D3_HERO_NAME` (or "Hero"). `D3_MOD_ONLINE_MENU`
+(`-DD3_MOD_ONLINE_MENU=OFF`, `src/mods/online_menu.cpp`) lists online servers in Network
+Settings ([ONLINE.md](ONLINE.md#joining-from-the-games-menu)); it needs `D3_MOD_NAME_ENTRY`.
 
 Arguments after `d3` go to the game as its own command line, as Blizzard's tools passed
 them. `-blizzcon` starts the BlizzCon demo (use the `D3_MOD_BLIZZCON` mod instead, which

@@ -30,6 +30,7 @@
 #include "compat/d3_mod_settings.h"
 #include "nn/nn_types.h"
 #include "ldn_lan.h"
+#include "online.h"
 #include "secure.h"
 
 #ifdef _WIN32
@@ -1731,10 +1732,24 @@ bool ParseOnlineServer(const std::string & text, OnlineServer * out)
 }
 
 // Whether this copy plays online with a passcode: D3_ONLINE_SERVER and D3_ONLINE_CODE set.
+// The server chosen in the game's Network Settings (d3_online_select), which takes the
+// place of D3_ONLINE_SERVER and D3_ONLINE_CODE.
+std::mutex g_menuLock;
+bool g_menuChosen = false;
+std::string g_menuServer, g_menuCode;
+
 bool OnlineWithPasscode(OnlineServer * server, std::string * passcode)
 {
-    const char * text = getenv("D3_ONLINE_SERVER");
-    const char * code = getenv("D3_ONLINE_CODE");
+    std::string chosenServer, chosenCode;
+    bool chosen;
+    {
+        std::lock_guard<std::mutex> lock(g_menuLock);
+        chosen = g_menuChosen;
+        chosenServer = g_menuServer;
+        chosenCode = g_menuCode;
+    }
+    const char * text = chosen ? chosenServer.c_str() : getenv("D3_ONLINE_SERVER");
+    const char * code = chosen ? chosenCode.c_str() : getenv("D3_ONLINE_CODE");
     if (!text || !*text || !code || !*code)
     {
         return false;
@@ -1831,25 +1846,25 @@ bool PasscodeKeyFor(const std::string & passcode, const uint8_t serverPublic[32]
 
 // Player: opens a connection to the server and finishes the handshake with it: the
 // server's key is checked against its pin (in D3_ONLINE_SERVER, or online-servers.txt
-// from an earlier visit) before the passcode is used. *why says what went wrong; *again
-// whether trying again soon could help.
-bool OpenSecure(uint32_t address, const OnlineServer & server, const std::string & passcode, Connection * c,
-                std::string * why, bool * again)
+// from an earlier visit) before the passcode is used. A server whose key is not known yet
+// is trusted and remembered when trustNew; otherwise its key goes to newKey and nothing is
+// sent. Returns a D3_ONLINE_ status (D3_ONLINE_OK: connected; a wrong passcode only shows
+// in the server's first answer); *why says what went wrong.
+int OpenSecure(uint32_t address, const OnlineServer & server, const std::string & passcode, Connection * c,
+               std::string * why, bool trustNew, uint8_t newKey[32])
 {
-    *again = true;
     const uint16_t port = htons(server.port);
     uint8_t own[32];
     if (!PlayerKey(own))
     {
         *why = "this copy has no key of its own (see the save folder)";
-        *again = false;
-        return false;
+        return D3_ONLINE_OTHER;
     }
     RawSocket s = ConnectTcp(address, port, 3000);
     if (s == kNoSocket)
     {
         *why = "cannot reach it";
-        return false;
+        return D3_ONLINE_NO_ANSWER;
     }
     auto handshake = std::make_shared<d3secure::Handshake>(true, own, kPrologue, sizeof(kPrologue) - 1);
     d3secure::Wipe(own, sizeof(own));
@@ -1859,23 +1874,25 @@ bool OpenSecure(uint32_t address, const OnlineServer & server, const std::string
     {
         *why = "no answer (too many wrong passcodes from here in the last minute, or not a server with a passcode)";
         CloseSocket(s);
-        return false;
+        return D3_ONLINE_NO_ANSWER;
     }
     if (frame.size() != d3secure::Handshake::kMessage2 || !handshake->Read(frame.data(), frame.size(), &payload))
     {
         *why = "it does not speak this version of online play";
-        *again = false;
         CloseSocket(s);
-        return false;
+        return D3_ONLINE_OTHER;
     }
     const uint8_t * key = handshake->RemoteStatic();
+    if (newKey)
+    {
+        memcpy(newKey, key, 32);
+    }
     uint8_t known[32];
     if (server.pinned && !d3secure::Equal32(key, server.pin))
     {
         *why = "its key is not the one in D3_ONLINE_SERVER (fingerprint " + d3secure::Fingerprint(key) + ")";
-        *again = false;
         CloseSocket(s);
-        return false;
+        return D3_ONLINE_KEY_CHANGED;
     }
     if (!server.pinned)
     {
@@ -1885,10 +1902,15 @@ bool OpenSecure(uint32_t address, const OnlineServer & server, const std::string
             {
                 *why = "its key changed since the last visit (fingerprint now " + d3secure::Fingerprint(key) +
                        "). If its owner made a new key, remove its line from online-servers.txt in the save folder";
-                *again = false;
                 CloseSocket(s);
-                return false;
+                return D3_ONLINE_KEY_CHANGED;
             }
+        }
+        else if (!trustNew)
+        {
+            *why = "first visit: its key's fingerprint is " + d3secure::Fingerprint(key);
+            CloseSocket(s);
+            return D3_ONLINE_NEW_KEY;
         }
         else
         {
@@ -1902,7 +1924,7 @@ bool OpenSecure(uint32_t address, const OnlineServer & server, const std::string
     {
         *why = "not enough memory to use the passcode";
         CloseSocket(s);
-        return false;
+        return D3_ONLINE_OTHER;
     }
     handshake->SetPsk(psk);
     d3secure::Wipe(psk, sizeof(psk));
@@ -1910,14 +1932,14 @@ bool OpenSecure(uint32_t address, const OnlineServer & server, const std::string
     {
         *why = "the connection closed";
         CloseSocket(s);
-        return false;
+        return D3_ONLINE_NO_ANSWER;
     }
     c->socket = s;
     c->address = address;
     c->input = input;
     c->stage = STAGE_SECURE;
     handshake->Split(&c->send, &c->receive, &c->datagrams);
-    return true;
+    return D3_ONLINE_OK;
 }
 
 // Says what happened with the online server, once for each new outcome (scans repeat).
@@ -1931,39 +1953,28 @@ void TellOnline(const std::string & text)
     }
 }
 
-// Player with a passcode: the scan. Asks the server, over a connection that passed the
-// handshake, what it hosts. After a wrong passcode or key, waits 30 seconds before asking
-// again (the server counts wrong passcodes).
-std::vector<Found> SecureScan(const OnlineServer & server, const std::string & passcode, uint64_t wanted)
+// Asks the server what it hosts, over a connection that passed the handshake (the scan a
+// LAN does by broadcast). Returns a D3_ONLINE_ status; with D3_ONLINE_OK, what it hosts in
+// *f. newKey as for OpenSecure.
+int AskServer(const OnlineServer & server, const std::string & passcode, uint64_t wanted, bool trustNew, Found * f,
+              std::string * why, uint8_t newKey[32])
 {
-    std::vector<Found> found;
-    static auto waitUntil = std::chrono::steady_clock::time_point();
-    if (std::chrono::steady_clock::now() < waitUntil)
-    {
-        return found;
-    }
     addrinfo hints = {};
     hints.ai_family = AF_INET;
     hints.ai_socktype = SOCK_STREAM;
     addrinfo * list = nullptr;
     if (getaddrinfo(server.host.c_str(), nullptr, &hints, &list) != 0 || !list)
     {
-        TellOnline("D3_ONLINE_SERVER: cannot find '" + server.host + "'");
-        return found;
+        *why = "cannot find '" + server.host + "'";
+        return D3_ONLINE_BAD_ADDRESS;
     }
     const uint32_t address = reinterpret_cast<sockaddr_in *>(list->ai_addr)->sin_addr.s_addr;
     freeaddrinfo(list);
     Connection c;
-    std::string why;
-    bool again = true;
-    if (!OpenSecure(address, server, passcode, &c, &why, &again))
+    int status = OpenSecure(address, server, passcode, &c, why, trustNew, newKey);
+    if (status != D3_ONLINE_OK)
     {
-        TellOnline("online server " + server.name + ": " + why);
-        if (!again)
-        {
-            waitUntil = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-        }
-        return found;
+        return status;
     }
     Writer w(MSG_SCAN);
     w.Put(&wanted, sizeof(wanted));
@@ -1978,30 +1989,56 @@ std::vector<Found> SecureScan(const OnlineServer & server, const std::string & p
         uint8_t type = 0;
         if (answered && frame.size() == kHeaderSize - 4 + 1 && Header(r, &type) && type == MSG_REJECT && r.Get8() == 1)
         {
-            TellOnline("online server " + server.name + ": wrong passcode (D3_ONLINE_CODE)");
-            waitUntil = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            *why = "wrong passcode";
+            return D3_ONLINE_WRONG_CODE;
         }
-        else
-        {
-            TellOnline("online server " + server.name + ": no answer");
-        }
-        return found;
+        *why = "no answer";
+        return D3_ONLINE_NO_ANSWER;
     }
-    Found f;
     char build[16];
-    if (!ParseScanReply(reply.data(), reply.size(), &f.port, &f.info, build))
+    if (!ParseScanReply(reply.data(), reply.size(), &f->port, &f->info, build))
     {
-        TellOnline("online server " + server.name + ": sent something this copy cannot read");
-        return found;
+        *why = "it sent something this copy cannot read";
+        return D3_ONLINE_OTHER;
     }
     if (strcmp(build, BuildKind()) != 0)
     {
-        TellOnline("online server " + server.name + ": it is a " + KindText(build) + ", and this is a " + KindText(BuildKind()));
+        *why = "it is a " + KindText(build) + ", and this is a " + KindText(BuildKind());
+        return D3_ONLINE_OTHER;
+    }
+    f->address = address;
+    f->port = htons(server.port);
+    f->secure = true;
+    return D3_ONLINE_OK;
+}
+
+// Player with a passcode: the scan. After a wrong passcode or key, waits 30 seconds before
+// asking again (the server counts wrong passcodes).
+std::vector<Found> SecureScan(const OnlineServer & server, const std::string & passcode, uint64_t wanted)
+{
+    std::vector<Found> found;
+    static auto waitUntil = std::chrono::steady_clock::time_point();
+    static std::string waitingFor;
+    const std::string asking = server.name + "\n" + passcode;
+    if (asking == waitingFor && std::chrono::steady_clock::now() < waitUntil)
+    {
         return found;
     }
-    f.address = address;
-    f.port = htons(server.port);
-    f.secure = true;
+    Found f;
+    std::string why;
+    int status = AskServer(server, passcode, wanted, true, &f, &why, nullptr);
+    if (status != D3_ONLINE_OK)
+    {
+        TellOnline("online server " + server.name + ": " + why +
+                   (status == D3_ONLINE_WRONG_CODE ? " (D3_ONLINE_CODE, or the one given in the game)" : ""));
+        if (status == D3_ONLINE_WRONG_CODE || status == D3_ONLINE_KEY_CHANGED || status == D3_ONLINE_OTHER)
+        {
+            waitingFor = asking;
+            waitUntil = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        }
+        return found;
+    }
+    waitingFor.clear();
     found.push_back(f);
     TellOnline("online server " + server.name + ": found '" + std::string(f.info.nodes[0].userName) + "'");
     return found;
@@ -2298,6 +2335,100 @@ extern "C" long d3_ldn_receive(void * buffer, size_t size, uint32_t * from)
         }
         // Not from a player in this network: dropped.
     }
+}
+
+// ---- Online play chosen in the game (online.h) ----
+
+extern "C" void d3_online_select(const char * server, const char * passcode)
+{
+    std::lock_guard<std::mutex> lock(g_menuLock);
+    g_menuChosen = server && *server;
+    g_menuServer = g_menuChosen ? server : "";
+    g_menuCode = g_menuChosen && passcode ? passcode : "";
+}
+
+extern "C" void d3_online_check(const char * text, const char * passcode, struct d3_online_result * out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!StartSockets())
+    {
+        out->status = D3_ONLINE_OTHER;
+        snprintf(out->message, sizeof(out->message), "the network is not available");
+        return;
+    }
+    OnlineServer server;
+    if (!text || !ParseOnlineServer(text, &server))
+    {
+        out->status = D3_ONLINE_BAD_ADDRESS;
+        snprintf(out->message, sizeof(out->message), "That is not a server address. Type host, host:port or the link the "
+                                                     "server's owner gave you.");
+        return;
+    }
+    Found f;
+    std::string why;
+    uint8_t key[32];
+    bool haveKey = false;
+    memset(key, 0, sizeof(key));
+    out->status = AskServer(server, passcode ? passcode : "", 0, false, &f, &why, key);
+    for (uint8_t b : key)
+    {
+        haveKey = haveKey || b != 0;
+    }
+    if (haveKey)
+    {
+        snprintf(out->key, sizeof(out->key), "%s", d3secure::Hex(key, 32).c_str());
+        snprintf(out->fingerprint, sizeof(out->fingerprint), "%s", d3secure::Fingerprint(key).c_str());
+    }
+    if (out->status == D3_ONLINE_OK)
+    {
+        f.info.nodes[0].userName[32] = '\0';
+        snprintf(out->name, sizeof(out->name), "%s", f.info.nodes[0].userName);
+    }
+    else
+    {
+        snprintf(out->message, sizeof(out->message), "%s", why.c_str());
+    }
+}
+
+namespace {
+std::mutex g_checkLock;
+bool g_checkRunning = false;     // started and not yet collected
+bool g_checkDone = false;
+d3_online_result g_checkResult;
+}
+
+extern "C" int d3_online_check_start(const char * text, const char * passcode)
+{
+    std::lock_guard<std::mutex> lock(g_checkLock);
+    if (g_checkRunning)
+    {
+        return 0;
+    }
+    g_checkRunning = true;
+    g_checkDone = false;
+    const std::string server = text ? text : "", code = passcode ? passcode : "";
+    // Detached: a check still running when the game quits must not stop it.
+    std::thread([server, code]() {
+        d3_online_result r;
+        d3_online_check(server.c_str(), code.c_str(), &r);
+        std::lock_guard<std::mutex> lock(g_checkLock);
+        g_checkResult = r;
+        g_checkDone = true;
+    }).detach();
+    return 1;
+}
+
+extern "C" int d3_online_check_poll(struct d3_online_result * out)
+{
+    std::lock_guard<std::mutex> lock(g_checkLock);
+    if (!g_checkRunning || !g_checkDone)
+    {
+        return 0;
+    }
+    *out = g_checkResult;
+    d3secure::Wipe(&g_checkResult, sizeof(g_checkResult));
+    g_checkRunning = false;
+    return 1;
 }
 
 // ---- nn::ldn ----
@@ -2703,8 +2834,8 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     {
         OnlineServer server;
         std::string passcode, why;
-        bool again = true;
-        if (!OnlineWithPasscode(&server, &passcode) || !OpenSecure(target.address, server, passcode, &c, &why, &again))
+        if (!OnlineWithPasscode(&server, &passcode) ||
+            OpenSecure(target.address, server, passcode, &c, &why, true, nullptr) != D3_ONLINE_OK)
         {
             Log("cannot join the online server at %s: %s", AddressText(target.address, target.port).c_str(),
                 why.empty() ? "D3_ONLINE_SERVER or D3_ONLINE_CODE changed" : why.c_str());

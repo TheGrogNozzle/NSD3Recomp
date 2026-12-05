@@ -789,6 +789,41 @@ if(D3_MOD_NAME_ENTRY)
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/name_entry.cpp")
 endif()
 
+# D3_MOD_ONLINE_MENU (on unless set OFF; needs D3_MOD_NAME_ENTRY): Network Settings lists
+# the online servers this copy knows, "Add online server", "Remove an online server" and
+# Local Communication, in place of Blizzard's Online (src/mods/online_menu.cpp,
+# docs/ONLINE.md). Adding asks for the address and the passcode; the game checks them with
+# the server, keeps them in servers.txt in the save folder, and switches to Local
+# Communication, which then lists that server's game.
+option(D3_MOD_ONLINE_MENU "Mod: pick online servers in Network Settings" ON)
+if(D3_MOD_ONLINE_MENU AND NOT D3_MOD_NAME_ENTRY)
+    message(STATUS "Mod: online servers menu is off (it needs D3_MOD_NAME_ENTRY)")
+elseif(D3_MOD_ONLINE_MENU)
+    message(STATUS "Mod: online servers in Network Settings")
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleNetworkOptionsNX64.cpp"
+        --replace "namespace UINetworkOptions {"
+                  "void D3OnlineMenuOpen()$<SEMICOLON> int D3OnlineMenuItemCount()$<SEMICOLON> int D3OnlineMenuIconKind(int)$<SEMICOLON> void D3OnlineMenuLabel(int, CRefString &)$<SEMICOLON> int D3OnlineMenuSelectedIndex(int)$<SEMICOLON> int D3OnlineMenuState(int)$<SEMICOLON> bool D3OnlineMenuAccept(int32, int)$<SEMICOLON> void D3OnlineMenuStart()$<SEMICOLON> namespace Console { namespace Online { void RefreshAdHocList()$<SEMICOLON> } }@D3_PATCH_NEWLINE@namespace UINetworkOptions {"
+        --replace "        return NetworkState_Num$<SEMICOLON>"
+                  "        return D3OnlineMenuItemCount()$<SEMICOLON>"
+        --replace "        switch ( nIndex )"
+                  "        switch ( D3OnlineMenuIconKind( nIndex ) )"
+        --replace "        CRefString sLabel( CRefString().Format( \"%s %s\", sIcon.str(), sText.str() ) )$<SEMICOLON>"
+                  "        D3OnlineMenuLabel( nIndex, sText )$<SEMICOLON> CRefString sLabel( CRefString().Format( \"%s %s\", sIcon.str(), sText.str() ) )$<SEMICOLON>"
+        --replace "    sgtNetworkOptionsData.nOpeningControllerIndex = nControllerIndex$<SEMICOLON>"
+                  "    D3OnlineMenuOpen()$<SEMICOLON> sgtNetworkOptionsData.nOpeningControllerIndex = nControllerIndex$<SEMICOLON>"
+        --replace "    tListBox.SetSelectedIndex( nSelectedIndex )$<SEMICOLON>"
+                  "    tListBox.SetSelectedIndex( D3OnlineMenuSelectedIndex( eState == ::Console::Online::PARTY_ADHOC ) )$<SEMICOLON>"
+        --replace "    if ( tListBox.GetSelectedIndex() != -1 && ::Console::Online::PartyIsInParty() )"
+                  "    if ( D3OnlineMenuAccept( nControllerIndex, tListBox.GetSelectedIndex() ) ) { SoundManager::PlaySound( GlobalSNOGet( GLOBALSNO_SOUND_SELECT_GENERIC ), cgtPSODefaults )$<SEMICOLON> CloseNetworkOptions()$<SEMICOLON> D3OnlineMenuStart()$<SEMICOLON> return$<SEMICOLON> }@D3_PATCH_NEWLINE@    if ( tListBox.GetSelectedIndex() != -1 && ::Console::Online::PartyIsInParty() )"
+        --replace "        const ::Console::Online::PartyOnlineState eNewState = tListBox.GetSelectedIndex()$<SEMICOLON>"
+                  "        const ::Console::Online::PartyOnlineState eNewState = D3OnlineMenuState( tListBox.GetSelectedIndex() )$<SEMICOLON>"
+        --replace "        if ( ( eNewState == ::Console::Online::PARTY_ADHOC ) == bWasLocal )"
+                  "        if ( ( eNewState == ::Console::Online::PARTY_ADHOC ) == bWasLocal && ( ::Console::Online::RefreshAdHocList(), TRUE ) )"
+        --replace "}  // namespace UINetworkOptions"
+                  "}  // namespace UINetworkOptions@D3_PATCH_NEWLINE@// Local Communication, which now asks the server chosen (src/mods/online_menu.cpp).@D3_PATCH_NEWLINE@void D3OnlineUseLocalCommunication() { if ( ::Console::Online::PartyGetOnlineState() == ::Console::Online::PARTY_ADHOC ) { ::Console::Online::RefreshAdHocList()$<SEMICOLON> } else { ::Console::Online::PartySwitchOnlineState( ::Console::Online::PARTY_ADHOC )$<SEMICOLON> } if ( GameIsStartUp() ) { UIMainMenu::Console::RefreshMainMenu( FALSE )$<SEMICOLON> } UIPartyDisplay::Console::RefreshPartyDisplay()$<SEMICOLON> UIPartyDisplay::Console::RefreshFriendsDisplay()$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/online_menu.cpp")
+endif()
+
 
 # D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (setting controller_icons, at the
 # next start; Auto unless set empty) picks the controller scheme and shows Xbox or
