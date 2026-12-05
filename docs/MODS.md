@@ -387,7 +387,7 @@ the stash. Choose mods in the game.
   once per hero when the hero joins a game. The port has no add-on content or PlayStation
   Network, so only the Switch's own bonus and the Necromancer's items arrived, even from a
   PlayStation dump. With the mod, the game also counts the licences for the pre-order items
-  (Diablo III and Reaper of Souls, which also gives 15 hero slots), the linked Battle.net
+  (Diablo III and Reaper of Souls, which also gives 3 more hero slots, 17 in all), the linked Battle.net
   account items, the Switch promo amulet, the Overwatch Collector's Edition items, the 30th
   anniversary items, the Prime Evil Collection and the Diablo II: Resurrected and Diablo IV
   pre-order items. Seasonal heroes skip the Reaper of Souls pre-order and Battle.net rewards,

@@ -21,7 +21,7 @@
 
 static const uint32_t kBonusLicenses =
     (1u << LICENSE_LEGACY_PREORDER_BONUS) |       // Console_PS3PreorderItems
-    (1u << LICENSE_PREORDER_BONUS_ROS) |          // Console_PreorderItems (and 15 hero slots)
+    (1u << LICENSE_PREORDER_BONUS_ROS) |          // Console_PreorderItems (and 3 more hero slots)
     (1u << LICENSE_LINKED_BNET_ACCOUNT) |         // Console_LinkedBnetAccountItems (not seasonal)
     (1u << LICENSE_OVERWATCH_CE) |                // Console_OverwatchCEItems
     (1u << LICENSE_LINKED_BNET_ACCOUNT_SWITCH) |  // Console_SwitchPromoAmulet (not seasonal)
