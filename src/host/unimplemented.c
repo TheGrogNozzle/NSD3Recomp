@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__ANDROID__)
+// No execinfo before Android 13: abort() below makes the system log the stack instead.
 #else
 #include <execinfo.h>
 #include <unistd.h>
@@ -23,6 +25,10 @@ void d3_unimplemented(const char * name)
     {
         fprintf(stderr, "  d3.exe+0x%llx\n", (unsigned long long)((char *)frames[i] - (char *)GetModuleHandleW(NULL)));
     }
+    fflush(stderr);
+#elif defined(__ANDROID__)
+    (void)frames;
+    (void)count;
     fflush(stderr);
 #else
     count = backtrace(frames, 24);

@@ -232,6 +232,7 @@ def main():
                     help="file listing the decomp's compiled objects: symbols they define are skipped")
     ap.add_argument("--symbols-csv", metavar="DIR",
                     help="for a version without a debug file: a decomp's data/<version> folder")
+    ap.add_argument("--nm", default="nm", help="the nm to read the objects with (an NDK build passes its llvm-nm)")
     ap.add_argument("--size-hints", metavar="NSS", help="another version's debug file, for data sizes")
     ap.add_argument("--add-undefined", action="store_true",
                     help="first add still-undefined data symbols from the last link probe to the list")
@@ -276,7 +277,7 @@ def main():
                 # longer than a Windows command line may be.
                 rsp = Path(a.out).with_suffix(".nm.rsp")
                 rsp.write_text("\n".join('"' + o.replace("\\", "/") + '"' for o in objs[i:i + 200]) + "\n")
-                nm = subprocess.run(["nm", "-g", "--defined-only", "--format=just-symbols", "@" + str(rsp)],
+                nm = subprocess.run([a.nm, "-g", "--defined-only", "--format=just-symbols", "@" + str(rsp)],
                                     capture_output=True, text=True).stdout
                 defined.update(l for l in nm.splitlines() if l and not l.endswith(":"))
         skipped = [w for w in wanted if w in defined]

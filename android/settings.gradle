@@ -1,0 +1,17 @@
+// The Android app: SDL's Java activity around libmain.so, which CMake builds (docs/ANDROID.md).
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'NSD3Recomp'
+include ':app'

@@ -13,9 +13,9 @@ set(_contrib "${_src}/Contrib/Contrib")
 
 file(GLOB_RECURSE D3_GAME_SOURCES CONFIGURE_DEPENDS "${_src}/X/*.cpp" "${_src}/X/*.cc")
 file(GLOB_RECURSE D3_MIDDLEWARE_SOURCES CONFIGURE_DEPENDS "${_src}/*.cpp" "${_src}/*.cc" "${_src}/*.c")
-if(WIN32)
+if(WIN32 OR ANDROID)
     # curl is configured for the Switch's libc and network headers, which clash with
-    # Windows' own. The port plays offline, so on Windows curl is left out and the few
+    # Windows' own (and bionic's). The port plays offline, so there curl is left out and the few
     # functions the online code calls are stand-ins (src/replace/curl_offline.c).
     list(FILTER D3_MIDDLEWARE_SOURCES EXCLUDE REGEX "/Externals/curl/")
 endif()

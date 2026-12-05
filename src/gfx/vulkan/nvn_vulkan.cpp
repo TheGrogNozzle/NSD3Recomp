@@ -45,6 +45,14 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef D3_BC_DECODE
+// BC texture decoding on the CPU, for GPUs without BC formats (most phones'): bcdec, by
+// Sergii Kudlai (MIT or the Unlicense), downloaded at configure time (CMakeLists.txt).
+#define BCDEC_IMPLEMENTATION
+#define BCDEC_STATIC
+#include "bcdec.h"
+#endif
+
 #ifndef D3_DEFAULT_SHADER_CACHE
 #define D3_DEFAULT_SHADER_CACHE "cache/shaders"
 #endif
@@ -112,6 +120,24 @@ struct FormatInfo {
 };
 
 VkFormat g_depthStencilFormat = VK_FORMAT_D24_UNORM_S8_UINT;   // D32_SFLOAT_S8_UINT where D24S8 is missing
+
+// A GPU without BC formats (textureCompressionBC: phones, some emulators) gets BC textures
+// decoded on upload, into the format DecodedFormat names (D3_BC_DECODE builds; set
+// D3_VULKAN_DECODE_BC=1 to decode on any GPU, to test it).
+bool g_decodeBC = false;
+
+VkFormat DecodedFormat(VkFormat bc)
+{
+    switch (bc)
+    {
+    case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK:
+    case VK_FORMAT_BC7_SRGB_BLOCK:
+        return VK_FORMAT_R8G8B8A8_SRGB;
+    case VK_FORMAT_BC4_UNORM_BLOCK: return VK_FORMAT_R8_UNORM;
+    case VK_FORMAT_BC5_UNORM_BLOCK: return VK_FORMAT_R8G8_UNORM;
+    default: return VK_FORMAT_R8G8B8A8_UNORM;
+    }
+}
 
 FormatInfo Format(int nvn)
 {
@@ -834,7 +860,7 @@ int TextureInitialize(TextureState * t, const TextureDesc * b)
     bool identity = b->swizzle[0] == 2 && b->swizzle[1] == 3 && b->swizzle[2] == 4 && b->swizzle[3] == 5;
     VkImageViewType type = b->target == 8 ? VK_IMAGE_VIEW_TYPE_CUBE : b->target == 2 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     bool renderable = !f.block && identity && type == VK_IMAGE_VIEW_TYPE_2D;
-    t->image = MakeImage(f.vk, b->width, b->height, type == VK_IMAGE_VIEW_TYPE_3D ? b->depth : 1, b->levels,
+    t->image = MakeImage(f.block && g_decodeBC ? DecodedFormat(f.vk) : f.vk, b->width, b->height, type == VK_IMAGE_VIEW_TYPE_3D ? b->depth : 1, b->levels,
                          type == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : 1, type, f.depth, f.stencil, swizzle, renderable);
     if (!t->image)
     {
@@ -921,8 +947,51 @@ void Deswizzle3D(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t row
 
 // Copies plain rows into one level (and layer) of an image, through the upload ring.
 void UploadLevel(Image * im, int level, int layer, int w, int h, int d, const void * plain, size_t bytes, size_t rowBytes,
+                 size_t rows, const FormatInfo & f);
+
+#ifdef D3_BC_DECODE
+// Decodes rows of BC blocks into texels of DecodedFormat (4x4 per block, the last blocks'
+// spare texels included), then uploads those.
+void UploadDecoded(Image * im, int level, int layer, int w, int h, const uint8_t * blocks, size_t rowBytes, size_t rows,
+                   const FormatInfo & f)
+{
+    const size_t across = rowBytes / f.bytes;
+    const int texel = f.vk == VK_FORMAT_BC4_UNORM_BLOCK ? 1 : f.vk == VK_FORMAT_BC5_UNORM_BLOCK ? 2 : 4;
+    const size_t pitch = across * 4 * texel;
+    static thread_local std::vector<uint8_t> out;
+    out.resize(pitch * rows * 4);
+    for (size_t by = 0; by < rows; by++)
+    {
+        for (size_t bx = 0; bx < across; bx++)
+        {
+            const uint8_t * block = blocks + by * rowBytes + bx * f.bytes;
+            uint8_t * dst = out.data() + by * 4 * pitch + bx * 4 * texel;
+            switch (f.vk)
+            {
+            case VK_FORMAT_BC1_RGBA_UNORM_BLOCK: case VK_FORMAT_BC1_RGBA_SRGB_BLOCK: bcdec_bc1(block, dst, static_cast<int>(pitch)); break;
+            case VK_FORMAT_BC2_UNORM_BLOCK: case VK_FORMAT_BC2_SRGB_BLOCK: bcdec_bc2(block, dst, static_cast<int>(pitch)); break;
+            case VK_FORMAT_BC3_UNORM_BLOCK: case VK_FORMAT_BC3_SRGB_BLOCK: bcdec_bc3(block, dst, static_cast<int>(pitch)); break;
+            case VK_FORMAT_BC4_UNORM_BLOCK: bcdec_bc4(block, dst, static_cast<int>(pitch)); break;
+            case VK_FORMAT_BC5_UNORM_BLOCK: bcdec_bc5(block, dst, static_cast<int>(pitch)); break;
+            default: bcdec_bc7(block, dst, static_cast<int>(pitch)); break;
+            }
+        }
+    }
+    FormatInfo plain = {DecodedFormat(f.vk), texel};
+    UploadLevel(im, level, layer, w, h, 1, out.data(), out.size(), pitch, rows * 4, plain);
+}
+#endif
+
+void UploadLevel(Image * im, int level, int layer, int w, int h, int d, const void * plain, size_t bytes, size_t rowBytes,
                  size_t rows, const FormatInfo & f)
 {
+#ifdef D3_BC_DECODE
+    if (f.block && g_decodeBC)
+    {
+        UploadDecoded(im, level, layer, w, h, static_cast<const uint8_t *>(plain), rowBytes, rows, f);
+        return;
+    }
+#endif
     VkBuffer buffer;
     VkDeviceSize offset;
     uint8_t * at = g_uploadRing.Take(bytes, 16, &buffer, &offset);
@@ -3206,6 +3275,11 @@ bool Start()
     want.samplerAnisotropy = have.samplerAnisotropy;
     want.fillModeNonSolid = have.fillModeNonSolid;
     want.textureCompressionBC = have.textureCompressionBC;
+#ifdef D3_BC_DECODE
+    g_decodeBC = !have.textureCompressionBC || (getenv("D3_VULKAN_DECODE_BC") && atoi(getenv("D3_VULKAN_DECODE_BC")) != 0);
+#endif
+    fprintf(stderr, "vulkan: BC textures %s\n",
+            g_decodeBC ? "decoded on the CPU" : have.textureCompressionBC ? "on the GPU" : "not supported; they stay blank");
     want.occlusionQueryPrecise = have.occlusionQueryPrecise;
     g_queryFlags = have.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0;
     g_fillNonSolid = have.fillModeNonSolid;

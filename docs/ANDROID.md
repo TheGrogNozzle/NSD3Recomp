@@ -1,0 +1,124 @@
+# Android
+
+**Status: bring-up.** The game builds for Android (x86-64 for the Android Studio emulator,
+ARM64 for phones and tablets) and runs from a Switch copy only. See
+[What has been checked](#what-has-been-checked).
+
+Android runs the same program as Linux, built with the Android NDK into one shared library,
+`libmain.so`, inside a small app: SDL's Java activity (`android/`) loads SDL and the game and
+calls the game's `SDL_main`. It draws with the Vulkan renderer (`src/gfx/vulkan/`) and needs
+Vulkan 1.3.
+
+As everywhere, the game's files come from your own copy and nothing from the game goes into
+git. The APK holds code made from your own dump (`tools/extract_data.py`): keep it to yourself.
+
+## What you need
+
+On the PC that builds (Windows, Linux or macOS):
+
+- Everything [BUILDING.md](BUILDING.md) lists for the Switch route: the decomp checkout with
+  its generated bindings, your Switch dump (`exefs/main` is read at build time), Python 3.
+- The Android SDK with `platform-tools`, `platforms;android-35`, `build-tools;35.0.0`,
+  `ndk;28.2.13676358` (r28 or newer) and `cmake;3.31.6` (or any CMake 3.24+ and Ninja). Android
+  Studio installs them, or `sdkmanager` from the command-line tools.
+- Gradle 9.1 or newer and a JDK 17 or newer, to make the APK (Android Studio has both).
+- Translated shaders for the Switch data, made on the PC by playing the Windows, Linux or Mac
+  build (`cache/shaders-2.7.7`, [SHADERS.md](SHADERS.md)). Android only reads them: it cannot
+  run the translator, and a draw whose shader is missing is skipped.
+
+## Building
+
+Set `ANDROID_NDK_HOME` to the NDK's folder, then, with the same options as a desktop build
+(`D3_DECOMP_DIR`, `D3_GAME_DIR` for your dump, and so on):
+
+```sh
+cmake --preset android-x64 -DD3_DECOMP_DIR=/path/to/NSDiablo3Decomp -DD3_GAME_DIR=/path/to/switch-dump
+cmake --build build/android-x64
+cd android
+gradle assembleDebug
+```
+
+`android-arm64` builds for phones in `build/android-arm64`; to put both in one APK, pass
+`-Pd3.nativeBuilds=../build/android-x64,../build/android-arm64` to Gradle. The APK is
+`android/app/build/outputs/apk/debug/app-debug.apk`.
+
+The CMake build downloads SDL2's source (2.30.12) and bcdec (a BC texture decoder, see
+below); the Gradle project takes SDL's Java files from that same SDL download.
+
+## Putting the game on the device
+
+The app reads everything from its external files folder,
+`/sdcard/Android/data/com.nsd3recomp.game/files/`, which needs no permission and which
+`adb` can write (start the app once so that Android makes the folder):
+
+| Folder or file  | What                                                          |
+| --------------- | ------------------------------------------------------------- |
+| `game/romfs/`   | your Switch copy's RomFS (`exefs/` is not needed on the device) |
+| `shaders/`      | the translated shaders (`cache/shaders-2.7.7` from the PC)       |
+| `save/`         | the save, the settings (`mods.txt`) and the log, `d3.log`       |
+| `d3.cfg`        | settings, one `KEY=VALUE` per line                              |
+
+```sh
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+adb shell am start -n com.nsd3recomp.game/.D3Activity
+adb shell am force-stop com.nsd3recomp.game
+adb push /path/to/switch-dump/romfs /sdcard/Android/data/com.nsd3recomp.game/files/game/
+adb push cache/shaders-2.7.7/. /sdcard/Android/data/com.nsd3recomp.game/files/shaders/
+```
+
+Uninstalling the app deletes that folder, the save with it.
+
+### d3.cfg
+
+An app has no environment of its own, so the `D3_*` settings that desktop players put in the
+environment go into `d3.cfg`, one per line (`#` starts a comment); other names are ignored.
+`D3_GAME_DIR`, `D3_SAVE_DIR` and `D3_SHADER_CACHE` move the folders above. For example:
+
+```
+D3_FPS=1
+D3_VULKAN_STATS=1
+```
+
+### The log
+
+Everything the game prints goes to logcat, tag `NSD3Recomp`, and to `save/d3.log`:
+
+```sh
+adb logcat -s NSD3Recomp
+```
+
+A crash is reported by Android itself (`adb logcat`, tag `DEBUG`), with `libmain.so`'s
+function names.
+
+## Differences from the desktop builds
+
+- **BC textures.** The game's textures are BC1-BC7, which desktop GPUs read directly and most
+  phone GPUs (Mali, Adreno, PowerVR) do not. Where the GPU lacks them
+  (`textureCompressionBC`), each is decoded to plain RGBA on the CPU as it is uploaded, with
+  [bcdec](https://github.com/iOrange/bcdec). That takes more memory and time than on a
+  desktop GPU. `D3_VULKAN_DECODE_BC=1` decodes on any GPU, to test it; `-DD3_BC_DECODE=ON`
+  builds the decoder into a desktop build too.
+- **Restarting.** Settings that apply at the next start end the game instead of restarting
+  it; start it again from the launcher.
+- **Shaders** are only read (above).
+
+## The emulator
+
+The Android Studio emulator runs the x86-64 build at the PC's speed and passes Vulkan through
+to the PC's GPU (gfxstream). Use a Google APIs x86-64 system image of Android 14 (API 34) or
+newer for Vulkan 1.3, give the virtual device plenty of memory (8 GB) and storage (the RomFS is
+about 16 GB), and start it with the host GPU:
+
+```sh
+avdmanager create avd -n d3 -k "system-images;android-35;google_apis;x86_64" -d pixel_tablet
+# in ~/.android/avd/d3.avd/config.ini: hw.ramSize=8192, disk.dataPartition.size=64G,
+# hw.gpu.enabled=yes, hw.gpu.mode=host, hw.keyboard=yes
+emulator -avd d3 -gpu host -memory 8192 -feature Vulkan
+```
+
+On Windows the emulator needs the Windows Hypervisor Platform. The PC's keyboard is player
+one's controller as on the desktop (WASD, space, escape...).
+
+## What has been checked
+
+See the pull request that added this page for the current state.

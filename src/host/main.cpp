@@ -5,6 +5,11 @@
 #include <cstring>
 #include <filesystem>
 #include "startup.h"
+#ifdef __ANDROID__
+// SDL's Java activity loads libmain.so and calls SDL_main, which this makes of main.
+#include <SDL_main.h>
+extern "C" void d3_android_prepare(void);   // src/host/android.cpp
+#endif
 #ifdef D3_NO_SWITCH
 #include <fstream>
 #include <string>
@@ -103,6 +108,9 @@ static bool prepare_desktop_save()
 
 int main(int argc, char ** argv)
 {
+#ifdef __ANDROID__
+    d3_android_prepare();   // settings from d3.cfg, folders and the log, before anything reads them
+#endif
 #ifdef D3_WITH_GAME
     d3_startup_begin();
 #endif
