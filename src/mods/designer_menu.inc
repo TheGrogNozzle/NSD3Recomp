@@ -404,6 +404,9 @@ DesignerMenuGlobals::DesignerMenuGlobals()
       questAct(0), bMusicChoosingCategory(FALSE), tStickFilter(::Console::GetDefaultStickInputFilter(::Console::FILTER_DIRECTIONAL)),
       bReseed(FALSE)
 {
+    // The stick switches the Character and Quick pages' columns: without a delay it stepped
+    // a column every frame it was held.
+    tStickFilter.SetMinimumInputDelay(200);
     listDataMainMenu.Initialize();
     listDataGameMenu.Initialize();
     listDataQuickToggleMenu.Initialize();
