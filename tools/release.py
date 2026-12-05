@@ -739,6 +739,7 @@ def server_save(data):
 
 def prepare_server(data):
     """The server's build, beside the game's (docs/HOSTING.md)."""
+    use_data_folder(data)     # the release's tools (its shader translator) when run without --game
     built = data / "built.txt"
     game_exe = data / "build" / mp.EXE
     if not (built.exists() and game_exe.exists() and mp.cache_text(data / "build")):
