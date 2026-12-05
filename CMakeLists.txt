@@ -282,7 +282,7 @@ if(D3_ZAR)
     target_include_directories(d3_zstd PUBLIC "${_zstd}/lib")
     target_compile_definitions(d3_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0 XXH_NAMESPACE=D3_ZSTD_)
     set_target_properties(d3_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
-    target_link_libraries(d3_platform PRIVATE d3_zstd)
+    target_link_libraries(d3_platform PRIVATE d3_zstd)   # its headers; d3 links it (below)
     target_compile_definitions(d3_platform PRIVATE D3_ZAR)
     message(STATUS "PS4 .zar copies: read in place (zstd from ${_zstd})")
 endif()
@@ -623,6 +623,11 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
     if(D3_NO_SWITCH)
         target_compile_definitions(d3 PRIVATE D3_NO_SWITCH=1 D3_DEFAULT_SAVE_DIR="${D3_SAVE_DIR}"
             D3_DEFAULT_SNO_DIR="${D3_DESKTOP_PACK_DIR}")
+    endif()
+    # zstd's decoder, for a PS4 copy kept as a .zar (D3_ZAR above): d3_platform is an object
+    # library taken in as its objects, so its own link items don't reach this link line.
+    if(TARGET d3_zstd)
+        target_link_libraries(d3 PRIVATE d3_zstd)
     endif()
     # Link the private C++ library and export nothing but main, so that no C++ symbol
     # of this program is shared with the system's libraries (see D3_LIBCXX_ROOT above).
