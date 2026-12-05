@@ -1029,6 +1029,68 @@ if(TRUE)
                   "                if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())"
         --replace "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT))"
                   "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())")
+    # The red outline around the monster the hero targets (PostFXHighlight, issue #55): the
+    # highlighted shapes are blurred across, then down (3 bilinear taps, the middle one and one
+    # 1.2 texels each side), and the blur is drawn where the shapes are not.
+    #  - The PS4's shader files for those blurs ("PostFX Highlight Horizontal/Vertical
+    #    Blur_con_ppc") pair a vertex program that adds the first tap's offset to the texture
+    #    coordinate it hands on (as the Switch's does, whose pixel program samples the three
+    #    coordinates it is given) with a pixel program that adds all three offsets to that
+    #    coordinate again (as the PS4's bloom blur, whose vertex program adds none). With PS4
+    #    shaders every sample was 1.2 texels left, then up, so the blur sat 1.2 px right of and
+    #    below the shapes: the outline was thick on their bottom and right edges and all but gone
+    #    on the top and left. The first tap is now the middle one, with no offset: the PS4's
+    #    pair and the Switch's then read the same three places with the same weights (the
+    #    pixel programs weigh tap 0 by w.x, tap 1 by w.y and tap 2 by w.z the same way).
+    #  - The taps are 1.2 texels whatever the render size, so at 2160 lines the outline was half
+    #    as thick on screen as at 1080. They are scaled by the render height over 1080 (never
+    #    below 1): the same blur as at 1080p, at the finer resolution.
+    foreach(_axis IN ITEMS X Y)
+        if(_axis STREQUAL "X")
+            set(_uv "flU")
+            set(_other "flV")
+            set(_old [=[        tFilter.uvSample[0].flU = -(1.0f + flBlurKernelX[0] / flWeight01);
+        tFilter.uvSample[0].flV = 0.0f;
+        tFilter.uvSample[1].flU = 0.0f;
+        tFilter.uvSample[1].flV = 0.0f;
+        tFilter.uvSample[2].flU = 1.0f + flBlurKernelX[4] / flWeight34;
+        tFilter.uvSample[2].flV = 0.0f;
+
+]=])
+        else()
+            set(_uv "flV")
+            set(_other "flU")
+            set(_old [=[        tFilter.uvSample[0].flU = 0.0f;
+        tFilter.uvSample[0].flV = -(1.0f + flBlurKernelY[0] / flWeight01);
+        tFilter.uvSample[1].flU = 0.0f;
+        tFilter.uvSample[1].flV = 0.0f;
+        tFilter.uvSample[2].flU = 0.0f;
+        tFilter.uvSample[2].flV = 1.0f + flBlurKernelY[4] / flWeight34;
+
+]=])
+        endif()
+        # (With the blank line after them: sPostFXBlurGaussian5x5 has the same lines, with no
+        # blank line after.)
+        string(CONFIGURE [=[        // Mod (cmake/DecompSources.cmake, issue #55): tap 0 the middle one, taps 1 and 2 the
+        // sides, scaled with the render height. Weights: tap 1 its side's, tap 0 and tap 2
+        // theirs over what tap 1 leaves (the pixel program mixes them as (w.x t0 + w.z t2)
+        // (1 - w.y) + w.y t1).
+        {
+            const float flScale = (float)(rectViewport.bottom - rectViewport.top) > 1080.0f ? (float)(rectViewport.bottom - rectViewport.top) / 1080.0f : 1.0f;
+            flBlurWeights[0] = flBlurKernel@_axis@[2] / (1.0f - flWeight01);
+            flBlurWeights[1] = flWeight01;
+            flBlurWeights[2] = flWeight34 / (1.0f - flWeight01);
+            tFilter.uvSample[0].@_uv@ = 0.0f;
+            tFilter.uvSample[1].@_uv@ = -(1.0f + flBlurKernel@_axis@[0] / flWeight01) * flScale;
+            tFilter.uvSample[2].@_uv@ = (1.0f + flBlurKernel@_axis@[4] / flWeight34) * flScale;
+            tFilter.uvSample[0].@_other@ = 0.0f;
+            tFilter.uvSample[1].@_other@ = 0.0f;
+            tFilter.uvSample[2].@_other@ = 0.0f;
+        }
+
+]=] _new @ONLY)
+        d3_patch_source_lines("X/Client/PostFX.cpp" "${_old}" "${_new}")
+    endforeach()
     # The menus' stick (ConsoleInputUtilities.cpp), mostly for the on-screen stick, whose thumb
     # is never quite straight: a four-way menu (the Mods menu's grids) takes the stick's
     # stronger axis instead of ignoring anything off straight, and a held direction waits
