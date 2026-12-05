@@ -80,6 +80,7 @@ What the log says when joining fails:
 | `its key is not the one in D3_ONLINE_SERVER` | another server answered at that address |
 | `its key changed since the last visit` | see above |
 | `no answer (too many wrong passcodes ...)` | the server is refusing this address for a minute, or it has no passcode set |
+| `names a server with a passcode (it has a #key): set D3_ONLINE_CODE` | `D3_ONLINE_SERVER` has a key but `D3_ONLINE_CODE` is not set |
 
 ## Without a passcode
 
