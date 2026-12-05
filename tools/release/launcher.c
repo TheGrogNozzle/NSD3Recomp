@@ -14,9 +14,12 @@
 //       the setup window (below): picks the player's folders, checks them, runs the setup step
 //       with a progress bar, and plays when the player presses Play.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
-//       before the game is built, and not under RecompLauncher: the setup window. Then
+//       before the game is built, and not under RecompLauncher: the setup window; the same,
+//       after a message, when an older release built it (built.txt), as a new release must
+//       build the game again to have its fixes (issue #32). Then
 //       starts the built game, <data>/build/d3.exe, with its folders (and shader cache) set from <data>, its
-//       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log), and
+//       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log; its first
+//       lines name this release and the one that built the game), and
 //       exits with its exit code. --game= and --update= are taken and not passed on, as
 //       NSD3Recomp.sh does: RecompLauncher passes them so it knows the game reads the
 //       player's copy in place, and asks for it again if it has moved. Under it, they are
@@ -46,6 +49,7 @@
 #include <shobjidl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wchar.h>
 
 #define LONG_PATH 4096
@@ -379,6 +383,213 @@ static void WriteUtf8(HANDLE file, const wchar_t * s)
     DWORD written;
     WriteFile(file, b, (DWORD)(n - 1), &written, NULL);
     free(b);
+}
+
+// --- which release built the game ------------------------------------------------------------
+
+// A small file's bytes, with a 0 after them (free it). NULL when it can't be read.
+static char * ReadSmall(const wchar_t * path)
+{
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+    {
+        return NULL;
+    }
+    DWORD size = GetFileSize(f, NULL), got = 0;
+    char * b = size < (1 << 20) ? (char *)malloc(size + 1) : NULL;
+    if (b && !ReadFile(f, b, size, &got, NULL))
+    {
+        got = 0;
+    }
+    CloseHandle(f);
+    if (b)
+    {
+        b[got] = 0;
+    }
+    return b;
+}
+
+// This release's release.txt (tools/release/make_release.py: its version, then the commits of
+// both repositories, a line each) as tools/release.py's release_text() reads it: \r taken out
+// and the ends trimmed. NULL outside a release.
+static wchar_t * ReleaseText(void)
+{
+    wchar_t path[LONG_PATH];
+    _snwprintf(path, LONG_PATH, L"%ls\\release.txt", g_here);
+    char * t = ReadSmall(path);
+    if (!t)
+    {
+        return NULL;
+    }
+    char * w = t;
+    for (char * r = t; *r; r++)
+    {
+        if (*r != '\r')
+        {
+            *w++ = *r;
+        }
+    }
+    while (w > t && (w[-1] == '\n' || w[-1] == ' ' || w[-1] == '\t'))
+    {
+        w--;
+    }
+    *w = 0;
+    char * start = t + strspn(t, " \t\n");
+    wchar_t * text = FromUtf8(start, -1);
+    free(t);
+    return text;
+}
+
+// Decodes the JSON string that `at` points to (at its opening quote) into `out`; returns the
+// point after its closing quote, or NULL. Enough for built.txt, which tools/release.py writes
+// with json.dumps (stamp()): \uXXXX stays one UTF-16 unit, as wchar_t is on Windows.
+static const char * JsonDecode(const char * at, wchar_t * out, size_t size)
+{
+    if (*at++ != '"')
+    {
+        return NULL;
+    }
+    size_t n = 0;
+    while (*at && *at != '"')
+    {
+        if (*at == '\\' && at[1])
+        {
+            unsigned c;
+            switch (at[1])
+            {
+            case 'n': c = '\n'; break;
+            case 't': c = '\t'; break;
+            case 'r': c = '\r'; break;
+            case 'b': c = '\b'; break;
+            case 'f': c = '\f'; break;
+            case 'u':
+            {
+                char hex[5] = {0};
+                for (int i = 0; i < 4 && at[2 + i]; i++)
+                {
+                    hex[i] = at[2 + i];
+                }
+                c = (unsigned)strtoul(hex, NULL, 16);
+                at += strlen(hex);
+                break;
+            }
+            default: c = (unsigned char)at[1]; break;   // \\ \" \/
+            }
+            at += 2;
+            if (n + 1 < size)
+            {
+                out[n++] = (wchar_t)c;
+            }
+            continue;
+        }
+        // UTF-8 as it is (json.dumps escapes it, but take it either way).
+        unsigned char c = (unsigned char)*at;
+        int len = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
+        int avail = 0;
+        while (avail < len && at[avail] && at[avail] != '"')
+        {
+            avail++;
+        }
+        wchar_t w[2];
+        int got = MultiByteToWideChar(CP_UTF8, 0, at, avail, w, 2);
+        for (int i = 0; i < got && n + 1 < size; i++)
+        {
+            out[n++] = w[i];
+        }
+        at += avail;
+    }
+    out[n] = 0;
+    return *at == '"' ? at + 1 : NULL;
+}
+
+// The point just after "key": and any spaces (and a list's '['), or NULL.
+static const char * JsonValue(const char * json, const char * key, int list)
+{
+    char quoted[64];
+    _snprintf(quoted, sizeof quoted, "\"%s\":", key);
+    const char * at = json ? strstr(json, quoted) : NULL;
+    if (!at)
+    {
+        return NULL;
+    }
+    at += strlen(quoted);
+    at += strspn(at, " \t\r\n");
+    if (list)
+    {
+        if (*at != '[')
+        {
+            return NULL;
+        }
+        at++;
+        at += strspn(at, " \t\r\n");
+    }
+    return at;
+}
+
+enum { BUILT_UNKNOWN = -1, BUILT_BY_OTHER = 0, BUILT_BY_THIS = 1 };
+
+// Whether the game in <data> was built by this release: built.txt's "release" is release.txt,
+// as NSD3Recomp.sh checks. Unpacking a new release does not rebuild the game, and a game an
+// older release built lacks its fixes (issue #32: the game v0.4.5's setup built, still started
+// after updating to v0.4.10, closed on Local Communication). `built` gets built.txt's "release",
+// empty when there is none. BUILT_UNKNOWN outside a release (a checkout's own build).
+static int BuiltBy(wchar_t * built, size_t size)
+{
+    built[0] = 0;
+    wchar_t * release = ReleaseText();
+    if (!release)
+    {
+        return BUILT_UNKNOWN;
+    }
+    wchar_t path[LONG_PATH];
+    _snwprintf(path, LONG_PATH, L"%ls\\built.txt", g_data);
+    char * stamp = ReadSmall(path);
+    const char * at = JsonValue(stamp, "release", 0);
+    int result = at && JsonDecode(at, built, size) && wcscmp(release, built) == 0 ? BUILT_BY_THIS : BUILT_BY_OTHER;
+    free(stamp);
+    free(release);
+    return result;
+}
+
+// The folders the last setup used, from built.txt's "copy": the game, then for a PS4 copy
+// whose update was a folder of its own, the update. 0 when there is none.
+static int BuiltFolders(wchar_t * game, wchar_t * update)
+{
+    wchar_t path[LONG_PATH];
+    _snwprintf(path, LONG_PATH, L"%ls\\built.txt", g_data);
+    char * stamp = ReadSmall(path);
+    const char * at = JsonValue(stamp, "copy", 1);
+    game[0] = update[0] = 0;
+    at = at ? JsonDecode(at, game, LONG_PATH) : NULL;
+    if (at)
+    {
+        at += strspn(at, " \t\r\n,");
+        if (*at == '"')
+        {
+            JsonDecode(at, update, LONG_PATH);
+        }
+    }
+    free(stamp);
+    return game[0] != 0;
+}
+
+// The first line of a release text (its version), and the rest on one line, for the log.
+static void OneLine(const wchar_t * text, wchar_t * out, size_t size)
+{
+    size_t n = 0;
+    for (const wchar_t * c = text; *c && n + 3 < size; c++)
+    {
+        if (*c == L'\n')
+        {
+            out[n++] = L';';
+            out[n++] = L' ';
+        }
+        else
+        {
+            out[n++] = *c;
+        }
+    }
+    out[n] = 0;
 }
 
 // Text grown with \r\n line ends, as an edit control shows them.
@@ -1148,7 +1359,13 @@ static void Build(void)
     ShowWindow(Item(IDC_LOG), SW_HIDE);
 
     wchar_t kind[LONG_PATH] = L"", game[LONG_PATH] = L"", update[LONG_PATH] = L"";
-    LoadFolders(kind, game, update);
+    if (!LoadFolders(kind, game, update) && BuiltFolders(game, update))
+    {
+        // Set up with --prepare (or before the window remembered folders): the copy the game
+        // was built from.
+        size_t n = wcslen(game);
+        wcscpy(kind, Exists(game, L"exefs") || (n > 4 && _wcsicmp(game + n - 4, L".nup") == 0) ? L"switch" : L"ps4");
+    }
     int sw = wcscmp(kind, L"switch") == 0;
     SendMessageW(Item(sw ? IDC_SWITCH : IDC_PS4), BM_SETCHECK, BST_CHECKED, 0);
     SetWindowTextW(Item(IDC_GAME), game);
@@ -1417,7 +1634,43 @@ static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
     _snwprintf(exe, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES && !GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", NULL, 0))
+    static wchar_t built[1024];
+    int by = BuiltBy(built, 1024);
+    int launcher = GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", NULL, 0) != 0;
+    if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES && by == BUILT_BY_OTHER && !launcher)
+    {
+        // A new release unpacked beside the old one's data (docs/INSTALL.md, "Updating to a new
+        // release"): its fixes are in its source, so the game is built again before it is played,
+        // as NSD3Recomp.sh does. The setup window has the last setup's folders filled in.
+        // (RecompLauncher runs the setup step itself after an update.)
+        static wchar_t text[2048], was[1024];
+        wchar_t * release = ReleaseText();
+        OneLine(*built ? built : L"an unknown release", was, 1024);
+        wchar_t * end = release ? wcschr(release, L'\n') : NULL;
+        if (end)
+        {
+            *end = 0;
+        }
+        wchar_t * old = wcschr(was, L';');
+        if (old)
+        {
+            *old = 0;
+        }
+        _snwprintf(text, 2048,
+                   L"This is %ls, but the game in\n%ls\nwas built by %ls.\n\n"
+                   L"The game needs building again to get this release's fixes. The setup window opens next, with "
+                   L"your folders filled in: press Set up. It is quicker than the first setup, as your converted "
+                   L"files are kept.",
+                   release ? release : L"a new release", g_data, was);
+        free(release);
+        Message(text);
+        if (!SetupReady() || !SetupWindow())
+        {
+            return 1;
+        }
+        by = BuiltBy(built, 1024);
+    }
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES && !launcher)
     {
         // The setup window. Closed without Play (or not able to open, which it says): exit.
         if (!SetupReady() || !SetupWindow())
@@ -1461,6 +1714,19 @@ static int Play(int argc, wchar_t ** argv)
     _snwprintf(log, LONG_PATH, L"%ls\\d3.log", logs);
     SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
     HANDLE out = CreateFileW(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        // Which release this is and which one built the game, so a report shows what ran.
+        static wchar_t head[4096], mine[1024], theirs[1024];
+        wchar_t * release = ReleaseText();
+        OneLine(release ? release : L"not a release (a checkout's own build)", mine, 1024);
+        OneLine(*built ? built : L"unknown (no built.txt)", theirs, 1024);
+        _snwprintf(head, 4096, L"release: %ls\r\nrelease: the game was built by %ls%ls\r\n", mine,
+                   by == BUILT_BY_THIS ? L"this release" : theirs,
+                   by == BUILT_BY_OTHER ? L" (an older build: run NSD3Recomp.exe --setup to build it again)" : L"");
+        free(release);
+        WriteUtf8(out, head);
+    }
     ListCopy(argc, argv, out == INVALID_HANDLE_VALUE ? NULL : out);
     TranslateShaders(out == INVALID_HANDLE_VALUE ? NULL : out);
 
