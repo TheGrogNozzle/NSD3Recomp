@@ -1,9 +1,11 @@
 # iOS and iPadOS
 
-**Status: bring-up.** The game builds for the iOS Simulator on an Apple silicon Mac and runs
-there from a Switch 2.7.7 copy: it plays the intro video and reaches hero creation (see [What has been checked](#what-has-been-checked)). The build for
-iPhone and iPad (`ios-arm64`) compiles, links and has a signing and install step, not tried on a
-device yet.
+**Status: beta, sideload only** (since v0.4.9; testers report in
+[#44](https://github.com/loremipsum1077/NSD3Recomp/issues/44)). It will never be on the App
+Store, and no release holds an app: you build it on your own Mac from your own Switch 2.7.7
+copy, sign it with your own Apple ID and install it. It runs in the iOS Simulator and on an
+iPhone 18 Pro (see [What has been checked](#what-has-been-checked)); other iPhones and iPads
+need players to try them.
 
 As everywhere, the game's files come from your own copy and nothing from the game goes into
 git. `D3.app` holds code made from your own dump (`tools/extract_data.py`): keep it to yourself.
