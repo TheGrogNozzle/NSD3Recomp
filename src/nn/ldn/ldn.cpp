@@ -35,6 +35,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <mswsock.h>
+#include <mstcpip.h>
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
 #endif
@@ -367,6 +368,38 @@ void NonBlocking(RawSocket s)
     ioctlsocket(s, FIONBIO, &on);
 #else
     fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK);
+#endif
+}
+
+// The heartbeat of a control connection. A player and the host send nothing to each other
+// while the network is unchanged, so a host whose machine lost power or left the network
+// went unnoticed for many minutes. With TCP keepalive the system checks the other end after
+// kKeepIdleS quiet seconds, every kKeepIntervalS, and closes the connection after kKeepCount
+// unanswered checks (about 15 s in all): a player then sees "the host left" and the game
+// returns to the menu, and the host frees the player's place. It adds nothing to the
+// protocol, so copies with and without it still play together.
+const int kKeepIdleS = 5;
+const int kKeepIntervalS = 2;
+const int kKeepCount = 5;
+
+void KeepAlive(RawSocket s)
+{
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char *>(&on), sizeof(on));
+#ifdef _WIN32
+    // Windows sends 10 checks; an interval of a second gives about the same 15 s.
+    tcp_keepalive values = {1, kKeepIdleS * 1000u, 1000u};
+    DWORD returned = 0;
+    WSAIoctl(s, SIO_KEEPALIVE_VALS, &values, sizeof(values), nullptr, 0, &returned, nullptr, nullptr);
+#else
+    int idle = kKeepIdleS, interval = kKeepIntervalS, count = kKeepCount;
+#ifdef __APPLE__
+    setsockopt(s, IPPROTO_TCP, TCP_KEEPALIVE, &idle, sizeof(idle));
+#else
+    setsockopt(s, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+#endif
+    setsockopt(s, IPPROTO_TCP, TCP_KEEPINTVL, &interval, sizeof(interval));
+    setsockopt(s, IPPROTO_TCP, TCP_KEEPCNT, &count, sizeof(count));
 #endif
 }
 
@@ -959,6 +992,7 @@ void HostStep()
         NonBlocking(s);
         int on = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
+        KeepAlive(s);
         Connection c;
         c.socket = s;
         c.address = from.sin_addr.s_addr;
@@ -1671,6 +1705,7 @@ Result Connect(const NetworkInfo & network, const SecurityConfig & security, con
     }
     int on = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&on), sizeof(on));
+    KeepAlive(s);
     Writer w(MSG_JOIN);
     {
         std::lock_guard<std::recursive_mutex> lock(g_lock);
