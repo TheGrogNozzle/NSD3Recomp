@@ -109,10 +109,17 @@ void d3_input_in_game(void);
 // on iOS and Android (D3_TOUCH=0 or 1 overrides). Shown from the start and whenever the screen
 // is touched, hidden while a game controller is being used.
 enum { D3_TOUCH_BUTTON, D3_TOUCH_STICK, D3_TOUCH_KNOB };
+// What a control says, drawn by the renderer from its own list of the same order.
+enum {
+    D3_TOUCH_LABEL_NONE, D3_TOUCH_LABEL_A, D3_TOUCH_LABEL_B, D3_TOUCH_LABEL_X, D3_TOUCH_LABEL_Y,
+    D3_TOUCH_LABEL_L, D3_TOUCH_LABEL_R, D3_TOUCH_LABEL_ZL, D3_TOUCH_LABEL_ZR, D3_TOUCH_LABEL_PLUS,
+    D3_TOUCH_LABEL_MINUS, D3_TOUCH_LABEL_UP, D3_TOUCH_LABEL_DOWN, D3_TOUCH_LABEL_LEFT, D3_TOUCH_LABEL_RIGHT,
+    D3_TOUCH_LABELS
+};
 struct d3_touch_circle {
     float x, y;     // centre, as fractions of the window's width and height
     float r;        // radius, as a fraction of the window's height
-    int label;      // up to two glyphs of the renderer's touch font, each plus 1, the second << 8; 0 for none
+    int label;      // D3_TOUCH_LABEL_*
     int pressed;
     int kind;       // D3_TOUCH_*
 };

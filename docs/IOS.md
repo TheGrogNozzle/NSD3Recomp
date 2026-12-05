@@ -144,20 +144,24 @@ Still to do:
 ## On-screen controls
 
 Without a controller the game draws a virtual Switch pad over the picture (`src/host/touch.cpp`,
-drawn by the Metal renderer after the frame):
+drawn by the Metal renderer after the frame, with labels set in the system font). The layout is
+fixed. On a phone the 16:9 picture leaves a black bar each side, and the controls keep to
+those bars and the corners. They stay clear of the Dynamic Island and of the game's HUD
+(health orb, potion and skills bottom left, minimap bottom right):
 
-- **Left stick** in the bottom-left: it follows the thumb, its centre being where it touched
-  down (anywhere in the left part of the screen's lower half). A quick tap there presses A.
-- **A B X Y** in a diamond in the bottom-right, as on the Switch (A on the right).
-- **L / ZL** top-left and **R / ZR** top-right; **-** and **+** in the top corners.
-- **D-pad** low in the middle, left of the face buttons.
-- A touch anywhere else holds A.
+- **Left stick** on the left, at mid-height. It moves by how far your thumb is from its
+  centre while the thumb stays down. **Right stick** (the evade roll) in the bottom-right
+  corner. A double tap on a stick holds its click.
+- **A B X Y** in a diamond on the right, as on the Switch (A on the right, a little larger).
+- **ZL** above **L** in the left bar, **ZR** above **R** in the right bar.
+- One row of small buttons along the bottom middle: **-**, the d-pad's four directions, **+**.
+- Touches anywhere else do nothing.
 
 They hide once a controller is used (a button or a stick moved: some devices, the Simulator
-included, report a controller that is not there) and come back on a touch or when the
-controller goes away. `D3_TOUCH=0` in `d3.cfg` turns them off; `D3_TOUCH_ALPHA` (0 to 1, 0.5)
-sets how opaque they are. Touches do not move the mouse. The input code is shared with
-Android, whose Vulkan renderer does not draw the overlay yet.
+included, report a controller that is not there). They come back on a touch or when the
+controller goes away. `D3_TOUCH=0` in `d3.cfg` turns them off; `D3_TOUCH_ALPHA` (0 to 1,
+default 0.6) sets how opaque they are. Touches do not move the mouse. The input code is shared
+with Android, whose Vulkan renderer does not draw the overlay yet.
 
 ## What has been checked
 

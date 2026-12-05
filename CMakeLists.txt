@@ -580,14 +580,14 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
         # main is SDL2main's, which starts UIKit and calls the game's SDL_main.
         target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
         target_link_libraries(d3 PRIVATE SDL2::SDL2main SDL2::SDL2 "-framework Metal" "-framework QuartzCore"
-            "-framework Foundation" "-framework UIKit" "-framework ImageIO" "-framework CoreGraphics")
+            "-framework Foundation" "-framework UIKit" "-framework ImageIO" "-framework CoreGraphics" "-framework CoreText")
         if(NOT CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
             target_link_libraries(d3 PRIVATE "-framework MetalFX")   # not in the Simulator's SDK
         endif()
     elseif(APPLE)
         target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
         target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"
-            "-framework ImageIO" "-framework CoreGraphics" "-framework MetalFX")
+            "-framework ImageIO" "-framework CoreGraphics" "-framework CoreText" "-framework MetalFX")
     else()
         # An ELF program exports nothing unless asked; keep libc++'s symbols out of the
         # dynamic table so the system's libraries never bind to them.

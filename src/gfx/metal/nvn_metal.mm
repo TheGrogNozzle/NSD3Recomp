@@ -34,6 +34,7 @@
 #import <AppKit/AppKit.h>
 #endif
 #import <Foundation/Foundation.h>
+#import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 // The iOS Simulator's SDK has no MetalFX: there the "upscale" filter falls back to the
@@ -2974,28 +2975,30 @@ const char * kTouchSource =
     "    V v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); return v;\n"
     "}\n"
     "struct Circle { float x, y, r; uint label; uint pressed; uint kind; };\n"
-    "struct Touch { uint count; float alpha; Circle c[24]; };\n"
-    "constant uint kTouchGlyphs[13] = { 11245, 27566, 23213, 23186, 18727, 27565, 29351, 1488, 448, 11922, 9402, 5393, 17492 };\n"
-    "fragment float4 touch_fragment(V v [[stage_in]], constant Touch & t [[buffer(0)]]) {\n"
+    "struct Touch { uint count; float alpha; uint labels; float pad; Circle c[24]; };\n"
+    "fragment float4 touch_fragment(V v [[stage_in]], constant Touch & t [[buffer(0)]],\n"
+    "                               texture2d<float> font [[texture(0)]]) {\n"
+    "    constexpr sampler linear(filter::linear, address::clamp_to_edge);\n"
     "    float2 p = v.position.xy;\n"
     "    float4 out = float4(0.0);\n"
     "    for (uint i = 0; i < t.count; i++) {\n"
     "        Circle c = t.c[i];\n"
     "        float d = distance(p, float2(c.x, c.y));\n"
     "        if (d > c.r + 2.0) continue;\n"
-    "        float edge = clamp(c.r - d, 0.0, 1.0);\n"
-    "        float ring = (c.kind == 2u ? 0.0 : clamp(1.0 - abs(d - c.r * 0.94) / max(c.r * 0.06, 1.0), 0.0, 1.0));\n"
-    "        float fill = c.kind == 1u ? 0.08 : (c.pressed != 0u ? 0.55 : 0.22);\n"
-    "        float4 col = float4(1.0, 1.0, 1.0, max(fill * edge, ring * 0.85));\n"
-    "        uint n = (c.label & 255u) == 0u ? 0u : ((c.label >> 8) == 0u ? 1u : 2u);\n"
-    "        if (n > 0u) {\n"
-    "            float s = max(floor(c.r * (n == 2u ? 0.08 : 0.1)), 1.0);\n"
-    "            float w = (n * 4.0 - 1.0) * s, h = 5.0 * s;\n"
-    "            float2 q = p - float2(c.x - w * 0.5, c.y - h * 0.5);\n"
-    "            if (q.x >= 0.0 && q.y >= 0.0 && q.x < w && q.y < h) {\n"
-    "                uint gx = uint(q.x / s), gy = uint(q.y / s), ch = gx / 4u, cx = gx % 4u;\n"
-    "                uint g = ((ch == 0u ? c.label : c.label >> 8) & 255u) - 1u;\n"
-    "                if (cx < 3u && g < 13u && ((kTouchGlyphs[g] >> (14u - (gy * 3u + cx))) & 1u)) col = float4(1.0, 1.0, 1.0, 0.95);\n"
+    "        float edge = clamp(c.r - d + 0.5, 0.0, 1.0);\n"
+    "        float width = max(c.r * 0.05, 1.5);\n"
+    "        float ring = c.kind == 2u ? 0.0 : clamp(width * 0.5 + 0.5 - abs(d - (c.r - width * 0.5)), 0.0, 1.0);\n"
+    "        float4 fill = c.kind == 2u ? float4(1.0, 1.0, 1.0, c.pressed != 0u ? 0.75 : 0.45)\n"
+    "                    : c.kind == 1u ? float4(0.0, 0.0, 0.0, 0.3)\n"
+    "                    : (c.pressed != 0u ? float4(1.0, 1.0, 1.0, 0.6) : float4(0.0, 0.0, 0.0, 0.35));\n"
+    "        float4 col = float4(fill.rgb, fill.a * edge);\n"
+    "        col = mix(col, float4(1.0, 1.0, 1.0, 0.7), ring);\n"
+    "        if (c.label != 0u && t.labels != 0u) {\n"
+    "            float2 q = (p - float2(c.x, c.y)) / (c.r * 1.6) + 0.5;\n"
+    "            if (all(q >= 0.0) && all(q <= 1.0)) {\n"
+    "                float g = font.sample(linear, float2((float(c.label - 1u) + q.x) / float(t.labels), q.y)).r;\n"
+    "                float3 ink = c.pressed != 0u ? float3(0.0) : float3(1.0);\n"
+    "                col = mix(col, float4(ink, 0.95), g);\n"
     "            }\n"
     "        }\n"
     "        out = col.a > out.a ? col : out;\n"
@@ -3004,7 +3007,48 @@ const char * kTouchSource =
     "}\n";
 
 struct TouchCircleGpu { float x, y, r; uint32_t label, pressed, kind; };
-struct TouchGpu { uint32_t count; float alpha; TouchCircleGpu c[24]; };
+struct TouchGpu { uint32_t count; float alpha; uint32_t labels; float pad; TouchCircleGpu c[24]; };
+
+// The controls' labels (D3_TOUCH_LABEL_*, in order), drawn once with the system's font into
+// one row of square cells of a single-channel texture, which the shader samples smoothly.
+id<MTLTexture> g_touchFont;
+const int kTouchCell = 128;
+void MakeTouchFont()
+{
+    static const char * const kLabels[D3_TOUCH_LABELS - 1] = {
+        "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+", "\u2212", "\u25B2", "\u25BC", "\u25C0", "\u25B6"};
+    const int count = D3_TOUCH_LABELS - 1, width = kTouchCell * count;
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * kTouchCell);
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef cg = CGBitmapContextCreate(pixels.data(), width, kTouchCell, 8, width, gray, kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    if (!cg)
+    {
+        return;
+    }
+    CGContextSetGrayFillColor(cg, 1.0, 1.0);
+    for (int i = 0; i < count; i++)
+    {
+        NSString * text = [NSString stringWithUTF8String:kLabels[i]];
+        const bool symbol = i >= 10;
+        CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, symbol ? 60.0 : (text.length > 1 ? 56.0 : 70.0), nullptr);
+        NSDictionary * attributes = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font,
+                                      (__bridge NSString *)kCTForegroundColorFromContextAttributeName: @YES};
+        CTLineRef line = CTLineCreateWithAttributedString(
+            (__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:text attributes:attributes]);
+        const CGRect bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+        CGContextSetTextPosition(cg, i * kTouchCell + (kTouchCell - bounds.size.width) * 0.5 - bounds.origin.x,
+                                 (kTouchCell - bounds.size.height) * 0.5 - bounds.origin.y);
+        CTLineDraw(line, cg);
+        CFRelease(line);
+        CFRelease(font);
+    }
+    CGContextRelease(cg);
+    MTLTextureDescriptor * desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                                                                     width:width height:kTouchCell mipmapped:NO];
+    g_touchFont = [g_device newTextureWithDescriptor:desc];
+    [g_touchFont replaceRegion:MTLRegionMake2D(0, 0, width, kTouchCell) mipmapLevel:0 withBytes:pixels.data() bytesPerRow:width];
+}
 id<MTLRenderPipelineState> g_touchPipeline;
 
 // Draws the on-screen controls over the whole drawable, if they are shown.
@@ -3020,6 +3064,7 @@ void DrawTouch(id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger he
     TouchGpu t = {};
     t.count = static_cast<uint32_t>(n);
     t.alpha = alpha;
+    t.labels = g_touchFont ? D3_TOUCH_LABELS - 1 : 0;
     for (int i = 0; i < n; i++)
     {
         t.c[i] = {circles[i].x * width, circles[i].y * height, circles[i].r * height, static_cast<uint32_t>(circles[i].label),
@@ -3028,6 +3073,7 @@ void DrawTouch(id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger he
     [pass setViewport:(MTLViewport){0.0, 0.0, static_cast<double>(width), static_cast<double>(height), 0.0, 1.0}];
     [pass setRenderPipelineState:g_touchPipeline];
     [pass setFragmentBytes:&t length:sizeof t atIndex:0];
+    [pass setFragmentTexture:g_touchFont atIndex:0];
     [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 }
 
@@ -3595,6 +3641,10 @@ extern "C" int d3_nvn_metal_start(void)
             if (!g_touchPipeline)
             {
                 fprintf(stderr, "metal: no on-screen controls: %s\n", error.localizedDescription.UTF8String);
+            }
+            else
+            {
+                MakeTouchFont();
             }
         }
         return 1;

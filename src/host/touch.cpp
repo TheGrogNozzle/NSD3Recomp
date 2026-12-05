@@ -1,20 +1,23 @@
 // On-screen controls for touch screens (iOS, Android): a virtual Switch controller drawn over
 // the game, for players without a controller. src/host/window.cpp feeds it the window's
-// finger events and adds its state to player one's pad while no game controller is connected;
-// the renderer draws it from d3_touch_overlay (src/gfx/metal/nvn_metal.mm).
+// finger events and adds its state to player one's pad; the renderer draws it from
+// d3_touch_overlay (src/gfx/metal/nvn_metal.mm).
 //
-// Layout, in units of the screen's height (u), for a landscape screen W wide:
-//   - the left part of the screen is the left stick: put a finger down anywhere there and drag;
-//     the stick is centred where the finger landed. A quick tap there without dragging presses A,
-//     so menus can be passed by tapping;
-//   - A, B, X and Y in a diamond at the bottom right, as on a Switch controller (A on the right);
-//   - R and ZR above them, L and ZL above the stick; + (menu) top right, - (map) top left;
-//   - a small d-pad right of the stick, low in the middle, for menus;
-//   - anywhere else (the middle and right of the screen, off the buttons) holds A.
-// Several fingers at once work: each touches one control.
+// One fixed layout, the same whatever is touched, in units of the screen's height (u) on a
+// landscape screen W wide. The game's 16:9 picture leaves a black bar each side on a phone
+// (about 0.2u), so the controls keep to those bars and the corners where they can, clear of
+// the camera cut-out (the middle third of one side, about 0.1u deep) and of the HUD (health
+// orb, potion and skills in the picture's bottom-left corner, the minimap in its bottom-right):
+//   - the left stick, left middle, and a smaller right stick (the evade roll) in the bottom
+//     right corner. A touch on a stick (or just around it) moves it by how far the finger is
+//     from its centre, for as long as the finger stays down. A double tap holds its click;
+//   - A, B, X, Y in a diamond on the right, as on a Switch controller (A on the right, larger);
+//   - ZL above L in the left bar, ZR above R in the right bar;
+//   - one row of small buttons along the bottom middle: -, the d-pad's four directions, +.
+// Touches anywhere else do nothing. Several fingers at once work: each holds one control.
 //
 // D3_TOUCH=0 turns them off, D3_TOUCH=1 on (they are on by default only on iOS and Android).
-// D3_TOUCH_ALPHA=<0..1> sets how visible they are (default 0.5).
+// D3_TOUCH_ALPHA=<0..1> sets how visible they are (default 0.6).
 #include "window.h"
 
 #include <SDL.h>
@@ -27,60 +30,65 @@
 
 namespace {
 
-// Glyph numbers in the renderer's touch font (kTouchGlyphs): "ABXYLRZ+-^v<>".
-enum { G_A, G_B, G_X, G_Y, G_L, G_R, G_Z, G_PLUS, G_MINUS, G_UP, G_DOWN, G_LEFT, G_RIGHT };
-constexpr int Label(int a) { return a + 1; }
-constexpr int Label(int a, int b) { return (a + 1) | ((b + 1) << 8); }
-
 struct Button {
     int pad;            // D3_PAD_*
     float x, y;         // centre: x from the left (or, negative, from the right) and y from the top, in u
     float r;            // radius, in u
-    int label;
+    int label;          // D3_TOUCH_LABEL_*
 };
+
+// The bottom row: x is from the middle of the screen.
+const float kRowY = 0.935f, kRowR = 0.038f;
 
 const Button kButtons[] = {
-    {D3_PAD_A, -0.16f, 0.70f, 0.095f, Label(G_A)},
-    {D3_PAD_B, -0.33f, 0.86f, 0.095f, Label(G_B)},
-    {D3_PAD_X, -0.33f, 0.54f, 0.095f, Label(G_X)},
-    {D3_PAD_Y, -0.50f, 0.70f, 0.095f, Label(G_Y)},
-    {D3_PAD_R, -0.38f, 0.31f, 0.075f, Label(G_R)},
-    {D3_PAD_ZR, -0.17f, 0.31f, 0.075f, Label(G_Z, G_R)},
-    {D3_PAD_ZL, 0.17f, 0.31f, 0.075f, Label(G_Z, G_L)},
-    {D3_PAD_L, 0.38f, 0.31f, 0.075f, Label(G_L)},
-    {D3_PAD_PLUS, -0.09f, 0.09f, 0.06f, Label(G_PLUS)},
-    {D3_PAD_MINUS, 0.09f, 0.09f, 0.06f, Label(G_MINUS)},
+    // A B X Y: an even diamond, A a little larger.
+    {D3_PAD_A, -0.175f, 0.56f, 0.068f, D3_TOUCH_LABEL_A},
+    {D3_PAD_B, -0.29f, 0.675f, 0.056f, D3_TOUCH_LABEL_B},
+    {D3_PAD_X, -0.29f, 0.445f, 0.056f, D3_TOUCH_LABEL_X},
+    {D3_PAD_Y, -0.405f, 0.56f, 0.056f, D3_TOUCH_LABEL_Y},
+    // Shoulders, in the side bars.
+    {D3_PAD_ZL, 0.095f, 0.13f, 0.056f, D3_TOUCH_LABEL_ZL},
+    {D3_PAD_L, 0.095f, 0.285f, 0.056f, D3_TOUCH_LABEL_L},
+    {D3_PAD_ZR, -0.095f, 0.13f, 0.056f, D3_TOUCH_LABEL_ZR},
+    {D3_PAD_R, -0.095f, 0.285f, 0.056f, D3_TOUCH_LABEL_R},
 };
-// The d-pad, right of the stick's area.
-const float kDpadX = 1.08f, kDpadY = 0.80f, kDpadStep = 0.08f, kDpadR = 0.045f;
-const Button kDpad[] = {
-    {D3_PAD_UP, 0.0f, -1.0f, kDpadR, Label(G_UP)},
-    {D3_PAD_DOWN, 0.0f, 1.0f, kDpadR, Label(G_DOWN)},
-    {D3_PAD_LEFT, -1.0f, 0.0f, kDpadR, Label(G_LEFT)},
-    {D3_PAD_RIGHT, 1.0f, 0.0f, kDpadR, Label(G_RIGHT)},
+const Button kRow[] = {
+    {D3_PAD_MINUS, -0.33f, kRowY, kRowR, D3_TOUCH_LABEL_MINUS},
+    {D3_PAD_LEFT, -0.15f, kRowY, kRowR, D3_TOUCH_LABEL_LEFT},
+    {D3_PAD_UP, -0.05f, kRowY, kRowR, D3_TOUCH_LABEL_UP},
+    {D3_PAD_DOWN, 0.05f, kRowY, kRowR, D3_TOUCH_LABEL_DOWN},
+    {D3_PAD_RIGHT, 0.15f, kRowY, kRowR, D3_TOUCH_LABEL_RIGHT},
+    {D3_PAD_PLUS, 0.33f, kRowY, kRowR, D3_TOUCH_LABEL_PLUS},
 };
-const float kStickX = 0.34f, kStickY = 0.70f, kStickR = 0.17f;   // where the stick is drawn at rest
-const float kStickAreaRight = 0.42f;    // fraction of the width the stick's area covers (below the shoulders)
-const float kStickAreaTop = 0.40f;      // in u
-const Uint32 kTapMs = 250;              // a stick touch this short, hardly moved, is an A tap
-const int kTapHoldMs = 120;
 
-enum Kind { kNone, kStick, kButton, kAnywhereA };
+struct Stick {
+    float x, y, r;      // x as for buttons
+    int click;          // D3_PAD_STICK_*
+    bool right;
+};
+const Stick kSticks[] = {
+    {0.235f, 0.60f, 0.11f, D3_PAD_STICK_L, false},
+    {-0.10f, 0.845f, 0.072f, D3_PAD_STICK_R, true},
+};
+const float kStickGrab = 1.3f;      // a touch this many radii from a stick's centre takes it
+const float kDeadZone = 0.12f;      // of the radius
+const Uint32 kDoubleTapMs = 300;
+
+enum Kind { kNone, kStick, kButton, kIgnored };
 struct Finger {
     SDL_FingerID id;
     Kind kind;
-    int pad;
-    float x0, y0, x, y;     // in u
-    Uint32 downAt;
-    bool moved;
+    int pad;            // the button, or for a stick its index in kSticks
+    bool click;         // a stick held after a double tap
+    float x, y;         // in u
 };
 const int kFingers = 10;
 
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 Finger g_fingers[kFingers];     // under g_lock
 float g_aspect = 16.0f / 9.0f;  // the window's width over its height
-bool g_active;                  // shown and read (no game controller); under g_lock
-Uint32 g_tapAUntil;
+bool g_active;                  // shown and read; under g_lock
+Uint32 g_lastStickDown[2];
 
 int Enabled()
 {
@@ -97,43 +105,45 @@ int Enabled()
     return on;
 }
 
-float X(const Button & b) { return b.x < 0 ? g_aspect + b.x : b.x; }
+float SideX(float x) { return x < 0 ? g_aspect + x : x; }
+float RowX(float x) { return g_aspect * 0.5f + x; }
 
-void DpadCentre(float * x, float * y)
-{
-    *x = kDpadX;
-    *y = kDpadY;
-}
-
-// The control under a point (in u), or kNone.
+// The control under a point (in u): the nearest button whose (slightly enlarged) circle holds
+// it, else a stick near it, else none.
 Kind Hit(float x, float y, int * pad)
 {
+    float best = 1e9f;
+    auto consider = [&](float bx, float by, float r, int p) {
+        const float dx = x - bx, dy = y - by, d = dx * dx + dy * dy, grab = r * 1.3f;
+        if (d <= grab * grab && d < best)
+        {
+            best = d;
+            *pad = p;
+        }
+    };
     for (const Button & b : kButtons)
     {
-        const float dx = x - X(b), dy = y - b.y, r = b.r * 1.25f;
-        if (dx * dx + dy * dy <= r * r)
+        consider(SideX(b.x), b.y, b.r, b.pad);
+    }
+    for (const Button & b : kRow)
+    {
+        consider(RowX(b.x), b.y, b.r, b.pad);
+    }
+    if (best < 1e9f)
+    {
+        return kButton;
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        const Stick & s = kSticks[i];
+        const float dx = x - SideX(s.x), dy = y - s.y, grab = s.r * kStickGrab;
+        if (dx * dx + dy * dy <= grab * grab)
         {
-            *pad = b.pad;
-            return kButton;
+            *pad = i;
+            return kStick;
         }
     }
-    float cx, cy;
-    DpadCentre(&cx, &cy);
-    for (const Button & b : kDpad)
-    {
-        const float dx = x - (cx + b.x * kDpadStep), dy = y - (cy + b.y * kDpadStep), r = kDpadR * 1.3f;
-        if (dx * dx + dy * dy <= r * r)
-        {
-            *pad = b.pad;
-            return kButton;
-        }
-    }
-    if (x < g_aspect * kStickAreaRight && y > kStickAreaTop)
-    {
-        return kStick;
-    }
-    *pad = D3_PAD_A;
-    return kAnywhereA;
+    return kIgnored;
 }
 
 Finger * Find(SDL_FingerID id)
@@ -161,6 +171,24 @@ void Aspect()
     }
 }
 
+// A stick's deflection, -1..1 each way (y down), from a finger on it.
+void Deflection(const Finger & f, float * dx, float * dy)
+{
+    const Stick & s = kSticks[f.pad];
+    *dx = (f.x - SideX(s.x)) / s.r;
+    *dy = (f.y - s.y) / s.r;
+    const float len = sqrtf(*dx * *dx + *dy * *dy);
+    if (len < kDeadZone)
+    {
+        *dx = *dy = 0;
+    }
+    else if (len > 1.0f)
+    {
+        *dx /= len;
+        *dy /= len;
+    }
+}
+
 }  // namespace
 
 extern "C" int d3_touch_enabled(void)
@@ -173,6 +201,7 @@ extern "C" int d3_touch_enabled(void)
 extern "C" void d3_touch_pad(int connected, int used)
 {
     static int s_started, s_connected;
+    Aspect();   // the window's shape, as it is now (it turns with the device)
     pthread_mutex_lock(&g_lock);
     if (!s_started)
     {
@@ -231,32 +260,29 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
             memset(f, 0, sizeof *f);
             f->id = static_cast<SDL_FingerID>(id);
             f->kind = Hit(x, y, &f->pad);
-            f->x0 = f->x = x;
-            f->y0 = f->y = y;
-            f->downAt = SDL_GetTicks();
+            f->x = x;
+            f->y = y;
+            if (f->kind == kStick)
+            {
+                const Uint32 now = SDL_GetTicks();
+                f->click = g_lastStickDown[f->pad] && now - g_lastStickDown[f->pad] < kDoubleTapMs;
+                g_lastStickDown[f->pad] = f->click ? 0 : now;
+            }
         }
     }
     else if (f && type == SDL_FINGERMOTION)
     {
         f->x = x;
         f->y = y;
-        if (fabsf(x - f->x0) > 0.03f || fabsf(y - f->y0) > 0.03f)
-        {
-            f->moved = true;
-        }
     }
     else if (f && type == SDL_FINGERUP)
     {
-        if (f->kind == kStick && !f->moved && SDL_GetTicks() - f->downAt < kTapMs)
-        {
-            g_tapAUntil = SDL_GetTicks() + kTapHoldMs;
-        }
         f->kind = kNone;
     }
     pthread_mutex_unlock(&g_lock);
 }
 
-// Adds the on-screen controls' buttons and stick to a pad state. Main thread.
+// Adds the on-screen controls' buttons and sticks to a pad state. Main thread.
 extern "C" void d3_touch_add(struct d3_pad_state * s)
 {
     pthread_mutex_lock(&g_lock);
@@ -264,27 +290,30 @@ extern "C" void d3_touch_add(struct d3_pad_state * s)
     {
         for (const Finger & f : g_fingers)
         {
-            if (f.kind == kButton || f.kind == kAnywhereA)
+            if (f.kind == kButton)
             {
                 s->buttons |= 1ull << f.pad;
             }
             else if (f.kind == kStick)
             {
-                float dx = (f.x - f.x0) / kStickR, dy = (f.y - f.y0) / kStickR;
-                const float len = sqrtf(dx * dx + dy * dy);
-                if (len > 1.0f)
-                {
-                    dx /= len;
-                    dy /= len;
-                }
+                float dx, dy;
+                Deflection(f, &dx, &dy);
                 // Y up, as on the Switch.
-                s->leftX += static_cast<int32_t>(dx * 32767);
-                s->leftY -= static_cast<int32_t>(dy * 32767);
+                if (kSticks[f.pad].right)
+                {
+                    s->rightX += static_cast<int32_t>(dx * 32767);
+                    s->rightY -= static_cast<int32_t>(dy * 32767);
+                }
+                else
+                {
+                    s->leftX += static_cast<int32_t>(dx * 32767);
+                    s->leftY -= static_cast<int32_t>(dy * 32767);
+                }
+                if (f.click)
+                {
+                    s->buttons |= 1ull << kSticks[f.pad].click;
+                }
             }
-        }
-        if (g_tapAUntil && !SDL_TICKS_PASSED(SDL_GetTicks(), g_tapAUntil))
-        {
-            s->buttons |= 1ull << D3_PAD_A;
         }
     }
     pthread_mutex_unlock(&g_lock);
@@ -298,7 +327,7 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
     if (s_alpha < 0)
     {
         const char * env = getenv("D3_TOUCH_ALPHA");
-        s_alpha = env ? fminf(fmaxf(static_cast<float>(atof(env)), 0.0f), 1.0f) : 0.5f;
+        s_alpha = env ? fminf(fmaxf(static_cast<float>(atof(env)), 0.0f), 1.0f) : 0.6f;
     }
     *alpha = s_alpha;
     int n = 0;
@@ -309,7 +338,7 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
         return 0;
     }
     uint64_t held = 0;
-    const Finger * stick = nullptr;
+    const Finger * stick[2] = {};
     for (const Finger & f : g_fingers)
     {
         if (f.kind == kButton)
@@ -318,7 +347,7 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
         }
         else if (f.kind == kStick)
         {
-            stick = &f;
+            stick[f.pad] = &f;
         }
     }
     auto add = [&](float x, float y, float r, int label, int pressed, int kind) {
@@ -335,31 +364,24 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
     };
     for (const Button & b : kButtons)
     {
-        add(X(b), b.y, b.r, b.label, (held >> b.pad) & 1, D3_TOUCH_BUTTON);
+        add(SideX(b.x), b.y, b.r, b.label, (held >> b.pad) & 1, D3_TOUCH_BUTTON);
     }
-    float cx, cy;
-    DpadCentre(&cx, &cy);
-    for (const Button & b : kDpad)
+    for (const Button & b : kRow)
     {
-        add(cx + b.x * kDpadStep, cy + b.y * kDpadStep, b.r, b.label, (held >> b.pad) & 1, D3_TOUCH_BUTTON);
+        add(RowX(b.x), b.y, b.r, b.label, (held >> b.pad) & 1, D3_TOUCH_BUTTON);
     }
-    float sx = kStickX, sy = kStickY, kx = kStickX, ky = kStickY;
-    if (stick)
+    for (int i = 0; i < 2; i++)
     {
-        sx = stick->x0;
-        sy = stick->y0;
-        float dx = stick->x - sx, dy = stick->y - sy;
-        const float len = sqrtf(dx * dx + dy * dy);
-        if (len > kStickR)
+        const Stick & s = kSticks[i];
+        const float sx = SideX(s.x);
+        float dx = 0, dy = 0;
+        if (stick[i])
         {
-            dx *= kStickR / len;
-            dy *= kStickR / len;
+            Deflection(*stick[i], &dx, &dy);
         }
-        kx = sx + dx;
-        ky = sy + dy;
+        add(sx, s.y, s.r, 0, stick[i] != nullptr, D3_TOUCH_STICK);
+        add(sx + dx * s.r * 0.6f, s.y + dy * s.r * 0.6f, s.r * 0.42f, 0, stick[i] != nullptr, D3_TOUCH_KNOB);
     }
-    add(sx, sy, kStickR, 0, stick != nullptr, D3_TOUCH_STICK);
-    add(kx, ky, kStickR * 0.45f, 0, stick != nullptr, D3_TOUCH_KNOB);
     pthread_mutex_unlock(&g_lock);
     return n;
 }
