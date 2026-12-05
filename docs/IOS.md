@@ -1,9 +1,9 @@
 # iOS and iPadOS
 
 **Status: bring-up.** The game builds for the iOS Simulator on an Apple silicon Mac and runs
-there from a Switch 2.7.7 copy: it plays the intro video and reaches the game's licence
-screen (see [What has been checked](#what-has-been-checked)). The build for
-iPhone and iPad (`ios-arm64`) compiles and links, but has not been signed or run on a device yet.
+there from a Switch 2.7.7 copy: it plays the intro video and reaches hero creation (see [What has been checked](#what-has-been-checked)). The build for
+iPhone and iPad (`ios-arm64`) compiles, links and has a signing and install step, not tried on a
+device yet.
 
 As everywhere, the game's files come from your own copy and nothing from the game goes into
 git. `D3.app` holds code made from your own dump (`tools/extract_data.py`): keep it to yourself.
@@ -91,27 +91,52 @@ xcrun simctl launch --console-pty booted com.nsd3recomp.game
 xcrun simctl io booted screenshot shot.png
 ```
 
-The Simulator passes a controller connected to the Mac through to the app. To drive the game
+Xcode 27 shows Simulators in its DeviceHub app (Xcode's own Applications folder) instead of
+the old Simulator app; `tools/ios_setup.py` opens it. Click into the device's screen to type
+to the game. The Simulator passes a controller connected to the Mac through to the app. To drive the game
 from a shell instead, put `D3_INPUT_FILE=<Documents path>/input.txt` in `d3.cfg` and append
 button names to that file (`echo A >> .../input.txt`; names as in `src/host/window.cpp`).
 
-## Devices (not done yet)
+## On your iPhone or iPad (ready, not tried yet)
 
-`--device` (or `cmake --preset ios-arm64`) builds libc++ and the app for iPhone and iPad, but
-nothing signs or installs it yet. Still to do:
+What you need once: Xcode signed in with your Apple ID (Xcode > Settings > Accounts; a free
+Personal Team works), the device connected with USB (or on the same network, paired) and
+trusted, and Developer Mode on (Settings > Privacy & Security > Developer Mode).
 
-- Signing: a development team and provisioning profile (Xcode's automatic signing on an
-  Xcode project generated with `-G Xcode`, or `codesign` with your own profile), then
-  `xcrun devicectl device install app`.
-- **Memory:** the game reserves large heaps as on the Switch. Device builds will need the
-  *Increased Memory Limit* (`com.apple.developer.kernel.increased-memory-limit`) and probably
-  *Extended Virtual Addressing* (`com.apple.developer.kernel.extended-virtual-addressing`)
-  entitlements, enabled on the App ID.
-- Copying the RomFS (about 17 GB) and the shaders into the app's Documents folder: Finder's
-  file sharing, the Files app, or `xcrun devicectl device copy to --domain-type appDataContainer`.
-- Touch controls: none yet; a controller is needed (`GCSupportedGameControllers` declares an
-  extended gamepad). SDL turns touches into mouse events for the mouse mod.
-- The MetalFX path and BC textures on a real GPU, and performance and heat on a phone.
+```sh
+python3 tools/ios_setup.py --device --game /path/to/switch-dump --decomp /path/to/NSDiablo3Decomp --install
+```
+
+It builds libc++ for devices and `build/ios-arm64/D3.app` (with Ninja, like the Simulator
+build), then signs it for your team:
+
+- **Signing.** Xcode's automatic signing makes the development provisioning profile. It cannot
+  sign an app it did not build, so the script builds a stand-in app with the game's bundle ID
+  and entitlements (`cmake/ios/signing/`) with `xcodebuild -allowProvisioningUpdates`. That
+  registers the bundle ID (`com.nsd3recomp.game`) and the connected device on your team and
+  makes the profile. The stand-in's profile and entitlements then sign `D3.app` (`codesign`).
+  `--team` picks the team when Xcode has more than one.
+- **Memory.** The game reserves large heaps as on the Switch, so the app asks for the
+  *Increased Memory Limit* entitlement. If your team cannot have it (Xcode's signing step then
+  fails, naming it), run again with `--no-increased-memory`. *Extended Virtual Addressing* is
+  only for paid teams and is off.
+- **Installing** (`--install`): `xcrun devicectl` installs the app, then copies into its
+  Documents folder a `d3.cfg`, the translated shaders and the RomFS (about 17 GB, a while over
+  USB; run again, it skips files already there). `--phone` names the device when several are
+  connected. The first time, iOS may ask you to trust the developer: Settings > General >
+  VPN & Device Management.
+
+Without `--install` it stops once the app is signed. `--no-sign` builds without signing.
+
+A free Personal Team's profile lasts 7 days: after that the app does not open until you run the
+command again (with `--no-build` to skip the build), which renews the profile and reinstalls
+the app. The app's files and save stay.
+
+Still to do:
+
+- Touch controls: none yet, so a controller is needed (`GCSupportedGameControllers` declares
+  an extended gamepad). SDL turns touches into mouse events for the mouse mod.
+- Checking the BC textures and MetalFX on a real GPU, sound, and performance and heat.
 
 ## What has been checked
 
@@ -119,6 +144,8 @@ On an Apple silicon Mac with Xcode 27.2, the iOS 27.2 Simulator ("iPhone 18 Pro"
 2.7.7 copy and shaders translated by `tools/ios_setup.py` (1,315 of 1,315): the app starts,
 compiles the shaders in about 16 seconds, plays the intro video landscape (drawn at 1600x900,
 scaled to the full screen), and with `D3_INPUT_FILE` presses skips it to the game's licence
-screen, drawn correctly with its textures (decoded from BC on the CPU) and fonts. Hero creation has not been reached yet in the Simulator.
+screen, drawn correctly with its textures (decoded from BC on the CPU) and fonts. Past it, with the
+Mac's keyboard, the game reaches hero creation: every class listed, the animated 3D hero and
+the class's preview video drawn.
 Sound has not been checked. The device build (`ios-arm64`, with its own libc++ from
 `tools/ios_setup.py --device`) compiles and links into an unsigned `build/ios-arm64/D3.app`.

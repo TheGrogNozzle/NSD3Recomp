@@ -27,8 +27,15 @@ From the player's own Switch copy (the folder with exefs/ and romfs/) on this Ma
 D3.app holds code made from the player's own dump (tools/extract_data.py): it stays on their
 Mac and their devices. Nothing is published, and nothing of the game is downloaded.
 
---device builds for iPhone and iPad (the ios-arm64 preset) but installs nothing: signing and
-installing on a device are not done yet (docs/IOS.md).
+--device builds for iPhone and iPad instead (the ios-arm64 preset) and signs D3.app for your own
+development team (--team, or the one Xcode is signed in with): Xcode's automatic signing makes
+the provisioning profile, by building a stand-in app with the game's bundle ID and entitlements
+(cmake/ios/signing/, xcodebuild -allowProvisioningUpdates), whose profile and entitlements then
+sign D3.app. Then, with
+--install, it installs the app on the iPhone or iPad connected to this Mac (--phone names one)
+and copies into its Documents folder the RomFS (about 17 GB; files already there are skipped),
+the shaders and a d3.cfg, with `xcrun devicectl`. Without --install it stops once the app is
+built and signed.
 """
 import argparse
 import hashlib
@@ -38,7 +45,9 @@ import pathlib
 import shutil
 import subprocess
 import sys
+import re
 import tarfile
+import tempfile
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -144,6 +153,14 @@ def libcxx(target):
 
 # ---- 2. the app ----
 
+def xcode_team():
+    """The development team Xcode is signed in with, if there is just one."""
+    r = subprocess.run(["defaults", "read", "com.apple.dt.Xcode", "IDEProvisioningTeamByIdentifier"],
+                       capture_output=True, text=True)
+    teams = sorted(set(re.findall(r"teamID = ([A-Z0-9]{10});", r.stdout)))
+    return teams[0] if len(teams) == 1 else None
+
+
 def build_app(target, game, decomp, shader_cache):
     _, preset, _ = TARGETS[target]
     build = ROOT / "build" / preset
@@ -189,8 +206,9 @@ def simulator(name):
             stop("no iOS Simulator to use: add one in Xcode (Window > Devices and Simulators)")
     if device["state"] != "Booted":
         run(["xcrun", "simctl", "boot", device["udid"]])
-        # Shows it, where Xcode's Simulator app is installed; the game runs without it.
-        subprocess.run(["open", "-a", "Simulator"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Shows it: Xcode 27's DeviceHub, or the Simulator app of earlier Xcodes. The game runs without either.
+        if subprocess.run(["open", "-b", "com.apple.dt.Devices"], stderr=subprocess.DEVNULL).returncode:
+            subprocess.run(["open", "-a", "Simulator"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     run(["xcrun", "simctl", "bootstatus", device["udid"], "-b"], stdout=subprocess.DEVNULL)
     say(f"Simulator: {device['name']} ({device['udid']})")
     return device["udid"]
@@ -239,13 +257,87 @@ def put_files(udid, game, cache, copy_romfs):
     return documents
 
 
+# ---- 5. a device ----
+
+def sign(app, team, increased_memory):
+    """Signs D3.app with a development profile Xcode makes for the team (see the docstring)."""
+    stub = ROOT / "build" / "ios-signing"
+    run(["cmake", "-G", "Xcode", "-S", ROOT / "cmake" / "ios" / "signing", "-B", stub, "-DCMAKE_SYSTEM_NAME=iOS",
+         "-DCMAKE_OSX_SYSROOT=iphoneos", "-DCMAKE_OSX_ARCHITECTURES=arm64", f"-DD3_IOS_TEAM={team}",
+         f"-DD3_IOS_BUNDLE_ID={BUNDLE_ID}", f"-DD3_IOS_INCREASED_MEMORY={'ON' if increased_memory else 'OFF'}"],
+        stdout=subprocess.DEVNULL)
+    # Makes (or renews: a free team's lasts 7 days) the profile, registering the connected
+    # device on the team when it is not yet.
+    run(["xcodebuild", "-project", stub / "D3Signing.xcodeproj", "-target", "D3", "-configuration", "Release",
+         "-sdk", "iphoneos", "-allowProvisioningUpdates", "build"], cwd=stub, stdout=subprocess.DEVNULL)
+    signed = stub / "Release-iphoneos" / "D3.app"
+    profile = signed / "embedded.mobileprovision"
+    if not profile.exists():
+        stop("Xcode made no provisioning profile; open Xcode > Settings > Accounts and check the team")
+    entitlements = stub / "signed.entitlements"
+    entitlements.write_text(output(["codesign", "-d", "--entitlements", "-", "--xml", signed]))
+    authority = re.search(r"^Authority=(.+)$", subprocess.run(["codesign", "-dvv", signed], capture_output=True,
+                                                               text=True).stderr, re.M)
+    if not authority:
+        stop("could not read the stand-in app's signing identity")
+    shutil.copy2(profile, app / "embedded.mobileprovision")
+    run(["codesign", "--force", "--sign", authority.group(1), "--entitlements", entitlements,
+         "--timestamp=none", "--generate-entitlement-der", app])
+    say(f"signed {app} as {authority.group(1)}")
+
+def phone(name):
+    with tempfile.NamedTemporaryFile(suffix=".json") as f:
+        run(["xcrun", "devicectl", "list", "devices", "--json-output", f.name], stdout=subprocess.DEVNULL)
+        devices = json.load(open(f.name))["result"]["devices"]
+    real = [d for d in devices if d.get("hardwareProperties", {}).get("reality") == "physical"
+            and d.get("hardwareProperties", {}).get("platform") == "iOS"]
+    if name:
+        real = [d for d in real if name in (d.get("identifier"), d.get("hardwareProperties", {}).get("udid"),
+                                            d.get("deviceProperties", {}).get("name"))]
+    if not real:
+        stop("no iPhone or iPad connected (and paired, with Developer Mode on); see docs/IOS.md")
+    if len(real) > 1:
+        stop("several devices: name one with --phone (xcrun devicectl list devices)")
+    d = real[0]
+    say(f"device: {d.get('deviceProperties', {}).get('name')} ({d['identifier']})")
+    return d["identifier"]
+
+
+def device_copy(device, bundle_id, source, destination):
+    run(["xcrun", "devicectl", "device", "copy", "to", "--device", device, "--domain-type", "appDataContainer",
+         "--domain-identifier", bundle_id, "--source", source, "--destination", destination])
+
+
+def install_device(device, app, game, cache, bundle_id):
+    run(["xcrun", "devicectl", "device", "install", "app", "--device", device, app])
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = pathlib.Path(tmp) / "d3.cfg"
+        cfg.write_text(D3_CFG)
+        device_copy(device, bundle_id, cfg, "Documents/d3.cfg")
+        shaders = pathlib.Path(tmp) / "shaders"
+        shaders.mkdir()
+        for f in cache.glob("*.metal"):
+            shutil.copy2(f, shaders / f.name)
+        device_copy(device, bundle_id, shaders, "Documents/shaders")
+    say("copying the RomFS (about 17 GB; files already on the device are skipped)")
+    device_copy(device, bundle_id, (game / "romfs").resolve(), "Documents/game/romfs")
+    say("done: start Diablo III from the home screen. If iOS says the developer is not trusted, allow it in "
+        "Settings > General > VPN & Device Management")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--game", type=pathlib.Path, help="your Switch copy: the folder with exefs/ and romfs/")
     p.add_argument("--decomp", type=pathlib.Path, help="the NSDiablo3Decomp checkout, with its generated bindings")
     p.add_argument("--shaders", type=pathlib.Path, default=ROOT / "cache" / "shaders-2.7.7",
                    help="the shader cache (default: cache/shaders-2.7.7, the desktop build's)")
-    p.add_argument("--device", action="store_true", help="build for iPhone and iPad instead (installs nothing yet)")
+    p.add_argument("--device", action="store_true", help="build for iPhone and iPad instead, signed")
+    p.add_argument("--team", help="--device: your Apple development team ID (default: the one Xcode is signed in with)")
+    p.add_argument("--no-sign", action="store_true", help="--device: build without signing (a compile check)")
+    p.add_argument("--no-increased-memory", action="store_true",
+                   help="--device: leave out the Increased Memory Limit entitlement (if your team cannot have it)")
+    p.add_argument("--install", action="store_true", help="--device: install on the connected device and copy the files")
+    p.add_argument("--phone", help="--device: the device to install on, by name or identifier")
     p.add_argument("--simulator", help="the Simulator to use, by name or UDID")
     p.add_argument("--copy-romfs", action="store_true", help="copy the RomFS into the app instead of linking it")
     p.add_argument("--libcxx-only", action="store_true", help="only build libc++ (step 1)")
@@ -265,12 +357,23 @@ def main():
     game = a.game.resolve()
     cache = a.shaders.resolve()
     translate(game, cache)
+    team = None
+    if a.device and not a.no_sign:
+        team = a.team or xcode_team()
+        if not team:
+            stop("--team: your development team ID (Xcode > Settings > Accounts shows it)")
+        say(f"signing with team {team}")
     if a.no_build:
         app = ROOT / "build" / TARGETS[target][1] / "D3.app"
     else:
         app = build_app(target, game, a.decomp.resolve(), cache)
     if a.device:
-        say(f"built {app}; installing on a device is not done yet (docs/IOS.md)")
+        if not a.no_sign:
+            sign(app, team, not a.no_increased_memory)
+        if not a.install:
+            say(f"built {app}; --install puts it on the connected device")
+            return
+        install_device(phone(a.phone), app, game, cache, BUNDLE_ID)
         return
     udid = simulator(a.simulator)
     run(["xcrun", "simctl", "install", udid, app])
