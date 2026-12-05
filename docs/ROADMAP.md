@@ -6,7 +6,34 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.13
+## Latest release: v0.4.14
+
+Released on 2026-12-05. New since v0.4.13:
+
+- **Play from a PS4 copy kept as a `.zar`**
+  ([#57](https://github.com/loremipsum1077/NSD3Recomp/pull/57), for
+  [#50](https://github.com/loremipsum1077/NSD3Recomp/issues/50)). A decrypted PS4 dump packed
+  as one ZArchive file, as shadPS4 runs it (`CUSA00242.zar`), works in place of the game folder.
+  The update can be a folder or a `.zar` beside it (`CUSA00242-patch.zar`). Nothing is
+  unpacked: the setup and the game read straight from the archive. The Windows setup window
+  has **A .zar...** buttons, and `NSD3Recomp.sh` and RecompLauncher accept one too.
+- **Console bonus items**
+  ([#58](https://github.com/loremipsum1077/NSD3Recomp/pull/58), for
+  [#54](https://github.com/loremipsum1077/NSD3Recomp/issues/54)). A new mod, on by default
+  (Options > Mods: Gameplay), gives each hero the console rewards the port could not check a
+  licence for: the pre-order items, the linked Battle.net items, the Overwatch Collector's
+  Edition items, the 30th anniversary items, the Prime Evil Collection and the Diablo II:
+  Resurrected and Diablo IV pre-order items (transmog plans, wings, pets and a portrait frame).
+  It also gives 17 hero slots. Before, only the Switch's own bonus and the Necromancer's items
+  arrived, even from a PS4 copy.
+- **Even outline around the targeted monster**
+  ([#59](https://github.com/loremipsum1077/NSD3Recomp/pull/59), for
+  [#55](https://github.com/loremipsum1077/NSD3Recomp/issues/55)). With PS4 data the red outline
+  was thick on the bottom and right and nearly missing on the top and left; it is now even on
+  every side. At render sizes above 1080p it also keeps the same thickness on screen instead of
+  getting thinner. Existing PS4 installs get the fix without converting their data again.
+
+## v0.4.13
 
 Released on 2026-12-05. New since v0.4.12:
 
@@ -186,7 +213,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.13 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.14 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
