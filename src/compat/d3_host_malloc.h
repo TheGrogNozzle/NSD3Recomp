@@ -11,8 +11,9 @@ static inline void * d3_host_calloc(size_t count, size_t size) { return malloc_z
 static inline void * d3_host_memalign(size_t alignment, size_t size) { return malloc_zone_memalign(malloc_default_zone(), alignment, size); }
 static inline void * d3_host_realloc(void * p, size_t size) { return malloc_zone_realloc(malloc_default_zone(), p, size); }
 static inline void d3_host_free(void * p) { malloc_zone_free(malloc_default_zone(), p); }
-#elif defined(_WIN32)
-// The C runtime's heap, reached past the game's malloc/free (src/libc/host_heap_win32.c).
+#elif defined(_WIN32) || defined(__ANDROID__)
+// The C runtime's heap, reached past the game's malloc/free (src/libc/host_heap_win32.c,
+// src/libc/host_heap_android.c: bionic exports no second name for its allocator).
 #ifdef __cplusplus
 extern "C" {
 #endif

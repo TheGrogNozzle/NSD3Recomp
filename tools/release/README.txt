@@ -26,7 +26,14 @@ Then press Play.
 
 Without it
 ----------
-Open a command prompt in this folder and run:
+Double-click NSD3Recomp.exe. Before the game is built it opens a setup window: choose PS4 or
+Switch, pick your folders with Browse..., and press Set up. The folders are checked as soon as
+you pick them, and the window says what is wrong and how to fix it before the long build
+starts. When it says "Ready to play", press Play. If the setup stops, recompdata\logs\setup.log
+has everything it printed: attach it to a bug report. NSD3Recomp.exe --setup opens the window
+again later.
+
+Or, from a command prompt in this folder:
 
     start /wait NSD3Recomp.exe --prepare --game="D:\PS4\CUSA00242" --update="D:\PS4\CUSA00242-patch"
 

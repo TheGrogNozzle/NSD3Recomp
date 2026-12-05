@@ -6,7 +6,7 @@ applied (exefs/ and romfs/; docs/INSTALL.md, "Getting a Switch copy"), or a .nup
 with its update, which is unpacked into the data folder first (tools/nup.py; no keys, nothing
 decrypted: a .nup's files are plain). For it the setup makes the
 decomp's game data from the 2.7.7 program (the decomp's AGENTS.md), builds the Switch build,
-starts it once hidden so it meets its first shaders and translates them; then
+and translates every shader program in the copy's shader files (tools/switch_shaders.py); then
 `release.py --shaders`, run by the program before each start, translates the ones met since.
 The rest of this describes the PS4 copy's steps.
 
@@ -55,6 +55,10 @@ nothing, prints `progress <0..1> <text>` lines, prints `wrong-input <id> <reason
 that is not the game, ends with the reason when it fails, and exits 0 when the game is built.
 Run again with the same release and copy, it prints `progress 1 Already built`; each step it
 does is skipped once done, so a run that was cut short goes on where it stopped.
+
+`--check` does only the folders' checks and the free-space check, with nothing built, and
+prints `ok <summary>` when they pass: the Windows setup window (tools/release/launcher.c) runs
+it when the player picks a folder, and before it starts the setup.
 
 It runs on macOS and Linux too (with the tools installed there), which is how it is tested
 without a Windows machine.
@@ -202,6 +206,8 @@ def cmake_values():
     headers = TOOLCHAIN / "vulkan-headers" / "include"
     if headers.is_dir():
         values["D3_VULKAN_INCLUDE"] = str(headers)
+    elif os.environ.get("D3_VULKAN_INCLUDE"):   # a checkout: the Vulkan headers on this computer
+        values["D3_VULKAN_INCLUDE"] = os.environ["D3_VULKAN_INCLUDE"]
     # The Linux and macOS releases' libc++ (make_release_linux.py, make_release_macos.py),
     # linked into the game.
     if (TOOLCHAIN / "llvm" / "include" / "c++" / "v1").is_dir():
@@ -411,6 +417,21 @@ def translate_shaders(data):
     return mp.run(command)
 
 
+def switch_shaders(data, folder):
+    """Every shader program in the copy's shader files (tools/switch_shaders.py), translated
+    before the game first starts, so that it draws everything from the first start and the
+    Android step has them all. Should the copy's files hold none, the game is started hidden
+    once, so that it meets its first shaders (warm_up)."""
+    from switch_shaders import extract
+    found, _ = extract(os.path.join(folder, "romfs"), shader_cache(data), say)
+    if not found:
+        warm_up(data)
+    if not translate_shaders(data):
+        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    if not list(shader_cache(data).glob("*.metal" if mp.HOST == "macos" else "*.spv")):
+        raise Stop(f"No shader was translated into {shader_cache(data)}: the lines above say why.")
+
+
 def warm_up(data):
     """Starts the game once with no window, a throwaway save folder and no sound, so that it
     meets the shaders of its first screens, which are then translated. Nothing is pressed."""
@@ -457,12 +478,14 @@ def prepare_switch(data, folder):
     if not (mp.run(switch_configure(decomp, folder)) and mp.run(["cmake", "--build", mp.PS4_BUILD])) \
             or not exe.exists():
         raise Stop("The build failed: the lines above say why.")
+    if mp.HOST != "macos" and mp.cache_value(mp.PS4_BUILD, "D3_VULKAN_INCLUDE").endswith("NOTFOUND"):
+        raise Stop("The build found no Vulkan headers, so the game would draw nothing. "
+                   + ("The release is incomplete: download it again." if IN_RELEASE else
+                      "Set D3_VULKAN_INCLUDE to a folder holding vulkan/vulkan.h, then set up again."))
     (mp.PS4_BUILD / SWITCH_MARK).write_text(folder + "\n")
 
-    progress.stage(0.92, 0.99, "Meeting and translating the game's first shaders")
-    warm_up(data)
-    if not translate_shaders(data):
-        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    progress.stage(0.92, 0.99, "Translating the game's shaders")
+    switch_shaders(data, folder)
     built.write_text(stamp([folder]))
     progress.stage(1.0, 1.0, "Ready to play")
 
@@ -630,6 +653,110 @@ def unpack_nup(game, data):
         wrong_input("game", f"{game}: {e}")
 
 
+# --- checking the folders before a setup ---------------------------------------------------
+
+SWITCH_SPACE = 2 << 30      # free space a Switch build wants
+PS4_SPACE = 45 << 30        # free space a PS4 build wants, its converted copy included
+
+
+def gb(n):
+    return f"{n / (1 << 30):.0f} GB"
+
+
+def check_place(data):
+    """The data folder can be written to: not inside Program Files without rights, nor a
+    read-only folder."""
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        probe = data / ".write-test"
+        probe.write_text("ok\n")
+        probe.unlink()
+    except OSError as e:
+        raise Stop(f"Can't write to {data} ({e.strerror or e}). Move the release's folder somewhere you can write "
+                   "to, such as C:\\Games\\NSD3Recomp (not Program Files), and start it from there.")
+
+
+def check_space(data, need, what):
+    free = shutil.disk_usage(data).free
+    if free < need:
+        raise Stop(f"{what} needs about {gb(need)} free on the drive of {data}; it has {gb(free)}. Free some "
+                   "space (or move the release's folder to a bigger drive), then check again.")
+
+
+def check_switch_program(folder):
+    """Whether the Switch copy's program is 2.7.7's, before the build reads it (switch_program)."""
+    tools = decomp_source() / "tools"
+    if not (tools / "nso2elf.py").is_file():
+        return
+    sys.path.insert(0, str(tools))
+    import nso2elf
+    main = pathlib.Path(folder, "exefs", "main")
+    try:
+        image = nso2elf.convert(main.read_bytes())
+    except (ValueError, IndexError, struct.error) as e:
+        wrong_input("game", f"Could not read {main}: {e}. Extract it again from your dump.")
+    if SWITCH_VERSION not in image:
+        wrong_input("game", f"{main} is not the 2.7.7 update's program. Extract the game with its 2.7.7 update "
+                            "applied (the update's ExeFS replaces the base game's).")
+
+
+def check(args):
+    """--check: the folders' checks the setup starts with, and the free space it needs, with
+    nothing built or unpacked, so a setup window can say what is wrong before the long build.
+    Prints `wrong-input <id> <reason>` and the reason, as --prepare does, or `ok <summary>`."""
+    data = pathlib.Path(args.data).resolve()
+    check_place(data)
+    built = (data / "built.txt").exists() and (data / "build" / mp.EXE).exists()
+    game = args.game
+    if not game:
+        wrong_input("game", "Choose your game folder first.")
+    if not os.path.exists(game):
+        wrong_input("game", f"{game} doesn't exist (or can't be read). Choose it again.")
+    if is_nup(game):
+        if args.update:
+            wrong_input("update", "A .nup holds its update: leave the update out.")
+        try:
+            container = nup.Nup(game)
+            files, used = container.game()
+        except nup.NupError as e:
+            wrong_input("game", f"{game}: {e}")
+        if "exefs/main" not in files:
+            wrong_input("game", f"{game} holds no game program (exefs/main). Make it from your extracted game with "
+                                "its 2.7.7 update.")
+        out = data / NUP_FOLDER / container.uuid.hex()
+        if not nup.unpacked(container, out):
+            check_space(data, sum(r.size for r in files.values()) + NUP_SPACE + SWITCH_SPACE, "Unpacking your .nup")
+        print(f"ok A Switch .nup: {', '.join(p.name for p in used)}", flush=True)
+        return
+    if os.path.isfile(game):
+        wrong_input("game", f"{game} is a file, not a folder or a .nup. Choose the folder holding eboot.bin and CPKs "
+                            "(PS4), or exefs and romfs (Switch).")
+    looks_ps4 = any(os.path.exists(os.path.join(game, n)) for n in ("eboot.bin", "CPKs", "sce_sys"))
+    if args.expect == "switch" and looks_ps4 and not os.path.isdir(os.path.join(game, "exefs")):
+        wrong_input("game", f"{game} is a PS4 game folder (it holds eboot.bin or CPKs). Choose \"A PS4 copy\", or "
+                            "pick the folder you extracted your Switch game into (exefs and romfs).")
+    switch = switch_copy(game, args.update)
+    if switch and args.expect == "ps4":
+        wrong_input("game", f"{game} is a Switch copy (it holds exefs and romfs). Choose \"A Switch copy\", or pick "
+                            "your PS4 game folder (CUSA00242 or CUSA00433).")
+    if switch:
+        check_switch_program(switch)
+        if not built:
+            check_space(data, SWITCH_SPACE, "The setup")
+        print(f"ok A Switch copy at game version 2.7.7, in {switch}", flush=True)
+        return
+    if os.path.isdir(os.path.join(game, "exefs")) or os.path.isdir(os.path.join(game, "romfs")):
+        wrong_input("game", f"{game} has no exefs\\main. Extract both the game's ExeFS (exefs) and RomFS (romfs) "
+                            "into this folder, with the 2.7.7 update applied.")
+    folders = copy_folders(game, args.update)
+    if not built and not mp.check_pack(data / "pack"):
+        check_space(data, PS4_SPACE, "The setup")
+    from ps4pack import read_sfo
+    title = (read_sfo(folders[0]) or {}).get("TITLE_ID", "")
+    print(f"ok A PS4 copy{f' ({title})' if title else ''} with the 2.7.7 update, in "
+          f"{', '.join(folders)}", flush=True)
+
+
 def prepare(args):
     data = pathlib.Path(args.data).resolve()
     data.mkdir(parents=True, exist_ok=True)
@@ -642,7 +769,11 @@ def prepare(args):
         game = unpack_nup(game, data)
     switch = switch_copy(game, args.update)
     if switch:
-        return prepare_switch(data, switch)
+        prepare_switch(data, switch)
+        return switch
+    if args.android:
+        wrong_input("game", "The Android step needs a Switch copy (exefs/ and romfs/, or a .nup of it): Android "
+                            "runs the Switch build only (docs/ANDROID.md).")
     folders = copy_folders(args.game, args.update)
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
@@ -787,6 +918,11 @@ def main():
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--prepare", action="store_true", help="build the game")
+    ap.add_argument("--check", action="store_true",
+                    help="only check the folders and the free space, as the setup window does before it builds")
+    ap.add_argument("--expect", choices=["ps4", "switch"],
+                    help="with --check: the kind of copy the player chose, so a folder of the other kind is "
+                         "named as such")
     ap.add_argument("--shaders", action="store_true",
                     help="a Switch build: translate the shaders the game met since the last time (the program "
                          "runs this before each start)")
@@ -799,9 +935,17 @@ def main():
                          "without --game, the game must be built already")
     ap.add_argument("--data", help="where everything is made (default: RECOMPLAUNCHER_DATA, else "
                                    "recompdata beside the program)")
+    ap.add_argument("--android", action="store_true",
+                    help="beta: after the setup, build the game for the Android device connected with USB and put "
+                         "it there with your copy's files and the translated shaders (tools/android_setup.py, "
+                         "docs/ANDROID.md); a Switch copy only")
+    ap.add_argument("--accept-android-licence", action="store_true",
+                    help="with --android: accept Google's licence for the Android SDK, which is shown first")
+    ap.add_argument("--android-device", help="with --android: the device's serial (adb devices), when several "
+                                             "are connected")
     args = ap.parse_args()
-    if not (args.prepare or args.shaders):
-        ap.error("only --prepare and --shaders are handled here; NSD3Recomp.exe starts the game")
+    if not (args.prepare or args.shaders or args.check or args.android):
+        ap.error("only --prepare, --check, --shaders and --android are handled here; NSD3Recomp.exe starts the game")
     args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
     if args.shaders:
         data = pathlib.Path(args.data).resolve()
@@ -809,12 +953,29 @@ def main():
             return 0
         use_data_folder(data)
         return 0 if translate_shaders(data) else 1
+    if args.check:
+        try:
+            check(args)
+        except Stop as e:
+            print(str(e), flush=True)
+            return 1
+        except Exception:
+            traceback.print_exc(file=sys.stdout)
+            print("The check stopped with the error above.", flush=True)
+            return 1
+        return 0
     started = time.monotonic()
     try:
+        switch = None
         if args.game or not args.server:
-            prepare(args)
+            switch = prepare(args)
         if args.server:
             prepare_server(pathlib.Path(args.data).resolve())
+        if args.android:
+            from android_setup import Android
+            data = pathlib.Path(args.data).resolve()
+            use_data_folder(data)
+            Android(sys.modules[__name__], data, switch, args.android_device, args.accept_android_licence).all()
     except Stop as e:
         print(str(e), flush=True)
         return 1

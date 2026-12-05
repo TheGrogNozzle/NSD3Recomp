@@ -1,11 +1,11 @@
-// curl stand-ins for the Windows build, where curl itself is left out
+// curl stand-ins for the Windows and Android builds, where curl itself is left out
 // (cmake/DecompSources.cmake): its Switch configuration does not build against Windows'
-// network headers, and the port plays offline anyway.
+// or bionic's network headers, and the port plays offline anyway.
 //
 // The only caller is DemonWare's HTTP layer (bdHTTPCurl.cpp). Every transfer here ends
 // at once with no result, which it reports as a failed request, as a console with no
 // network would. Other platforms build the real curl and leave this file empty.
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
 #include <stddef.h>
 
 enum { D3_CURLE_OK = 0, D3_CURLE_FAILED_INIT = 2 };

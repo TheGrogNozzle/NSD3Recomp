@@ -5,7 +5,42 @@ Steam Deck and macOS (Apple silicon), built from the decompiled source, using da
 player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.4
+## Latest release: v0.4.7
+
+A fix release on 2026-12-04, for [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30)
+and [#32](https://github.com/loremipsum1077/NSD3Recomp/issues/32). v0.4.6 was not published, so
+this is the release after v0.4.5 and carries v0.4.6's fix too. New since v0.4.6:
+
+- With the Switch's data, picking **Network Settings > Local Communication** no longer closes
+  the game. Setup read one of the network crypto's settings (libtommath's `TOOM_SQR_CUTOFF`)
+  from the game as 0, and the crypto then recursed until the stack overflowed; Windows ended
+  the game without a crash report. The PS4-only build was not affected. Tested on Windows with
+  Switch data: the game hosts and scans in Local Communication.
+
+## v0.4.6
+
+Tagged on 2026-12-04 but not published; its fix ships in v0.4.7. For [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30).
+New since v0.4.5:
+
+- Setup on Linux and macOS builds when the release's folder has a space in its path, such as
+  RecompLauncher's "Recomp Library" (libc++'s header folder was split at the space, so every
+  C++ file failed)
+
+## v0.4.5
+
+[Released](https://github.com/loremipsum1077/NSD3Recomp/releases/tag/v0.4.5) on 2026-12-04,
+for [#28](https://github.com/loremipsum1077/NSD3Recomp/issues/28).
+New since v0.4.4:
+
+- With a PlayStation controller and the PS4's data, the skill bar and the skills screen show
+  Cross and Circle the right way round (the face buttons' names were swapped twice there)
+- From the PS4's data the game leaves out the Switch's first-start What's New pages (the "New
+  on Nintendo Switch" panel and the patch pages after it); the autosave notice, which already
+  names the PlayStation 4, stays
+- LAN play: copies that differ in mods whose items are saved with heroes (Deckard Cain's gems,
+  Kanai's Cube corruption) leave each other's games out, instead of a guest crashing on joining
+
+## v0.4.4
 
 [Released](https://github.com/loremipsum1077/NSD3Recomp/releases/tag/v0.4.4) on 2026-12-04,
 tracked in [#26](https://github.com/loremipsum1077/NSD3Recomp/issues/26). New since v0.4.3:
@@ -41,7 +76,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-04.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.4 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.7 released |
 | 9 | More platforms | Linux, then Windows | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware; the Linux setup in v0.4.2 and v0.4.3 is broken ([#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27)), fixed on `dev` |
 
 ## 0. Foundations

@@ -8,6 +8,11 @@
 #ifdef D3_DEDICATED_PROBE
 #include "dedicated_probe.h"
 #endif
+#ifdef __ANDROID__
+// SDL's Java activity loads libmain.so and calls SDL_main, which this makes of main.
+#include <SDL_main.h>
+extern "C" int d3_android_prepare(void);   // src/host/android.cpp
+#endif
 #ifdef D3_NO_SWITCH
 #include <fstream>
 #include <string>
@@ -188,6 +193,12 @@ static void sServerLog()
 
 int main(int argc, char ** argv)
 {
+#ifdef __ANDROID__
+    // Settings from d3.cfg, folders and the log, before anything reads them; false when the
+    // game's files are not on the device yet (the player has been told).
+    if (!d3_android_prepare())
+        return 0;
+#endif
 #ifdef D3_DEDICATED_PROBE
     if (!d3_probe_prepare(argc, argv))
         return 2;

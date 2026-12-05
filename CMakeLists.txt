@@ -37,7 +37,9 @@ endif()
 # `apt install libc++-18-dev libc++abi-18-dev`, root /usr/lib/llvm-18).
 # On Windows the llvm-mingw toolchain's own libc++ is used, linked statically (-static
 # below): a Windows program's symbols are never shared with the system's DLLs.
-if(WIN32)
+# On Android the NDK's own libc++ is linked statically (ANDROID_STL=c++_static, the
+# android-* presets), and libmain.so exports only SDL_main (cmake/android_exports.map).
+if(WIN32 OR ANDROID)
     set(D3_LIBCXX_LIB "")
 elseif(APPLE)
     set(_libcxx_root "/opt/homebrew/opt/llvm")
@@ -50,7 +52,7 @@ else()
         list(GET _llvm_roots 0 _libcxx_root)
     endif()
 endif()
-if(NOT WIN32)
+if(NOT WIN32 AND NOT ANDROID)
 set(D3_LIBCXX_ROOT "${_libcxx_root}" CACHE PATH "LLVM installation providing a static libc++")
 # Homebrew keeps the archives in lib/c++/, Debian and Ubuntu in lib/, LLVM's own release
 # (the Linux release's toolchain) in lib/<target>/.
@@ -67,7 +69,21 @@ if(NOT D3_LIBCXX_LIB)
 endif()
 add_compile_options(
     "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-nostdinc++>"
-    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-isystem ${D3_LIBCXX_ROOT}/include/c++/v1>")
+    # Quoted: SHELL: splits on spaces, and the path can hold one (RecompLauncher's
+    # "Recomp Library" folder, issue #30).
+    "$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:SHELL:-isystem \"${D3_LIBCXX_ROOT}/include/c++/v1\">")
+endif()
+
+# Android: everything is linked into one shared library, libmain.so, that SDL's Java
+# activity loads (android/, docs/ANDROID.md).
+if(ANDROID)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    # The NDK's default flags fortify the C library's string functions, which turns them into
+    # inline wrappers; the middleware declares functions of those names itself (see
+    # _FORTIFY_SOURCE=0 in cmake/DecompSources.cmake).
+    foreach(_flags CMAKE_C_FLAGS CMAKE_CXX_FLAGS)
+        string(REPLACE "-D_FORTIFY_SOURCE=2" "" ${_flags} "${${_flags}}")
+    endforeach()
 endif()
 
 option(D3_NO_SWITCH "Build offline from desktop v1 inputs, without the Switch executable or RomFS" OFF)
@@ -106,8 +122,8 @@ include(cmake/DecompSources.cmake)
 file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/audio.cpp
-    src/host/mod_settings.cpp src/host/startup.cpp src/host/pack.cpp src/host/restart.cpp
-    src/gfx/*.mm)
+    src/host/mod_settings.cpp src/host/startup.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c
+    src/gfx/*.mm src/host/android.cpp)
 # The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the
 # Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
 # the same entry points leaves the do-nothing driver to run alone (src/gfx/headless/).
@@ -153,8 +169,48 @@ if(WIN32)
     target_compile_options(d3_platform PRIVATE -include "${PROJECT_SOURCE_DIR}/src/compat/win32/d3_posix.h")
     target_include_directories(d3_platform PRIVATE src/compat/win32)
 endif()
-# Window and input. SDL2 must be installed (on macOS: Homebrew's sdl2).
-find_package(SDL2 REQUIRED)
+# Window and input. SDL2 must be installed (on macOS: Homebrew's sdl2). For Android it is
+# built here from SDL's source, downloaded at configure time, as the shared library
+# libSDL2.so that SDL's Java activity loads; the Gradle project (android/) takes SDL's Java
+# files from the same download.
+if(ANDROID)
+    include(FetchContent)
+    set(D3_SDL2_URL "https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz"
+        CACHE STRING "SDL2 source archive for Android")
+    set(D3_SDL2_SHA256 "ac356ea55e8b9dd0b2d1fa27da40ef7e238267ccf9324704850d5d47375b48ea"
+        CACHE STRING "SHA-256 of D3_SDL2_URL")
+    FetchContent_Declare(SDL2 URL "${D3_SDL2_URL}" URL_HASH "SHA256=${D3_SDL2_SHA256}" DOWNLOAD_EXTRACT_TIMESTAMP ON)
+    set(SDL_SHARED ON CACHE BOOL "" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(SDL2)
+    # Where the Gradle project finds SDL's Java files (android/app/build.gradle).
+    file(WRITE "${CMAKE_BINARY_DIR}/sdl2-source.txt" "${sdl2_SOURCE_DIR}")
+else()
+    find_package(SDL2 REQUIRED)
+endif()
+# GPUs without BC texture formats (most phones' and some emulators') get BC textures decoded
+# on the CPU at upload (src/gfx/vulkan/nvn_vulkan.cpp), with bcdec (MIT or the Unlicense),
+# downloaded here at a fixed version.
+if(ANDROID)
+    set(_bc_decode_default ON)
+else()
+    set(_bc_decode_default OFF)
+endif()
+option(D3_BC_DECODE "Decode BC textures on the CPU where the GPU lacks them (downloads bcdec.h)" ${_bc_decode_default})
+if(D3_BC_DECODE AND D3_VULKAN_INCLUDE)
+    set(_bcdec "${CMAKE_BINARY_DIR}/generated/bcdec/bcdec.h")
+    if(NOT EXISTS "${_bcdec}")
+        file(DOWNLOAD "https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h"
+            "${_bcdec}" EXPECTED_HASH SHA256=134520764d96f70a27db814173616c89ad85db95fbd3328417c7a8c77e7ca189 STATUS _bcdec_status)
+        list(GET _bcdec_status 0 _bcdec_code)
+        if(NOT _bcdec_code EQUAL 0)
+            message(FATAL_ERROR "Could not download bcdec.h (${_bcdec_status}); or configure with -DD3_BC_DECODE=OFF")
+        endif()
+    endif()
+    target_include_directories(d3_platform PRIVATE "${CMAKE_BINARY_DIR}/generated/bcdec")
+    target_compile_definitions(d3_platform PRIVATE D3_BC_DECODE)
+endif()
 target_include_directories(d3_platform PRIVATE src)
 if(NOT D3_DEDICATED_PROBE AND NOT D3_HEADLESS_HOST AND (NOT APPLE OR D3_MAC_VULKAN) AND D3_VULKAN_INCLUDE)
     target_include_directories(d3_platform PRIVATE "${D3_VULKAN_INCLUDE}")
@@ -284,6 +340,11 @@ set(D3_EXTRACTED "${CMAKE_BINARY_DIR}/generated/extracted_data.c")
 set(D3_SYMBOLS_CSV "${D3_DECOMP_ROOT}/data/2.7.7" CACHE PATH "Decomp data/<version> folder to use instead of the dump's debug file")
 set(D3_SIZE_HINTS "${PROJECT_SOURCE_DIR}/game/romfs/DiabloIIINX64r.nss" CACHE FILEPATH "The 2.6.2 DiabloIIINX64r.nss, for data sizes")
 set(_extract_args)
+# The NDK has llvm-nm but no `nm` on PATH.
+set(_extract_nm)
+if(ANDROID AND CMAKE_NM)
+    set(_extract_nm --nm "${CMAKE_NM}")
+endif()
 if(D3_SYMBOLS_CSV)
     list(APPEND _extract_args --symbols-csv "${D3_SYMBOLS_CSV}")
     if(D3_SIZE_HINTS)
@@ -302,7 +363,7 @@ elseif(EXISTS "${D3_GAME_DIR}/exefs/main" AND (D3_SYMBOLS_CSV OR EXISTS "${D3_GA
     add_custom_command(OUTPUT "${D3_EXTRACTED}"
         COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/extract_data.py"
                 --game "${D3_GAME_DIR}" --out "${D3_EXTRACTED}" ${_extract_args}
-                --skip-defined-in "${CMAKE_BINARY_DIR}/decomp_objects.txt"
+                --skip-defined-in "${CMAKE_BINARY_DIR}/decomp_objects.txt" ${_extract_nm}
         DEPENDS tools/extract_data.py config/extract_symbols.txt "${D3_GAME_DIR}/exefs/main"
                 $<TARGET_OBJECTS:d3_decomp>
         COMMENT "Extracting data definitions from the game dump")
@@ -372,8 +433,13 @@ if(WIN32)
     add_custom_target(d3_sound_archive DEPENDS "${D3_SOUND_ARCHIVE}")
     set(D3_SOUND_OBJECT "")
 else()
+# A cross compiler (the NDK's) is told its target: the clang driver alone defaults to the host's.
+set(_d3_sound_target)
+if(CMAKE_C_COMPILER_TARGET)
+    set(_d3_sound_target "--target=${CMAKE_C_COMPILER_TARGET}")
+endif()
 add_custom_command(OUTPUT "${D3_SOUND_OBJECT}"
-    COMMAND "${CMAKE_C_COMPILER}" -r -nostdlib -o "${D3_SOUND_OBJECT}" $<TARGET_OBJECTS:d3_sound>
+    COMMAND "${CMAKE_C_COMPILER}" ${_d3_sound_target} -r -nostdlib -o "${D3_SOUND_OBJECT}" $<TARGET_OBJECTS:d3_sound>
     ${_d3_sound_localize}
     DEPENDS d3_sound $<TARGET_OBJECTS:d3_sound>
     COMMAND_EXPAND_LISTS
@@ -390,9 +456,12 @@ endif()
 
 # The program: host entry point + game + middleware + platform layer + gap-fillers
 # + the selected data profile. Without a profile, only the data check is defined.
+if(NOT ANDROID)
 add_executable(d3_check src/host/main.cpp)
 target_compile_definitions(d3_check PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}")
-if(WIN32)
+endif()
+if(ANDROID)
+elseif(WIN32)
     target_link_options(d3_check PRIVATE -static)
 elseif(NOT APPLE)
     # Compiled against the private libc++'s headers (above), so link that library too;
@@ -407,9 +476,16 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
     endif()
     # The platform layer is linked first so that its start-up code (the crash
     # reporter) runs before the game's static initialisers.
-    add_executable(d3 $<TARGET_OBJECTS:d3_platform> src/host/main.cpp
+    set(_d3_parts $<TARGET_OBJECTS:d3_platform> src/host/main.cpp
         $<TARGET_OBJECTS:d3_decomp>
         $<TARGET_OBJECTS:d3_replace> ${_data_objects} $<TARGET_OBJECTS:d3_vorbis_setups> "${D3_SOUND_OBJECT}")
+    if(ANDROID)
+        # libmain.so, beside libSDL2.so in the APK (android/).
+        add_library(d3 SHARED ${_d3_parts})
+        set_target_properties(d3 PROPERTIES OUTPUT_NAME main)
+    else()
+        add_executable(d3 ${_d3_parts})
+    endif()
     target_compile_definitions(d3 PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_WITH_GAME)
     if(D3_DEDICATED_PROBE)
         target_compile_definitions(d3 PRIVATE D3_DEDICATED_PROBE=1)
@@ -423,10 +499,18 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
     endif()
     # Link the private C++ library and export nothing but main, so that no C++ symbol
     # of this program is shared with the system's libraries (see D3_LIBCXX_ROOT above).
-    if(NOT WIN32)
+    if(NOT WIN32 AND NOT ANDROID)
         target_link_libraries(d3 PRIVATE "${D3_LIBCXX_LIB}/libc++.a" "${D3_LIBCXX_LIB}/libc++abi.a")
     endif()
-    if(WIN32)
+    if(ANDROID)
+        # The NDK's static libc++ is linked in by the toolchain (ANDROID_STL=c++_static) and
+        # kept out of the dynamic table; only SDL_main is exported. 16 KB pages, as Android 15
+        # devices may use.
+        target_link_options(d3 PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--version-script=${PROJECT_SOURCE_DIR}/cmake/android_exports.map"
+            "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
+        set_property(TARGET d3 APPEND PROPERTY LINK_DEPENDS "${PROJECT_SOURCE_DIR}/cmake/android_exports.map")
+        target_link_libraries(d3 PRIVATE SDL2::SDL2 android log dl m)
+    elseif(WIN32)
         # libc++, libunwind and winpthreads linked in, so the .exe needs only SDL2.dll
         # beside it. A Windows program exports nothing unless asked.
         target_link_options(d3 PRIVATE -static)

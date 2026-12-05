@@ -13,9 +13,9 @@ set(_contrib "${_src}/Contrib/Contrib")
 
 file(GLOB_RECURSE D3_GAME_SOURCES CONFIGURE_DEPENDS "${_src}/X/*.cpp" "${_src}/X/*.cc")
 file(GLOB_RECURSE D3_MIDDLEWARE_SOURCES CONFIGURE_DEPENDS "${_src}/*.cpp" "${_src}/*.cc" "${_src}/*.c")
-if(WIN32)
+if(WIN32 OR ANDROID)
     # curl is configured for the Switch's libc and network headers, which clash with
-    # Windows' own. The port plays offline, so on Windows curl is left out and the few
+    # Windows' own (and bionic's). The port plays offline, so there curl is left out and the few
     # functions the online code calls are stand-ins (src/replace/curl_offline.c).
     list(FILTER D3_MIDDLEWARE_SOURCES EXCLUDE REGEX "/Externals/curl/")
 endif()
@@ -878,7 +878,29 @@ d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
 d3_patch_source("X/Client/ImageCollection.cpp"
     --replace "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON>"
               "    tImageTexFrame = bResult ? ptImageInfo->tImageTexFrame : cgtImageTextureFrameNull$<SEMICOLON> { bool D3ModIconsImage(int, uint32, ImageTextureFrame &)$<SEMICOLON> if (D3ModIconsImage(eCollection, hImage, tImageTexFrame)) bResult = TRUE$<SEMICOLON> }")
+# The skill bar's and skills screen's button under each skill: the Switch's button map names
+# the Switch's own pictures, which the formatted text then swaps again as if Xbox-named, so
+# the bottom and right buttons came out the wrong way round there (issue #28). The mod gives
+# the text the Xbox names instead, as every other prompt is written (src/mods/controller_icons.cpp).
+d3_patch_source("X/Client/Definitions/ControllerSchemeDefinition.cpp"
+    --replace "    CRefString result = InputButtonFindActionIconName(eButton, fLabelVersion, ptPlayer)$<SEMICOLON>"
+              "    CRefString result = InputButtonFindActionIconName(eButton, fLabelVersion, ptPlayer)$<SEMICOLON> { const char * D3ModIconsActionName(const char *)$<SEMICOLON> if (const char * szXbox = D3ModIconsActionName(result.str())) result = szXbox$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
+# From the PS4's data, the What's New pages the Switch version shows at the first start (the
+# "New on Nintendo Switch" panel, and the pages on patches and the Necromancer, whose Season
+# Features tab is the only way to the season's page) are not opened. Issue #28;
+# src/mods/switch_pages.cpp.
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleWhatsNewNX64.cpp"
+    --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
+              "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
+    --replace "    return Prefs::GetWhatsNewSeenNX64() < LATEST_WHATS_NEW_VERSION_NX64$<SEMICOLON>"
+              "    return !D3ModNonSwitchData() && Prefs::GetWhatsNewSeenNX64() < LATEST_WHATS_NEW_VERSION_NX64$<SEMICOLON>")
+d3_patch_source("X/Client/UserInterface/Console/UIConsoleWhatsNew.cpp"
+    --replace "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\""
+              "#include \"../../../../BlizzardCore/Include/Blizzard/Types.h\"@D3_PATCH_NEWLINE@bool D3ModNonSwitchData()$<SEMICOLON>  // src/mods/switch_pages.cpp"
+    --replace "    return Prefs::GetWhatsNewSeen() < LATEST_WHATS_NEW_VERSION$<SEMICOLON>"
+              "    return !D3ModNonSwitchData() && Prefs::GetWhatsNewSeen() < LATEST_WHATS_NEW_VERSION$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/switch_pages.cpp")
 # The Whimsyshire steed (setting whimsy_steed, at the next start) recolours the Crusader's
 # Steed Charge textures through the same hook (src/mods/steed.cpp).
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/steed.cpp")

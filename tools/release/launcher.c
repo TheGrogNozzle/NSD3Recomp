@@ -5,7 +5,16 @@
 //   NSD3Recomp.exe --prepare --game=<extracted Switch game: exefs and romfs, or a .nup> [--data=<folder>]
 //       builds the game from the player's copy: runs tools/release.py with the release's
 //       Python, passing its output through, and exits with its exit code.
+//   NSD3Recomp.exe --android --game=<extracted Switch game, or a .nup> [--accept-android-licence]
+//                  [--android-device=<serial>] [--data=<folder>]
+//       beta: the same, then builds the game for the Android device connected with USB and
+//       puts it there with the copy's files and the translated shaders (tools/android_setup.py,
+//       docs/ANDROID.md). Google's licence for the Android tools is shown first.
+//   NSD3Recomp.exe --setup [--data=<folder>]
+//       the setup window (below): picks the player's folders, checks them, runs the setup step
+//       with a progress bar, and plays when the player presses Play.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
+//       before the game is built, and not under RecompLauncher: the setup window. Then
 //       starts the built game, <data>/build/d3.exe, with its folders (and shader cache) set from <data>, its
 //       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log), and
 //       exits with its exit code. --game= and --update= are taken and not passed on, as
@@ -17,8 +26,13 @@
 // beside this program. It is a window program, so playing opens no console. Run from a
 // console, the setup step writes to it.
 //
-// Built with llvm-mingw: clang -O2 -municode -mwindows launcher.c -o NSD3Recomp.exe
+// Built with llvm-mingw:
+//   clang -O2 -municode -mwindows -static launcher.c -o NSD3Recomp.exe -lshell32 -lcomctl32 -lole32 -luuid
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00
+#endif
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -26,7 +40,10 @@
 #define _UNICODE
 #endif
 #include <windows.h>
+#include <commctrl.h>
+#include <objbase.h>
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -92,8 +109,11 @@ static void AppendArg(wchar_t * line, size_t size, const wchar_t * arg)
     line[n] = 0;
 }
 
+static int g_notStarted;   // the last Run could not start its program (its exit code may be anything)
+
 static DWORD Run(const wchar_t * program, wchar_t * line, const wchar_t * cwd, HANDLE out, HANDLE err)
 {
+    g_notStarted = 0;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof si);
@@ -113,6 +133,7 @@ static DWORD Run(const wchar_t * program, wchar_t * line, const wchar_t * cwd, H
     }
     if (!CreateProcessW(program, line, NULL, NULL, TRUE, flags, NULL, cwd, &si, &pi))
     {
+        g_notStarted = 1;
         return (DWORD)-1;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -284,11 +305,1127 @@ static void TranslateShaders(HANDLE out)
     Run(python, line, g_here, out, out);
 }
 
+// --- the setup window --------------------------------------------------------------------------
+//
+// Started with no arguments before the game is built (and not by RecompLauncher), or with --setup:
+// a window that asks whether the copy is a PS4 or a Switch one, picks its folders, checks them
+// right away (tools/release.py --check: the folders, the update's version, the free space),
+// runs the setup step (release.py --prepare) with a progress bar fed by its `progress` lines, and
+// on failure shows its last lines, all of its output being saved to <data>\logs\setup.log. The
+// folders are remembered (<data>\setup-folders.txt, and %LOCALAPPDATA%\NSD3Recomp for the next
+// release), so setting up again takes one click. It only collects the player's own folders and
+// runs the same setup step as --prepare.
+
+enum
+{
+    IDC_PS4 = 100, IDC_SWITCH, IDC_GAME_LABEL, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE_LABEL,
+    IDC_UPDATE, IDC_UPDATE_BROWSE, IDC_STATUS, IDC_STEP, IDC_BAR, IDC_LOG, IDC_GO, IDC_CLOSE,
+};
+enum { WM_APP_CHECKED = WM_APP + 1, WM_APP_PROGRESS, WM_APP_DONE };
+enum { IDLE, RUNNING, BUILT };
+
+#define TAIL_LINES 10
+
+static HWND g_win;
+static HFONT g_font;
+static int g_dpi = 96;
+static int g_state = IDLE;
+static int g_play;                     // the window ended with Play
+static volatile LONG g_checks;         // the newest check's number: older results are dropped
+static HANDLE g_job;                   // the running setup's processes
+static volatile LONG g_stopped;
+static wchar_t g_checked[2][LONG_PATH]; // the game and update the last check was for
+static wchar_t g_log[LONG_PATH];
+static wchar_t g_expect[8];             // L"ps4" or L"switch": the kind the player chose
+static wchar_t g_checkedKind[8];        // and the kind the last check was for
+
+static int S(int v)
+{
+    return MulDiv(v, g_dpi, 96);
+}
+
+static wchar_t * Dup(const wchar_t * s)
+{
+    size_t n = wcslen(s) + 1;
+    wchar_t * d = (wchar_t *)malloc(n * sizeof(wchar_t));
+    if (d)
+    {
+        memcpy(d, s, n * sizeof(wchar_t));
+    }
+    return d;
+}
+
+static wchar_t * FromUtf8(const char * s, int len)
+{
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, len, NULL, 0);
+    wchar_t * w = (wchar_t *)malloc((size_t)(n + 1) * sizeof(wchar_t));
+    if (w)
+    {
+        MultiByteToWideChar(CP_UTF8, 0, s, len, w, n);
+        w[n] = 0;
+    }
+    return w;
+}
+
+static void WriteUtf8(HANDLE file, const wchar_t * s)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char * b = (char *)malloc((size_t)n);
+    if (!b)
+    {
+        return;
+    }
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, b, n, NULL, NULL);
+    DWORD written;
+    WriteFile(file, b, (DWORD)(n - 1), &written, NULL);
+    free(b);
+}
+
+// Text grown with \r\n line ends, as an edit control shows them.
+typedef struct
+{
+    wchar_t * s;
+    size_t n, cap;
+} Text;
+
+static void Add(Text * t, const wchar_t * s)
+{
+    for (; *s; s++)
+    {
+        if (t->n + 3 >= t->cap)
+        {
+            size_t cap = t->cap ? t->cap * 2 : 1024;
+            wchar_t * grown = (wchar_t *)realloc(t->s, cap * sizeof(wchar_t));
+            if (!grown)
+            {
+                return;
+            }
+            t->s = grown;
+            t->cap = cap;
+        }
+        if (*s == L'\n' && (t->n == 0 || t->s[t->n - 1] != L'\r'))
+        {
+            t->s[t->n++] = L'\r';
+        }
+        t->s[t->n++] = *s;
+        t->s[t->n] = 0;
+    }
+}
+
+// --- running release.py with its output read --------------------------------------------------
+
+typedef struct
+{
+    HANDLE log;                    // every line goes here when set
+    int progress;                  // post `progress` lines to the window
+    wchar_t * tail[TAIL_LINES];    // the last lines that are not `progress` ones
+    int tailCount;
+    wchar_t * ok;                  // the `ok` line's summary (--check)
+    wchar_t * wrongId;             // the `wrong-input` line's field
+} Output;
+
+static void Keep(Output * o, wchar_t * line)
+{
+    if (o->tailCount == TAIL_LINES)
+    {
+        free(o->tail[0]);
+        memmove(o->tail, o->tail + 1, sizeof(o->tail[0]) * (TAIL_LINES - 1));
+        o->tailCount--;
+    }
+    o->tail[o->tailCount++] = line;
+}
+
+static void Line(Output * o, const char * s, int len)
+{
+    if (len && s[len - 1] == '\r')
+    {
+        len--;
+    }
+    wchar_t * line = FromUtf8(s, len);
+    if (!line)
+    {
+        return;
+    }
+    if (o->log)
+    {
+        WriteUtf8(o->log, line);
+        WriteUtf8(o->log, L"\r\n");
+    }
+    if (StartsWith(line, L"progress "))
+    {
+        if (o->progress)
+        {
+            wchar_t * end;
+            double value = wcstod(line + 9, &end);
+            while (*end == L' ')
+            {
+                end++;
+            }
+            PostMessageW(g_win, WM_APP_PROGRESS, (WPARAM)(value * 1000), (LPARAM)Dup(end));
+        }
+        free(line);
+        return;
+    }
+    if (StartsWith(line, L"ok "))
+    {
+        free(o->ok);
+        o->ok = Dup(line + 3);
+        free(line);
+        return;
+    }
+    if (StartsWith(line, L"wrong-input "))
+    {
+        wchar_t * space = wcschr(line + 12, L' ');
+        if (space)
+        {
+            *space = 0;
+        }
+        free(o->wrongId);
+        o->wrongId = Dup(line + 12);
+        free(line);
+        return;
+    }
+    if (!*line)
+    {
+        free(line);
+        return;
+    }
+    Keep(o, line);
+}
+
+static void FreeOutput(Output * o)
+{
+    for (int i = 0; i < o->tailCount; i++)
+    {
+        free(o->tail[i]);
+    }
+    free(o->ok);
+    free(o->wrongId);
+    memset(o, 0, sizeof *o);
+}
+
+// Runs the release's Python on release.py with `what` (--check or --prepare) and the folders,
+// reading its output into `o`. In `job` when one is given. Returns its exit code, or -1.
+static DWORD RunRelease(const wchar_t * what, const wchar_t * game, const wchar_t * update, Output * o, HANDLE job)
+{
+    static const wchar_t * noPython =
+        L"This release's Python is missing (toolchain\\python): download the release again.";
+    wchar_t python[LONG_PATH], script[LONG_PATH], arg[LONG_PATH + 16];
+    wchar_t * line = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+    if (!line)
+    {
+        return (DWORD)-1;
+    }
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\release.py", g_here);
+    if (GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES)
+    {
+        Keep(o, Dup(noPython));
+        free(line);
+        return (DWORD)-1;
+    }
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, L"-u");
+    AppendArg(line, 32768, script);
+    AppendArg(line, 32768, what);
+    _snwprintf(arg, LONG_PATH + 16, L"--game=%ls", game);
+    AppendArg(line, 32768, arg);
+    if (update && *update)
+    {
+        _snwprintf(arg, LONG_PATH + 16, L"--update=%ls", update);
+        AppendArg(line, 32768, arg);
+    }
+    _snwprintf(arg, LONG_PATH + 16, L"--data=%ls", g_data);
+    AppendArg(line, 32768, arg);
+    if (wcscmp(what, L"--check") == 0 && *g_expect)
+    {
+        _snwprintf(arg, LONG_PATH + 16, L"--expect=%ls", g_expect);
+        AppendArg(line, 32768, arg);
+    }
+
+    // Only the pipe's write end and NUL go to the child, so two runs at once don't keep each
+    // other's pipes open.
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE readEnd, writeEnd;
+    if (!CreatePipe(&readEnd, &writeEnd, &sa, 0))
+    {
+        free(line);
+        return (DWORD)-1;
+    }
+    SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
+    HANDLE handles[2] = {writeEnd, nul};
+    SIZE_T size = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &size);
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(size);
+    STARTUPINFOEXW si;
+    ZeroMemory(&si, sizeof si);
+    si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = nul;
+    si.StartupInfo.hStdOutput = writeEnd;
+    si.StartupInfo.hStdError = writeEnd;
+    DWORD flags = CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW | CREATE_SUSPENDED;
+    if (attributes && InitializeProcThreadAttributeList(attributes, 1, 0, &size)
+        && UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles,
+                                     sizeof(HANDLE) * (nul != INVALID_HANDLE_VALUE ? 2 : 1), NULL, NULL))
+    {
+        si.lpAttributeList = attributes;
+        flags |= EXTENDED_STARTUPINFO_PRESENT;
+    }
+    PROCESS_INFORMATION pi;
+    BOOL started = CreateProcessW(python, line, NULL, NULL, TRUE, flags, NULL, g_here, (STARTUPINFOW *)&si, &pi);
+    CloseHandle(writeEnd);
+    if (nul != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(nul);
+    }
+    if (si.lpAttributeList)
+    {
+        DeleteProcThreadAttributeList(attributes);
+    }
+    free(attributes);
+    free(line);
+    if (!started)
+    {
+        CloseHandle(readEnd);
+        Keep(o, Dup(L"Could not start the release's Python (toolchain\\python\\python.exe)."));
+        return (DWORD)-1;
+    }
+    if (job)
+    {
+        AssignProcessToJobObject(job, pi.hProcess);
+    }
+    ResumeThread(pi.hThread);
+
+    static const int CHUNK = 65536;
+    char * buffer = (char *)malloc((size_t)CHUNK);
+    int have = 0;
+    DWORD got;
+    while (buffer && ReadFile(readEnd, buffer + have, (DWORD)(CHUNK - have), &got, NULL) && got)
+    {
+        have += (int)got;
+        int start = 0;
+        for (int i = 0; i < have; i++)
+        {
+            if (buffer[i] == '\n')
+            {
+                Line(o, buffer + start, i - start);
+                start = i + 1;
+            }
+        }
+        if (start == 0 && have == CHUNK)
+        {
+            Line(o, buffer, have);   // a line longer than the buffer: cut in two
+            start = have;
+        }
+        memmove(buffer, buffer + start, (size_t)(have - start));
+        have -= start;
+    }
+    if (buffer && have)
+    {
+        Line(o, buffer, have);
+    }
+    free(buffer);
+    CloseHandle(readEnd);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code;
+}
+
+// The message a check or a failed setup shows: its reason (the last line), and for a setup the
+// lines before it and where the log is.
+static wchar_t * Explain(Output * o, int lines, const wchar_t * after)
+{
+    Text t = {0};
+    int from = o->tailCount > lines ? o->tailCount - lines : 0;
+    for (int i = from; i < o->tailCount; i++)
+    {
+        Add(&t, o->tail[i]);
+        Add(&t, L"\n");
+    }
+    if (!o->tailCount)
+    {
+        Add(&t, L"It stopped without saying why.\n");
+    }
+    if (after)
+    {
+        Add(&t, after);
+    }
+    return t.s ? t.s : Dup(L"");
+}
+
+// --- the checks and the setup, each on a thread of its own -----------------------------------
+
+typedef struct
+{
+    LONG number;
+    wchar_t game[LONG_PATH], update[LONG_PATH];
+} Job;
+
+typedef struct
+{
+    int ok;
+    int field;          // IDC_GAME or IDC_UPDATE: the one that is wrong
+    wchar_t * text;
+} Result;
+
+static DWORD WINAPI CheckThread(void * param)
+{
+    Job * job = (Job *)param;
+    Output o = {0};
+    DWORD code = RunRelease(L"--check", job->game, job->update, &o, NULL);
+    Result * r = (Result *)calloc(1, sizeof *r);
+    if (r)
+    {
+        r->ok = code == 0 && o.ok;
+        r->field = o.wrongId && wcscmp(o.wrongId, L"update") == 0 ? IDC_UPDATE : IDC_GAME;
+        r->text = r->ok ? Dup(o.ok) : Explain(&o, 1, NULL);
+        PostMessageW(g_win, WM_APP_CHECKED, (WPARAM)job->number, (LPARAM)r);
+    }
+    FreeOutput(&o);
+    free(job);
+    return 0;
+}
+
+static DWORD WINAPI SetupThread(void * param)
+{
+    Job * job = (Job *)param;
+    wchar_t logs[LONG_PATH], older[LONG_PATH];
+    _snwprintf(logs, LONG_PATH, L"%ls\\logs", g_data);
+    CreateDirectoryW(g_data, NULL);
+    CreateDirectoryW(logs, NULL);
+    _snwprintf(g_log, LONG_PATH, L"%ls\\setup.log", logs);
+    _snwprintf(older, LONG_PATH, L"%ls\\setup-1.log", logs);
+    MoveFileExW(g_log, older, MOVEFILE_REPLACE_EXISTING);
+    HANDLE log = CreateFileW(g_log, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
+    Output o = {0};
+    o.log = log == INVALID_HANDLE_VALUE ? NULL : log;
+    o.progress = 1;
+    if (o.log)
+    {
+        static wchar_t head[3 * LONG_PATH];
+        _snwprintf(head, 3 * LONG_PATH, L"NSD3Recomp setup window\r\nGame: %ls\r\nUpdate: %ls\r\nData: %ls\r\n\r\n",
+                   job->game, *job->update ? job->update : L"(none given)", g_data);
+        WriteUtf8(o.log, head);
+    }
+    // The quick checks first, so a wrong folder or a full drive is said before the long build.
+    DWORD code = RunRelease(L"--check", job->game, job->update, &o, g_job);
+    if (code == 0 && !g_stopped)
+    {
+        FreeOutput(&o);
+        o.log = log == INVALID_HANDLE_VALUE ? NULL : log;
+        o.progress = 1;
+        code = RunRelease(L"--prepare", job->game, job->update, &o, g_job);
+    }
+    Result * r = (Result *)calloc(1, sizeof *r);
+    if (r)
+    {
+        r->ok = code == 0 && !g_stopped;
+        r->field = o.wrongId && wcscmp(o.wrongId, L"update") == 0 ? IDC_UPDATE : o.wrongId ? IDC_GAME : 0;
+        if (!r->ok)
+        {
+            static wchar_t after[LONG_PATH + 512];
+            _snwprintf(after, LONG_PATH + 512,
+                       L"\nEverything it printed is saved in %ls (Open log). To report a problem, attach that file "
+                       L"at https://github.com/loremipsum1077/NSD3Recomp/issues.", g_log);
+            if (g_stopped)
+            {
+                FreeOutput(&o);
+                Keep(&o, Dup(L"You stopped the setup. Set up again to go on where it stopped."));
+            }
+            r->text = Explain(&o, r->field ? 1 : 8, after);
+        }
+        PostMessageW(g_win, WM_APP_DONE, 0, (LPARAM)r);
+    }
+    FreeOutput(&o);
+    if (log != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(log);
+    }
+    free(job);
+    return 0;
+}
+
+// --- remembering the folders --------------------------------------------------------------------
+
+static int RememberedPath(int which, wchar_t * path)
+{
+    if (which == 0)
+    {
+        _snwprintf(path, LONG_PATH, L"%ls\\setup-folders.txt", g_data);
+        return 1;
+    }
+    wchar_t local[LONG_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, LONG_PATH))
+    {
+        return 0;
+    }
+    _snwprintf(path, LONG_PATH, L"%ls\\NSD3Recomp\\setup-folders.txt", local);
+    return 1;
+}
+
+// The remembered kind (L"ps4" or L"switch"), game and update, each on a line in UTF-8.
+static int LoadFolders(wchar_t * kind, wchar_t * game, wchar_t * update)
+{
+    for (int which = 0; which < 2; which++)
+    {
+        wchar_t path[LONG_PATH];
+        if (!RememberedPath(which, path))
+        {
+            continue;
+        }
+        HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE)
+        {
+            continue;
+        }
+        char buffer[3 * LONG_PATH + 16];
+        DWORD got = 0;
+        ReadFile(f, buffer, sizeof buffer - 1, &got, NULL);
+        CloseHandle(f);
+        buffer[got] = 0;
+        wchar_t * all = FromUtf8(buffer, (int)got);
+        if (!all)
+        {
+            continue;
+        }
+        wchar_t * fields[3] = {kind, game, update};
+        wchar_t * at = all;
+        for (int i = 0; i < 3; i++)
+        {
+            wchar_t * end = wcschr(at, L'\n');
+            if (end)
+            {
+                *end = 0;
+            }
+            size_t n = wcslen(at);
+            if (n && at[n - 1] == L'\r')
+            {
+                at[n - 1] = 0;
+            }
+            wcsncpy(fields[i], at, LONG_PATH - 1);
+            fields[i][LONG_PATH - 1] = 0;
+            at = end ? end + 1 : at + wcslen(at);
+        }
+        free(all);
+        if (*game)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void SaveFolders(const wchar_t * kind, const wchar_t * game, const wchar_t * update)
+{
+    static wchar_t text[3 * LONG_PATH + 16];
+    _snwprintf(text, 3 * LONG_PATH + 16, L"%ls\r\n%ls\r\n%ls\r\n", kind, game, update);
+    for (int which = 0; which < 2; which++)
+    {
+        wchar_t path[LONG_PATH];
+        if (!RememberedPath(which, path))
+        {
+            continue;
+        }
+        wchar_t folder[LONG_PATH];
+        wcscpy(folder, path);
+        *wcsrchr(folder, L'\\') = 0;
+        CreateDirectoryW(folder, NULL);
+        HANDLE f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (f != INVALID_HANDLE_VALUE)
+        {
+            WriteUtf8(f, text);
+            CloseHandle(f);
+        }
+    }
+}
+
+// --- the window -------------------------------------------------------------------------------
+
+static HWND Item(int id)
+{
+    return GetDlgItem(g_win, id);
+}
+
+static int IsSwitch(void)
+{
+    return SendMessageW(Item(IDC_SWITCH), BM_GETCHECK, 0, 0) == BST_CHECKED;
+}
+
+static void Status(const wchar_t * text)
+{
+    Text t = {0};
+    Add(&t, text);
+    SetWindowTextW(Item(IDC_STATUS), t.s ? t.s : L"");
+    free(t.s);
+}
+
+static void ShowKind(void)
+{
+    int sw = IsSwitch();
+    SetWindowTextW(Item(IDC_GAME_LABEL),
+                   sw ? L"Your Switch game: the folder you extracted it into with the 2.7.7 update (holding exefs and "
+                        L"romfs), or a .nup holding it"
+                      : L"Your PS4 game folder: CUSA00242 (or the European CUSA00433), the one holding eboot.bin and "
+                        L"CPKs");
+    ShowWindow(Item(IDC_GAME_NUP), sw ? SW_SHOW : SW_HIDE);
+    ShowWindow(Item(IDC_UPDATE_LABEL), sw ? SW_HIDE : SW_SHOW);
+    ShowWindow(Item(IDC_UPDATE), sw ? SW_HIDE : SW_SHOW);
+    ShowWindow(Item(IDC_UPDATE_BROWSE), sw ? SW_HIDE : SW_SHOW);
+}
+
+static void Folders(wchar_t * game, wchar_t * update)
+{
+    wcscpy(g_expect, IsSwitch() ? L"switch" : L"ps4");
+    GetWindowTextW(Item(IDC_GAME), game, LONG_PATH);
+    update[0] = 0;
+    if (!IsSwitch())
+    {
+        GetWindowTextW(Item(IDC_UPDATE), update, LONG_PATH);
+    }
+    // Quotes pasted with a path.
+    wchar_t * fields[2] = {game, update};
+    for (int i = 0; i < 2; i++)
+    {
+        wchar_t * s = fields[i];
+        size_t n = wcslen(s);
+        while (n && (s[n - 1] == L' ' || s[n - 1] == L'"'))
+        {
+            s[--n] = 0;
+        }
+        size_t skip = wcsspn(s, L" \"");
+        memmove(s, s + skip, (wcslen(s + skip) + 1) * sizeof(wchar_t));
+    }
+}
+
+static void Check(int force)
+{
+    if (g_state == RUNNING)
+    {
+        return;
+    }
+    Job * job = (Job *)calloc(1, sizeof *job);
+    if (!job)
+    {
+        return;
+    }
+    Folders(job->game, job->update);
+    if (!force && wcscmp(job->game, g_checked[0]) == 0 && wcscmp(job->update, g_checked[1]) == 0
+        && wcscmp(g_expect, g_checkedKind) == 0)
+    {
+        free(job);
+        return;
+    }
+    wcscpy(g_checked[0], job->game);
+    wcscpy(g_checked[1], job->update);
+    wcscpy(g_checkedKind, g_expect);
+    if (!*job->game)
+    {
+        free(job);
+        InterlockedIncrement(&g_checks);
+        Status(IsSwitch() ? L"Choose your Switch game: the folder you extracted it into, or a .nup."
+                          : L"Choose your PS4 game folder, then its update folder if it isn't beside the game "
+                            L"(CUSA00242-patch) or copied into it.");
+        return;
+    }
+    job->number = InterlockedIncrement(&g_checks);
+    Status(L"Checking your folders...");
+    HANDLE thread = CreateThread(NULL, 0, CheckThread, job, 0, NULL);
+    if (thread)
+    {
+        CloseHandle(thread);
+    }
+    else
+    {
+        free(job);
+    }
+}
+
+static int Exists(const wchar_t * folder, const wchar_t * sub)
+{
+    wchar_t path[LONG_PATH];
+    _snwprintf(path, LONG_PATH, L"%ls\\%ls", folder, sub);
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+// A picked folder or file sets the kind of copy when it tells which it is.
+static void GuessKind(const wchar_t * path)
+{
+    size_t n = wcslen(path);
+    int sw = Exists(path, L"exefs") || Exists(path, L"romfs") || (n > 4 && _wcsicmp(path + n - 4, L".nup") == 0);
+    int ps4 = Exists(path, L"eboot.bin") || Exists(path, L"CPKs") || Exists(path, L"sce_sys");
+    if (sw != ps4)
+    {
+        SendMessageW(Item(IDC_SWITCH), BM_SETCHECK, sw ? BST_CHECKED : BST_UNCHECKED, 0);
+        SendMessageW(Item(IDC_PS4), BM_SETCHECK, sw ? BST_UNCHECKED : BST_CHECKED, 0);
+        ShowKind();
+    }
+}
+
+// The folder picker (or, for a .nup, the file picker), starting at the field's folder.
+static void Browse(int field, int nupFile)
+{
+    IFileOpenDialog * dialog = NULL;
+    if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
+                                (void **)&dialog)))
+    {
+        return;
+    }
+    FILEOPENDIALOGOPTIONS options = 0;
+    IFileOpenDialog_GetOptions(dialog, &options);
+    options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | (nupFile ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS);
+    IFileOpenDialog_SetOptions(dialog, options);
+    if (nupFile)
+    {
+        COMDLG_FILTERSPEC types[] = {{L"Switch game and update (.nup)", L"*.nup"}, {L"All files", L"*.*"}};
+        IFileOpenDialog_SetFileTypes(dialog, 2, types);
+        IFileOpenDialog_SetTitle(dialog, L"Your .nup holding the game and its 2.7.7 update");
+    }
+    else
+    {
+        IFileOpenDialog_SetTitle(dialog, field == IDC_UPDATE ? L"Your PS4 update folder (game version 2.7.7)"
+                                         : IsSwitch() ? L"The folder you extracted your Switch game into"
+                                                      : L"Your PS4 game folder (CUSA00242 or CUSA00433)");
+    }
+    wchar_t current[LONG_PATH];
+    GetWindowTextW(Item(field), current, LONG_PATH);
+    if (field == IDC_UPDATE && !*current)
+    {
+        GetWindowTextW(Item(IDC_GAME), current, LONG_PATH);   // the update is usually beside the game
+    }
+    IShellItem * start = NULL;
+    if (*current && SUCCEEDED(SHCreateItemFromParsingName(current, NULL, &IID_IShellItem, (void **)&start)))
+    {
+        IShellItem * parent = NULL;
+        // Open where the folder is, with it showing, rather than inside it.
+        if (SUCCEEDED(IShellItem_GetParent(start, &parent)))
+        {
+            IFileOpenDialog_SetFolder(dialog, parent);
+            IShellItem_Release(parent);
+        }
+        IShellItem_Release(start);
+    }
+    IShellItem * picked = NULL;
+    wchar_t * path = NULL;
+    if (SUCCEEDED(IFileOpenDialog_Show(dialog, g_win)) && SUCCEEDED(IFileOpenDialog_GetResult(dialog, &picked))
+        && SUCCEEDED(IShellItem_GetDisplayName(picked, SIGDN_FILESYSPATH, &path)))
+    {
+        SetWindowTextW(Item(field), path);
+        if (field == IDC_GAME)
+        {
+            GuessKind(path);
+        }
+        CoTaskMemFree(path);
+        Check(0);
+    }
+    if (picked)
+    {
+        IShellItem_Release(picked);
+    }
+    IFileOpenDialog_Release(dialog);
+}
+
+static void Enable(int on)
+{
+    static const int ids[] = {IDC_PS4, IDC_SWITCH, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE,
+                              IDC_UPDATE_BROWSE};
+    for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++)
+    {
+        EnableWindow(Item(ids[i]), on);
+    }
+}
+
+static void Start(void)
+{
+    Job * job = (Job *)calloc(1, sizeof *job);
+    if (!job)
+    {
+        return;
+    }
+    Folders(job->game, job->update);
+    if (!*job->game)
+    {
+        free(job);
+        Check(1);
+        SetFocus(Item(IDC_GAME));
+        return;
+    }
+    SaveFolders(IsSwitch() ? L"switch" : L"ps4", job->game, job->update);
+    InterlockedIncrement(&g_checks);   // a check still running is not shown
+    if (g_job)
+    {
+        CloseHandle(g_job);
+    }
+    g_job = CreateJobObjectW(NULL, NULL);
+    if (g_job)
+    {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
+        ZeroMemory(&limits, sizeof limits);
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(g_job, JobObjectExtendedLimitInformation, &limits, sizeof limits);
+    }
+    g_stopped = 0;
+    g_state = RUNNING;
+    Enable(0);
+    ShowWindow(Item(IDC_LOG), SW_HIDE);
+    ShowWindow(Item(IDC_BAR), SW_SHOW);
+    ShowWindow(Item(IDC_STEP), SW_SHOW);
+    SendMessageW(Item(IDC_BAR), PBM_SETPOS, 0, 0);
+    SetWindowTextW(Item(IDC_STEP), L"Checking your copy");
+    SetWindowTextW(Item(IDC_GO), L"Stop");
+    Status(L"Setting up. The first setup takes from a few minutes to an hour or more, depending on your PC. "
+           L"You can leave this window open and do something else.");
+    HANDLE thread = CreateThread(NULL, 0, SetupThread, job, 0, NULL);
+    if (thread)
+    {
+        CloseHandle(thread);
+    }
+    else
+    {
+        free(job);
+    }
+}
+
+static int AskStop(void)
+{
+    if (MessageBoxW(g_win, L"Stop the setup? What it has done so far is kept: setting up again goes on from there.",
+                    L"Diablo III (NSD3Recomp)", MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) != IDYES)
+    {
+        return 0;
+    }
+    g_stopped = 1;
+    if (g_job)
+    {
+        TerminateJobObject(g_job, 1);
+    }
+    return 1;
+}
+
+static void Make(const wchar_t * cls, const wchar_t * text, DWORD style, int x, int y, int w, int h, int id)
+{
+    HWND item = CreateWindowExW(wcscmp(cls, L"EDIT") == 0 ? WS_EX_CLIENTEDGE : 0, cls, text,
+                                WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w), S(h), g_win, (HMENU)(INT_PTR)id,
+                                GetModuleHandleW(NULL), NULL);
+    SendMessageW(item, WM_SETFONT, (WPARAM)g_font, TRUE);
+}
+
+#define WIDTH 620
+#define HEIGHT 452
+
+static void Build(void)
+{
+    Make(L"STATIC",
+         L"Diablo III is built on this PC from your own copy, at game version 2.7.7. Choose what you have and "
+         L"where it is: it is checked before anything is built, and nothing in it is changed.",
+         0, 16, 12, WIDTH - 32, 36, 0);
+    Make(L"BUTTON", L"A PS4 copy", BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP, 16, 56, 160, 22, IDC_PS4);
+    Make(L"BUTTON", L"A Switch copy", BS_AUTORADIOBUTTON, 190, 56, 160, 22, IDC_SWITCH);
+    Make(L"STATIC", L"", 0, 16, 88, WIDTH - 32, 32, IDC_GAME_LABEL);
+    Make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP | WS_GROUP, 16, 122, WIDTH - 32 - 196, 24, IDC_GAME);
+    Make(L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 188, 121, 90, 26, IDC_GAME_BROWSE);
+    Make(L"BUTTON", L"A .nup...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 90, 121, 90, 26, IDC_GAME_NUP);
+    Make(L"STATIC",
+         L"Its update folder, to game version 2.7.7 (update 1.47 for CUSA00242). Leave it empty when it sits "
+         L"beside the game as CUSA00242-patch, or is copied into the game folder.",
+         0, 16, 156, WIDTH - 32, 32, IDC_UPDATE_LABEL);
+    Make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 16, 190, WIDTH - 32 - 196, 24, IDC_UPDATE);
+    Make(L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 188, 189, 90, 26, IDC_UPDATE_BROWSE);
+    Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 16, 228, WIDTH - 32,
+         120, IDC_STATUS);
+    Make(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 16, 356, WIDTH - 32, 20, IDC_STEP);
+    Make(PROGRESS_CLASSW, L"", 0, 16, 378, WIDTH - 32, 18, IDC_BAR);
+    Make(L"BUTTON", L"Open log", BS_PUSHBUTTON | WS_TABSTOP, 16, HEIGHT - 42, 100, 28, IDC_LOG);
+    Make(L"BUTTON", L"Set up", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 208, HEIGHT - 42, 100, 28, IDC_GO);
+    Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 100, HEIGHT - 42, 100, 28, IDC_CLOSE);
+    SendMessageW(Item(IDC_BAR), PBM_SETRANGE32, 0, 1000);
+    ShowWindow(Item(IDC_BAR), SW_HIDE);
+    ShowWindow(Item(IDC_STEP), SW_HIDE);
+    ShowWindow(Item(IDC_LOG), SW_HIDE);
+
+    wchar_t kind[LONG_PATH] = L"", game[LONG_PATH] = L"", update[LONG_PATH] = L"";
+    LoadFolders(kind, game, update);
+    int sw = wcscmp(kind, L"switch") == 0;
+    SendMessageW(Item(sw ? IDC_SWITCH : IDC_PS4), BM_SETCHECK, BST_CHECKED, 0);
+    SetWindowTextW(Item(IDC_GAME), game);
+    SetWindowTextW(Item(IDC_UPDATE), update);
+    ShowKind();
+    Check(1);
+}
+
+static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    switch (msg)
+    {
+    case WM_COMMAND:
+    {
+        int id = LOWORD(wParam), code = HIWORD(wParam);
+        if ((id == IDC_PS4 || id == IDC_SWITCH) && code == BN_CLICKED)
+        {
+            ShowKind();
+            Check(0);
+        }
+        else if ((id == IDC_GAME || id == IDC_UPDATE) && code == EN_KILLFOCUS)
+        {
+            if (id == IDC_GAME)
+            {
+                // A typed or pasted folder sets the kind of copy too, as a picked one does.
+                wchar_t game[LONG_PATH], update[LONG_PATH];
+                Folders(game, update);
+                GuessKind(game);
+            }
+            Check(0);
+        }
+        else if (id == IDC_GAME_BROWSE || id == IDC_UPDATE_BROWSE)
+        {
+            Browse(id == IDC_GAME_BROWSE ? IDC_GAME : IDC_UPDATE, 0);
+        }
+        else if (id == IDC_GAME_NUP)
+        {
+            Browse(IDC_GAME, 1);
+        }
+        else if (id == IDC_LOG)
+        {
+            // In Notepad: a .log file may have no program set to open it ("Select an app").
+            wchar_t quoted[LONG_PATH + 2];
+            _snwprintf(quoted, LONG_PATH + 2, L"\"%ls\"", g_log);
+            ShellExecuteW(hwnd, L"open", L"notepad.exe", quoted, NULL, SW_SHOWNORMAL);
+        }
+        else if (id == IDC_GO || id == IDOK)
+        {
+            if (g_state == RUNNING)
+            {
+                AskStop();
+            }
+            else if (g_state == BUILT)
+            {
+                g_play = 1;
+                DestroyWindow(hwnd);
+            }
+            else
+            {
+                Start();
+            }
+        }
+        else if (id == IDC_CLOSE || id == IDCANCEL)
+        {
+            SendMessageW(hwnd, WM_CLOSE, 0, 0);
+        }
+        return 0;
+    }
+    case WM_APP_CHECKED:
+    {
+        Result * r = (Result *)lParam;
+        if ((LONG)wParam == g_checks && g_state != RUNNING)
+        {
+            Text t = {0};
+            if (r->ok)
+            {
+                Add(&t, L"Your copy looks right: ");
+                Add(&t, r->text);
+                Add(&t, L".\n\nPress Set up to build the game.");
+            }
+            else
+            {
+                Add(&t, r->field == IDC_UPDATE ? L"The update folder: " : L"");
+                Add(&t, r->text);
+            }
+            Status(t.s ? t.s : L"");
+            free(t.s);
+        }
+        free(r->text);
+        free(r);
+        return 0;
+    }
+    case WM_APP_PROGRESS:
+    {
+        wchar_t * text = (wchar_t *)lParam;
+        if (g_state == RUNNING)
+        {
+            SendMessageW(Item(IDC_BAR), PBM_SETPOS, wParam, 0);
+            if (text && *text)
+            {
+                SetWindowTextW(Item(IDC_STEP), text);
+            }
+        }
+        free(text);
+        return 0;
+    }
+    case WM_APP_DONE:
+    {
+        Result * r = (Result *)lParam;
+        g_state = r->ok ? BUILT : IDLE;
+        if (r->ok)
+        {
+            SendMessageW(Item(IDC_BAR), PBM_SETPOS, 1000, 0);
+            SetWindowTextW(Item(IDC_STEP), L"Ready to play");
+            Status(L"The game is built. Press Play to start it. From now on, double-click NSD3Recomp.exe to play.");
+            SetWindowTextW(Item(IDC_GO), L"Play");
+            EnableWindow(Item(IDC_GO), TRUE);
+            SetFocus(Item(IDC_GO));
+        }
+        else
+        {
+            Enable(1);
+            ShowKind();
+            Status(r->text);
+            SetWindowTextW(Item(IDC_STEP), g_stopped ? L"Stopped" : L"The setup stopped");
+            ShowWindow(Item(IDC_LOG), SW_SHOW);
+            SetWindowTextW(Item(IDC_GO), L"Set up");
+            g_checked[0][0] = 0;   // check again when a folder is changed
+            if (r->field)
+            {
+                SetFocus(Item(r->field));
+            }
+        }
+        free(r->text);
+        free(r);
+        return 0;
+    }
+    case WM_CLOSE:
+        if (g_state == RUNNING && !AskStop())
+        {
+            return 0;
+        }
+        DestroyWindow(hwnd);
+        return 0;
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    case WM_CTLCOLORSTATIC:
+        // The labels and the read-only status box on the window's own colour.
+        SetBkColor((HDC)wParam, GetSysColor(COLOR_BTNFACE));
+        SetTextColor((HDC)wParam, GetSysColor(COLOR_WINDOWTEXT));
+        return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+// The themed look of the common controls (comctl32 6), without a manifest in the program: the
+// one Windows keeps in shell32.dll for this.
+static void UseVisualStyles(void)
+{
+    ACTCTXW ctx;
+    ZeroMemory(&ctx, sizeof ctx);
+    ctx.cbSize = sizeof ctx;
+    ctx.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID;
+    ctx.lpSource = L"shell32.dll";
+    ctx.lpResourceName = MAKEINTRESOURCEW(124);
+    wchar_t system[MAX_PATH];
+    if (GetSystemDirectoryW(system, MAX_PATH))
+    {
+        ctx.dwFlags |= ACTCTX_FLAG_ASSEMBLY_DIRECTORY_VALID;
+        ctx.lpAssemblyDirectory = system;
+    }
+    HANDLE handle = CreateActCtxW(&ctx);
+    ULONG_PTR cookie;
+    if (handle != INVALID_HANDLE_VALUE)
+    {
+        ActivateActCtx(handle, &cookie);
+    }
+}
+
+// Returns 1 when the game was built and the player pressed Play.
+static int SetupWindow(void)
+{
+    UseVisualStyles();
+    INITCOMMONCONTROLSEX icc = {sizeof icc, ICC_PROGRESS_CLASS | ICC_STANDARD_CLASSES};
+    InitCommonControlsEx(&icc);
+    CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    SetProcessDPIAware();
+    HDC screen = GetDC(NULL);
+    g_dpi = GetDeviceCaps(screen, LOGPIXELSY);
+    ReleaseDC(NULL, screen);
+    NONCLIENTMETRICSW metrics;
+    ZeroMemory(&metrics, sizeof metrics);
+    metrics.cbSize = sizeof metrics;
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0);
+    g_font = CreateFontIndirectW(&metrics.lfMessageFont);
+
+    WNDCLASSW wc;
+    ZeroMemory(&wc, sizeof wc);
+    wc.lpfnWndProc = SetupProc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
+    wc.hbrBackground = GetSysColorBrush(COLOR_BTNFACE);
+    wc.lpszClassName = L"NSD3RecompSetup";
+    wc.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    RegisterClassW(&wc);
+    DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    RECT rect = {0, 0, S(WIDTH), S(HEIGHT)};
+    AdjustWindowRectEx(&rect, style, FALSE, WS_EX_CONTROLPARENT);
+    int w = rect.right - rect.left, h = rect.bottom - rect.top;
+    g_win = CreateWindowExW(WS_EX_CONTROLPARENT, wc.lpszClassName, L"Diablo III (NSD3Recomp) setup", style,
+                            (GetSystemMetrics(SM_CXSCREEN) - w) / 2, (GetSystemMetrics(SM_CYSCREEN) - h) / 2, w, h,
+                            NULL, NULL, wc.hInstance, NULL);
+    if (!g_win)
+    {
+        return 0;
+    }
+    Build();
+    ShowWindow(g_win, SW_SHOWNORMAL);
+    SetForegroundWindow(g_win);
+    MSG msg;
+    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+    {
+        if (!IsDialogMessageW(g_win, &msg))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    if (g_job)
+    {
+        CloseHandle(g_job);   // ends a setup still running (KILL_ON_JOB_CLOSE)
+    }
+    CoUninitialize();
+    return g_play;
+}
+
+
+// Whether the setup window can run here: the whole release unpacked, with its Python. Said in a
+// message when it can't, as a double-click inside the zip in Explorer does (it unpacks only this
+// program, into a temporary folder).
+static int SetupReady(void)
+{
+    wchar_t python[LONG_PATH], temp[LONG_PATH];
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    if (GetFileAttributesW(python) != INVALID_FILE_ATTRIBUTES)
+    {
+        return 1;
+    }
+    DWORD n = GetTempPathW(LONG_PATH, temp);
+    if (n && _wcsnicmp(g_here, temp, n - 1) == 0)
+    {
+        Message(L"NSD3Recomp.exe was started from inside the zip.\n\n"
+                L"Extract the whole zip first (right-click it > Extract All...) to a folder you can write to, such "
+                L"as C:\\Games\\NSD3Recomp, then start NSD3Recomp.exe from that folder.");
+    }
+    else
+    {
+        Message(L"This release's Python is missing (toolchain\\python): download the release again and extract "
+                L"the whole zip.");
+    }
+    return 0;
+}
+
 static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
     _snwprintf(exe, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
-    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES)
+    if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES && !GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", NULL, 0))
+    {
+        // The setup window. Closed without Play (or not able to open, which it says): exit.
+        if (!SetupReady() || !SetupWindow())
+        {
+            return 1;
+        }
+    }
+    else if (GetFileAttributesW(exe) == INVALID_FILE_ATTRIBUTES)
     {
         wchar_t text[LONG_PATH + 512];
         _snwprintf(text, LONG_PATH + 512,
@@ -331,7 +1468,8 @@ static int Play(int argc, wchar_t ** argv)
     AppendArg(line, 32768, exe);
     for (int i = 1; i < argc; i++)
     {
-        if (!StartsWith(argv[i], L"--data=") && !StartsWith(argv[i], L"--game=") && !StartsWith(argv[i], L"--update="))
+        if (!StartsWith(argv[i], L"--data=") && !StartsWith(argv[i], L"--game=") && !StartsWith(argv[i], L"--update=")
+            && wcscmp(argv[i], L"--setup") != 0)
         {
             AppendArg(line, 32768, argv[i]);
         }
@@ -348,7 +1486,9 @@ static int Play(int argc, wchar_t ** argv)
     {
         CloseHandle(out);
     }
-    if (code == (DWORD)-1)
+    // Only a game that could not be started: one ended from outside (Task Manager) also exits
+    // with -1, and is not an error to report.
+    if (g_notStarted)
     {
         Message(L"The game could not be started.");
         return 1;
@@ -364,13 +1504,17 @@ int wmain(int argc, wchar_t ** argv)
     {
         *slash = 0;
     }
-    int prepare = 0;
+    int prepare = 0, setup = 0;
     g_data[0] = 0;
     for (int i = 1; i < argc; i++)
     {
-        if (wcscmp(argv[i], L"--prepare") == 0)
+        if (wcscmp(argv[i], L"--prepare") == 0 || wcscmp(argv[i], L"--android") == 0)
         {
             prepare = 1;
+        }
+        else if (wcscmp(argv[i], L"--setup") == 0)
+        {
+            setup = 1;
         }
         else if (StartsWith(argv[i], L"--data="))
         {
@@ -381,7 +1525,15 @@ int wmain(int argc, wchar_t ** argv)
     {
         _snwprintf(g_data, LONG_PATH, L"%ls\\recompdata", g_here);
     }
-    return prepare ? Prepare(argc, argv) : Play(argc, argv);
+    if (prepare)
+    {
+        return Prepare(argc, argv);
+    }
+    if (setup && !(SetupReady() && SetupWindow()))
+    {
+        return 1;
+    }
+    return Play(argc, argv);
 }
 
 // -mwindows with -municode wants wWinMain; hand over to wmain with the parsed arguments.

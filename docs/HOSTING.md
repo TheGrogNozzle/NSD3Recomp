@@ -54,7 +54,7 @@ The server then runs in that window. It shows its important lines (the rest go t
 ```
 ldn: passcode required; traffic encrypted and relayed. Key fingerprint CWBN-FDEA-SAYT-FJ24
 ldn: hosting 'My Server' on port 41750
-ldn: router: opened TCP 41750 and UDP 41758 to 192.168.0.74; closed again when the server stops
+ldn: router: opened TCP 41750 and UDP 41758 to 192.168.1.20; closed again when the server stops
 ldn: router: players add 203.0.113.7:41750#5d1c...e9
 ```
 
@@ -115,7 +115,7 @@ that went:
 
 | Line | Meaning |
 |---|---|
-| `router: opened TCP 41750 and UDP 41758 to 192.168.0.74` | done |
+| `router: opened TCP 41750 and UDP 41758 to 192.168.1.20` | done |
 | `router: players add 203.0.113.7:41750#5d1c...e9` | the address to give players (step 5) |
 | `router: no router with UPnP answered` | UPnP is off on your router (turn it on in its settings), or it has none: forward by hand |
 | `router: it refused ...` | the router would not open that port, often because another computer already uses it: forward by hand, or stop the other one |
@@ -128,7 +128,7 @@ from asking the router.
 ### Forwarding by hand
 
 On your router, forward these to the server computer's local address (for example
-192.168.0.74):
+192.168.1.20):
 
 | Port | Protocol | Used for |
 |---|---|---|

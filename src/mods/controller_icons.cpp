@@ -907,6 +907,26 @@ bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
     return false;
 }
 
+// Called with the prompt the Switch's button map gives for a skill's button (sButtonToIconName,
+// ControllerSchemeDefinition.cpp; patched in DecompSources.cmake). The map names the Switch's
+// pictures: its A, the game's first button (confirm, and the primary skill), is {icon:button2}.
+// But the text it goes into is drawn as every other prompt, which the game writes the Xbox
+// way and turns into the Switch's names (AdjustUIButtonIconForSwitch swaps button1 and
+// button2), so the skill bar showed the right button for the bottom one and back (issue
+// #28). Returns the Xbox name for those two, NULL for the others, which need no change.
+const char * D3ModIconsActionName(const char * sz)
+{
+    if (sz && strcmp(sz, "{icon:button2}") == 0)
+    {
+        return "{icon:button1}";
+    }
+    if (sz && strcmp(sz, "{icon:button1}") == 0)
+    {
+        return "{icon:button2}";
+    }
+    return NULL;
+}
+
 // Called around each texture's GFXNX64NVN::LoadAllMipLevels (TextureDefinition.cpp).
 void D3ModIconsBegin(const TextureDefinition * pdef)
 {

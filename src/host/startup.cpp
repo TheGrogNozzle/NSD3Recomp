@@ -28,6 +28,11 @@ const Clock::time_point g_start = Clock::now();   // static initialisation, clos
 #ifdef _WIN32
 const DWORD g_mainThreadId = GetCurrentThreadId();  // static initialisation runs on the main thread
 #endif
+}  // namespace
+#ifdef __ANDROID__
+extern "C" long d3_android_main_thread;   // SDL's thread, which runs the game (src/host/android.cpp)
+#endif
+namespace {
 
 bool MainThread()
 {
@@ -35,6 +40,8 @@ bool MainThread()
     return pthread_main_np() != 0;
 #elif defined(_WIN32)
     return GetCurrentThreadId() == g_mainThreadId;
+#elif defined(__ANDROID__)
+    return syscall(SYS_gettid) == d3_android_main_thread;
 #else
     return syscall(SYS_gettid) == getpid();
 #endif

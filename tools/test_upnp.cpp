@@ -283,9 +283,9 @@ int main()
         r.externalIp = "100.70.1.2";
         StartRouter(r);
         Outcome o = MapAt("http://127.0.0.1:" + std::to_string(r.port) + "/rootDesc.xml", {{true, 41750}, {false, 41758}}, "x",
-                          "192.168.0.74", 3600);
+                          "192.168.1.20", 3600);
         CHECK(o.found && o.mapped.size() == 2 && o.failures.empty());
-        CHECK(r.added.size() == 2 && r.added[1] == "UDP 41758 to 192.168.0.74 for 0 as x");
+        CHECK(r.added.size() == 2 && r.added[1] == "UDP 41758 to 192.168.1.20 for 0 as x");
         CHECK(o.publicAddress == "100.70.1.2" && o.publicIsPrivate);
         StopRouter(r);
     }

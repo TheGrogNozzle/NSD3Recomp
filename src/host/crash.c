@@ -59,6 +59,10 @@ __attribute__((constructor(101))) static void InstallCrashHandler(void)
     SetUnhandledExceptionFilter(OnCrash);
 }
 
+#elif defined(__ANDROID__)
+// Android: no handler of our own. The system's crash reporter (debuggerd) writes the
+// stack, with libmain.so's function names, to logcat and a tombstone; a handler that
+// ended the process itself would stop it.
 #else
 #include <execinfo.h>
 #ifdef __APPLE__

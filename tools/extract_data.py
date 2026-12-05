@@ -80,6 +80,19 @@ class Program:
                 return b[addr - moff:addr - moff + size]
         return None
 
+    def read_object(self, addr, size):
+        """An object's starting bytes: as read(), except that an object that starts in a
+        segment and runs past its end is read to there and padded with zeros. Sizes guessed
+        from the gap to the next symbol can run past the end of .data into .bss, which starts
+        as zero. (Treating such an object as wholly zero made libtommath's TOOM_SQR_CUTOFF 0
+        in builds without size hints, and the network's crypto then recursed until the stack
+        overflowed when Local Communication started: issue #32.)"""
+        for moff, b in self.seg:
+            if moff <= addr < moff + len(b):
+                raw = b[addr - moff:addr - moff + size]
+                return raw + bytes(size - len(raw))
+        return None
+
     def kind(self, addr):
         for name, (moff, b) in zip(("text", "rodata", "data"), self.seg):
             if moff <= addr < moff + len(b):
@@ -151,6 +164,20 @@ def elf_symbols(path):
     return by_name, by_addr
 
 
+# Data symbols whose size csv_symbols guessed from the gap to the next known symbol. That gap
+# can take in unnamed objects after the symbol, so define() may stop such a symbol early.
+GUESSED_SIZES = set()
+# Sizes known without a debug file, for symbols whose guessed gap runs into other code's data.
+# libtommath's cutoffs are ints; TOOM_SQR_CUTOFF's gap took in libcurl's protocol tables,
+# whose function pointers the build does not have (issue #32).
+KNOWN_SIZES = {
+    "KARATSUBA_MUL_CUTOFF": 4,
+    "KARATSUBA_SQR_CUTOFF": 4,
+    "TOOM_MUL_CUTOFF": 4,
+    "TOOM_SQR_CUTOFF": 4,
+}
+
+
 def csv_symbols(data_dir, size_hints=None, base=0x7100000000):
     """The same tables as elf_symbols, for a game version without a debug file: names and
     addresses from a decomp checkout's data/<version>/functions.csv and data_symbols.csv.
@@ -170,7 +197,13 @@ def csv_symbols(data_dir, size_hints=None, base=0x7100000000):
             nxt = next((a for a, *_ in rows[i + 1:] if a > addr), addr + 8)
             gap = min(nxt - addr, 0x40000)
             hint = hints.get(name)
-            size = min(hint[1], gap) if hint and hint[1] and not hint[2] else gap
+            if hint and hint[1] and not hint[2]:
+                size = min(hint[1], gap)
+            elif name in KNOWN_SIZES:
+                size = min(KNOWN_SIZES[name], gap)
+            else:
+                size = gap
+                GUESSED_SIZES.add(name)
         local = name.startswith(("_ZL", "_ZZ", "_ZGVZ", "_ZGVL")) or ".L" in name
         by_name.setdefault(name, (addr, size, is_func, not local))
         if not local or addr not in by_addr:
@@ -199,6 +232,7 @@ def main():
                     help="file listing the decomp's compiled objects: symbols they define are skipped")
     ap.add_argument("--symbols-csv", metavar="DIR",
                     help="for a version without a debug file: a decomp's data/<version> folder")
+    ap.add_argument("--nm", default="nm", help="the nm to read the objects with (an NDK build passes its llvm-nm)")
     ap.add_argument("--size-hints", metavar="NSS", help="another version's debug file, for data sizes")
     ap.add_argument("--add-undefined", action="store_true",
                     help="first add still-undefined data symbols from the last link probe to the list")
@@ -243,7 +277,7 @@ def main():
                 # longer than a Windows command line may be.
                 rsp = Path(a.out).with_suffix(".nm.rsp")
                 rsp.write_text("\n".join('"' + o.replace("\\", "/") + '"' for o in objs[i:i + 200]) + "\n")
-                nm = subprocess.run(["nm", "-g", "--defined-only", "--format=just-symbols", "@" + str(rsp)],
+                nm = subprocess.run([a.nm, "-g", "--defined-only", "--format=just-symbols", "@" + str(rsp)],
                                     capture_output=True, text=True).stdout
                 defined.update(l for l in nm.splitlines() if l and not l.endswith(":"))
         skipped = [w for w in wanted if w in defined]
@@ -280,11 +314,15 @@ def main():
         return None
 
     def define(addr, size, cname, attr, owner):
-        """Append the definition of one object. False if it cannot be expressed."""
+        """Append the definition of one object. False if it cannot be expressed. An object
+        whose size was guessed (GUESSED_SIZES) ends before the first pointer that cannot be
+        expressed: past the object itself, the gap holds unnamed objects. (libtommath's
+        TOOM_SQR_CUTOFF, a 4-byte int, was given 83,300 bytes that way, running into such a
+        pointer; issue #32.)"""
         align = min(16, addr & -addr) or 16
         attr += f" __attribute__((aligned({align})))"
-        raw = prog.read(addr, size)
-        if raw is None:                                   # starts as zero
+        raw = prog.read_object(addr, size)
+        if raw is None:                                   # starts as zero (in .bss)
             body.append(f"unsigned char {cname}[{size}] {attr};")
             counts["zero"] += 1
             return True
@@ -299,6 +337,7 @@ def main():
             if p == addr + size:
                 break
             typ, symidx, addend = prog.rel[p]
+            reported = len(problems)
             if typ == 1027:                               # R_AARCH64_RELATIVE
                 e = ref(addend, owner)
             else:                                         # against a dynamic symbol
@@ -307,7 +346,11 @@ def main():
                 if not dv:
                     problems.append(f"{owner}: pointer to imported symbol {dn}")
             if e is None:
-                return False
+                if owner not in GUESSED_SIZES or p == addr:
+                    return False
+                del problems[reported:]                   # the pointer is not this object's
+                size = p - addr
+                break
             fields.append(f"const void * p{k};")
             values.append(e)
             k += 1
