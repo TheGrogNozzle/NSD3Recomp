@@ -5,7 +5,35 @@ Steam Deck and macOS (Apple silicon), built from the decompiled source, using da
 player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.8
+## Latest release: v0.4.9
+
+Released on 2026-12-05. New since v0.4.8:
+
+- **iOS and iPadOS (beta, sideload only)** ([#43](https://github.com/loremipsum1077/NSD3Recomp/pull/43),
+  testers wanted in [#44](https://github.com/loremipsum1077/NSD3Recomp/issues/44)). It will
+  never be on the App Store, and the release contains no app: on a Mac with Xcode,
+  `tools/ios_setup.py` builds the app from your own Switch 2.7.7 copy, signs it with your own
+  Apple ID (a free one works), installs it on your iPhone or iPad, and copies your game files
+  and the precompiled shaders. Updates can be sent over Wi-Fi once the device is paired. It
+  uses the Mac build's Metal renderer, and plays with a Bluetooth controller or on-screen touch
+  controls: the Switch's layout, two sticks, and a layout editor (the gear) to move and resize
+  them, with snapping, controls that move in groups, Undo, opacity, and each stick's
+  sensitivity and dead zone. Guide: [IOS.md](IOS.md). Tested on an iPhone 18 Pro and in the
+  Simulator; it needs players with other devices.
+- **Android (beta)**, continued ([#41](https://github.com/loremipsum1077/NSD3Recomp/issues/41)):
+  the on-screen touch controls are drawn on Android now, with the same layout editor as iOS
+  (one shared implementation, drawn by the Vulkan renderer). Guide: [ANDROID.md](ANDROID.md).
+- On iOS and Android, settings that need a restart (Seasons, for one) were saved to a folder
+  that did not exist and were lost. They are saved with the game now, and the Options menu's
+  restart row reads **Save and close**, since a phone app can't start itself again.
+- **Controller sticks**: Options > Mods: Gameplay has a **Stick dead zone** and a **Stick
+  sensitivity**, for every system.
+- **Steadier menus with a stick**: in four-way menus (the Mods menu's grids) a stick a little
+  off straight no longer flickers between a direction and nothing, and a held direction waits
+  0.4 s before it repeats, as the d-pad does. The Mods menu's columns no longer race past
+  while the stick is held.
+
+## v0.4.8
 
 Released on 2026-12-05. New since v0.4.7:
 
