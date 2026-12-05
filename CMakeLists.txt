@@ -371,6 +371,7 @@ set(D3_EXTRACTED "${CMAKE_BINARY_DIR}/generated/extracted_data.c")
 # folder, and data sizes from the 2.6.2 debug file (your cartridge dump in game/) where known.
 set(D3_SYMBOLS_CSV "${D3_DECOMP_ROOT}/data/2.7.7" CACHE PATH "Decomp data/<version> folder to use instead of the dump's debug file")
 set(D3_SIZE_HINTS "${PROJECT_SOURCE_DIR}/game/romfs/DiabloIIINX64r.nss" CACHE FILEPATH "The 2.6.2 DiabloIIINX64r.nss, for data sizes")
+set(D3_EXTRACTED_FROM "" CACHE PATH "A Switch build's generated/ folder whose extracted_data.c and vorbis_setups.c to use when D3_GAME_DIR has no exefs/main")
 set(_extract_args)
 # The NDK has llvm-nm but no `nm` on PATH.
 set(_extract_nm)
@@ -404,6 +405,14 @@ elseif(EXISTS "${D3_GAME_DIR}/exefs/main" AND (D3_SYMBOLS_CSV OR EXISTS "${D3_GA
     file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/decomp_objects.txt" CONTENT "$<JOIN:$<TARGET_OBJECTS:d3_decomp>,\n>\n")
     add_library(d3_extracted OBJECT "${D3_EXTRACTED}")
     target_compile_options(d3_extracted PRIVATE -w)
+elseif(D3_EXTRACTED_FROM AND EXISTS "${D3_EXTRACTED_FROM}/extracted_data.c" AND EXISTS "${D3_EXTRACTED_FROM}/vorbis_setups.c")
+    # Another build's extraction from the same copy (the online server's build takes the game's,
+    # tools/release.py): for when the copy's program is no longer where the game was set up from
+    # (issue #52). Game content, kept in the build directory.
+    message(STATUS "Extracted data definitions from ${D3_EXTRACTED_FROM}")
+    configure_file("${D3_EXTRACTED_FROM}/extracted_data.c" "${D3_EXTRACTED}" COPYONLY)
+    add_library(d3_extracted OBJECT "${D3_EXTRACTED}")
+    target_compile_options(d3_extracted PRIVATE -w)
 else()
     message(STATUS "No game dump in ${D3_GAME_DIR}: extracted data definitions are not built")
 endif()
@@ -411,6 +420,10 @@ endif()
 # PCM banks do not use these FMOD Vorbis headers. Ogg streams have their own headers.
 if(D3_NO_SWITCH OR D3_PCM_BANKS)
     add_library(d3_vorbis_setups OBJECT src/audio/vorbis_setups_pcm.c)
+elseif(TARGET d3_extracted AND NOT EXISTS "${D3_GAME_DIR}/exefs/main")
+    set(D3_VORBIS_SETUPS "${CMAKE_BINARY_DIR}/generated/vorbis_setups.c")
+    configure_file("${D3_EXTRACTED_FROM}/vorbis_setups.c" "${D3_VORBIS_SETUPS}" COPYONLY)
+    add_library(d3_vorbis_setups OBJECT "${D3_VORBIS_SETUPS}")
 elseif(TARGET d3_extracted)
     set(D3_VORBIS_SETUPS "${CMAKE_BINARY_DIR}/generated/vorbis_setups.c")
     add_custom_command(OUTPUT "${D3_VORBIS_SETUPS}"

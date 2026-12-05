@@ -853,7 +853,21 @@ def server_configure(data):
         name, value = found[1], found[3]
         if (name.startswith("D3_") and name not in SERVER_OWN) or name in SERVER_SHARED:
             command.append(f"-D{name}={value}")
-    return command + ["-DD3_HEADLESS_HOST=ON", f"-DD3_SAVE_DIR={data / SERVER_SAVE}"]
+    command += ["-DD3_HEADLESS_HOST=ON", f"-DD3_SAVE_DIR={data / SERVER_SAVE}"]
+    if (game_build / SWITCH_MARK).exists():
+        # The Switch build reads the copy's program (exefs/main) where the game was set up from.
+        # The game keeps playing when that folder is moved (work/game links its archives), so the
+        # server then takes the game's own extraction from it (issue #52).
+        copy = mp.cache_value(game_build, "D3_GAME_DIR")
+        generated = game_build / "generated"
+        if not (copy and os.path.isfile(os.path.join(copy, "exefs", "main"))):
+            if not all((generated / name).is_file() for name in ("extracted_data.c", "vorbis_setups.c")):
+                raise Stop(f"The server's build reads your Switch copy's program, and {copy or 'your copy'} has "
+                           "no exefs/main any more. Put the copy back there, or set the game up again from where "
+                           "it is now, then start Host Server again.")
+            say(f"Your Switch copy is no longer in {copy}: the server takes the game's build's data from it.")
+        command.append(f"-DD3_EXTRACTED_FROM={generated}")
+    return command
 
 
 PROFILE = "44330000000000000000000000000001"   # the one local user's save folder (src/nn/account)
