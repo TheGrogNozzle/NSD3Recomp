@@ -43,6 +43,8 @@
 #define D3_METALFX 1
 #endif
 #include <atomic>
+#include <condition_variable>
+#include <memory>
 #include <math.h>
 #include <mutex>
 #include <string>
@@ -1292,6 +1294,154 @@ NSString * WithMipBias(NSString * source, float bias)
     return @(out.c_str());
 }
 
+// Compiling the translated shaders ahead of the game. The game creates its shader programs one
+// after another as it starts (about 1,300), and Metal compiling each from source on the one
+// thread asking took 50 s on an iPhone. So as the renderer starts, every translated shader in
+// the cache is compiled on all cores (newLibraryWithSource is safe to call from any thread),
+// and FunctionFor takes the finished library. A shader the game asks for before a worker
+// reaches it is compiled where it is asked for; one being compiled is waited for. A
+// <hash>.metallib next to the source (compiled on the Mac by tools/ios_setup.py) is loaded
+// instead of compiling, unless it is older than the source.
+struct Prepared
+{
+    int state;                  // 0 queued, 1 being compiled, 2 done, 3 taken by FunctionFor
+    id<MTLLibrary> library;
+    NSError * error;
+    float bias;                 // the mip bias put into a fragment shader's source
+};
+std::mutex g_prepareLock;
+std::condition_variable g_prepareDone;
+std::unordered_map<uint64_t, Prepared> g_prepared;
+std::atomic<unsigned> g_preparedFromLib{0};
+
+// The library for one translated shader: from its .metallib when there is a current one,
+// else compiled from its source (with the mip bias for a fragment shader).
+id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, float bias, NSError ** error)
+{
+    if (!(fragment && bias != 0.0f))
+    {
+        NSString * lib = [base stringByAppendingString:@".metallib"];
+        struct stat a, b;
+        if (stat(lib.fileSystemRepresentation, &a) == 0 &&
+            (stat([base stringByAppendingString:@".metal"].fileSystemRepresentation, &b) != 0 || a.st_mtime >= b.st_mtime))
+        {
+            id<MTLLibrary> library = [g_device newLibraryWithURL:[NSURL fileURLWithPath:lib] error:error];
+            if (library)
+            {
+                g_preparedFromLib++;
+                return library;
+            }
+        }
+    }
+    if (!source)
+    {
+        source = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"] encoding:NSUTF8StringEncoding error:nil];
+    }
+    if (!source)
+    {
+        return nil;
+    }
+    if (fragment && bias != 0.0f)
+    {
+        source = WithMipBias(source, bias);
+    }
+    return [g_device newLibraryWithSource:source options:nil error:error];
+}
+
+void PrepareShaders()
+{
+    const char * env = getenv("D3_SHADER_PREPARE");
+    if (env && !atoi(env))
+    {
+        return;
+    }
+    NSString * folder = CacheFolder();
+    NSArray<NSString *> * names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:nil];
+    std::vector<uint64_t> hashes;
+    for (NSString * name in names)
+    {
+        if ([name hasSuffix:@".metal"] && name.length == 22)
+        {
+            hashes.push_back(strtoull([name substringToIndex:16].UTF8String, nullptr, 16));
+        }
+    }
+    if (hashes.empty())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_prepareLock);
+        for (uint64_t h : hashes)
+        {
+            g_prepared[h] = Prepared{};
+        }
+    }
+    const float bias = D3_MOD_GFX_MIP_BIAS;
+    const double began = d3_startup_seconds();
+    fprintf(stderr, "metal: compiling %zu translated shaders on %ld cores\n", hashes.size(),
+            (long)[NSProcessInfo processInfo].activeProcessorCount);
+    auto list = std::make_shared<std::vector<uint64_t>>(std::move(hashes));
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_apply(list->size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+            const uint64_t h = (*list)[i];
+            {
+                std::lock_guard<std::mutex> lock(g_prepareLock);
+                Prepared & p = g_prepared[h];
+                if (p.state != 0)
+                {
+                    return;
+                }
+                p.state = 1;
+            }
+            @autoreleasepool
+            {
+                NSString * base = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx", h]];
+                NSString * source = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"]
+                                                              encoding:NSUTF8StringEncoding error:nil];
+                const bool fragment = source && [source rangeOfString:@"d3_fragment"].location != NSNotFound;
+                NSError * error = nil;
+                id<MTLLibrary> library = CompileShader(base, source, fragment, bias, &error);
+                std::lock_guard<std::mutex> lock(g_prepareLock);
+                Prepared & p = g_prepared[h];
+                p.library = library;
+                p.error = error;
+                p.bias = bias;
+                p.state = 2;
+            }
+            g_prepareDone.notify_all();
+        });
+        fprintf(stderr, "metal: %zu shaders ready (%u precompiled) %.1f s after they were started\n", list->size(),
+                g_preparedFromLib.load(), d3_startup_seconds() - began);
+    });
+}
+
+// What PrepareShaders made of a shader: true with *library set (nil if it did not compile)
+// when it is used here, false when FunctionFor is to compile it itself.
+bool TakePrepared(uint64_t hash, float bias, id<MTLLibrary> * library, NSError ** error)
+{
+    std::unique_lock<std::mutex> lock(g_prepareLock);
+    auto it = g_prepared.find(hash);
+    if (it == g_prepared.end())
+    {
+        return false;
+    }
+    if (it->second.state == 0)
+    {
+        it->second.state = 3;   // not reached yet: the caller compiles it
+        return false;
+    }
+    g_prepareDone.wait(lock, [&] { return it->second.state != 1; });
+    if (it->second.state != 2 || it->second.bias != bias)
+    {
+        return false;
+    }
+    *library = it->second.library;
+    *error = it->second.error;
+    it->second.library = nil;
+    it->second.state = 3;
+    return true;
+}
+
 // `instructionBytes` is how much of the code is instructions; literal constants and
 // padding follow, and must not be handed to the translator as if they were code.
 id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBytes, int * stage, uint64_t * hashOut)
@@ -1325,16 +1475,16 @@ id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBy
         return nil;
     }
     id<MTLFunction> function = nil;
-    if (source && *stage && D3_MOD_GFX_MIP_BIAS != 0.0f)
-    {
-        source = WithMipBias(source, D3_MOD_GFX_MIP_BIAS);
-    }
     if (source)
     {
         NSError * error = nil;
         d3_startup_keepalive();
         const double compileBegan = d3_startup_seconds();
-        id<MTLLibrary> library = [g_device newLibraryWithSource:source options:nil error:&error];
+        id<MTLLibrary> library = nil;
+        if (!TakePrepared(hash, D3_MOD_GFX_MIP_BIAS, &library, &error))
+        {
+            library = CompileShader(base, source, *stage != 0, D3_MOD_GFX_MIP_BIAS, &error);
+        }
         function = [library newFunctionWithName:*stage ? @"d3_fragment" : @"d3_vertex"];
         d3_startup_add(D3_STARTUP_SHADERS, d3_startup_seconds() - compileBegan, 0);
         if (!function)
@@ -3405,6 +3555,7 @@ extern "C" int d3_nvn_metal_start(void)
         }
 #endif
         g_queue = [g_device newCommandQueue];
+        PrepareShaders();
         g_visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
         g_layer = (__bridge CAMetalLayer *)layer;
         g_layer.device = g_device;
