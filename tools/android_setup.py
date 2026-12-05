@@ -472,10 +472,14 @@ class Android:
         return int(fields[3]) * 1024 if len(fields) >= 4 and fields[3].isdigit() else None
 
     def shaders(self):
-        """The translated shaders, after bringing back and translating the ones the game met on
-        the device that this PC has not translated yet."""
+        """The translated shaders: every program in the copy's shader files (a setup made
+        before the setup translated them all has only those its game met), and any the game met
+        on the device that this PC has not translated yet, brought back."""
         cache = self.rel.shader_cache(self.data)
         cache.mkdir(parents=True, exist_ok=True)
+        from switch_shaders import extract
+        self.rel.progress.stage(0.96, 0.97, "Translating the game's shaders")
+        extract(str(self.folder / "romfs"), str(cache), self.say)
         remote = self.remote_sizes("shaders")
         met = [name for name in remote if name.endswith(".code")
                and not (cache / pathlib.PurePosixPath(name).name).with_suffix(".spv").exists()
@@ -488,13 +492,12 @@ class Android:
                 for code in pathlib.Path(scratch).glob("*.code"):
                     if not (cache / code.name).exists():
                         shutil.copy(code, cache / code.name)
-            if not self.rel.translate_shaders(self.data):
-                self.stop("Could not translate the shaders: the lines above say why.")
+        if not self.rel.translate_shaders(self.data):
+            self.stop("Could not translate the shaders: the lines above say why.")
         files = [(p, f"shaders/{p.name}") for p in sorted(cache.iterdir()) if p.suffix in (".spv", ".glsl", ".code")]
         wanted = [(p, name) for p, name in files if remote.get(name) != p.stat().st_size]
         if not [p for p, _ in files if p.suffix == ".spv"]:
-            self.stop(f"No translated shaders in {cache}: play the desktop game once (it translates the shaders "
-                      "it meets), then run this again.")
+            self.stop(f"No translated shaders in {cache}: the lines above say why.")
         if wanted:
             self.push(wanted, "Copying the translated shaders to the device", 0.97, 0.99)
 

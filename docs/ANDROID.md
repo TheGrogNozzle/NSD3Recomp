@@ -40,8 +40,11 @@ It first does the usual setup for the PC (skipped when done), then:
   the app and keeps the save);
 - installs it, and copies your copy's RomFS (about 17 GB) and the translated shaders onto
   the device, then a `d3.cfg` with only comments. Run again, it copies only what changed.
-  Shaders the game met on the device and could not draw yet are brought back, translated on
-  the PC, and copied again.
+
+The shaders are all there from the start: the PC setup translates every shader program in
+your copy's shader files (1,315 in 2.7.7; `tools/switch_shaders.py`), not only the ones a
+first run of the game meets. Should the game still meet one the PC has not translated, the
+device records it, and the next `--android` run brings it back, translates it and copies it.
 
 The APK holds code made from your own copy: keep it to yourself, don't share it. With several
 devices connected, choose one with `--android-device=<serial>` (`adb devices` lists them).
@@ -60,9 +63,11 @@ To build by hand, on the PC that builds (Windows, Linux or macOS):
   `ndk;28.2.13676358` (r28 or newer) and `cmake;3.31.6` (or any CMake 3.24+ and Ninja). Android
   Studio installs them, or `sdkmanager` from the command-line tools.
 - Gradle 9.1 or newer and a JDK 17 or newer, to make the APK (Android Studio has both).
-- Translated shaders for the Switch data, made on the PC by playing the Windows, Linux or Mac
-  build (`cache/shaders-2.7.7`, [SHADERS.md](SHADERS.md)). Android only reads them: it cannot
-  run the translator, and a draw whose shader is missing is skipped.
+- Translated shaders for the Switch data, made on the PC: `python tools/switch_shaders.py
+  --romfs <dump>/romfs --cache <cache>` writes every shader program in your copy to the cache,
+  then `python tools/shader_translate.py --cache <cache> --glsl` translates them
+  ([SHADERS.md](SHADERS.md)). Android only reads them: it cannot run the translator, and a
+  draw whose shader is missing is skipped.
 
 ## Building
 
@@ -94,7 +99,7 @@ The app reads everything from its external files folder,
 | Folder or file  | What                                                          |
 | --------------- | ------------------------------------------------------------- |
 | `game/romfs/`   | your Switch copy's RomFS (`exefs/` is not needed on the device) |
-| `shaders/`      | the translated shaders (`cache/shaders-2.7.7` from the PC)       |
+| `shaders/`      | the translated shaders (the cache from the PC)                  |
 | `save/`         | the save, the settings (`mods.txt`) and the log, `d3.log`       |
 | `d3.cfg`        | settings, one `KEY=VALUE` per line                              |
 
@@ -103,7 +108,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb shell am start -n com.nsd3recomp.game/.D3Activity
 adb shell am force-stop com.nsd3recomp.game
 adb push /path/to/switch-dump/romfs /sdcard/Android/data/com.nsd3recomp.game/files/game/
-adb push cache/shaders-2.7.7/. /sdcard/Android/data/com.nsd3recomp.game/files/shaders/
+adb push <cache>/. /sdcard/Android/data/com.nsd3recomp.game/files/shaders/
 ```
 
 Uninstalling the app deletes that folder, the save with it.

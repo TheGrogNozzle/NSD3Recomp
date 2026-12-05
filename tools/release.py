@@ -6,7 +6,7 @@ applied (exefs/ and romfs/; docs/INSTALL.md, "Getting a Switch copy"), or a .nup
 with its update, which is unpacked into the data folder first (tools/nup.py; no keys, nothing
 decrypted: a .nup's files are plain). For it the setup makes the
 decomp's game data from the 2.7.7 program (the decomp's AGENTS.md), builds the Switch build,
-starts it once hidden so it meets its first shaders and translates them; then
+and translates every shader program in the copy's shader files (tools/switch_shaders.py); then
 `release.py --shaders`, run by the program before each start, translates the ones met since.
 The rest of this describes the PS4 copy's steps.
 
@@ -193,6 +193,8 @@ def cmake_values():
     headers = TOOLCHAIN / "vulkan-headers" / "include"
     if headers.is_dir():
         values["D3_VULKAN_INCLUDE"] = str(headers)
+    elif os.environ.get("D3_VULKAN_INCLUDE"):   # a checkout: the Vulkan headers on this computer
+        values["D3_VULKAN_INCLUDE"] = os.environ["D3_VULKAN_INCLUDE"]
     # The Linux and macOS releases' libc++ (make_release_linux.py, make_release_macos.py),
     # linked into the game.
     if (TOOLCHAIN / "llvm" / "include" / "c++" / "v1").is_dir():
@@ -402,6 +404,21 @@ def translate_shaders(data):
     return mp.run(command)
 
 
+def switch_shaders(data, folder):
+    """Every shader program in the copy's shader files (tools/switch_shaders.py), translated
+    before the game first starts, so that it draws everything from the first start and the
+    Android step has them all. Should the copy's files hold none, the game is started hidden
+    once, so that it meets its first shaders (warm_up)."""
+    from switch_shaders import extract
+    found, _ = extract(os.path.join(folder, "romfs"), shader_cache(data), say)
+    if not found:
+        warm_up(data)
+    if not translate_shaders(data):
+        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    if not list(shader_cache(data).glob("*.metal" if mp.HOST == "macos" else "*.spv")):
+        raise Stop(f"No shader was translated into {shader_cache(data)}: the lines above say why.")
+
+
 def warm_up(data):
     """Starts the game once with no window, a throwaway save folder and no sound, so that it
     meets the shaders of its first screens, which are then translated. Nothing is pressed."""
@@ -448,12 +465,14 @@ def prepare_switch(data, folder):
     if not (mp.run(switch_configure(decomp, folder)) and mp.run(["cmake", "--build", mp.PS4_BUILD])) \
             or not exe.exists():
         raise Stop("The build failed: the lines above say why.")
+    if mp.HOST != "macos" and mp.cache_value(mp.PS4_BUILD, "D3_VULKAN_INCLUDE").endswith("NOTFOUND"):
+        raise Stop("The build found no Vulkan headers, so the game would draw nothing. "
+                   + ("The release is incomplete: download it again." if IN_RELEASE else
+                      "Set D3_VULKAN_INCLUDE to a folder holding vulkan/vulkan.h, then set up again."))
     (mp.PS4_BUILD / SWITCH_MARK).write_text(folder + "\n")
 
-    progress.stage(0.92, 0.99, "Meeting and translating the game's first shaders")
-    warm_up(data)
-    if not translate_shaders(data):
-        raise Stop("Could not translate the game's shaders: the lines above say why.")
+    progress.stage(0.92, 0.99, "Translating the game's shaders")
+    switch_shaders(data, folder)
     built.write_text(stamp([folder]))
     progress.stage(1.0, 1.0, "Ready to play")
 
