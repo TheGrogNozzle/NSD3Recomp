@@ -893,6 +893,35 @@ d3_patch_source("X/Client/Definitions/ControllerSchemeDefinition.cpp"
     --replace "    CRefString result = InputButtonFindActionIconName(eButton, fLabelVersion, ptPlayer)$<SEMICOLON>"
               "    CRefString result = InputButtonFindActionIconName(eButton, fLabelVersion, ptPlayer)$<SEMICOLON> { const char * D3ModIconsActionName(const char *)$<SEMICOLON> if (const char * szXbox = D3ModIconsActionName(result.str())) result = szXbox$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controller_icons.cpp")
+# Controller button remapping (issue #39; settings controls, controls_p2..4, from the Options
+# menu's "Mods: Controls"): the control scheme's defaults for the potion, target lock, Town
+# Portal and skill slots come from src/mods/controls.cpp, per player, so the game's prompts
+# follow. The menus' own buttons (arBindings) are left alone. The skill bar's button under
+# each skill is asked for by the skill's slot, not by the button the slot started on.
+set(_scheme "X/Client/Definitions/ControllerSchemeDefinition.cpp")
+d3_patch_source_lines("${_scheme}" [=[static const InputButton cgtDefaultSkillBindings[6] = { 0, 7, 2, 3, 1, 6 };]=]
+                      [=[static const InputButton cgtDefaultSkillBindings[6] = { 0, 7, 2, 3, 1, 6 }; int D3ModControlsButton(int, int, int);  // src/mods/controls.cpp
+static inline int sD3ModController(const Player * ptPlayer) { return ptPlayer ? ptPlayer->nControllerIndex : -1; }]=])
+d3_patch_source_lines("${_scheme}" [=[    InputButton eBinding = cgtPotionQuickUseDefault;
+    if (ptPlayer && ptPlayer->snoControllerBinding != SNO_NONE)]=] [=[    InputButton eBinding = D3ModControlsButton(sD3ModController(ptPlayer), 0, cgtPotionQuickUseDefault);
+    if (ptPlayer && ptPlayer->snoControllerBinding != SNO_NONE)]=])
+foreach(_binding "cgtPotionQuickUseDefault|0" "cgtTownPortalDefault|2" "cgtTargetLockDefault|1")
+    string(REPLACE "|" ";" _binding "${_binding}")
+    list(GET _binding 0 _default)
+    list(GET _binding 1 _what)
+    d3_patch_source_lines("${_scheme}" "        InputButton eBinding = ${_default};
+        Player * ptControllingPlayer = PlayerGetByControllerIndex(tInput.tBufControllerData.nControllerIndex);"
+        "        Player * ptControllingPlayer = PlayerGetByControllerIndex(tInput.tBufControllerData.nControllerIndex);
+        InputButton eBinding = D3ModControlsButton(ptControllingPlayer ? ptControllingPlayer->nControllerIndex : tInput.tBufControllerData.nControllerIndex, ${_what}, ${_default});")
+endforeach()
+d3_patch_source_lines("${_scheme}" [=[            if (cgtDefaultSkillBindings[i] == eInputButton)]=]
+                      [=[            if (D3ModControlsButton(sD3ModController(ptPlayer), 10 + i, cgtDefaultSkillBindings[i]) == eInputButton)]=])
+d3_patch_source_lines("${_scheme}" [=[    return cgtDefaultSkillBindings[nSlot];]=]
+                      [=[    return D3ModControlsButton(sD3ModController(ptPlayer), 10 + nSlot, cgtDefaultSkillBindings[nSlot]);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[        tBinding.SetText(Controller::GetActionButtonIconName(Controller::GetSlotFromButton(tSkillInfo.eControllerButton, ptPlayer), ptPlayer, TRUE).str(), FALSE);]=]
+    [=[        tBinding.SetText(Controller::GetActionButtonIconName(eSkillButton, ptPlayer, TRUE).str(), FALSE);]=])
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controls.cpp")
 # From the PS4's data, the What's New pages the Switch version shows at the first start (the
 # "New on Nintendo Switch" panel, and the pages on patches and the Necromancer, whose Season
 # Features tab is the only way to the season's page) are not opened. Issue #28;
