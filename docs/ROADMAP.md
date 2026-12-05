@@ -6,7 +6,24 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.11
+## Latest release: v0.4.12
+
+Released on 2026-12-05. New since v0.4.11:
+
+- **Remap your controller's buttons** ([#49](https://github.com/loremipsum1077/NSD3Recomp/pull/49),
+  for [#39](https://github.com/loremipsum1077/NSD3Recomp/issues/39)). Options has a new
+  **Mods: Controls** page. Start from the **Switch** layout (potion on R) or the
+  **PlayStation/Xbox** layout (potion on L1, target lock on L2, skills on R1 and R2), then move
+  the potion, target lock, Town Portal and skills 2 to 6 to any of those eight buttons. Taking
+  another action's button swaps the two. Each player's controller has its own layout. The
+  button prompts on the HUD, the skill bar and the Skills screen follow, and so does
+  Options > Controller from PS4 data. The menus' buttons don't move. PS4 data now starts on
+  the PlayStation/Xbox layout; Switch data keeps the Switch's. RecompLauncher has a
+  **Controller layout** setting for player 1.
+- **Options > Controller from PS4 data** labels the face buttons to match the HUD. They were
+  one button off before.
+
+## v0.4.11
 
 Released on 2026-12-05. New since v0.4.10:
 
@@ -157,7 +174,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.11 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.12 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
