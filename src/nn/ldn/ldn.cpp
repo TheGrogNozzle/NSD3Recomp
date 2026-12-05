@@ -32,6 +32,7 @@
 #include "ldn_lan.h"
 #include "online.h"
 #include "secure.h"
+#include "upnp.h"
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -2431,6 +2432,57 @@ extern "C" int d3_online_check_poll(struct d3_online_result * out)
     return 1;
 }
 
+// An online server asks the home router to open its two ports (UPnP, upnp.h), so its
+// owner need not forward them by hand; D3_SERVER_UPNP=0 leaves the router alone.
+void OpenRouterPorts(uint16_t controlPort, uint16_t dataPort)
+{
+    const char * upnp = getenv("D3_SERVER_UPNP");
+    if (upnp && strcmp(upnp, "0") == 0)
+    {
+        Log("router: not asked to open ports (D3_SERVER_UPNP=0); forward TCP %u and UDP %u yourself", controlPort, dataPort);
+        return;
+    }
+    Log("router: asking it to open TCP %u and UDP %u (UPnP)", controlPort, dataPort);
+    const std::string key = g_secureHost ? "#" + d3secure::Hex(g_serverPublic, 32) : std::string();
+    d3upnp::Start({{true, controlPort}, {false, dataPort}}, "Diablo III server",
+                  [controlPort, dataPort, key](const d3upnp::Outcome & o) {
+                      if (!o.found)
+                      {
+                          Log("router: no router with UPnP answered; forward TCP %u and UDP %u to this computer yourself",
+                              controlPort, dataPort);
+                          return;
+                      }
+                      if (!o.failures.empty())
+                      {
+                          Log("router: it refused %s; forward those to this computer (%s) yourself", o.failures.c_str(),
+                              o.localAddress.c_str());
+                      }
+                      if (!o.mapped.empty())
+                      {
+                          std::string opened;
+                          for (const d3upnp::Port & p : o.mapped)
+                          {
+                              opened += (opened.empty() ? "" : " and ") + std::string(p.tcp ? "TCP " : "UDP ") + std::to_string(p.port);
+                          }
+                          Log("router: opened %s to %s; closed again when the server stops", opened.c_str(), o.localAddress.c_str());
+                      }
+                      if (o.publicAddress.empty())
+                      {
+                          Log("router: it did not give its public address; players use yours (search \"what is my IP\")");
+                      }
+                      else if (o.publicIsPrivate)
+                      {
+                          Log("router: its own internet address %s is private: another router, or your provider's NAT, is in "
+                              "front of it, and players cannot reach this server through it",
+                              o.publicAddress.c_str());
+                      }
+                      else
+                      {
+                          Log("router: players add %s:%u%s", o.publicAddress.c_str(), controlPort, key.c_str());
+                      }
+                  });
+}
+
 // ---- nn::ldn ----
 
 namespace nn { namespace ldn {
@@ -2620,6 +2672,10 @@ Result CreateNetwork(const NetworkConfig & config, const SecurityConfig & securi
     {
         Log("relaying the game's traffic: players reach each other only through this host, and see no one's address");
     }
+    if (g_relay)
+    {
+        OpenRouterPorts(port, ntohs(g_dataPort));
+    }
     StartThread();
     return ResultSuccess();
 }
@@ -2634,6 +2690,7 @@ Result DestroyNetwork()
         }
     }
     CloseNetwork();
+    d3upnp::Stop();
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     g_state = State_AccessPoint;
     Log("stopped hosting");

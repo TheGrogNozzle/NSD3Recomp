@@ -41,8 +41,10 @@ ldn: passcode required; traffic encrypted and relayed. Key fingerprint CWBN-FDEA
 ldn: players join with D3_ONLINE_SERVER=<this server's address>:41750#5d1c... and D3_ONLINE_CODE=<the passcode>
 ```
 
-On the router in front of the server, forward **TCP 41750** and **UDP 41758** to the
-server's computer, and allow the same in its firewall. (UDP 41750 is not needed: a server
+The server asks the router in front of it to open **TCP 41750** and its UDP game port
+(UPnP: `src/nn/ldn/upnp.cpp`, logged as `router:` lines, renewed hourly and removed when it
+stops; `D3_SERVER_UPNP=0` turns it off). Where the router will not, forward those two ports
+to the server's computer by hand. Allow the same in its firewall. (UDP 41750 is not needed: a server
 with a passcode does not answer LAN scans.)
 
 After 5 wrong passcodes in a minute from one address, the server refuses that address for

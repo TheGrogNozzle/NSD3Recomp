@@ -6,7 +6,7 @@
 //
 //   cc -O2 -c src/nn/ldn/monocypher/monocypher.c -o build/monocypher.o
 //   c++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -I src \
-//       tools/test_ldn.cpp src/nn/ldn/secure.cpp build/monocypher.o -o build/test_ldn
+//       tools/test_ldn.cpp src/nn/ldn/secure.cpp src/nn/ldn/upnp.cpp build/monocypher.o -o build/test_ldn
 //   build/test_ldn [iterations] [seed]
 //
 // POSIX only (it uses socketpair and fork). Uses ports 42000-43999 on 127.0.0.1 and
@@ -661,6 +661,7 @@ void TestPasscode()
 int main(int argc, char ** argv)
 {
     const long iterations = argc > 1 ? strtol(argv[1], nullptr, 10) : 200000;
+    setenv("D3_SERVER_UPNP", "0", 1);    // the test's servers leave the real router alone
     g_random.seed(argc > 2 ? static_cast<unsigned>(strtoul(argv[2], nullptr, 10)) : 1u);
     const uint32_t lan = htonl(0xc0a80114), internet = htonl(0x08080808);
 

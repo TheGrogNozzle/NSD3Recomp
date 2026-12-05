@@ -201,7 +201,7 @@ Metal; while the name field is open, `TYPE <text>` types and `KEY BACKSPACE` (or
 `LEFT`, `RIGHT`, `HOME`, `END`, `RETURN`, `ESCAPE`) presses that key; `F1`-`F9` press those
 hotkeys), `D3_WINDOW_HIDDEN=1` (a window that is never shown, so a test driven by
 `D3_INPUT_FILE` and its screenshots runs without taking over the screen), `D3_LDN_PEERS`, `D3_LDN_PORT` and `D3_LDN_DATA_PORT` (LAN play,
-[LAN-COOP.md](LAN-COOP.md#settings)), `D3_ONLINE_SERVER`, `D3_ONLINE_CODE`, `D3_SERVER_CODE` and `D3_SERVER_RELAY` (online play
+[LAN-COOP.md](LAN-COOP.md#settings)), `D3_ONLINE_SERVER`, `D3_ONLINE_CODE`, `D3_SERVER_CODE`, `D3_SERVER_RELAY` and `D3_SERVER_UPNP` (online play
 through a server, [ONLINE.md](ONLINE.md)).
 
 `D3_WINDOWED=1` always starts in a window, and `0` full screen (otherwise the last choice,

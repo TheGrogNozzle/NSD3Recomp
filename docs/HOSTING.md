@@ -17,9 +17,11 @@ addresses.
   a few percent of one processor core and no graphics card.
 - **The game already set up on that computer** (with the setup or RecompLauncher), so the
   build tools and your converted game files are there.
-- **Access to your router**, to forward two ports to that computer. A connection behind
-  carrier-grade NAT (some mobile and satellite providers) cannot be reached from outside;
-  ask your provider for a public IPv4 address, or host on a rented server.
+- **A router that lets the server in.** The server asks your router to open its ports by
+  itself (UPnP, which most home routers have on). If yours does not, you forward two ports
+  by hand. A connection behind carrier-grade NAT (some mobile and satellite providers)
+  cannot be reached from outside either way; ask your provider for a public IPv4 address,
+  or host on a rented server.
 
 ## 1. Build the server copy
 
@@ -104,7 +106,23 @@ to remove the server and add it again.
 To stop the server, press Ctrl-C in its window (or close the window). Start it the same way
 next time.
 
-## 4. Open the ports
+## 4. Check the ports are open
+
+Usually there is nothing to do: as it starts, the server asks your router to open its two
+ports (UPnP), keeps them open while it runs and closes them when it stops. The log says how
+that went:
+
+| Line | Meaning |
+|---|---|
+| `router: opened TCP 41750 and UDP 41758 to 192.168.0.74` | done |
+| `router: players add 203.0.113.7:41750#5d1c...e9` | the address to give players (step 5) |
+| `router: no router with UPnP answered` | UPnP is off on your router (turn it on in its settings), or it has none: forward by hand |
+| `router: it refused ...` | the router would not open that port, often because another computer already uses it: forward by hand, or stop the other one |
+| `router: its own internet address ... is private` | another router, or your provider's NAT, is in front of yours. Forward the ports on the router in front too, or ask your provider for a public address |
+
+`D3_SERVER_UPNP=0` stops the server from asking the router.
+
+### Forwarding by hand
 
 On your router, forward these to the server computer's local address (for example
 192.168.0.74):
@@ -130,9 +148,9 @@ Allow the server through the computer's firewall too:
 
 Your players need two things:
 
-- **The address**: your public IP address (search "what is my IP" from the server's
-  network) or a domain name that points to it, with the port and the key:
-  `203.0.113.7:41750#5d1c...e9`. If your provider changes your IP address now and then, a
+- **The address**: the one in the log's `router: players add ...` line. Without that line,
+  it is your public IP address (search "what is my IP" from the server's network) or a
+  domain name that points to it, with the port and the key: `203.0.113.7:41750#5d1c...e9`. If your provider changes your IP address now and then, a
   free dynamic DNS name keeps the address the same.
 - **The passcode**, sent privately (not in a public channel).
 
@@ -163,7 +181,7 @@ and join again; **Local Communication** goes back to playing on your own network
 
 | What happens | Why, and what to do |
 |---|---|
-| "Cannot connect ... no answer" | The ports are not forwarded, the firewall blocks the server, the server is not running, or the address is wrong. Check each, from outside your network |
+| "Cannot connect ... no answer" | The ports are not open (see the log's `router:` lines), the firewall blocks the server, the server is not running, or the address is wrong. Check each, from outside your network |
 | "Wrong passcode" | The passcode differs from `D3_SERVER_CODE`. Passcodes are case-sensitive. After 5 wrong tries in a minute, the server ignores that address for the rest of the minute |
 | "Server key changed" | The server made a new key (`server-key.txt` was lost or replaced), or the player reached another machine. If you know it is yours, the player removes the server and adds it again |
 | The game connects but no game is listed | The server is still starting (wait a minute), or the player's build, season or item mods differ from the server's |
