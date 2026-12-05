@@ -140,6 +140,7 @@ class ZarCopyTest(unittest.TestCase):
     def test_update_beside_as_zar(self):
         for suffix in ("-patch", "-UPDATE"):
             with self.subTest(suffix=suffix):
+                zar.close_all()   # Windows deletes no open file
                 for f in self.root.iterdir():
                     f.unlink()
                 game = self.archive("CUSA00242.zar")
@@ -178,6 +179,7 @@ class ZarCopyTest(unittest.TestCase):
         found, out = self.run_copy(game)
         self.assertIsNone(found)
         self.assertIn("wrong-input update Your copy has no update", out)
+        zar.close_all()   # Windows deletes no open file
         for f in self.root.iterdir():
             f.unlink()
         game = self.archive("CUSA00242.zar")
