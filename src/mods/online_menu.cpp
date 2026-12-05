@@ -152,6 +152,7 @@ struct Flow {
     std::string address, passcode;
     ModalNotificationId waiting = INVALID_MODAL_NOTIFICATION_ID;
     bool checking = false;
+    bool probing = false;          // a new server's key asked for, before its passcode
     d3_online_result result;
 };
 Flow g;
@@ -253,12 +254,27 @@ void OnAddress(bool accepted, const char * text)
             }
         }
     }
+    if (g.address.find('#') == std::string::npos)
+    {
+        // Its key first: the fingerprint is shown before a passcode is typed.
+        g.probing = true;
+        g.passcode.clear();
+        StartCheck();
+        return;
+    }
     AskPasscode();
 }
 
 void OnTrust(const UIID &)
 {
+    fprintf(stderr, "online: trusted %s (fingerprint %s)\n", Shown(g.address).c_str(), g.result.fingerprint);
     g.address = Shown(g.address) + "#" + g.result.key;
+    if (g.probing)
+    {
+        g.probing = false;
+        AskPasscode();
+        return;
+    }
     StartCheck();
 }
 
@@ -269,9 +285,10 @@ void OnRetryPasscode(const UIID &)
 
 void Chosen()
 {
-    // Named by its address; a name can be given in servers.txt, and is kept.
+    // Named as the server's party calls itself (its address if it has no name); a name
+    // changed in servers.txt is kept.
     Server s;
-    s.name = Shown(g.address);
+    s.name = g.result.name[0] ? Clean(g.result.name) : Shown(g.address);
     s.address = g.address;
     s.passcode = g.passcode;
     g_list = Load();
@@ -313,6 +330,16 @@ void Checked()
     }
     const d3_online_result & r = g.result;
     const NotificationCallback kCancel = Button<Nothing>();
+    fprintf(stderr, "online: %s answered %d%s%s\n", Shown(g.address).c_str(), r.status, r.message[0] ? ": " : "", r.message);
+    if (g.probing && r.status != D3_ONLINE_NEW_KEY)
+    {
+        g.probing = false;
+        if (r.status == D3_ONLINE_OK || r.status == D3_ONLINE_WRONG_CODE)
+        {
+            AskPasscode();      // its key was already known here (or it takes an empty passcode)
+            return;
+        }
+    }
     switch (r.status)
     {
     case D3_ONLINE_OK:
@@ -351,6 +378,7 @@ void OnRemoveYes(const UIID &)
             g_chosen.clear();
             d3_online_select(NULL, NULL);
         }
+        fprintf(stderr, "online: removed %s\n", Shown(g_list[g.removing].address).c_str());
         g_list.erase(g_list.begin() + g.removing);
         Save(g_list);
     }
@@ -456,8 +484,10 @@ void D3OnlineMenuLabel(int index, CRefString & sText)
 // The item selected when the dialog opens: the server chosen, or Local Communication.
 int D3OnlineMenuSelectedIndex(int bAdHoc)
 {
+    (void)bAdHoc;
     const int count = D3OnlineMenuItemCount();
-    if (bAdHoc && !g_chosen.empty())
+    fprintf(stderr, "online: menu opens with %d servers, chosen '%s'\n", (int)g_list.size(), Shown(g_chosen).c_str());
+    if (!g_chosen.empty())
     {
         for (size_t i = 0; i < g_list.size(); i++)
         {
@@ -512,6 +542,7 @@ void D3OnlineMenuStart()
             return;
         }
         g.editing = g.pendingIndex;
+        g.probing = false;
         g.address = g_list[g.pendingIndex].address;
         g.passcode = g_list[g.pendingIndex].passcode;
         if (g.passcode.empty())
@@ -524,6 +555,7 @@ void D3OnlineMenuStart()
         }
         break;
     case KIND_ADD:
+        g.probing = false;
         if (!D3TextPromptShow(g.controller, "Add online server",
                               "Type the server's address (host or host:port), or the link its owner gave you.", "", 200, false,
                               OnAddress))
