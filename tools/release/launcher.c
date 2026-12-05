@@ -331,6 +331,8 @@ static HANDLE g_job;                   // the running setup's processes
 static volatile LONG g_stopped;
 static wchar_t g_checked[2][LONG_PATH]; // the game and update the last check was for
 static wchar_t g_log[LONG_PATH];
+static wchar_t g_expect[8];             // L"ps4" or L"switch": the kind the player chose
+static wchar_t g_checkedKind[8];        // and the kind the last check was for
 
 static int S(int v)
 {
@@ -531,6 +533,11 @@ static DWORD RunRelease(const wchar_t * what, const wchar_t * game, const wchar_
     }
     _snwprintf(arg, LONG_PATH + 16, L"--data=%ls", g_data);
     AppendArg(line, 32768, arg);
+    if (wcscmp(what, L"--check") == 0 && *g_expect)
+    {
+        _snwprintf(arg, LONG_PATH + 16, L"--expect=%ls", g_expect);
+        AppendArg(line, 32768, arg);
+    }
 
     // Only the pipe's write end and NUL go to the child, so two runs at once don't keep each
     // other's pipes open.
@@ -869,6 +876,7 @@ static void ShowKind(void)
 
 static void Folders(wchar_t * game, wchar_t * update)
 {
+    wcscpy(g_expect, IsSwitch() ? L"switch" : L"ps4");
     GetWindowTextW(Item(IDC_GAME), game, LONG_PATH);
     update[0] = 0;
     if (!IsSwitch())
@@ -902,13 +910,15 @@ static void Check(int force)
         return;
     }
     Folders(job->game, job->update);
-    if (!force && wcscmp(job->game, g_checked[0]) == 0 && wcscmp(job->update, g_checked[1]) == 0)
+    if (!force && wcscmp(job->game, g_checked[0]) == 0 && wcscmp(job->update, g_checked[1]) == 0
+        && wcscmp(g_expect, g_checkedKind) == 0)
     {
         free(job);
         return;
     }
     wcscpy(g_checked[0], job->game);
     wcscpy(g_checked[1], job->update);
+    wcscpy(g_checkedKind, g_expect);
     if (!*job->game)
     {
         free(job);

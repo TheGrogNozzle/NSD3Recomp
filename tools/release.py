@@ -699,7 +699,14 @@ def check(args):
     if os.path.isfile(game):
         wrong_input("game", f"{game} is a file, not a folder or a .nup. Choose the folder holding eboot.bin and CPKs "
                             "(PS4), or exefs and romfs (Switch).")
+    looks_ps4 = any(os.path.exists(os.path.join(game, n)) for n in ("eboot.bin", "CPKs", "sce_sys"))
+    if args.expect == "switch" and looks_ps4 and not os.path.isdir(os.path.join(game, "exefs")):
+        wrong_input("game", f"{game} is a PS4 game folder (it holds eboot.bin or CPKs). Choose \"A PS4 copy\", or "
+                            "pick the folder you extracted your Switch game into (exefs and romfs).")
     switch = switch_copy(game, args.update)
+    if switch and args.expect == "ps4":
+        wrong_input("game", f"{game} is a Switch copy (it holds exefs and romfs). Choose \"A Switch copy\", or pick "
+                            "your PS4 game folder (CUSA00242 or CUSA00433).")
     if switch:
         check_switch_program(switch)
         if not built:
@@ -797,6 +804,9 @@ def main():
     ap.add_argument("--prepare", action="store_true", help="build the game")
     ap.add_argument("--check", action="store_true",
                     help="only check the folders and the free space, as the setup window does before it builds")
+    ap.add_argument("--expect", choices=["ps4", "switch"],
+                    help="with --check: the kind of copy the player chose, so a folder of the other kind is "
+                         "named as such")
     ap.add_argument("--shaders", action="store_true",
                     help="a Switch build: translate the shaders the game met since the last time (the program "
                          "runs this before each start)")
