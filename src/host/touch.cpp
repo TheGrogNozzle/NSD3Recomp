@@ -50,7 +50,8 @@ struct Default {
     int stick;          // -1 for a button, 0 the left stick, 1 the right
 };
 
-const float kRowY = 0.935f, kRowR = 0.038f;
+// The row sits clear of the bottom edge, where iOS keeps its home gesture.
+const float kRowY = 0.875f, kRowR = 0.038f;
 const Default kDefaults[] = {
     // A B X Y: an even diamond, A a little larger.
     {"a", D3_PAD_A, D3_TOUCH_LABEL_A, kFromRight, -0.175f, 0.56f, 0.068f, -1},
@@ -102,11 +103,12 @@ int GroupOf(int i)
 
 // The edit button, fixed in the left bar's bottom corner, and the toolbar shown while editing.
 const float kGearX = 0.075f, kGearY = 0.925f, kGearR = 0.04f;
-enum Tool { kToolReset, kToolSmaller, kToolBigger, kToolFade, kToolSens, kToolDead, kToolDone, kTools };
-const int kToolLabels[kTools] = {D3_TOUCH_LABEL_RESET, D3_TOUCH_LABEL_MINUS, D3_TOUCH_LABEL_PLUS,
+enum Tool { kToolReset, kToolUndo, kToolSmaller, kToolBigger, kToolFade, kToolSens, kToolDead, kToolDone, kTools };
+const int kToolLabels[kTools] = {D3_TOUCH_LABEL_RESET, D3_TOUCH_LABEL_UNDO, D3_TOUCH_LABEL_MINUS, D3_TOUCH_LABEL_PLUS,
                                  D3_TOUCH_LABEL_FADE, D3_TOUCH_LABEL_SENS3, D3_TOUCH_LABEL_DEAD3,
                                  D3_TOUCH_LABEL_DONE};
-const float kToolY = 0.40f, kToolR = 0.072f, kToolStep = 0.19f;
+// A strip along the top, between the shoulder buttons, narrowed to fit a squarer screen.
+const float kToolY = 0.10f, kToolR = 0.072f, kToolStep = 0.19f;
 const float kFades[] = {0.3f, 0.45f, 0.6f, 0.8f, 1.0f};
 
 const float kStickGrab = 1.3f;      // a touch this many radii from a stick's centre takes it
@@ -168,6 +170,17 @@ bool g_editing;
 int g_selected = -1;
 bool g_selGroup;                // the selection is the selected control's whole group
 float g_guideX = -1, g_guideY = -1;   // a snapped centre line while dragging (in u), -1 none
+// The editor's Undo: the layout as it was before each change, newest last.
+struct Snapshot
+{
+    Control layout[kControls];
+    int sens[2], dead[2];
+    float alpha;
+    bool custom;
+};
+const int kUndoMax = 32;
+Snapshot g_undo[kUndoMax];
+int g_undoCount;
 
 bool Selected(int i)
 {
@@ -308,6 +321,16 @@ void Aspect()
         SDL_GetWindowSize(w, &width, &height);
         if (width > 0 && height > 0)
         {
+            // The game only runs in landscape, but iOS can report the window's size the
+            // portrait way round for a moment (seen on a phone: the toolbar and edit button
+            // were placed for a tall screen, and a drag then moved controls by the wrong
+            // amount). The long side is always the width.
+            if (width < height)
+            {
+                const int t = width;
+                width = height;
+                height = t;
+            }
             g_aspect = static_cast<float>(width) / height;
         }
     }
@@ -323,7 +346,9 @@ void Aspect()
 
 float CX(int i) { return g_layout[i].fx * g_aspect; }
 float CY(int i) { return g_layout[i].fy; }
-float ToolX(int t) { return g_aspect * 0.5f + (t - kTools / 2) * kToolStep; }
+float ToolStep() { return fminf(kToolStep, (g_aspect - 0.5f) / (kTools - 1)); }
+float ToolR() { return fminf(kToolR, ToolStep() * 0.42f); }
+float ToolX(int t) { return g_aspect * 0.5f + (t - (kTools - 1) * 0.5f) * ToolStep(); }
 
 bool Within(float x, float y, float cx, float cy, float r, float * d2)
 {
@@ -497,6 +522,7 @@ void StartEditing(bool on)
 {
     g_editing = on;
     g_selected = -1;
+    g_undoCount = 0;   // Undo goes back as far as this visit to the editor
     for (Finger & f : g_fingers)
     {
         if (f.kind != kNone)
@@ -546,8 +572,48 @@ int ToolLabel(int t)
     return kToolLabels[t];
 }
 
+// Keeps the layout as it is now, for Undo, before a change.
+void Remember()
+{
+    if (g_undoCount == kUndoMax)
+    {
+        memmove(g_undo, g_undo + 1, sizeof g_undo[0] * (kUndoMax - 1));
+        g_undoCount--;
+    }
+    Snapshot & u = g_undo[g_undoCount++];
+    memcpy(u.layout, g_layout, sizeof g_layout);
+    memcpy(u.sens, g_sens, sizeof g_sens);
+    memcpy(u.dead, g_dead, sizeof g_dead);
+    u.alpha = g_alpha;
+    u.custom = g_custom;
+}
+
+void Undo()
+{
+    if (g_undoCount == 0)
+    {
+        return;
+    }
+    const Snapshot & u = g_undo[--g_undoCount];
+    memcpy(g_layout, u.layout, sizeof g_layout);
+    memcpy(g_sens, u.sens, sizeof g_sens);
+    memcpy(g_dead, u.dead, sizeof g_dead);
+    g_alpha = u.alpha;
+    g_custom = u.custom;
+    g_layoutAspect = g_aspect;
+}
+
 void UseTool(int t)
 {
+    if (t == kToolUndo)
+    {
+        Undo();
+        return;
+    }
+    if (t != kToolDone && (t != kToolSmaller && t != kToolBigger || g_selected >= 0))
+    {
+        Remember();
+    }
     switch (t)
     {
     case kToolReset:
@@ -603,7 +669,7 @@ void EditDown(Finger * f)
     float d2;
     for (int t = 0; t < kTools; t++)
     {
-        if (Within(f->x, f->y, ToolX(t), kToolY, kToolR * 1.15f, &d2))
+        if (Within(f->x, f->y, ToolX(t), kToolY, ToolR() * 1.15f, &d2))
         {
             f->kind = kTool;
             UseTool(t);
@@ -634,6 +700,7 @@ void EditDown(Finger * f)
             f->pad = other.pad;
             f->d0 = fmaxf(hypotf(f->x - other.x, f->y - other.y), 0.02f);
             f->r0 = g_layout[other.pad].r;
+            Remember();
             f->moved = true;   // the pinch's size so far, below
             return;
         }
@@ -659,6 +726,10 @@ void EditMotion(Finger * f)
         if (!f->moved && hypotf(CX(f->pad) - f->ox - f->x, CY(f->pad) - f->oy - f->y) < kStill)
         {
             return;   // not yet a drag: a tap selects, a hold detaches
+        }
+        if (!f->moved)
+        {
+            Remember();
         }
         f->moved = true;
         DragSelection(f->x + f->ox, f->y + f->oy);
@@ -943,7 +1014,7 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
     {
         for (int t = 0; t < kTools; t++)
         {
-            add(ToolX(t), kToolY, kToolR, ToolLabel(t), t == kToolDone, D3_TOUCH_BUTTON);
+            add(ToolX(t), kToolY, ToolR(), ToolLabel(t), t == kToolDone, D3_TOUCH_BUTTON);
         }
         if (g_guideX >= 0)
         {

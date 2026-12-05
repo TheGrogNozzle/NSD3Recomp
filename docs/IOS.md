@@ -189,7 +189,11 @@ gets no input from the touch controls, and the controls are drawn more strongly.
   need the thumb at the rim for a full tilt and are finer near the centre; 4 and 5 reach full
   tilt with the thumb 80 and 60 per cent of the way out. The dead zones are 4, 8, 12 and 20
   per cent of the stick's radius. 3 and 3 are the default.
+- **Undo** takes back the last change (a move, a resize, Reset, or a Sens, Dead or opacity
+  step), as far back as when the editor was opened.
 - **Reset** puts every control back where it started. **Done** saves and locks the layout.
+
+The editor's buttons sit in a strip along the top, between the shoulder buttons.
 
 The layout is saved in `save/touch_layout.cfg`, as fractions of the screen, so it fits any
 device. It stays through restarts and reinstalls. Delete the file to go back to the
