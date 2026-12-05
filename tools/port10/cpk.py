@@ -42,13 +42,28 @@ def _open(path):
     return open(path, 'rb')
 
 
+CPK_MAGIC = 0xA1B2C3D4
+CPK_HEADER = struct.Struct('<IIqIiiiiiiiiiIii')
+
+
+def has_cpk_header(path):
+    """Check the fixed header without reading the archive's file table or contents."""
+    try:
+        with _open(path) as archive:
+            header = CPK_HEADER.unpack(archive.read(CPK_HEADER.size))
+    except Exception:   # missing, a folder, short, or a .zar that can't be read: not an archive
+        return False
+    magic, version, _, _, files, _, header_sectors = header[:7]
+    return magic == CPK_MAGIC and files > 0 and header_sectors > 0 and (version == 6 or header[-1] > 0)
+
+
 class CPK:
     def __init__(self, path):
         self.f = _open(path)
         self.f.seek(0, 2); self.size = self.f.tell(); self.f.seek(0)
         h = self.f.read(0x48)
-        (magic, ver, dsize, flags, nfiles, nloc, hsec, fsb, flcb, flib, lb, cs2do, ds2cs, crc, rss, css) = struct.unpack('<IIqIiiiiiiiiiIii', h[:68])
-        assert magic == 0xA1B2C3D4, hex(magic)
+        (magic, ver, dsize, flags, nfiles, nloc, hsec, fsb, flcb, flib, lb, cs2do, ds2cs, crc, rss, css) = CPK_HEADER.unpack_from(h)
+        assert magic == CPK_MAGIC, hex(magic)
         off = 0x48
         if ver == 6:
             rss, css = 65536, 16384; off -= 8
