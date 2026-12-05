@@ -5,7 +5,33 @@ Steam Deck and macOS (Apple silicon), built from the decompiled source, using da
 player's own PS4 or Switch copy. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.7
+## Latest release: v0.4.8
+
+Released on 2026-12-05. New since v0.4.7:
+
+- **Online servers (beta)** ([#17](https://github.com/loremipsum1077/NSD3Recomp/issues/17),
+  testing in [#42](https://github.com/loremipsum1077/NSD3Recomp/issues/42)). Friends play over
+  the internet on a server one of them hosts, which has no hero of its own and keeps all four
+  places for players. Players add it in **Network Settings > Add online server** with its
+  address and a passcode. Nobody gets in without the passcode, everything is encrypted, and
+  all traffic goes through the server, so players never see each other's addresses. The
+  release's **Host Server** (`Host Server.bat` on Windows, `Host Server.command` on macOS,
+  `./NSD3Recomp.sh --host` on Linux) builds the server the first time, asks for its name and
+  passcode, and opens its ports on the router by itself where the router allows it (UPnP).
+  Guide: [HOSTING.md](HOSTING.md). Tested with Windows and Mac servers and Mac, Windows and
+  WSL players on one home network; joining from another network is still to be tested.
+- **Android (beta)**: the Windows release's setup can build the game for an Android phone or
+  tablet from a Switch copy and install it over USB (`NSD3Recomp.exe --android`,
+  [ANDROID.md](ANDROID.md)). Brought up in the emulator; it needs players to test devices.
+- **A setup window on Windows** ([#35](https://github.com/loremipsum1077/NSD3Recomp/issues/35)):
+  starting NSD3Recomp.exe before the game is built opens a window to pick your copy and set it
+  up, without RecompLauncher or a command line.
+- The Switch setup translates every shader in the copy up front, so the first game draws
+  everything without catching up.
+- LAN play notices a host or player whose computer vanished (power cut, network gone) in about
+  15 seconds, instead of many minutes.
+
+## v0.4.7
 
 A fix release on 2026-12-04, for [#30](https://github.com/loremipsum1077/NSD3Recomp/issues/30)
 and [#32](https://github.com/loremipsum1077/NSD3Recomp/issues/32). v0.4.6 was not published, so
