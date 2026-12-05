@@ -174,6 +174,7 @@ static const char * const kD3ModGameplayRows[][2] = {
     {"Kadala sells legendaries", "item loot KadalaLegendaries"},
     {"Challenge rifts", "set challenge -=off|rotate"},
     {"PlayStation exclusives", "on exclusives"},
+    {"Console bonus items", "on bonus_items"},
     {"PvP matches and Griffyth", "on pvp"},
     {"Deckard Cain's gems", "on*! vendor"},
     {"Kanai's Cube corruption", "on*! corrupt"},
