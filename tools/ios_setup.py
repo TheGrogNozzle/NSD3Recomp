@@ -38,6 +38,7 @@ the shaders and a d3.cfg, with `xcrun devicectl`. Without --install it stops onc
 built and signed.
 """
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -184,6 +185,44 @@ def translate(game, cache):
     run([sys.executable, HERE / "shader_translate.py", "--cache", cache])
 
 
+def precompile(cache, target):
+    """Compiles each translated shader into a .metallib for the target (Simulator or device), in
+    cache/metallib-<sdk>/, so the device loads it instead of compiling the source at every start
+    (about 50 s on an iPhone). Needs Xcode's Metal Toolchain; without it the device compiles the
+    source as before. Returns the folder, or None."""
+    sdk = TARGETS[target][0]
+    if subprocess.run(["xcrun", "-sdk", sdk, "metal", "--version"], capture_output=True).returncode:
+        say("no Metal Toolchain (xcodebuild -downloadComponent MetalToolchain): the device compiles the shaders "
+            "from source when the game starts")
+        return None
+    out = cache / f"metallib-{sdk}"
+    out.mkdir(exist_ok=True)
+    triple = "air64-apple-ios17.0" + ("-simulator" if target == "sim" else "")
+    sources = list(cache.glob("*.metal"))
+    for f in out.glob("*.metallib"):
+        if not (cache / (f.stem + ".metal")).exists():
+            f.unlink()
+    todo = [f for f in sources if not (out / (f.stem + ".metallib")).exists()
+            or (out / (f.stem + ".metallib")).stat().st_mtime < f.stat().st_mtime]
+
+    def one(f):
+        lib = out / (f.stem + ".metallib")
+        r = subprocess.run(["xcrun", "-sdk", sdk, "metal", "-target", triple, "-o", lib, f], capture_output=True, text=True)
+        if r.returncode:
+            lib.unlink(missing_ok=True)   # the device compiles this one from its source
+            return f.name
+        return None
+
+    if todo:
+        say(f"precompiling {len(todo)} shaders for {sdk}")
+        with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 4) as pool:
+            failed = [n for n in pool.map(one, todo) if n]
+        if failed:
+            say(f"{len(failed)} shaders did not precompile (the device compiles them from source): {', '.join(failed[:5])}")
+    say(f"shaders: {len(list(out.glob('*.metallib')))} of {len(sources)} precompiled in {out}")
+    return out
+
+
 # ---- 4. the Simulator ----
 
 def simulator(name):
@@ -225,11 +264,18 @@ def copy_shaders(cache, documents, game, udid):
             shutil.copy2(f, cache / f.name)
         run([sys.executable, HERE / "shader_translate.py", "--cache", cache])
     copied = 0
-    for f in cache.glob("*.metal"):
+    libs = precompile(cache, "sim")
+    files = list(cache.glob("*.metal")) + (list(libs.glob("*.metallib")) if libs else [])
+    for f in files:
         there = shaders / f.name
-        if not there.exists() or there.stat().st_size != f.stat().st_size:
+        if not there.exists() or there.stat().st_size != f.stat().st_size or there.stat().st_mtime < f.stat().st_mtime:
             shutil.copy2(f, there)
             copied += 1
+    # A .metallib whose source is gone or that was not made again is stale: the game would load it.
+    keep = {f.name for f in files}
+    for f in shaders.glob("*.metallib"):
+        if f.name not in keep:
+            f.unlink()
     say(f"shaders: {copied} copied to {shaders}")
 
 
@@ -316,7 +362,8 @@ def install_device(device, app, game, cache, bundle_id):
         device_copy(device, bundle_id, cfg, "Documents/d3.cfg")
         shaders = pathlib.Path(tmp) / "shaders"
         shaders.mkdir()
-        for f in cache.glob("*.metal"):
+        libs = precompile(cache, "device")
+        for f in list(cache.glob("*.metal")) + (list(libs.glob("*.metallib")) if libs else []):
             shutil.copy2(f, shaders / f.name)
         device_copy(device, bundle_id, shaders, "Documents/shaders")
     say("copying the RomFS (about 17 GB; files already on the device are skipped)")

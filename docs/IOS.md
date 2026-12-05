@@ -20,8 +20,13 @@ git. `D3.app` holds code made from your own dump (`tools/extract_data.py`): keep
   Real iPhones and iPads with iOS 16.4+ that report `supportsBCTextureCompression` use the
   BC textures directly; `D3_METAL_DECODE_BC=1` forces decoding to test it.
 - **Shaders:** translated on the Mac (`tools/switch_shaders.py` + `tools/shader_translate.py`)
-  into `.metal` files and copied into the app. The app compiles them with Metal at start-up but
-  never runs the translator; a draw whose shader is missing is skipped.
+  into `.metal` files and copied into the app. The app never runs the translator; a draw whose
+  shader is missing is skipped. Compiling all ~1,300 from source took 50 s at every start on an
+  iPhone, so `tools/ios_setup.py` also compiles each into a `<hash>.metallib` on the Mac, which
+  the app loads instead (this needs Xcode's Metal Toolchain: `xcodebuild -downloadComponent
+  MetalToolchain`; without it, or for one that did not compile, the app compiles the source).
+  Either way the app prepares them on all cores as the renderer starts, not one at a time as
+  the game asks for them (`D3_SHADER_PREPARE=0` turns that off).
 - **Window and input:** SDL2 2.30.12, built from source as a static library with SDL2main
   (`CMakeLists.txt`). Apps built with the iOS 27 SDK must use the UIScene life cycle or UIKit
   stops them at launch, and SDL2 predates it: the Info.plist declares one scene whose delegate
@@ -163,6 +168,8 @@ scaled to the full screen), and with `D3_INPUT_FILE` presses skips it to the gam
 screen, drawn correctly with its textures (decoded from BC on the CPU) and fonts. Past it, with the
 Mac's keyboard, the game reaches hero creation: every class listed, the animated 3D hero and
 the class's preview video drawn.
+Start-up, from a cold Metal cache: the first frame came at 53.6 s with the shaders compiled
+one at a time from source, 28.1 s compiled on all cores, and 4.4 s with the `.metallib` files.
 With the on-screen controls, a tap on A leaves the title screen and the stick moves through
 the class list. Sound has not been checked.
 
