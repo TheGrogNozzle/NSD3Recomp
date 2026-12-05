@@ -175,11 +175,20 @@ gets no input from the touch controls, and the controls are drawn more strongly.
 - **Resize:** tap a control to select it (it lights up), then use **-** and **+**, or hold it
   with one finger and pinch with a second.
 - **Opacity:** the half-filled circle steps through 30, 45, 60, 80 and 100 per cent.
+- **Stick feel:** select a stick (with none selected these change the left stick), then
+  **Sens** steps its sensitivity 1 to 5 and **Dead** its dead zone 1 to 4. Sensitivity 1 and 2
+  need the thumb at the rim for a full tilt and are finer near the centre; 4 and 5 reach full
+  tilt with the thumb 80 and 60 per cent of the way out. The dead zones are 4, 8, 12 and 20
+  per cent of the stick's radius. 3 and 3 are the default.
 - **Reset** puts every control back where it started. **Done** saves and locks the layout.
 
 The layout is saved in `save/touch_layout.cfg`, as fractions of the screen, so it fits any
 device. It stays through restarts and reinstalls. Delete the file to go back to the
 default layout.
+
+A controller's sticks have their own settings in the Options menu, under Mods: Gameplay:
+**Stick dead zone** (off, 5 to 30 per cent of full tilt, the rest stretched to fill) and
+**Stick sensitivity** (the tilt multiplied, 0.5 to 2). They apply at once, on every system.
 
 They hide once a controller is used (a button or a stick moved: some devices, the Simulator
 included, report a controller that is not there). They come back on a touch or when the

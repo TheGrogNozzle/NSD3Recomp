@@ -153,6 +153,8 @@ static const char * const kD3ModGameplayRows[][2] = {
     {"Camera distance", "set camera_distance 1|1.25|1.5|2"},
     {"Chase camera on F4", "on chase_camera"},
     {"Mouse", "on mouse"},
+    {"Stick dead zone", "set stick_dead 0=off|0.05=5%|0.1=10%|0.15=15%|0.2=20%|0.3=30%"},
+    {"Stick sensitivity", "set stick_sens 1=normal|1.25|1.5|2|0.75|0.5"},
     {"Instant Town Portal", "item qol InstantPortal"},
     {"Instant identify", "item qol InstantIdentify"},
     {"Instant crafting", "item qol InstantCraft"},

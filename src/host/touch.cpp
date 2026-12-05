@@ -77,14 +77,22 @@ const int kControls = sizeof kDefaults / sizeof kDefaults[0];
 
 // The edit button, fixed in the left bar's bottom corner, and the toolbar shown while editing.
 const float kGearX = 0.075f, kGearY = 0.925f, kGearR = 0.04f;
-enum Tool { kToolReset, kToolSmaller, kToolBigger, kToolFade, kToolDone, kTools };
+enum Tool { kToolReset, kToolSmaller, kToolBigger, kToolFade, kToolSens, kToolDead, kToolDone, kTools };
 const int kToolLabels[kTools] = {D3_TOUCH_LABEL_RESET, D3_TOUCH_LABEL_MINUS, D3_TOUCH_LABEL_PLUS,
-                                 D3_TOUCH_LABEL_FADE, D3_TOUCH_LABEL_DONE};
+                                 D3_TOUCH_LABEL_FADE, D3_TOUCH_LABEL_SENS3, D3_TOUCH_LABEL_DEAD3,
+                                 D3_TOUCH_LABEL_DONE};
 const float kToolY = 0.40f, kToolR = 0.072f, kToolStep = 0.19f;
 const float kFades[] = {0.3f, 0.45f, 0.6f, 0.8f, 1.0f};
 
 const float kStickGrab = 1.3f;      // a touch this many radii from a stick's centre takes it
-const float kDeadZone = 0.12f;      // of the radius
+// Each stick's feel, set in the editor ("Sens" and "Dead" with the stick selected). Sensitivity
+// 1 to 5: how far the thumb goes for a full tilt (a fraction of the radius) and the response
+// curve (above 1, finer near the centre). The dead zone 1 to 4: a fraction of the radius that
+// gives no tilt. 3 and 3 are the controls as they were before these settings existed.
+const int kSensLevels = 5, kDeadLevels = 4, kSensDefault = 3, kDeadDefault = 3;
+const float kReach[kSensLevels] = {1.0f, 1.0f, 1.0f, 0.8f, 0.6f};
+const float kCurve[kSensLevels] = {1.6f, 1.3f, 1.0f, 1.0f, 1.0f};
+const float kDead[kDeadLevels] = {0.04f, 0.08f, 0.12f, 0.2f};
 const Uint32 kDoubleTapMs = 300;
 // The game's menus repeat a held d-pad direction after about a fifth of a second, and a tap
 // on glass often lasts that long, so one tap moved two places. A d-pad button sends a short
@@ -117,7 +125,8 @@ Finger g_fingers[kFingers];
 float g_aspect = 16.0f / 9.0f;  // the window's width over its height
 bool g_active;                  // shown and read
 Uint32 g_lastStickDown[2];
-Uint32 g_tapUntil[64];          // each pad button: held at least until then, so a quick tap is seen
+Uint32 g_tapUntil[64];
+int g_sens[2] = {kSensDefault, kSensDefault}, g_dead[2] = {kDeadDefault, kDeadDefault};  // each stick's, 1-based          // each pad button: held at least until then, so a quick tap is seen
 Control g_layout[kControls];
 bool g_loaded, g_custom;        // the layout read; changed from the default
 float g_layoutAspect;           // the aspect the default layout was placed for
@@ -180,6 +189,21 @@ void Load()
             g_alpha = fminf(fmaxf(a, 0.1f), 1.0f);
             continue;
         }
+        int level;
+        if (sscanf(line, "sens %31s %d", name, &level) == 2 || sscanf(line, "dead %31s %d", name, &level) == 2)
+        {
+            const bool sens = line[0] == 's';
+            for (int i = 0; i < kControls; i++)
+            {
+                const int st = kDefaults[i].stick;
+                if (st >= 0 && strcmp(name, kDefaults[i].name) == 0)
+                {
+                    const int top = sens ? kSensLevels : kDeadLevels;
+                    (sens ? g_sens : g_dead)[st] = level < 1 ? 1 : level > top ? top : level;
+                }
+            }
+            continue;
+        }
         if (sscanf(line, "%31s %f %f %f", name, &a, &b, &c) != 4)
         {
             continue;
@@ -208,8 +232,22 @@ void Save()
         return;
     }
     fprintf(f, "# On-screen controls (src/host/touch.cpp): name x y size; x and y as fractions of the\n"
-               "# screen's width and height, size (radius) of its height. Delete the file for the default.\n");
+               "# screen's width and height, size (radius) of its height; sens (1-5) and dead (1-4) a\n"
+               "# stick's sensitivity and dead zone. Delete the file for the default.\n");
     fprintf(f, "alpha %.2f\n", g_alpha);
+    // Each stick's sensitivity (1-5) and dead zone (1-4), when not the default.
+    for (int i = 0; i < kControls; i++)
+    {
+        const int st = kDefaults[i].stick;
+        if (st >= 0 && g_sens[st] != kSensDefault)
+        {
+            fprintf(f, "sens %s %d\n", kDefaults[i].name, g_sens[st]);
+        }
+        if (st >= 0 && g_dead[st] != kDeadDefault)
+        {
+            fprintf(f, "dead %s %d\n", kDefaults[i].name, g_dead[st]);
+        }
+    }
     if (g_custom)
     {
         for (int i = 0; i < kControls; i++)
@@ -337,6 +375,41 @@ void StartEditing(bool on)
     fprintf(stderr, "touch: %s\n", on ? "editing the layout" : "layout locked");
 }
 
+// The stick the Sens and Dead tools change: the selected one, else the left stick (which they
+// then select, so its highlight shows which).
+int ToolStick(bool select)
+{
+    if (g_selected >= 0 && kDefaults[g_selected].stick >= 0)
+    {
+        return kDefaults[g_selected].stick;
+    }
+    for (int i = 0; i < kControls; i++)
+    {
+        if (kDefaults[i].stick == 0)
+        {
+            if (select)
+            {
+                g_selected = i;
+            }
+            break;
+        }
+    }
+    return 0;
+}
+
+int ToolLabel(int t)
+{
+    if (t == kToolSens)
+    {
+        return D3_TOUCH_LABEL_SENS1 + g_sens[ToolStick(false)] - 1;
+    }
+    if (t == kToolDead)
+    {
+        return D3_TOUCH_LABEL_DEAD1 + g_dead[ToolStick(false)] - 1;
+    }
+    return kToolLabels[t];
+}
+
 void UseTool(int t)
 {
     switch (t)
@@ -345,7 +418,24 @@ void UseTool(int t)
         g_custom = false;
         PlaceDefaults();
         g_selected = -1;
+        for (int st = 0; st < 2; st++)
+        {
+            g_sens[st] = kSensDefault;
+            g_dead[st] = kDeadDefault;
+        }
         break;
+    case kToolSens:
+    {
+        const int st = ToolStick(true);
+        g_sens[st] = g_sens[st] % kSensLevels + 1;
+        break;
+    }
+    case kToolDead:
+    {
+        const int st = ToolStick(true);
+        g_dead[st] = g_dead[st] % kDeadLevels + 1;
+        break;
+    }
     case kToolSmaller:
     case kToolBigger:
         if (g_selected >= 0)
@@ -436,18 +526,19 @@ void EditMotion(Finger * f)
 void Deflection(const Finger & f, float * dx, float * dy)
 {
     const float r = g_layout[f.pad].r;
+    const int st = kDefaults[f.pad].stick;
     *dx = (f.x - CX(f.pad)) / r;
     *dy = (f.y - CY(f.pad)) / r;
     const float len = sqrtf(*dx * *dx + *dy * *dy);
-    if (len < kDeadZone)
+    if (len < kDead[g_dead[st] - 1] || len <= 0)
     {
         *dx = *dy = 0;
+        return;
     }
-    else if (len > 1.0f)
-    {
-        *dx /= len;
-        *dy /= len;
-    }
+    // The tilt: the distance over the reach, at most 1, through the curve.
+    const float tilt = powf(fminf(len / kReach[g_sens[st] - 1], 1.0f), kCurve[g_sens[st] - 1]);
+    *dx *= tilt / len;
+    *dy *= tilt / len;
 }
 
 }  // namespace
@@ -688,7 +779,7 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
     {
         for (int t = 0; t < kTools; t++)
         {
-            add(ToolX(t), kToolY, kToolR, kToolLabels[t], t == kToolDone, D3_TOUCH_BUTTON);
+            add(ToolX(t), kToolY, kToolR, ToolLabel(t), t == kToolDone, D3_TOUCH_BUTTON);
         }
     }
     else

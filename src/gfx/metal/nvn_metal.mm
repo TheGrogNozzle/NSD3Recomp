@@ -3017,7 +3017,8 @@ void MakeTouchFont()
 {
     static const char * const kLabels[D3_TOUCH_LABELS - 1] = {
         "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+", "\u2212", "\u25B2", "\u25BC", "\u25C0", "\u25B6",
-        "\u2699\uFE0E", "Done", "Reset", "\u25D0"};
+        "\u2699\uFE0E", "Done", "Reset", "\u25D0",
+        "Sens 1", "Sens 2", "Sens 3", "Sens 4", "Sens 5", "Dead 1", "Dead 2", "Dead 3", "Dead 4"};
     const int count = D3_TOUCH_LABELS - 1, width = kTouchCell * count;
     std::vector<uint8_t> pixels(static_cast<size_t>(width) * kTouchCell);
     CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();

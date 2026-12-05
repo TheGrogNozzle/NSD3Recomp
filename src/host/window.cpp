@@ -19,6 +19,7 @@
 // D3_EXTRA_PADS=<n> also shows players 2 to n+1 as connected controllers that press nothing,
 // so a game with more local heroes (D3_PLAYERS) can be tried with one controller.
 #include "window.h"
+#include "compat/d3_mod_settings.h"
 
 #include <SDL.h>
 #ifdef __APPLE__
@@ -29,6 +30,7 @@ extern "C" void d3_ios_attach_window(SDL_Window * window);
 #endif
 
 #include <ctype.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -483,6 +485,28 @@ void OpenControllers()
     }
 }
 
+// A controller stick through the Mods settings "Stick dead zone" (stick_dead, a fraction of
+// full tilt that counts as none, the rest stretched to fill) and "Stick sensitivity"
+// (stick_sens, the tilt multiplied, at most full). With neither set it is as SDL reports it.
+void TuneStick(int & x, int & y)
+{
+    const float dead = d3_mod_float("stick_dead", 0.0f), sens = d3_mod_float("stick_sens", 1.0f);
+    if (dead <= 0.0f && sens == 1.0f)
+    {
+        return;
+    }
+    const float fx = x / 32767.0f, fy = y / 32767.0f, len = sqrtf(fx * fx + fy * fy);
+    if (len <= dead || len <= 0.0f)
+    {
+        x = y = 0;
+        return;
+    }
+    const float d = dead > 0.0f && dead < 0.95f ? dead : 0.0f;
+    const float tilt = fminf((len - d) / (1.0f - d) * (sens > 0.0f ? sens : 1.0f), 1.0f);
+    x = static_cast<int>(fx / len * tilt * 32767.0f);
+    y = static_cast<int>(fy / len * tilt * 32767.0f);
+}
+
 // A controller's buttons and sticks, added to what s already holds.
 void AddController(SDL_GameController * c, d3_pad_state & s)
 {
@@ -525,10 +549,14 @@ void AddController(SDL_GameController * c, d3_pad_state & s)
         s.buttons |= 1ull << D3_PAD_ZR;
     }
     // SDL's Y axes point down; the Switch's point up.
-    s.leftX = Clamp(s.leftX + SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
-    s.leftY = Clamp(s.leftY - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY));
-    s.rightX = Clamp(s.rightX + SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX));
-    s.rightY = Clamp(s.rightY - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
+    int lx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), ly = -SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
+    int rx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX), ry = -SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY);
+    TuneStick(lx, ly);
+    TuneStick(rx, ry);
+    s.leftX = Clamp(s.leftX + lx);
+    s.leftY = Clamp(s.leftY + ly);
+    s.rightX = Clamp(s.rightX + rx);
+    s.rightY = Clamp(s.rightY + ry);
 }
 
 void Sample()
