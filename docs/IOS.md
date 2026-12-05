@@ -27,7 +27,7 @@ git. `D3.app` holds code made from your own dump (`tools/extract_data.py`): keep
   stops them at launch, and SDL2 predates it: the Info.plist declares one scene whose delegate
   (`D3SceneDelegate`, `src/host/ios.mm`) takes it, and SDL's window is moved into that scene
   when the game opens it. Controllers through SDL's GameController support (MFi, Xbox,
-  PlayStation, Switch pads paired with the device).
+  PlayStation, Switch pads paired with the device), or the [on-screen controls](#on-screen-controls).
 - **The C++ library.** The game defines the global `operator new`/`delete` on its own heap, as
   on the Switch, so it must not share the system's C++ library (`libc++.dylib`): memory would be
   allocated on one side and freed on the other. The desktop builds link a private static libc++
@@ -97,7 +97,7 @@ to the game. The Simulator passes a controller connected to the Mac through to t
 from a shell instead, put `D3_INPUT_FILE=<Documents path>/input.txt` in `d3.cfg` and append
 button names to that file (`echo A >> .../input.txt`; names as in `src/host/window.cpp`).
 
-## On your iPhone or iPad (ready, not tried yet)
+## On your iPhone or iPad
 
 What you need once: Xcode signed in with your Apple ID (Xcode > Settings > Accounts; a free
 Personal Team works), the device connected with USB (or on the same network, paired) and
@@ -134,9 +134,25 @@ the app. The app's files and save stay.
 
 Still to do:
 
-- Touch controls: none yet, so a controller is needed (`GCSupportedGameControllers` declares
-  an extended gamepad). SDL turns touches into mouse events for the mouse mod.
 - Checking the BC textures and MetalFX on a real GPU, sound, and performance and heat.
+
+## On-screen controls
+
+Without a controller the game draws a virtual Switch pad over the picture (`src/host/touch.cpp`,
+drawn by the Metal renderer after the frame):
+
+- **Left stick** in the bottom-left: it follows the thumb, its centre being where it touched
+  down (anywhere in the left part of the screen's lower half). A quick tap there presses A.
+- **A B X Y** in a diamond in the bottom-right, as on the Switch (A on the right).
+- **L / ZL** top-left and **R / ZR** top-right; **-** and **+** in the top corners.
+- **D-pad** low in the middle, left of the face buttons.
+- A touch anywhere else holds A.
+
+They hide once a controller is used (a button or a stick moved: some devices, the Simulator
+included, report a controller that is not there) and come back on a touch or when the
+controller goes away. `D3_TOUCH=0` in `d3.cfg` turns them off; `D3_TOUCH_ALPHA` (0 to 1, 0.5)
+sets how opaque they are. Touches do not move the mouse. The input code is shared with
+Android, whose Vulkan renderer does not draw the overlay yet.
 
 ## What has been checked
 
@@ -147,5 +163,9 @@ scaled to the full screen), and with `D3_INPUT_FILE` presses skips it to the gam
 screen, drawn correctly with its textures (decoded from BC on the CPU) and fonts. Past it, with the
 Mac's keyboard, the game reaches hero creation: every class listed, the animated 3D hero and
 the class's preview video drawn.
-Sound has not been checked. The device build (`ios-arm64`, with its own libc++ from
-`tools/ios_setup.py --device`) compiles and links into an unsigned `build/ios-arm64/D3.app`.
+With the on-screen controls, a tap on A leaves the title screen and the stick moves through
+the class list. Sound has not been checked.
+
+On an iPhone 18 Pro, signed with a free Personal Team (the Increased Memory Limit entitlement
+was granted): installed with `--device --install`, the app compiled the shaders in about 50
+seconds on its first start and reached the title screen, with nothing wrong in `d3.log`.

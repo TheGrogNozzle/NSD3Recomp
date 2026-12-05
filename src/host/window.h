@@ -105,6 +105,24 @@ void d3_mouse_stick(int x, int y);
 // timed from then. Any thread; later calls do nothing.
 void d3_input_in_game(void);
 
+// On-screen controls for touch screens (src/host/touch.cpp): a virtual controller for player one,
+// on iOS and Android (D3_TOUCH=0 or 1 overrides). Shown from the start and whenever the screen
+// is touched, hidden while a game controller is being used.
+enum { D3_TOUCH_BUTTON, D3_TOUCH_STICK, D3_TOUCH_KNOB };
+struct d3_touch_circle {
+    float x, y;     // centre, as fractions of the window's width and height
+    float r;        // radius, as a fraction of the window's height
+    int label;      // up to two glyphs of the renderer's touch font, each plus 1, the second << 8; 0 for none
+    int pressed;
+    int kind;       // D3_TOUCH_*
+};
+int d3_touch_enabled(void);
+void d3_touch_pad(int connected, int used);                             // player one's controller; main thread
+void d3_touch_finger(int type, long long id, float x, float y);         // an SDL finger event; main thread
+void d3_touch_add(struct d3_pad_state * s);                             // main thread
+// The circles to draw (none while hidden) and how opaque to draw them. Any thread.
+int d3_touch_overlay(struct d3_touch_circle * out, int max, float * alpha);
+
 #ifdef __cplusplus
 }
 #endif

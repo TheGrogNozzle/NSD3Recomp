@@ -2812,6 +2812,75 @@ const char * kPresentSource =
     "    return float4(c, 1.0);\n"
     "}\n";
 
+// The on-screen controls (src/host/touch.cpp): translucent circles with 3x5-pixel labels,
+// drawn over the whole drawable (black bars included) after the picture, blended.
+// kTouchGlyphs is "ABXYLRZ+-^v<>" in the frame-rate counter's glyph format.
+const char * kTouchSource =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct V { float4 position [[position]]; };\n"
+    "vertex V touch_vertex(uint id [[vertex_id]]) {\n"
+    "    float2 p = float2((id << 1) & 2, id & 2);\n"
+    "    V v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); return v;\n"
+    "}\n"
+    "struct Circle { float x, y, r; uint label; uint pressed; uint kind; };\n"
+    "struct Touch { uint count; float alpha; Circle c[24]; };\n"
+    "constant uint kTouchGlyphs[13] = { 11245, 27566, 23213, 23186, 18727, 27565, 29351, 1488, 448, 11922, 9402, 5393, 17492 };\n"
+    "fragment float4 touch_fragment(V v [[stage_in]], constant Touch & t [[buffer(0)]]) {\n"
+    "    float2 p = v.position.xy;\n"
+    "    float4 out = float4(0.0);\n"
+    "    for (uint i = 0; i < t.count; i++) {\n"
+    "        Circle c = t.c[i];\n"
+    "        float d = distance(p, float2(c.x, c.y));\n"
+    "        if (d > c.r + 2.0) continue;\n"
+    "        float edge = clamp(c.r - d, 0.0, 1.0);\n"
+    "        float ring = (c.kind == 2u ? 0.0 : clamp(1.0 - abs(d - c.r * 0.94) / max(c.r * 0.06, 1.0), 0.0, 1.0));\n"
+    "        float fill = c.kind == 1u ? 0.08 : (c.pressed != 0u ? 0.55 : 0.22);\n"
+    "        float4 col = float4(1.0, 1.0, 1.0, max(fill * edge, ring * 0.85));\n"
+    "        uint n = (c.label & 255u) == 0u ? 0u : ((c.label >> 8) == 0u ? 1u : 2u);\n"
+    "        if (n > 0u) {\n"
+    "            float s = max(floor(c.r * (n == 2u ? 0.08 : 0.1)), 1.0);\n"
+    "            float w = (n * 4.0 - 1.0) * s, h = 5.0 * s;\n"
+    "            float2 q = p - float2(c.x - w * 0.5, c.y - h * 0.5);\n"
+    "            if (q.x >= 0.0 && q.y >= 0.0 && q.x < w && q.y < h) {\n"
+    "                uint gx = uint(q.x / s), gy = uint(q.y / s), ch = gx / 4u, cx = gx % 4u;\n"
+    "                uint g = ((ch == 0u ? c.label : c.label >> 8) & 255u) - 1u;\n"
+    "                if (cx < 3u && g < 13u && ((kTouchGlyphs[g] >> (14u - (gy * 3u + cx))) & 1u)) col = float4(1.0, 1.0, 1.0, 0.95);\n"
+    "            }\n"
+    "        }\n"
+    "        out = col.a > out.a ? col : out;\n"
+    "    }\n"
+    "    return float4(out.rgb, out.a * t.alpha);\n"
+    "}\n";
+
+struct TouchCircleGpu { float x, y, r; uint32_t label, pressed, kind; };
+struct TouchGpu { uint32_t count; float alpha; TouchCircleGpu c[24]; };
+id<MTLRenderPipelineState> g_touchPipeline;
+
+// Draws the on-screen controls over the whole drawable, if they are shown.
+void DrawTouch(id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger height)
+{
+    d3_touch_circle circles[24];
+    float alpha = 0;
+    const int n = d3_touch_overlay(circles, 24, &alpha);
+    if (n <= 0 || !g_touchPipeline)
+    {
+        return;
+    }
+    TouchGpu t = {};
+    t.count = static_cast<uint32_t>(n);
+    t.alpha = alpha;
+    for (int i = 0; i < n; i++)
+    {
+        t.c[i] = {circles[i].x * width, circles[i].y * height, circles[i].r * height, static_cast<uint32_t>(circles[i].label),
+                  static_cast<uint32_t>(circles[i].pressed), static_cast<uint32_t>(circles[i].kind)};
+    }
+    [pass setViewport:(MTLViewport){0.0, 0.0, static_cast<double>(width), static_cast<double>(height), 0.0, 1.0}];
+    [pass setRenderPipelineState:g_touchPipeline];
+    [pass setFragmentBytes:&t length:sizeof t atIndex:0];
+    [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+}
+
 // The fps setting (D3_MOD_FPS; D3_FPS=1 or 0 when starting the game overrides it): frames per second,
 // the time per frame, and how much of it the game's own work (CPU) and the GPU took,
 // averaged over half a second. Also printed every ten seconds.
@@ -3167,6 +3236,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             overlay.oy = static_cast<uint32_t>(fy);
             [pass setFragmentBytes:&overlay length:sizeof overlay atIndex:0];
             [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            DrawTouch(pass, drawable.texture.width, drawable.texture.height);
             [pass endEncoding];
             [Commands() presentDrawable:drawable];
             d3_startup_frame();
@@ -3357,6 +3427,24 @@ extern "C" int d3_nvn_metal_start(void)
         {
             fprintf(stderr, "metal: could not build the present pipeline: %s\n", error.localizedDescription.UTF8String);
             return 0;
+        }
+        if (d3_touch_enabled())
+        {
+            id<MTLLibrary> touch = [g_device newLibraryWithSource:@(kTouchSource) options:nil error:&error];
+            MTLRenderPipelineDescriptor * tp = [MTLRenderPipelineDescriptor new];
+            tp.vertexFunction = [touch newFunctionWithName:@"touch_vertex"];
+            tp.fragmentFunction = [touch newFunctionWithName:@"touch_fragment"];
+            tp.colorAttachments[0].pixelFormat = g_layer.pixelFormat;
+            tp.colorAttachments[0].blendingEnabled = YES;
+            tp.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            tp.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            tp.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+            tp.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            g_touchPipeline = touch ? [g_device newRenderPipelineStateWithDescriptor:tp error:&error] : nil;
+            if (!g_touchPipeline)
+            {
+                fprintf(stderr, "metal: no on-screen controls: %s\n", error.localizedDescription.UTF8String);
+            }
         }
         return 1;
     }

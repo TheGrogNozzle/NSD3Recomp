@@ -476,6 +476,8 @@ void OpenControllers()
             {
                 g_controllers[p] = SDL_GameControllerOpen(i);
                 taken = true;
+                fprintf(stderr, "controller: player %d: %s\n", p + 1,
+                        g_controllers[p] ? SDL_GameControllerName(g_controllers[p]) : SDL_GetError());
             }
         }
     }
@@ -563,10 +565,23 @@ void Sample()
         s.rightY = Axis(keys[SDL_SCANCODE_I], keys[SDL_SCANCODE_K]);
     }
 
+    bool padUsed = false;
     if (g_controller)
     {
-        AddController(g_controller, s);
+        d3_pad_state c;
+        memset(&c, 0, sizeof c);
+        AddController(g_controller, c);
+        padUsed = c.buttons || abs(c.leftX) > 12000 || abs(c.leftY) > 12000 || abs(c.rightX) > 12000 || abs(c.rightY) > 12000;
+        s.buttons |= c.buttons;
+        s.leftX = Clamp(s.leftX + c.leftX);
+        s.leftY = Clamp(s.leftY + c.leftY);
+        s.rightX = Clamp(s.rightX + c.rightX);
+        s.rightY = Clamp(s.rightY + c.rightY);
     }
+    // The on-screen controls (src/host/touch.cpp): hidden once a controller is used, shown
+    // again when the screen is touched or no controller is left.
+    d3_touch_pad(g_controller != nullptr, padUsed);
+    d3_touch_add(&s);
 
     static int extra = -1;
     if (extra < 0)
@@ -833,6 +848,11 @@ void d3_window_create(void)
 #if defined(_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 #endif
+    // Touches drive the on-screen controls, not the mouse (src/host/touch.cpp).
+    if (d3_touch_enabled())
+    {
+        SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
@@ -953,6 +973,11 @@ int d3_window_pump(void)
                 strncpy(t.utf8, e.text.text, sizeof(t.utf8) - 1);
                 g_typed.push_back(t);
             }
+            break;
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION:
+        case SDL_FINGERUP:
+            d3_touch_finger(static_cast<int>(e.type), static_cast<long long>(e.tfinger.fingerId), e.tfinger.x, e.tfinger.y);
             break;
         case SDL_MOUSEMOTION:
             QueueMouse(D3_MOUSE_MOVE, 0, 0, e.motion.x, e.motion.y);
