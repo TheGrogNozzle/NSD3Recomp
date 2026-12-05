@@ -993,6 +993,116 @@ if(TRUE)
                   "                if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())"
         --replace "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT))"
                   "    if ((ptFXGlobals->dwFlags & (1 << POSTFX_ENABLE_COLOR_CORRECTION_BIT)) && !AppDrawFlagIsSet(APP_DRAW_HIGH_RES_SCREENSHOT_BIT) && !D3ModPhotoPlainColor())")
+    # The menus' stick (ConsoleInputUtilities.cpp), mostly for the on-screen stick, whose thumb
+    # is never quite straight: a four-way menu (the Mods menu's grids) takes the stick's
+    # stronger axis instead of ignoring anything off straight, and a held direction waits
+    # 0.4 s before it repeats. See the comments in the patched function.
+    d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleInputUtilities.cpp" [=[AnalogStickInputFilter::Rule::ID AnalogStickInputFilter::HandleInput(const Vector2D& vecStickPos,
+                                                                    BOOL bIgnoreSpeedLimiter) {
+    if (IsInputInDeadZone(vecStickPos)) {
+        if (!bIgnoreSpeedLimiter) {
+            m_tSpeedLimiter.ResetLastInputTime();
+        }
+
+        return Rule::IN_DEAD_ZONE;
+    }
+
+]=] [=[// Mod (cmake/DecompSources.cmake, "menu stick"): how many steps a filter has taken in the
+// direction held, for the longer first repeat. A small table by the filter's address: the
+// filters are members of the menus and their globals, which last.
+static int32 & D3ModStickSteps(const void * pFilter) {
+    static struct { const void * pKey; int32 nSteps; } sgaSlots[64];
+    static uint32 sgnNext;
+    for (uint32 i = 0; i < 64; i++) {
+        if (sgaSlots[i].pKey == pFilter) {
+            return sgaSlots[i].nSteps;
+        }
+    }
+    const uint32 n = sgnNext++ % 64;
+    sgaSlots[n].pKey = pFilter;
+    sgaSlots[n].nSteps = 0;
+    return sgaSlots[n].nSteps;
+}
+
+AnalogStickInputFilter::Rule::ID AnalogStickInputFilter::HandleInput(const Vector2D& vecRawStickPos,
+                                                                    BOOL bIgnoreSpeedLimiter) {
+    // A four-way filter (FILTER_DIRECTIONAL) took only a stick within 0.3 of an axis and
+    // ignored the rest, so a thumb a little off straight flickered between a direction and
+    // nothing, and each return to the direction stepped again at once. The stick now counts
+    // as its stronger axis, and stays on the axis it is on until the other is clearly stronger.
+    Vector2D vecStickPos = vecRawStickPos;
+    if (m_arRules.size() == 4 && m_arRules[0].id == RULE_STICK_UP && m_arRules[0].vecMinStickPos.y == 0.0f) {
+        const float flX = vecStickPos.x < 0 ? -vecStickPos.x : vecStickPos.x;
+        const float flY = vecStickPos.y < 0 ? -vecStickPos.y : vecStickPos.y;
+        BOOL bVertical = flY >= flX;
+        if (m_idLastRuleUsed == RULE_STICK_LEFT || m_idLastRuleUsed == RULE_STICK_RIGHT) {
+            bVertical = flY > flX * 1.5f;
+        } else if (m_idLastRuleUsed == RULE_STICK_UP || m_idLastRuleUsed == RULE_STICK_DOWN) {
+            bVertical = flX <= flY * 1.5f;
+        }
+        if (bVertical) {
+            vecStickPos.x = 0.0f;
+        } else {
+            vecStickPos.y = 0.0f;
+        }
+    }
+    if (IsInputInDeadZone(vecStickPos)) {
+        if (!bIgnoreSpeedLimiter) {
+            m_tSpeedLimiter.ResetLastInputTime();
+            D3ModStickSteps(this) = 0;
+        }
+
+        return Rule::IN_DEAD_ZONE;
+    }
+
+]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleInputUtilities.cpp" [=[    Rule::ID idResult = Rule::IGNORE_INPUT;
+
+    for (uint32 i = 0; i < m_arRules.size(); i++) {
+        Rule& tRule = m_arRules[i];
+        if (vecStickPos.x >= tRule.vecMinStickPos.x && vecStickPos.y >= tRule.vecMinStickPos.y &&
+            vecStickPos.x <= tRule.vecMaxStickPos.x && vecStickPos.y <= tRule.vecMaxStickPos.y) {
+            idResult = tRule.id;
+            break;
+        }
+    }
+
+    if (!bIgnoreSpeedLimiter) {
+        if (!m_tSpeedLimiter.HasWaitTimeExpired(m_nInputDelayTime) && idResult == m_idLastRuleUsed) {
+            return Rule::IGNORE_INPUT;
+        }
+
+        m_tSpeedLimiter.UpdateLastInputTime();
+    }
+
+]=] [=[    Rule::ID idResult = Rule::IGNORE_INPUT;
+
+    for (uint32 i = 0; i < m_arRules.size(); i++) {
+        Rule& tRule = m_arRules[i];
+        if (vecStickPos.x >= tRule.vecMinStickPos.x && vecStickPos.y >= tRule.vecMinStickPos.y &&
+            vecStickPos.x <= tRule.vecMaxStickPos.x && vecStickPos.y <= tRule.vecMaxStickPos.y) {
+            idResult = tRule.id;
+            break;
+        }
+    }
+
+    if (!bIgnoreSpeedLimiter) {
+        // A held direction waits longer before its first repeat (0.4 s), as a d-pad does, so
+        // a push is one step; then it repeats at the menu's own rate.
+        int32 & nSteps = D3ModStickSteps(this);
+        if (idResult != m_idLastRuleUsed) {
+            nSteps = 0;
+        }
+        const uint32 nWait = nSteps == 1 && m_nInputDelayTime > 0 && m_nInputDelayTime < 400 ? 400 : m_nInputDelayTime;
+        if (!m_tSpeedLimiter.HasWaitTimeExpired(nWait) && idResult == m_idLastRuleUsed) {
+            return Rule::IGNORE_INPUT;
+        }
+        nSteps++;
+
+        m_tSpeedLimiter.UpdateLastInputTime();
+    }
+
+]=])
     # The Mods menu is the developer "designer menu" (F8): the release dropped its setup and
     # list code, and runs none of its entries' commands; src/mods/designer_menu.inc supplies
     # both, with the mods' settings as its entries.

@@ -196,7 +196,12 @@ void sFillList(int32 nPage)
     }
     Selection tRestart;
     tRestart.Initialize(TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + RESTART_ROW));
+#if defined(D3_IOS) || defined(__ANDROID__)
+    // An app cannot start itself again (src/host/restart.cpp): it saves and closes.
+    tRestart.m_sDisplayText = "Save and close";
+#else
     tRestart.m_sDisplayText = "Restart now";
+#endif
     tList.push_back(tRestart);
 }
 
@@ -460,9 +465,15 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
     if (sIsRestart(tSelection.m_eOptionID))
     {
         CRefString sText;
+#if defined(D3_IOS) || defined(__ANDROID__)
+        sText = sRestartConfirming() ? "Press again to save and close the game."
+              : sAnyWaiting()        ? "Saves and closes the game. Open it again and the changes marked * take effect."
+                                     : "Saves and closes the game. No change is waiting for it.";
+#else
         sText = sRestartConfirming() ? "Press again to save and restart."
               : sAnyWaiting()        ? "Saves and starts the game again, so the changes marked * take effect."
                                      : "Saves and starts the game again. No change is waiting for it.";
+#endif
         return sText;
     }
     if ((int32)tSelection.m_eOptionID >= MOD_TAB && (int32)tSelection.m_eOptionID < MOD_TAB + cnModPages)

@@ -19,10 +19,18 @@
 // D3_EXTRA_PADS=<n> also shows players 2 to n+1 as connected controllers that press nothing,
 // so a game with more local heroes (D3_PLAYERS) can be tried with one controller.
 #include "window.h"
+#include "compat/d3_mod_settings.h"
 
 #include <SDL.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#ifdef D3_IOS
+extern "C" void d3_ios_attach_window(SDL_Window * window);
+#endif
 
 #include <ctype.h>
+#include <math.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -470,9 +478,33 @@ void OpenControllers()
             {
                 g_controllers[p] = SDL_GameControllerOpen(i);
                 taken = true;
+                fprintf(stderr, "controller: player %d: %s\n", p + 1,
+                        g_controllers[p] ? SDL_GameControllerName(g_controllers[p]) : SDL_GetError());
             }
         }
     }
+}
+
+// A controller stick through the Mods settings "Stick dead zone" (stick_dead, a fraction of
+// full tilt that counts as none, the rest stretched to fill) and "Stick sensitivity"
+// (stick_sens, the tilt multiplied, at most full). With neither set it is as SDL reports it.
+void TuneStick(int & x, int & y)
+{
+    const float dead = d3_mod_float("stick_dead", 0.0f), sens = d3_mod_float("stick_sens", 1.0f);
+    if (dead <= 0.0f && sens == 1.0f)
+    {
+        return;
+    }
+    const float fx = x / 32767.0f, fy = y / 32767.0f, len = sqrtf(fx * fx + fy * fy);
+    if (len <= dead || len <= 0.0f)
+    {
+        x = y = 0;
+        return;
+    }
+    const float d = dead > 0.0f && dead < 0.95f ? dead : 0.0f;
+    const float tilt = fminf((len - d) / (1.0f - d) * (sens > 0.0f ? sens : 1.0f), 1.0f);
+    x = static_cast<int>(fx / len * tilt * 32767.0f);
+    y = static_cast<int>(fy / len * tilt * 32767.0f);
 }
 
 // A controller's buttons and sticks, added to what s already holds.
@@ -517,10 +549,14 @@ void AddController(SDL_GameController * c, d3_pad_state & s)
         s.buttons |= 1ull << D3_PAD_ZR;
     }
     // SDL's Y axes point down; the Switch's point up.
-    s.leftX = Clamp(s.leftX + SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX));
-    s.leftY = Clamp(s.leftY - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY));
-    s.rightX = Clamp(s.rightX + SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX));
-    s.rightY = Clamp(s.rightY - SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY));
+    int lx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX), ly = -SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
+    int rx = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTX), ry = -SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_RIGHTY);
+    TuneStick(lx, ly);
+    TuneStick(rx, ry);
+    s.leftX = Clamp(s.leftX + lx);
+    s.leftY = Clamp(s.leftY + ly);
+    s.rightX = Clamp(s.rightX + rx);
+    s.rightY = Clamp(s.rightY + ry);
 }
 
 void Sample()
@@ -557,10 +593,23 @@ void Sample()
         s.rightY = Axis(keys[SDL_SCANCODE_I], keys[SDL_SCANCODE_K]);
     }
 
+    bool padUsed = false;
     if (g_controller)
     {
-        AddController(g_controller, s);
+        d3_pad_state c;
+        memset(&c, 0, sizeof c);
+        AddController(g_controller, c);
+        padUsed = c.buttons || abs(c.leftX) > 12000 || abs(c.leftY) > 12000 || abs(c.rightX) > 12000 || abs(c.rightY) > 12000;
+        s.buttons |= c.buttons;
+        s.leftX = Clamp(s.leftX + c.leftX);
+        s.leftY = Clamp(s.leftY + c.leftY);
+        s.rightX = Clamp(s.rightX + c.rightX);
+        s.rightY = Clamp(s.rightY + c.rightY);
     }
+    // The on-screen controls (src/host/touch.cpp): hidden once a controller is used, shown
+    // again when the screen is touched or no controller is left.
+    d3_touch_pad(g_controller != nullptr, padUsed);
+    d3_touch_add(&s);
 
     static int extra = -1;
     if (extra < 0)
@@ -827,6 +876,11 @@ void d3_window_create(void)
 #if defined(_WIN32) && defined(SDL_HINT_WINDOWS_DPI_AWARENESS)
     SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
 #endif
+    // Touches drive the on-screen controls, not the mouse (src/host/touch.cpp).
+    if (d3_touch_enabled())
+    {
+        SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    }
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
@@ -836,9 +890,22 @@ void d3_window_create(void)
     // D3_WINDOW_HIDDEN=1 keeps the window off the screen (tests that drive the game with
     // D3_INPUT_FILE and read its screenshots).
     const bool hidden = getenv("D3_WINDOW_HIDDEN") && atoi(getenv("D3_WINDOW_HIDDEN")) != 0;
+#if TARGET_OS_IPHONE
+    // iOS: the whole screen, in landscape, at the display's own pixels; the home indicator
+    // hides ("1"). Not "2", which also defers the system's edge gestures: iOS then holds back
+    // touches near the screen's edges while it decides whether they are a swipe home, and the
+    // on-screen d-pad along the bottom saw its finger lift up to a second late (held that
+    // long, the game's menus stepped again).
+    (void)hidden;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1");
+    g_window = SDL_CreateWindow("Diablo III", 0, 0, 0, 0,
+                                SDL_WINDOW_FULLSCREEN | SDL_WINDOW_BORDERLESS | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER);
+#else
     g_window = SDL_CreateWindow("Diablo III", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | D3_WINDOW_RENDERER |
                                     (hidden ? SDL_WINDOW_HIDDEN : StartFullScreen() ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+#endif
     if (!g_window)
     {
         fprintf(stderr, "No window: %s\n", SDL_GetError());
@@ -846,6 +913,9 @@ void d3_window_create(void)
 #if defined(__APPLE__) && !defined(D3_VULKAN)
     else
     {
+#ifdef D3_IOS
+        d3_ios_attach_window(g_window);   // src/host/ios.mm: into the app's UIScene
+#endif
         g_metalView = SDL_Metal_CreateView(g_window);
     }
 #endif
@@ -934,6 +1004,11 @@ int d3_window_pump(void)
                 strncpy(t.utf8, e.text.text, sizeof(t.utf8) - 1);
                 g_typed.push_back(t);
             }
+            break;
+        case SDL_FINGERDOWN:
+        case SDL_FINGERMOTION:
+        case SDL_FINGERUP:
+            d3_touch_finger(static_cast<int>(e.type), static_cast<long long>(e.tfinger.fingerId), e.tfinger.x, e.tfinger.y);
             break;
         case SDL_MOUSEMOTION:
             QueueMouse(D3_MOUSE_MOVE, 0, 0, e.motion.x, e.motion.y);

@@ -10,8 +10,8 @@
 //     NSD3RECOMP_RESTART_CODE: the process ends with that code and the launcher starts the
 //     game again, into the same log.
 //   - Windows otherwise: a new process with the same command line, folder and environment.
-//   - Android: an app cannot replace its own process, so the game just ends; the player
-//     starts it again from the launcher (the settings are saved by then).
+//   - Android and iOS: an app cannot replace its own process, so the game just ends; the
+//     player starts it again from the launcher or home screen (the settings are saved by then).
 
 #include <atomic>
 #include <stdio.h>
@@ -22,7 +22,7 @@
 #else
 #include <fcntl.h>
 #include <unistd.h>
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(D3_IOS)
 #include <mach-o/dyld.h>
 #endif
 #endif
@@ -82,8 +82,8 @@ extern "C" int d3_restart_exit_code(void)
         fprintf(stderr, "restart: could not start the game again (error %lu)\n", GetLastError());
     }
     return 0;
-#elif defined(__ANDROID__)
-    fprintf(stderr, "restart: Android cannot restart the app in place; start the game again\n");
+#elif defined(__ANDROID__) || defined(D3_IOS)
+    fprintf(stderr, "restart: this system cannot restart the app in place; start the game again\n");
     fflush(nullptr);
     return 0;
 #else

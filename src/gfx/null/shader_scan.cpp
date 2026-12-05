@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef __APPLE__
+#if defined(__APPLE__) && !defined(D3_IOS)   // iOS has no mach_vm_region
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 

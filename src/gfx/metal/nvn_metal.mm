@@ -27,16 +27,37 @@
 
 #include <unordered_map>
 #include <vector>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>    // iOS and iPadOS (docs/IOS.md)
+#else
 #import <AppKit/AppKit.h>
+#endif
 #import <Foundation/Foundation.h>
+#import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
+// The iOS Simulator's SDK has no MetalFX: there the "upscale" filter falls back to the
+// present pass's plain stretch.
+#if __has_include(<MetalFX/MetalFX.h>)
 #import <MetalFX/MetalFX.h>
+#define D3_METALFX 1
+#endif
 #include <atomic>
+#include <condition_variable>
+#include <memory>
 #include <math.h>
 #include <mutex>
 #include <string>
 #import <QuartzCore/CAMetalLayer.h>
+
+#ifdef D3_BC_DECODE
+// BC texture decoding on the CPU, for GPUs without BC formats (the iOS Simulator's): bcdec, by
+// Sergii Kudlai (MIT or the Unlicense), downloaded at configure time (CMakeLists.txt).
+#define BCDEC_IMPLEMENTATION
+#define BCDEC_STATIC
+#include "bcdec.h"
+#endif
 
 #include <mach/vm_page_size.h>
 #include <stdio.h>
@@ -49,6 +70,18 @@
 extern "C" void d3_fit_picture(int pictureWidth, int pictureHeight, int width, int height, int * x, int * y, int * w, int * h);
 
 namespace {
+
+// The display's vsync switch. iOS has none: its layer always presents in step with the
+// display (CADisplayLink paces it), so vsync reads as on there and cannot be turned off.
+#if TARGET_OS_IPHONE
+inline BOOL LayerSync(CAMetalLayer *) { return YES; }
+inline void SetLayerSync(CAMetalLayer *, BOOL) {}
+inline long DisplayMaxFps() { return static_cast<long>([UIScreen mainScreen].maximumFramesPerSecond); }
+#else
+inline BOOL LayerSync(CAMetalLayer * layer) { return layer.displaySyncEnabled; }
+inline void SetLayerSync(CAMetalLayer * layer, BOOL on) { layer.displaySyncEnabled = on; }
+inline long DisplayMaxFps() { return static_cast<long>([NSScreen mainScreen].maximumFramesPerSecond); }
+#endif
 
 // ---- statistics (D3_METAL_STATS=1) ----
 
@@ -213,6 +246,54 @@ struct DrawState {
 // ---- the device ----
 
 id<MTLDevice> g_device;
+
+#ifdef D3_BC_DECODE
+// Whether BC textures are decoded on upload: where the GPU has no BC formats (the iOS
+// Simulator's Metal), or with D3_METAL_DECODE_BC=1 to try it on any GPU.
+bool g_decodeBC;
+
+// The plain format a BC format is decoded into (bcdec writes 8-bit texels).
+MTLPixelFormat DecodedFormat(MTLPixelFormat bc)
+{
+    switch (bc)
+    {
+    case MTLPixelFormatBC4_RUnorm: return MTLPixelFormatR8Unorm;
+    case MTLPixelFormatBC5_RGUnorm: return MTLPixelFormatRG8Unorm;
+    case MTLPixelFormatBC1_RGBA_sRGB: case MTLPixelFormatBC2_RGBA_sRGB: case MTLPixelFormatBC3_RGBA_sRGB:
+    case MTLPixelFormatBC7_RGBAUnorm_sRGB: return MTLPixelFormatRGBA8Unorm_sRGB;
+    default: return MTLPixelFormatRGBA8Unorm;
+    }
+}
+
+// Decodes rows of BC blocks into a level of a texture made with DecodedFormat.
+void ReplaceDecoded(id<MTLTexture> texture, const FormatInfo & f, int level, int face, int w, int h, const uint8_t * blocks,
+                    size_t rowBytes, size_t rows)
+{
+    const size_t across = rowBytes / f.bytes;
+    const int texel = f.metal == MTLPixelFormatBC4_RUnorm ? 1 : f.metal == MTLPixelFormatBC5_RGUnorm ? 2 : 4;
+    const size_t pitch = across * 4 * texel;
+    static thread_local std::vector<uint8_t> out;
+    out.resize(pitch * rows * 4);
+    for (size_t by = 0; by < rows; by++)
+    {
+        for (size_t bx = 0; bx < across; bx++)
+        {
+            const uint8_t * block = blocks + by * rowBytes + bx * f.bytes;
+            uint8_t * dst = out.data() + by * 4 * pitch + bx * 4 * texel;
+            switch (f.metal)
+            {
+            case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB: bcdec_bc1(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC2_RGBA: case MTLPixelFormatBC2_RGBA_sRGB: bcdec_bc2(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC3_RGBA: case MTLPixelFormatBC3_RGBA_sRGB: bcdec_bc3(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC4_RUnorm: bcdec_bc4(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC5_RGUnorm: bcdec_bc5(block, dst, static_cast<int>(pitch)); break;
+            default: bcdec_bc7(block, dst, static_cast<int>(pitch)); break;
+            }
+        }
+    }
+    [texture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:out.data() bytesPerRow:pitch bytesPerImage:0];
+}
+#endif
 id<MTLCommandQueue> g_queue;
 CAMetalLayer * g_layer;
 id<MTLRenderPipelineState> g_presentPipeline;
@@ -626,7 +707,14 @@ int TextureInitialize(TextureState * t, const TextureDesc * b)
             fprintf(stderr, "metal: texture format %d is not mapped yet; the texture is left empty\n", b->format);
             return 1;
         }
-        MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f.metal
+        MTLPixelFormat pixelFormat = f.metal;
+#ifdef D3_BC_DECODE
+        if (f.block && g_decodeBC)
+        {
+            pixelFormat = DecodedFormat(f.metal);
+        }
+#endif
+        MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pixelFormat
                                                                                       width:b->width
                                                                                      height:b->height
                                                                                   mipmapped:b->levels > 1];
@@ -908,6 +996,14 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
                 size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
                 plain.length = rowBytes * rows;
                 Deswizzle(src, static_cast<uint8_t *>(plain.mutableBytes), rowBytes, rows);
+#ifdef D3_BC_DECODE
+                if (f.block && g_decodeBC)
+                {
+                    ReplaceDecoded(texture, f, level, face, w, h, static_cast<const uint8_t *>(plain.bytes), rowBytes, rows);
+                    src += LevelSize(f, w, h, 1);
+                    continue;
+                }
+#endif
                 [texture replaceRegion:MTLRegionMake2D(0, 0, w, h)
                            mipmapLevel:level
                                  slice:face
@@ -1199,6 +1295,154 @@ NSString * WithMipBias(NSString * source, float bias)
     return @(out.c_str());
 }
 
+// Compiling the translated shaders ahead of the game. The game creates its shader programs one
+// after another as it starts (about 1,300), and Metal compiling each from source on the one
+// thread asking took 50 s on an iPhone. So as the renderer starts, every translated shader in
+// the cache is compiled on all cores (newLibraryWithSource is safe to call from any thread),
+// and FunctionFor takes the finished library. A shader the game asks for before a worker
+// reaches it is compiled where it is asked for; one being compiled is waited for. A
+// <hash>.metallib next to the source (compiled on the Mac by tools/ios_setup.py) is loaded
+// instead of compiling, unless it is older than the source.
+struct Prepared
+{
+    int state;                  // 0 queued, 1 being compiled, 2 done, 3 taken by FunctionFor
+    id<MTLLibrary> library;
+    NSError * error;
+    float bias;                 // the mip bias put into a fragment shader's source
+};
+std::mutex g_prepareLock;
+std::condition_variable g_prepareDone;
+std::unordered_map<uint64_t, Prepared> g_prepared;
+std::atomic<unsigned> g_preparedFromLib{0};
+
+// The library for one translated shader: from its .metallib when there is a current one,
+// else compiled from its source (with the mip bias for a fragment shader).
+id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, float bias, NSError ** error)
+{
+    if (!(fragment && bias != 0.0f))
+    {
+        NSString * lib = [base stringByAppendingString:@".metallib"];
+        struct stat a, b;
+        if (stat(lib.fileSystemRepresentation, &a) == 0 &&
+            (stat([base stringByAppendingString:@".metal"].fileSystemRepresentation, &b) != 0 || a.st_mtime >= b.st_mtime))
+        {
+            id<MTLLibrary> library = [g_device newLibraryWithURL:[NSURL fileURLWithPath:lib] error:error];
+            if (library)
+            {
+                g_preparedFromLib++;
+                return library;
+            }
+        }
+    }
+    if (!source)
+    {
+        source = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"] encoding:NSUTF8StringEncoding error:nil];
+    }
+    if (!source)
+    {
+        return nil;
+    }
+    if (fragment && bias != 0.0f)
+    {
+        source = WithMipBias(source, bias);
+    }
+    return [g_device newLibraryWithSource:source options:nil error:error];
+}
+
+void PrepareShaders()
+{
+    const char * env = getenv("D3_SHADER_PREPARE");
+    if (env && !atoi(env))
+    {
+        return;
+    }
+    NSString * folder = CacheFolder();
+    NSArray<NSString *> * names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:nil];
+    std::vector<uint64_t> hashes;
+    for (NSString * name in names)
+    {
+        if ([name hasSuffix:@".metal"] && name.length == 22)
+        {
+            hashes.push_back(strtoull([name substringToIndex:16].UTF8String, nullptr, 16));
+        }
+    }
+    if (hashes.empty())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_prepareLock);
+        for (uint64_t h : hashes)
+        {
+            g_prepared[h] = Prepared{};
+        }
+    }
+    const float bias = D3_MOD_GFX_MIP_BIAS;
+    const double began = d3_startup_seconds();
+    fprintf(stderr, "metal: compiling %zu translated shaders on %ld cores\n", hashes.size(),
+            (long)[NSProcessInfo processInfo].activeProcessorCount);
+    auto list = std::make_shared<std::vector<uint64_t>>(std::move(hashes));
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_apply(list->size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
+            const uint64_t h = (*list)[i];
+            {
+                std::lock_guard<std::mutex> lock(g_prepareLock);
+                Prepared & p = g_prepared[h];
+                if (p.state != 0)
+                {
+                    return;
+                }
+                p.state = 1;
+            }
+            @autoreleasepool
+            {
+                NSString * base = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx", h]];
+                NSString * source = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"]
+                                                              encoding:NSUTF8StringEncoding error:nil];
+                const bool fragment = source && [source rangeOfString:@"d3_fragment"].location != NSNotFound;
+                NSError * error = nil;
+                id<MTLLibrary> library = CompileShader(base, source, fragment, bias, &error);
+                std::lock_guard<std::mutex> lock(g_prepareLock);
+                Prepared & p = g_prepared[h];
+                p.library = library;
+                p.error = error;
+                p.bias = bias;
+                p.state = 2;
+            }
+            g_prepareDone.notify_all();
+        });
+        fprintf(stderr, "metal: %zu shaders ready (%u precompiled) %.1f s after they were started\n", list->size(),
+                g_preparedFromLib.load(), d3_startup_seconds() - began);
+    });
+}
+
+// What PrepareShaders made of a shader: true with *library set (nil if it did not compile)
+// when it is used here, false when FunctionFor is to compile it itself.
+bool TakePrepared(uint64_t hash, float bias, id<MTLLibrary> * library, NSError ** error)
+{
+    std::unique_lock<std::mutex> lock(g_prepareLock);
+    auto it = g_prepared.find(hash);
+    if (it == g_prepared.end())
+    {
+        return false;
+    }
+    if (it->second.state == 0)
+    {
+        it->second.state = 3;   // not reached yet: the caller compiles it
+        return false;
+    }
+    g_prepareDone.wait(lock, [&] { return it->second.state != 1; });
+    if (it->second.state != 2 || it->second.bias != bias)
+    {
+        return false;
+    }
+    *library = it->second.library;
+    *error = it->second.error;
+    it->second.library = nil;
+    it->second.state = 3;
+    return true;
+}
+
 // `instructionBytes` is how much of the code is instructions; literal constants and
 // padding follow, and must not be handed to the translator as if they were code.
 id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBytes, int * stage, uint64_t * hashOut)
@@ -1232,16 +1476,16 @@ id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBy
         return nil;
     }
     id<MTLFunction> function = nil;
-    if (source && *stage && D3_MOD_GFX_MIP_BIAS != 0.0f)
-    {
-        source = WithMipBias(source, D3_MOD_GFX_MIP_BIAS);
-    }
     if (source)
     {
         NSError * error = nil;
         d3_startup_keepalive();
         const double compileBegan = d3_startup_seconds();
-        id<MTLLibrary> library = [g_device newLibraryWithSource:source options:nil error:&error];
+        id<MTLLibrary> library = nil;
+        if (!TakePrepared(hash, D3_MOD_GFX_MIP_BIAS, &library, &error))
+        {
+            library = CompileShader(base, source, *stage != 0, D3_MOD_GFX_MIP_BIAS, &error);
+        }
         function = [library newFunctionWithName:*stage ? @"d3_fragment" : @"d3_vertex"];
         d3_startup_add(D3_STARTUP_SHADERS, d3_startup_seconds() - compileBegan, 0);
         if (!function)
@@ -2624,8 +2868,10 @@ void SceneFilters(const D3SceneFilters & f)
 // to the window's size by Apple's spatial upscaler instead of the present pass's bilinear
 // stretch. Only when the window is larger than the picture.
 std::atomic<int> g_upscale;
+#if D3_METALFX
 id<MTLFXSpatialScaler> g_scaler;
 id<MTLTexture> g_upscaled;
+#endif
 
 id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger height)
 {
@@ -2633,6 +2879,11 @@ id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger heig
     {
         return source;
     }
+#if !D3_METALFX
+    fprintf(stderr, "filters: MetalFX upscaling is not available here\n");
+    g_upscale = 0;
+    return source;
+#else
     if (!g_scaler || g_scaler.inputWidth != source.width || g_scaler.inputHeight != source.height ||
         g_scaler.outputWidth != width || g_scaler.outputHeight != height || g_scaler.colorTextureFormat != source.pixelFormat)
     {
@@ -2664,6 +2915,7 @@ id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger heig
     g_scaler.inputContentHeight = source.height;
     [g_scaler encodeToCommandBuffer:Commands()];
     return g_upscaled;
+#endif
 }
 
 // ---- presenting ----
@@ -2710,6 +2962,143 @@ const char * kPresentSource =
     "    }\n"
     "    return float4(c, 1.0);\n"
     "}\n";
+
+// The on-screen controls (src/host/touch.cpp): translucent circles with 3x5-pixel labels,
+// drawn over the whole drawable (black bars included) after the picture, blended.
+// kTouchGlyphs is "ABXYLRZ+-^v<>" in the frame-rate counter's glyph format.
+const char * kTouchSource =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct V { float4 position [[position]]; };\n"
+    "vertex V touch_vertex(uint id [[vertex_id]]) {\n"
+    "    float2 p = float2((id << 1) & 2, id & 2);\n"
+    "    V v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); return v;\n"
+    "}\n"
+    "struct Circle { float x, y, r; uint label; uint pressed; uint kind; };\n"
+    "struct Touch { uint count; float alpha; uint labels; float pad; Circle c[40]; };\n"
+    "fragment float4 touch_fragment(V v [[stage_in]], constant Touch & t [[buffer(0)]],\n"
+    "                               texture2d<float> font [[texture(0)]]) {\n"
+    "    constexpr sampler linear(filter::linear, address::clamp_to_edge);\n"
+    "    float2 p = v.position.xy;\n"
+    "    float4 out = float4(0.0);\n"
+    "    for (uint i = 0; i < t.count; i++) {\n"
+    "        Circle c = t.c[i];\n"
+    "        if (c.kind >= 3u) {\n"
+    "            float l = c.kind == 3u ? abs(p.y - c.y) : abs(p.x - c.x);\n"
+    "            float4 g = float4(0.4, 0.85, 1.0, 0.9 * clamp(1.5 - l, 0.0, 1.0));\n"
+    "            out = g.a > out.a ? g : out;\n"
+    "            continue;\n"
+    "        }\n"
+    "        float d = distance(p, float2(c.x, c.y));\n"
+    "        if (d > c.r + 2.0) continue;\n"
+    "        float edge = clamp(c.r - d + 0.5, 0.0, 1.0);\n"
+    "        float width = max(c.r * 0.05, 1.5);\n"
+    "        float ring = c.kind == 2u ? 0.0 : clamp(width * 0.5 + 0.5 - abs(d - (c.r - width * 0.5)), 0.0, 1.0);\n"
+    "        float4 fill = c.kind == 2u ? float4(1.0, 1.0, 1.0, c.pressed != 0u ? 0.75 : 0.45)\n"
+    "                    : c.kind == 1u ? (c.pressed != 0u ? float4(1.0, 1.0, 1.0, 0.25) : float4(0.0, 0.0, 0.0, 0.3))\n"
+    "                    : (c.pressed != 0u ? float4(1.0, 1.0, 1.0, 0.6) : float4(0.0, 0.0, 0.0, 0.35));\n"
+    "        float4 col = float4(fill.rgb, fill.a * edge);\n"
+    "        col = mix(col, float4(1.0, 1.0, 1.0, 0.7), ring);\n"
+    "        if (c.label != 0u && t.labels != 0u) {\n"
+    "            float2 q = (p - float2(c.x, c.y)) / (c.r * 1.6) + 0.5;\n"
+    "            if (all(q >= 0.0) && all(q <= 1.0)) {\n"
+    "                float g = font.sample(linear, float2((float(c.label - 1u) + q.x) / float(t.labels), q.y)).r;\n"
+    "                float3 ink = c.pressed != 0u ? float3(0.0) : float3(1.0);\n"
+    "                col = mix(col, float4(ink, 0.95), g);\n"
+    "            }\n"
+    "        }\n"
+    "        out = col.a > out.a ? col : out;\n"
+    "    }\n"
+    "    return float4(out.rgb, out.a * t.alpha);\n"
+    "}\n";
+
+struct TouchCircleGpu { float x, y, r; uint32_t label, pressed, kind; };
+struct TouchGpu { uint32_t count; float alpha; uint32_t labels; float pad; TouchCircleGpu c[40]; };
+
+// The controls' labels (D3_TOUCH_LABEL_*, in order), drawn once with the system's font into
+// one row of square cells of a single-channel texture, which the shader samples smoothly.
+id<MTLTexture> g_touchFont;
+const int kTouchCell = 128;
+void MakeTouchFont()
+{
+    static const char * const kLabels[D3_TOUCH_LABELS - 1] = {
+        "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "+", "\u2212", "\u25B2", "\u25BC", "\u25C0", "\u25B6",
+        "\u2699\uFE0E", "Done", "Reset", "\u25D0",
+        "Sens 1", "Sens 2", "Sens 3", "Sens 4", "Sens 5", "Dead 1", "Dead 2", "Dead 3", "Dead 4",
+        "Undo"};
+    const int count = D3_TOUCH_LABELS - 1, width = kTouchCell * count;
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * kTouchCell);
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef cg = CGBitmapContextCreate(pixels.data(), width, kTouchCell, 8, width, gray, kCGImageAlphaNone);
+    CGColorSpaceRelease(gray);
+    if (!cg)
+    {
+        return;
+    }
+    CGContextSetGrayFillColor(cg, 1.0, 1.0);
+    for (int i = 0; i < count; i++)
+    {
+        NSString * text = [NSString stringWithUTF8String:kLabels[i]];
+        const bool symbol = i >= 10 && i <= 14;
+        // The size for the label, made smaller until it fits its cell.
+        CTLineRef line = nullptr;
+        CGRect bounds = CGRectZero;
+        for (CGFloat size = symbol ? 60.0 : (text.length > 1 ? 56.0 : 70.0); size >= 12.0; size -= 4.0)
+        {
+            CTFontRef font = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, size, nullptr);
+            NSDictionary * attributes = @{(__bridge NSString *)kCTFontAttributeName: (__bridge id)font,
+                                          (__bridge NSString *)kCTForegroundColorFromContextAttributeName: @YES};
+            if (line)
+            {
+                CFRelease(line);
+            }
+            line = CTLineCreateWithAttributedString(
+                (__bridge CFAttributedStringRef)[[NSAttributedString alloc] initWithString:text attributes:attributes]);
+            CFRelease(font);
+            bounds = CTLineGetBoundsWithOptions(line, kCTLineBoundsUseGlyphPathBounds);
+            if (bounds.size.width <= kTouchCell * 0.8)
+            {
+                break;
+            }
+        }
+        CGContextSetTextPosition(cg, i * kTouchCell + (kTouchCell - bounds.size.width) * 0.5 - bounds.origin.x,
+                                 (kTouchCell - bounds.size.height) * 0.5 - bounds.origin.y);
+        CTLineDraw(line, cg);
+        CFRelease(line);
+    }
+    CGContextRelease(cg);
+    MTLTextureDescriptor * desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                                                                     width:width height:kTouchCell mipmapped:NO];
+    g_touchFont = [g_device newTextureWithDescriptor:desc];
+    [g_touchFont replaceRegion:MTLRegionMake2D(0, 0, width, kTouchCell) mipmapLevel:0 withBytes:pixels.data() bytesPerRow:width];
+}
+id<MTLRenderPipelineState> g_touchPipeline;
+
+// Draws the on-screen controls over the whole drawable, if they are shown.
+void DrawTouch(id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger height)
+{
+    d3_touch_circle circles[40];
+    float alpha = 0;
+    const int n = d3_touch_overlay(circles, 40, &alpha);
+    if (n <= 0 || !g_touchPipeline)
+    {
+        return;
+    }
+    TouchGpu t = {};
+    t.count = static_cast<uint32_t>(n);
+    t.alpha = alpha;
+    t.labels = g_touchFont ? D3_TOUCH_LABELS - 1 : 0;
+    for (int i = 0; i < n; i++)
+    {
+        t.c[i] = {circles[i].x * width, circles[i].y * height, circles[i].r * height, static_cast<uint32_t>(circles[i].label),
+                  static_cast<uint32_t>(circles[i].pressed), static_cast<uint32_t>(circles[i].kind)};
+    }
+    [pass setViewport:(MTLViewport){0.0, 0.0, static_cast<double>(width), static_cast<double>(height), 0.0, 1.0}];
+    [pass setRenderPipelineState:g_touchPipeline];
+    [pass setFragmentBytes:&t length:sizeof t atIndex:0];
+    [pass setFragmentTexture:g_touchFont atIndex:0];
+    [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+}
 
 // The fps setting (D3_MOD_FPS; D3_FPS=1 or 0 when starting the game overrides it): frames per second,
 // the time per frame, and how much of it the game's own work (CPU) and the GPU took,
@@ -3049,11 +3438,11 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             [pass setRenderPipelineState:g_presentPipeline];
             [pass setFragmentTexture:shown atIndex:0];
             // The vsync setting can change while the game runs.
-            static BOOL s_bSync = g_layer.displaySyncEnabled;
+            static BOOL s_bSync = LayerSync(g_layer);
             if ((d3_vsync() ? YES : NO) != s_bSync)
             {
                 s_bSync = d3_vsync() ? YES : NO;
-                g_layer.displaySyncEnabled = s_bSync;
+                SetLayerSync(g_layer, s_bSync);
                 fprintf(stderr, "metal: vsync %s\n", s_bSync ? "on" : "off");
             }
             FpsOverlay overlay = {};
@@ -3066,6 +3455,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             overlay.oy = static_cast<uint32_t>(fy);
             [pass setFragmentBytes:&overlay length:sizeof overlay atIndex:0];
             [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+            DrawTouch(pass, drawable.texture.width, drawable.texture.height);
             [pass endEncoding];
             [Commands() presentDrawable:drawable];
             d3_startup_frame();
@@ -3224,7 +3614,17 @@ extern "C" int d3_nvn_metal_start(void)
             fprintf(stderr, "metal: no Metal device; nothing will be drawn\n");
             return 0;
         }
+#ifdef D3_BC_DECODE
+        // The iOS Simulator's Metal says it supports BC formats but rejects BC textures.
+        g_decodeBC = (getenv("D3_METAL_DECODE_BC") && atoi(getenv("D3_METAL_DECODE_BC"))) || !g_device.supportsBCTextureCompression ||
+                     TARGET_OS_SIMULATOR;
+        if (g_decodeBC)
+        {
+            fprintf(stderr, "metal: BC textures are decoded on the CPU\n");
+        }
+#endif
         g_queue = [g_device newCommandQueue];
+        PrepareShaders();
         g_visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
         g_layer = (__bridge CAMetalLayer *)layer;
         g_layer.device = g_device;
@@ -3232,9 +3632,9 @@ extern "C" int d3_nvn_metal_start(void)
         g_layer.framebufferOnly = getenv("D3_SCREENSHOT_WINDOW") ? NO : YES;  // the window's image can be read back
         // Presenting is paced by d3_present_pace (nvn_null.cpp), as the Switch's display does,
         // or with vsync on by the display itself.
-        g_layer.displaySyncEnabled = d3_vsync() ? YES : NO;
+        SetLayerSync(g_layer, d3_vsync() ? YES : NO);
         fprintf(stderr, "metal: vsync %s; the display refreshes up to %ld times a second\n", d3_vsync() ? "on" : "off",
-                static_cast<long>([NSScreen mainScreen].maximumFramesPerSecond));
+                DisplayMaxFps());
 
         NSError * error = nil;
         id<MTLLibrary> library = [g_device newLibraryWithSource:@(kPresentSource) options:nil error:&error];
@@ -3247,6 +3647,28 @@ extern "C" int d3_nvn_metal_start(void)
         {
             fprintf(stderr, "metal: could not build the present pipeline: %s\n", error.localizedDescription.UTF8String);
             return 0;
+        }
+        if (d3_touch_enabled())
+        {
+            id<MTLLibrary> touch = [g_device newLibraryWithSource:@(kTouchSource) options:nil error:&error];
+            MTLRenderPipelineDescriptor * tp = [MTLRenderPipelineDescriptor new];
+            tp.vertexFunction = [touch newFunctionWithName:@"touch_vertex"];
+            tp.fragmentFunction = [touch newFunctionWithName:@"touch_fragment"];
+            tp.colorAttachments[0].pixelFormat = g_layer.pixelFormat;
+            tp.colorAttachments[0].blendingEnabled = YES;
+            tp.colorAttachments[0].sourceRGBBlendFactor = MTLBlendFactorSourceAlpha;
+            tp.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            tp.colorAttachments[0].sourceAlphaBlendFactor = MTLBlendFactorOne;
+            tp.colorAttachments[0].destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            g_touchPipeline = touch ? [g_device newRenderPipelineStateWithDescriptor:tp error:&error] : nil;
+            if (!g_touchPipeline)
+            {
+                fprintf(stderr, "metal: no on-screen controls: %s\n", error.localizedDescription.UTF8String);
+            }
+            else
+            {
+                MakeTouchFont();
+            }
         }
         return 1;
     }

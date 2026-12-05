@@ -105,6 +105,36 @@ void d3_mouse_stick(int x, int y);
 // timed from then. Any thread; later calls do nothing.
 void d3_input_in_game(void);
 
+// On-screen controls for touch screens (src/host/touch.cpp): a virtual controller for player one,
+// on iOS and Android (D3_TOUCH=0 or 1 overrides). Shown from the start and whenever the screen
+// is touched, hidden while a game controller is being used.
+// D3_TOUCH_HLINE and VLINE: the editor's guide lines, across the window at y, or down it at x.
+enum { D3_TOUCH_BUTTON, D3_TOUCH_STICK, D3_TOUCH_KNOB, D3_TOUCH_HLINE, D3_TOUCH_VLINE };
+// What a control says, drawn by the renderer from its own list of the same order.
+enum {
+    D3_TOUCH_LABEL_NONE, D3_TOUCH_LABEL_A, D3_TOUCH_LABEL_B, D3_TOUCH_LABEL_X, D3_TOUCH_LABEL_Y,
+    D3_TOUCH_LABEL_L, D3_TOUCH_LABEL_R, D3_TOUCH_LABEL_ZL, D3_TOUCH_LABEL_ZR, D3_TOUCH_LABEL_PLUS,
+    D3_TOUCH_LABEL_MINUS, D3_TOUCH_LABEL_UP, D3_TOUCH_LABEL_DOWN, D3_TOUCH_LABEL_LEFT, D3_TOUCH_LABEL_RIGHT,
+    D3_TOUCH_LABEL_EDIT, D3_TOUCH_LABEL_DONE, D3_TOUCH_LABEL_RESET, D3_TOUCH_LABEL_FADE,
+    D3_TOUCH_LABEL_SENS1, D3_TOUCH_LABEL_SENS2, D3_TOUCH_LABEL_SENS3, D3_TOUCH_LABEL_SENS4, D3_TOUCH_LABEL_SENS5,
+    D3_TOUCH_LABEL_DEAD1, D3_TOUCH_LABEL_DEAD2, D3_TOUCH_LABEL_DEAD3, D3_TOUCH_LABEL_DEAD4,
+    D3_TOUCH_LABEL_UNDO,
+    D3_TOUCH_LABELS
+};
+struct d3_touch_circle {
+    float x, y;     // centre, as fractions of the window's width and height
+    float r;        // radius, as a fraction of the window's height
+    int label;      // D3_TOUCH_LABEL_*
+    int pressed;
+    int kind;       // D3_TOUCH_*
+};
+int d3_touch_enabled(void);
+void d3_touch_pad(int connected, int used);                             // player one's controller; main thread
+void d3_touch_finger(int type, long long id, float x, float y);         // an SDL finger event; main thread
+void d3_touch_add(struct d3_pad_state * s);                             // main thread
+// The circles to draw (none while hidden) and how opaque to draw them. Any thread.
+int d3_touch_overlay(struct d3_touch_circle * out, int max, float * alpha);
+
 #ifdef __cplusplus
 }
 #endif

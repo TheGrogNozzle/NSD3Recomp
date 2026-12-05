@@ -87,6 +87,30 @@
         { "label": "On", "set": { "mouse": "1" } }
       ],
       "defaults": { "mouse": "0" }
+    },
+    {
+      "id": "stick_dead", "label": "Stick dead zone", "group": "Controls", "help": "How far a controller's stick must move before it counts, as a share of full tilt. Off leaves it to the controller.",
+      "choices": [
+        { "label": "Off", "set": { "stick_dead": "0" } },
+        { "label": "5%", "set": { "stick_dead": "0.05" } },
+        { "label": "10%", "set": { "stick_dead": "0.1" } },
+        { "label": "15%", "set": { "stick_dead": "0.15" } },
+        { "label": "20%", "set": { "stick_dead": "0.2" } },
+        { "label": "30%", "set": { "stick_dead": "0.3" } }
+      ],
+      "defaults": { "stick_dead": "0" }
+    },
+    {
+      "id": "stick_sens", "label": "Stick sensitivity", "group": "Controls", "help": "Multiplies a controller's stick tilt: above 1 reaches full tilt sooner, below 1 later.",
+      "choices": [
+        { "label": "Normal", "set": { "stick_sens": "1" } },
+        { "label": "1.25", "set": { "stick_sens": "1.25" } },
+        { "label": "1.5", "set": { "stick_sens": "1.5" } },
+        { "label": "2", "set": { "stick_sens": "2" } },
+        { "label": "0.75", "set": { "stick_sens": "0.75" } },
+        { "label": "0.5", "set": { "stick_sens": "0.5" } }
+      ],
+      "defaults": { "stick_sens": "1" }
     }
   ],
   "saves": ["{data}/saves"],
