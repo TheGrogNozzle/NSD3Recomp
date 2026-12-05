@@ -117,7 +117,9 @@ Uninstalling the app deletes that folder, the save with it.
 
 An app has no environment of its own, so the `D3_*` settings that desktop players put in the
 environment go into `d3.cfg`, one per line (`#` starts a comment); other names are ignored.
-`D3_GAME_DIR`, `D3_SAVE_DIR` and `D3_SHADER_CACHE` move the folders above. For example:
+`D3_GAME_DIR`, `D3_SAVE_DIR` and `D3_SHADER_CACHE` move the folders above. The app's Java side
+(`D3Activity`) puts them, and the rest of `d3.cfg`, in the environment before the game's library
+loads, because the game reads `mods.txt` (the Season setting among others) while it loads. For example:
 
 ```
 D3_FPS=1
@@ -146,6 +148,12 @@ function names.
 - **Restarting.** Settings that apply at the next start end the game instead of restarting
   it; start it again from the launcher.
 - **Shaders** are only read (above).
+- **On-screen controls.** Without a controller the game draws a virtual Switch pad over the
+  picture, with a layout editor behind the gear in the bottom-left corner; the layout is saved
+  in `save/touch_layout.cfg`. The controls and the editor are shared with iOS
+  (`src/host/touch.cpp`; [IOS.md](IOS.md#on-screen-controls) describes them). Here the Vulkan
+  renderer draws them with a small pipeline of its own (`src/gfx/vulkan/touch/`, compiled to
+  SPIR-V by `tools/touch_shaders.py`). `D3_TOUCH=0` in `d3.cfg` turns them off.
 
 ## The emulator
 

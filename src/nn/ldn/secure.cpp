@@ -76,7 +76,7 @@ bool Random(void * out, size_t size)
     uint8_t * p = static_cast<uint8_t *>(out);
 #ifdef _WIN32
     return BCryptGenRandom(nullptr, p, static_cast<ULONG>(size), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__ANDROID__)   // Android: getrandom() needs API 28
     arc4random_buf(p, size);
     return true;
 #else

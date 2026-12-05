@@ -82,7 +82,7 @@
     X(vkCreateGraphicsPipelines) X(vkCreateDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets)  \
     X(vkUpdateDescriptorSets) X(vkCmdPipelineBarrier) X(vkCmdCopyBufferToImage) X(vkCmdCopyImage)                \
     X(vkCmdBlitImage) X(vkCmdBeginRendering) X(vkCmdEndRendering) X(vkCmdBindPipeline)                           \
-    X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed)             \
+    X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) X(vkCmdDraw)             \
     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetBlendConstants) X(vkCmdSetStencilReference)                 \
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable)              \
     X(vkCmdSetDepthCompareOp) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) X(vkCmdSetStencilCompareMask)    \
@@ -2921,6 +2921,405 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
     vkCmdCopyBufferToImage(cb, s_buffer.buffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 }
 
+// ---- the on-screen controls ----
+
+// The on-screen controls for touch screens (src/host/touch.cpp; on by default on Android), as
+// the Metal renderer draws them: translucent circles with labels, blended over the window's
+// image (black bars included) after the picture, by a small pipeline of its own
+// (src/gfx/vulkan/touch/, compiled by tools/touch_shaders.py).
+#include "touch/touch_spirv.inc"
+
+// The labels (D3_TOUCH_LABEL_*, in order) in one row of square cells of a single-channel
+// image: letters from a 5x7 pixel font, the d-pad's arrows, the edit gear and the fade
+// button's half-filled circle drawn as shapes, each smoothed by 4x4 samples a pixel.
+const int kTouchCell = 128;
+bool TouchLabelInk(int label, float x, float y)     // x, y: 0..1 across the cell, y down
+{
+    static const struct { char c; uint8_t rows[7]; } kFont[] = {
+        {'A', {14, 17, 17, 31, 17, 17, 17}}, {'B', {30, 17, 17, 30, 17, 17, 30}}, {'X', {17, 17, 10, 4, 10, 17, 17}},
+        {'Y', {17, 17, 10, 4, 4, 4, 4}},     {'L', {16, 16, 16, 16, 16, 16, 31}}, {'R', {30, 17, 17, 30, 20, 18, 17}},
+        {'Z', {31, 1, 2, 4, 8, 16, 31}},     {'D', {28, 18, 17, 17, 17, 18, 28}}, {'O', {14, 17, 17, 17, 17, 17, 14}},
+        {'N', {17, 25, 21, 19, 17, 17, 17}}, {'E', {31, 16, 16, 30, 16, 16, 31}}, {'S', {15, 16, 16, 14, 1, 1, 30}},
+        {'T', {31, 4, 4, 4, 4, 4, 4}},       {'1', {4, 12, 4, 4, 4, 4, 14}},      {'2', {14, 17, 1, 2, 4, 8, 31}},
+        {'3', {31, 2, 4, 2, 1, 17, 14}},     {'4', {2, 6, 10, 18, 31, 2, 2}},     {'5', {31, 16, 30, 1, 1, 17, 14}},
+        {'U', {17, 17, 17, 17, 17, 17, 14}}};
+    static const char * const kText[D3_TOUCH_LABELS] = {"", "A", "B", "X", "Y", "L", "R", "ZL", "ZR", "", "", "", "", "",
+                                                        "", "", "DONE", "RESET", "", "SENS 1", "SENS 2", "SENS 3",
+                                                        "SENS 4", "SENS 5", "DEAD 1", "DEAD 2", "DEAD 3", "DEAD 4", "UNDO"};
+    const float cx = x - 0.5f, cy = y - 0.5f;
+    switch (label)
+    {
+    case D3_TOUCH_LABEL_PLUS:
+        return (fabsf(cx) < 0.26f && fabsf(cy) < 0.06f) || (fabsf(cy) < 0.26f && fabsf(cx) < 0.06f);
+    case D3_TOUCH_LABEL_MINUS:
+        return fabsf(cx) < 0.26f && fabsf(cy) < 0.06f;
+    case D3_TOUCH_LABEL_UP:
+    case D3_TOUCH_LABEL_DOWN:
+    case D3_TOUCH_LABEL_LEFT:
+    case D3_TOUCH_LABEL_RIGHT:
+    {
+        // A triangle pointing along -v (up) after turning the point into the arrow's frame.
+        float u = cx, v = cy;
+        if (label == D3_TOUCH_LABEL_DOWN) v = -cy;
+        if (label == D3_TOUCH_LABEL_LEFT) { u = cy; v = cx; }
+        if (label == D3_TOUCH_LABEL_RIGHT) { u = cy; v = -cx; }
+        return v > -0.24f && v < 0.2f && fabsf(u) < (v + 0.24f) * 0.62f;
+    }
+    case D3_TOUCH_LABEL_EDIT:
+    {
+        const float d = sqrtf(cx * cx + cy * cy), a = atan2f(cy, cx);
+        const bool tooth = cosf(a * 8.0f) > 0.2f;
+        return d > 0.12f && d < (tooth ? 0.36f : 0.28f);
+    }
+    case D3_TOUCH_LABEL_FADE:
+    {
+        const float d = sqrtf(cx * cx + cy * cy);
+        return (d > 0.27f && d < 0.33f) || (d <= 0.27f && cx < 0);
+    }
+    default:
+        break;
+    }
+    const char * text = label > 0 && label < D3_TOUCH_LABELS ? kText[label] : "";
+    // A space starts a second line ("SENS 3": SENS over 3).
+    const char * space = strchr(text, ' ');
+    const int lines = space ? 2 : 1;
+    const int first = space ? static_cast<int>(space - text) : static_cast<int>(strlen(text));
+    const int second = space ? static_cast<int>(strlen(space + 1)) : 0;
+    const int widest = first > second ? first : second;
+    if (!widest)
+    {
+        return false;
+    }
+    // Font units: each letter 5 wide with 1 between, 7 high with 2 between lines; as large as
+    // fits 80% of the cell's width and 55% of its height.
+    const int tall = 9 * lines - 2;
+    const float unit = fminf(0.8f / (6 * widest - 1), 0.55f / tall);
+    float gy = (y - 0.5f) / unit + tall * 0.5f;
+    int line = 0;
+    if (gy >= 9)
+    {
+        line = 1;
+        gy -= 9;
+    }
+    const int n = line ? second : first;
+    const char * chars = line ? space + 1 : text;
+    const float gx = (x - 0.5f) / unit + (6 * n - 1) * 0.5f;
+    if (gx < 0 || gy < 0 || gy >= 7 || line >= lines)
+    {
+        return false;
+    }
+    const int col = static_cast<int>(gx), row = static_cast<int>(gy), ch = col / 6, bit = col % 6;
+    if (ch >= n || bit >= 5)
+    {
+        return false;
+    }
+    for (const auto & g : kFont)
+    {
+        if (g.c == chars[ch])
+        {
+            return (g.rows[row] >> (4 - bit)) & 1;
+        }
+    }
+    return false;
+}
+
+struct TouchUniforms {
+    uint32_t head[4];
+    float circle[40][4];
+    uint32_t info[40][4];
+};
+struct TouchRenderer {
+    bool tried = false;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+    HostBuffer uniforms;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    std::vector<std::pair<VkImage, VkImageView>> views;
+} g_touch;
+
+// The pipeline, the label image and the uniform buffer, made at the first frame with the
+// controls shown. False (and not tried again) when any cannot be made.
+bool TouchStart(VkCommandBuffer cb)
+{
+    TouchRenderer & t = g_touch;
+    if (t.pipeline && t.format == g_swapFormat)
+    {
+        return true;
+    }
+    if (t.tried && !t.pipeline)
+    {
+        return false;
+    }
+    if (!t.tried)
+    {
+        t.tried = true;
+        // The labels, uploaded through a buffer kept for the program's life (it is tiny).
+        const int width = kTouchCell * (D3_TOUCH_LABELS - 1);
+        static HostBuffer s_pixels;
+        if (!MakeHostBuffer(s_pixels, static_cast<VkDeviceSize>(width) * kTouchCell, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
+            !MakeHostBuffer(t.uniforms, sizeof(TouchUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))
+        {
+            fprintf(stderr, "vulkan: no memory for the on-screen controls\n");
+            return false;
+        }
+        for (int py = 0; py < kTouchCell; py++)
+        {
+            for (int px = 0; px < width; px++)
+            {
+                const int label = px / kTouchCell + 1;
+                int ink = 0;
+                for (int s = 0; s < 16; s++)
+                {
+                    ink += TouchLabelInk(label, ((px % kTouchCell) + (s % 4 + 0.5f) / 4) / kTouchCell, (py + (s / 4 + 0.5f) / 4) / kTouchCell);
+                }
+                s_pixels.mapped[static_cast<size_t>(py) * width + px] = static_cast<uint8_t>(ink * 255 / 16);
+            }
+        }
+        VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        ii.imageType = VK_IMAGE_TYPE_2D;
+        ii.format = VK_FORMAT_R8_UNORM;
+        ii.extent = {static_cast<uint32_t>(width), static_cast<uint32_t>(kTouchCell), 1};
+        ii.mipLevels = ii.arrayLayers = 1;
+        ii.samples = VK_SAMPLE_COUNT_1_BIT;
+        ii.tiling = VK_IMAGE_TILING_OPTIMAL;
+        ii.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VkImage font = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        if (vkCreateImage(g_device, &ii, nullptr, &font) != VK_SUCCESS)
+        {
+            return false;
+        }
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(g_device, font, &req);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = req.size;
+        ai.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(g_device, &ai, nullptr, &memory) != VK_SUCCESS)
+        {
+            return false;
+        }
+        vkBindImageMemory(g_device, font, memory, 0);
+        SwapBarrier(cb, font, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkBufferImageCopy copy = {};
+        copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.imageExtent = ii.extent;
+        vkCmdCopyBufferToImage(cb, s_pixels.buffer, font, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        SwapBarrier(cb, font, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = font;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = VK_FORMAT_R8_UNORM;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCreateImageView(g_device, &vi, nullptr, &view);
+
+        VkDescriptorSetLayoutBinding bindings[2] = {};
+        bindings[0].binding = 0;
+        bindings[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        bindings[0].descriptorCount = 1;
+        bindings[0].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        bindings[1].binding = 1;
+        bindings[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        bindings[1].descriptorCount = 1;
+        bindings[1].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutCreateInfo sl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        sl.bindingCount = 2;
+        sl.pBindings = bindings;
+        VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+        vkCreateDescriptorSetLayout(g_device, &sl, nullptr, &setLayout);
+        VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        pl.setLayoutCount = 1;
+        pl.pSetLayouts = &setLayout;
+        vkCreatePipelineLayout(g_device, &pl, nullptr, &t.layout);
+        VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}};
+        VkDescriptorPoolCreateInfo dp = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dp.maxSets = 1;
+        dp.poolSizeCount = 2;
+        dp.pPoolSizes = sizes;
+        VkDescriptorPool pool = VK_NULL_HANDLE;
+        vkCreateDescriptorPool(g_device, &dp, nullptr, &pool);
+        VkDescriptorSetAllocateInfo da = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        da.descriptorPool = pool;
+        da.descriptorSetCount = 1;
+        da.pSetLayouts = &setLayout;
+        if (!pool || vkAllocateDescriptorSets(g_device, &da, &t.set) != VK_SUCCESS)
+        {
+            return false;
+        }
+        VkDescriptorBufferInfo bi = {t.uniforms.buffer, 0, sizeof(TouchUniforms)};
+        VkDescriptorImageInfo ti = {g_linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+        w[0].dstSet = w[1].dstSet = t.set;
+        w[0].dstBinding = 0;
+        w[0].descriptorCount = 1;
+        w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+        w[0].pBufferInfo = &bi;
+        w[1].dstBinding = 1;
+        w[1].descriptorCount = 1;
+        w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        w[1].pImageInfo = &ti;
+        vkUpdateDescriptorSets(g_device, 2, w, 0, nullptr);
+    }
+
+    // The pipeline, for the window's image format (made again if a new swap chain changes it).
+    VkShaderModule modules[2] = {};
+    VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    mi.codeSize = sizeof kTouchVertexSpirv;
+    mi.pCode = kTouchVertexSpirv;
+    vkCreateShaderModule(g_device, &mi, nullptr, &modules[0]);
+    mi.codeSize = sizeof kTouchFragmentSpirv;
+    mi.pCode = kTouchFragmentSpirv;
+    vkCreateShaderModule(g_device, &mi, nullptr, &modules[1]);
+    VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
+                                                 {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
+    stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    stages[0].module = modules[0];
+    stages[0].pName = "main";
+    stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    stages[1].module = modules[1];
+    stages[1].pName = "main";
+    VkPipelineVertexInputStateCreateInfo vin = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineColorBlendAttachmentState blend = {};
+    blend.blendEnable = VK_TRUE;
+    blend.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+    blend.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+    blend.colorBlendOp = VK_BLEND_OP_ADD;
+    blend.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+    blend.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    blend.alphaBlendOp = VK_BLEND_OP_ADD;
+    blend.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cbs.attachmentCount = 1;
+    cbs.pAttachments = &blend;
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    ds.dynamicStateCount = 2;
+    ds.pDynamicStates = dyn;
+    VkPipelineRenderingCreateInfo ri = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachmentFormats = &g_swapFormat;
+    VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gp.pNext = &ri;
+    gp.stageCount = 2;
+    gp.pStages = stages;
+    gp.pVertexInputState = &vin;
+    gp.pInputAssemblyState = &ia;
+    gp.pViewportState = &vp;
+    gp.pRasterizationState = &rs;
+    gp.pMultisampleState = &ms;
+    gp.pColorBlendState = &cbs;
+    gp.pDynamicState = &ds;
+    gp.layout = t.layout;
+    t.pipeline = VK_NULL_HANDLE;
+    if (vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1, &gp, nullptr, &t.pipeline) != VK_SUCCESS)
+    {
+        t.pipeline = VK_NULL_HANDLE;
+        fprintf(stderr, "vulkan: the on-screen controls cannot be drawn (no pipeline)\n");
+        return false;
+    }
+    t.format = g_swapFormat;
+    fprintf(stderr, "vulkan: on-screen controls ready\n");
+    return true;
+}
+
+// Draws the controls over the window's image, which is in TRANSFER_DST_OPTIMAL and stays so.
+void TouchDraw(VkCommandBuffer cb, VkImage target)
+{
+    d3_touch_circle circles[40];
+    float alpha = 0;
+    const int n = d3_touch_overlay(circles, 40, &alpha);
+    if (n <= 0 || !TouchStart(cb))
+    {
+        return;
+    }
+    TouchRenderer & t = g_touch;
+    VkImageView view = VK_NULL_HANDLE;
+    for (const auto & v : t.views)
+    {
+        if (v.first == target)
+        {
+            view = v.second;
+        }
+    }
+    if (!view)
+    {
+        // The swap chain's images change with it; views of images no longer in it are let go.
+        for (size_t i = 0; i < t.views.size();)
+        {
+            if (std::find(g_swapImages.begin(), g_swapImages.end(), t.views[i].first) == g_swapImages.end())
+            {
+                vkDestroyImageView(g_device, t.views[i].second, nullptr);
+                t.views.erase(t.views.begin() + static_cast<long>(i));
+            }
+            else
+            {
+                i++;
+            }
+        }
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = target;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = g_swapFormat;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(g_device, &vi, nullptr, &view) != VK_SUCCESS)
+        {
+            return;
+        }
+        t.views.push_back({target, view});
+    }
+    // The present waits for the GPU each frame, so the last frame is done with the uniforms.
+    TouchUniforms u = {};
+    float alphaBits = alpha;
+    u.head[0] = static_cast<uint32_t>(n);
+    memcpy(&u.head[1], &alphaBits, 4);
+    u.head[2] = D3_TOUCH_LABELS - 1;
+    const float width = static_cast<float>(g_swapExtent.width), height = static_cast<float>(g_swapExtent.height);
+    for (int i = 0; i < n; i++)
+    {
+        u.circle[i][0] = circles[i].x * width;
+        u.circle[i][1] = circles[i].y * height;
+        u.circle[i][2] = circles[i].r * height;
+        u.info[i][0] = static_cast<uint32_t>(circles[i].label);
+        u.info[i][1] = static_cast<uint32_t>(circles[i].pressed);
+        u.info[i][2] = static_cast<uint32_t>(circles[i].kind);
+    }
+    memcpy(t.uniforms.mapped, &u, sizeof u);
+
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, g_swapExtent};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cb, &ri);
+    VkViewport viewport = {0, 0, width, height, 0, 1};
+    VkRect2D scissor = {{0, 0}, g_swapExtent};
+    vkCmdSetViewport(cb, 0, 1, &viewport);
+    vkCmdSetScissor(cb, 0, 1, &scissor);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, t.pipeline);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, t.layout, 0, 1, &t.set, 0, nullptr);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdEndRendering(cb);
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+}
+
 // ---- the loading screen ----
 
 // Until the game shows its first frame (some seconds; longer on a first start), the window
@@ -3104,6 +3503,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             {
                 FpsDraw(cb, target, fx, fy, FpsUpdate(s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu));
             }
+            TouchDraw(cb, target);   // the on-screen controls, over everything (src/host/touch.cpp)
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             vkEndCommandBuffer(cb);
             g_frameOpen = false;
