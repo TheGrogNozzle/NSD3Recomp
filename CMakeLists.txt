@@ -224,13 +224,13 @@ endif()
 # GPUs without BC texture formats (most phones' and some emulators') get BC textures decoded
 # on the CPU at upload (src/gfx/vulkan/nvn_vulkan.cpp), with bcdec (MIT or the Unlicense),
 # downloaded here at a fixed version.
-if(ANDROID)
+if(ANDROID OR IOS)
     set(_bc_decode_default ON)
 else()
     set(_bc_decode_default OFF)
 endif()
 option(D3_BC_DECODE "Decode BC textures on the CPU where the GPU lacks them (downloads bcdec.h)" ${_bc_decode_default})
-if(D3_BC_DECODE AND D3_VULKAN_INCLUDE)
+if(D3_BC_DECODE AND (D3_VULKAN_INCLUDE OR IOS))
     set(_bcdec "${CMAKE_BINARY_DIR}/generated/bcdec/bcdec.h")
     if(NOT EXISTS "${_bcdec}")
         file(DOWNLOAD "https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h"
@@ -252,7 +252,7 @@ target_link_libraries(d3_platform PRIVATE SDL2::SDL2)
 if(D3_DEDICATED_PROBE)
     target_compile_definitions(d3_platform PRIVATE D3_DEDICATED_PROBE=1)
 endif()
-set_source_files_properties(src/gfx/metal/nvn_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+set_source_files_properties(src/gfx/metal/nvn_metal.mm src/host/ios.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 # Where saves go until milestone 7 settles it. Ignored by git.
 set(D3_SAVE_DIR "${_default_save_dir}" CACHE PATH "Folder for save data")
 # Translated shaders, made from the player's own game data. Ignored by git.

@@ -70,6 +70,26 @@
 			<string>ExtendedGamepad</string>
 		</dict>
 	</array>
+	<!-- The UIScene life cycle, which apps built with the iOS 27 SDK must adopt or they do not
+	     start. SDL2 predates it: src/host/ios.mm's D3SceneDelegate takes the scene, and SDL's
+	     window is placed in it when it is made. -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<false/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleApplication</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>Default</string>
+					<key>UISceneDelegateClassName</key>
+					<string>D3SceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
 </dict>

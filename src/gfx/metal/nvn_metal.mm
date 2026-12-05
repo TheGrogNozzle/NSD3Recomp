@@ -48,6 +48,14 @@
 #include <string>
 #import <QuartzCore/CAMetalLayer.h>
 
+#ifdef D3_BC_DECODE
+// BC texture decoding on the CPU, for GPUs without BC formats (the iOS Simulator's): bcdec, by
+// Sergii Kudlai (MIT or the Unlicense), downloaded at configure time (CMakeLists.txt).
+#define BCDEC_IMPLEMENTATION
+#define BCDEC_STATIC
+#include "bcdec.h"
+#endif
+
 #include <mach/vm_page_size.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -235,6 +243,54 @@ struct DrawState {
 // ---- the device ----
 
 id<MTLDevice> g_device;
+
+#ifdef D3_BC_DECODE
+// Whether BC textures are decoded on upload: where the GPU has no BC formats (the iOS
+// Simulator's Metal), or with D3_METAL_DECODE_BC=1 to try it on any GPU.
+bool g_decodeBC;
+
+// The plain format a BC format is decoded into (bcdec writes 8-bit texels).
+MTLPixelFormat DecodedFormat(MTLPixelFormat bc)
+{
+    switch (bc)
+    {
+    case MTLPixelFormatBC4_RUnorm: return MTLPixelFormatR8Unorm;
+    case MTLPixelFormatBC5_RGUnorm: return MTLPixelFormatRG8Unorm;
+    case MTLPixelFormatBC1_RGBA_sRGB: case MTLPixelFormatBC2_RGBA_sRGB: case MTLPixelFormatBC3_RGBA_sRGB:
+    case MTLPixelFormatBC7_RGBAUnorm_sRGB: return MTLPixelFormatRGBA8Unorm_sRGB;
+    default: return MTLPixelFormatRGBA8Unorm;
+    }
+}
+
+// Decodes rows of BC blocks into a level of a texture made with DecodedFormat.
+void ReplaceDecoded(id<MTLTexture> texture, const FormatInfo & f, int level, int face, int w, int h, const uint8_t * blocks,
+                    size_t rowBytes, size_t rows)
+{
+    const size_t across = rowBytes / f.bytes;
+    const int texel = f.metal == MTLPixelFormatBC4_RUnorm ? 1 : f.metal == MTLPixelFormatBC5_RGUnorm ? 2 : 4;
+    const size_t pitch = across * 4 * texel;
+    static thread_local std::vector<uint8_t> out;
+    out.resize(pitch * rows * 4);
+    for (size_t by = 0; by < rows; by++)
+    {
+        for (size_t bx = 0; bx < across; bx++)
+        {
+            const uint8_t * block = blocks + by * rowBytes + bx * f.bytes;
+            uint8_t * dst = out.data() + by * 4 * pitch + bx * 4 * texel;
+            switch (f.metal)
+            {
+            case MTLPixelFormatBC1_RGBA: case MTLPixelFormatBC1_RGBA_sRGB: bcdec_bc1(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC2_RGBA: case MTLPixelFormatBC2_RGBA_sRGB: bcdec_bc2(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC3_RGBA: case MTLPixelFormatBC3_RGBA_sRGB: bcdec_bc3(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC4_RUnorm: bcdec_bc4(block, dst, static_cast<int>(pitch)); break;
+            case MTLPixelFormatBC5_RGUnorm: bcdec_bc5(block, dst, static_cast<int>(pitch)); break;
+            default: bcdec_bc7(block, dst, static_cast<int>(pitch)); break;
+            }
+        }
+    }
+    [texture replaceRegion:MTLRegionMake2D(0, 0, w, h) mipmapLevel:level slice:face withBytes:out.data() bytesPerRow:pitch bytesPerImage:0];
+}
+#endif
 id<MTLCommandQueue> g_queue;
 CAMetalLayer * g_layer;
 id<MTLRenderPipelineState> g_presentPipeline;
@@ -648,7 +704,14 @@ int TextureInitialize(TextureState * t, const TextureDesc * b)
             fprintf(stderr, "metal: texture format %d is not mapped yet; the texture is left empty\n", b->format);
             return 1;
         }
-        MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f.metal
+        MTLPixelFormat pixelFormat = f.metal;
+#ifdef D3_BC_DECODE
+        if (f.block && g_decodeBC)
+        {
+            pixelFormat = DecodedFormat(f.metal);
+        }
+#endif
+        MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:pixelFormat
                                                                                       width:b->width
                                                                                      height:b->height
                                                                                   mipmapped:b->levels > 1];
@@ -930,6 +993,14 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
                 size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
                 plain.length = rowBytes * rows;
                 Deswizzle(src, static_cast<uint8_t *>(plain.mutableBytes), rowBytes, rows);
+#ifdef D3_BC_DECODE
+                if (f.block && g_decodeBC)
+                {
+                    ReplaceDecoded(texture, f, level, face, w, h, static_cast<const uint8_t *>(plain.bytes), rowBytes, rows);
+                    src += LevelSize(f, w, h, 1);
+                    continue;
+                }
+#endif
                 [texture replaceRegion:MTLRegionMake2D(0, 0, w, h)
                            mipmapLevel:level
                                  slice:face
@@ -3254,6 +3325,15 @@ extern "C" int d3_nvn_metal_start(void)
             fprintf(stderr, "metal: no Metal device; nothing will be drawn\n");
             return 0;
         }
+#ifdef D3_BC_DECODE
+        // The iOS Simulator's Metal says it supports BC formats but rejects BC textures.
+        g_decodeBC = (getenv("D3_METAL_DECODE_BC") && atoi(getenv("D3_METAL_DECODE_BC"))) || !g_device.supportsBCTextureCompression ||
+                     TARGET_OS_SIMULATOR;
+        if (g_decodeBC)
+        {
+            fprintf(stderr, "metal: BC textures are decoded on the CPU\n");
+        }
+#endif
         g_queue = [g_device newCommandQueue];
         g_visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
         g_layer = (__bridge CAMetalLayer *)layer;

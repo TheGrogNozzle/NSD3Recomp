@@ -189,7 +189,8 @@ def simulator(name):
             stop("no iOS Simulator to use: add one in Xcode (Window > Devices and Simulators)")
     if device["state"] != "Booted":
         run(["xcrun", "simctl", "boot", device["udid"]])
-        subprocess.run(["open", "-a", "Simulator"], check=False)
+        # Shows it, where Xcode's Simulator app is installed; the game runs without it.
+        subprocess.run(["open", "-a", "Simulator"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     run(["xcrun", "simctl", "bootstatus", device["udid"], "-b"], stdout=subprocess.DEVNULL)
     say(f"Simulator: {device['name']} ({device['udid']})")
     return device["udid"]

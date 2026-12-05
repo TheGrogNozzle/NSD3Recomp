@@ -24,6 +24,9 @@
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
+#ifdef D3_IOS
+extern "C" void d3_ios_attach_window(SDL_Window * window);
+#endif
 
 #include <ctype.h>
 #include <pthread.h>
@@ -859,6 +862,9 @@ void d3_window_create(void)
 #if defined(__APPLE__) && !defined(D3_VULKAN)
     else
     {
+#ifdef D3_IOS
+        d3_ios_attach_window(g_window);   // src/host/ios.mm: into the app's UIScene
+#endif
         g_metalView = SDL_Metal_CreateView(g_window);
     }
 #endif

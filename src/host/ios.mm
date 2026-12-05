@@ -13,7 +13,9 @@
 // See docs/IOS.md.
 #ifdef D3_IOS
 #include <SDL.h>
+#include <SDL_syswm.h>
 #import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -25,6 +27,24 @@
 #include <unistd.h>
 
 #include <string>
+
+// The UIScene life cycle (cmake/ios/Info.plist.in). Apps built with the iOS 27 SDK must use it
+// or UIKit stops them at launch; SDL2's UIKit code only knows the older, scene-less one, and
+// makes its window with no scene, which is then never shown. So the app has one scene, taken
+// here, and d3_ios_attach_window puts SDL's window into it.
+static UIWindowScene * g_scene;
+
+@interface D3SceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property(strong, nonatomic) UIWindow * window;
+@end
+
+@implementation D3SceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options
+{
+    if ([scene isKindOfClass:[UIWindowScene class]])
+        g_scene = (UIWindowScene *)scene;
+}
+@end
 
 namespace {
 
@@ -141,6 +161,37 @@ bool CheckFiles(const std::string & base)
 }
 
 }  // namespace
+
+// Called by src/host/window.cpp once SDL has made the game's window.
+extern "C" void d3_ios_attach_window(SDL_Window * window)
+{
+    SDL_SysWMinfo info;
+    SDL_VERSION(&info.version);
+    if (!window || !SDL_GetWindowWMInfo(window, &info) || !info.info.uikit.window)
+    {
+        fprintf(stderr, "ios: no UIKit window to show: %s\n", SDL_GetError());
+        return;
+    }
+    // The scene connects as the app starts; wait a little for it if it has not yet.
+    for (int i = 0; !g_scene && i < 200; i++)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    if (!g_scene)
+    {
+        for (UIScene * scene in [UIApplication sharedApplication].connectedScenes)
+            if ([scene isKindOfClass:[UIWindowScene class]])
+                g_scene = (UIWindowScene *)scene;
+    }
+    if (!g_scene)
+    {
+        fprintf(stderr, "ios: no window scene; nothing will be shown\n");
+        return;
+    }
+    UIWindow * uiWindow = info.info.uikit.window;
+    uiWindow.windowScene = g_scene;
+    uiWindow.frame = g_scene.coordinateSpace.bounds;
+    [uiWindow makeKeyAndVisible];
+    fprintf(stderr, "ios: window shown in its scene, %.0fx%.0f points\n", uiWindow.bounds.size.width, uiWindow.bounds.size.height);
+}
 
 extern "C" int d3_ios_prepare(void)
 {
