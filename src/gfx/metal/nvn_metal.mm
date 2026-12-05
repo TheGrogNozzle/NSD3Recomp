@@ -2975,7 +2975,7 @@ const char * kTouchSource =
     "    V v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); return v;\n"
     "}\n"
     "struct Circle { float x, y, r; uint label; uint pressed; uint kind; };\n"
-    "struct Touch { uint count; float alpha; uint labels; float pad; Circle c[32]; };\n"
+    "struct Touch { uint count; float alpha; uint labels; float pad; Circle c[40]; };\n"
     "fragment float4 touch_fragment(V v [[stage_in]], constant Touch & t [[buffer(0)]],\n"
     "                               texture2d<float> font [[texture(0)]]) {\n"
     "    constexpr sampler linear(filter::linear, address::clamp_to_edge);\n"
@@ -2983,6 +2983,12 @@ const char * kTouchSource =
     "    float4 out = float4(0.0);\n"
     "    for (uint i = 0; i < t.count; i++) {\n"
     "        Circle c = t.c[i];\n"
+    "        if (c.kind >= 3u) {\n"
+    "            float l = c.kind == 3u ? abs(p.y - c.y) : abs(p.x - c.x);\n"
+    "            float4 g = float4(0.4, 0.85, 1.0, 0.9 * clamp(1.5 - l, 0.0, 1.0));\n"
+    "            out = g.a > out.a ? g : out;\n"
+    "            continue;\n"
+    "        }\n"
     "        float d = distance(p, float2(c.x, c.y));\n"
     "        if (d > c.r + 2.0) continue;\n"
     "        float edge = clamp(c.r - d + 0.5, 0.0, 1.0);\n"
@@ -3007,7 +3013,7 @@ const char * kTouchSource =
     "}\n";
 
 struct TouchCircleGpu { float x, y, r; uint32_t label, pressed, kind; };
-struct TouchGpu { uint32_t count; float alpha; uint32_t labels; float pad; TouchCircleGpu c[32]; };
+struct TouchGpu { uint32_t count; float alpha; uint32_t labels; float pad; TouchCircleGpu c[40]; };
 
 // The controls' labels (D3_TOUCH_LABEL_*, in order), drawn once with the system's font into
 // one row of square cells of a single-channel texture, which the shader samples smoothly.
@@ -3070,9 +3076,9 @@ id<MTLRenderPipelineState> g_touchPipeline;
 // Draws the on-screen controls over the whole drawable, if they are shown.
 void DrawTouch(id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger height)
 {
-    d3_touch_circle circles[32];
+    d3_touch_circle circles[40];
     float alpha = 0;
-    const int n = d3_touch_overlay(circles, 32, &alpha);
+    const int n = d3_touch_overlay(circles, 40, &alpha);
     if (n <= 0 || !g_touchPipeline)
     {
         return;

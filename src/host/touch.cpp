@@ -75,6 +75,31 @@ const Default kDefaults[] = {
 };
 const int kControls = sizeof kDefaults / sizeof kDefaults[0];
 
+const int kGroupMax = 6;
+
+// The controls that move together in the editor: 1 the bottom row, 2 A B X Y, 3 and 4 the
+// shoulder pairs; 0 none.
+int GroupOf(int i)
+{
+    static const char * const kGroups[][kGroupMax + 1] = {
+        {"minus", "left", "up", "down", "right", "plus", nullptr},
+        {"a", "b", "x", "y", nullptr},
+        {"zl", "l", nullptr},
+        {"zr", "r", nullptr},
+    };
+    for (int g = 0; g < 4; g++)
+    {
+        for (int k = 0; kGroups[g][k]; k++)
+        {
+            if (strcmp(kDefaults[i].name, kGroups[g][k]) == 0)
+            {
+                return g + 1;
+            }
+        }
+    }
+    return 0;
+}
+
 // The edit button, fixed in the left bar's bottom corner, and the toolbar shown while editing.
 const float kGearX = 0.075f, kGearY = 0.925f, kGearR = 0.04f;
 enum Tool { kToolReset, kToolSmaller, kToolBigger, kToolFade, kToolSens, kToolDead, kToolDone, kTools };
@@ -101,6 +126,11 @@ const Uint32 kDoubleTapMs = 300;
 // for a finger lift that the system reports a little late.
 const Uint32 kTapMs = 80, kHoldMs = 700;
 const float kMinR = 0.03f, kMaxR = 0.25f;
+// Placing controls: a dragged control's centre snaps to another control's centre line, or to
+// the screen's middle, when within kSnap (in u); a guide line shows it. A control in a group
+// takes its group along unless it is held still for kDetachMs first.
+const float kSnap = 0.018f, kStill = 0.012f;
+const Uint32 kDetachMs = 450;
 
 struct Control {
     float fx, fy;       // centre, as fractions of the screen's width and height
@@ -118,6 +148,8 @@ struct Finger {
     int partner;        // kPinch: the dragging finger, in g_fingers
     float d0, r0;       // kPinch: the fingers' first distance and the control's size then
     Uint32 down;        // when it touched (SDL_GetTicks)
+    bool group;         // kDrag: moving the control's group (the d-pad row, A B X Y, a shoulder pair)
+    bool moved;         // kDrag: has moved since it touched
 };
 const int kFingers = 10;
 
@@ -134,6 +166,13 @@ float g_layoutAspect;           // the aspect the default layout was placed for
 float g_alpha = -1;
 bool g_editing;
 int g_selected = -1;
+bool g_selGroup;                // the selection is the selected control's whole group
+float g_guideX = -1, g_guideY = -1;   // a snapped centre line while dragging (in u), -1 none
+
+bool Selected(int i)
+{
+    return g_selected >= 0 && (i == g_selected || (g_selGroup && GroupOf(i) != 0 && GroupOf(i) == GroupOf(g_selected)));
+}
 
 int Enabled()
 {
@@ -358,6 +397,102 @@ void Resize(int i, float r)
     g_custom = true;
 }
 
+// Grows or shrinks the selection by a factor: a group about its middle, its spacing with it.
+void ResizeSelection(float factor)
+{
+    if (g_selected < 0)
+    {
+        return;
+    }
+    if (!g_selGroup || GroupOf(g_selected) == 0)
+    {
+        Resize(g_selected, g_layout[g_selected].r * factor);
+        return;
+    }
+    for (int i = 0; i < kControls; i++)
+    {
+        if (Selected(i) && (g_layout[i].r * factor < kMinR || g_layout[i].r * factor > kMaxR))
+        {
+            return;   // one is at its limit: the group keeps its shape
+        }
+    }
+    float cx = 0, cy = 0;
+    int n = 0;
+    for (int i = 0; i < kControls; i++)
+    {
+        if (Selected(i))
+        {
+            cx += CX(i);
+            cy += CY(i);
+            n++;
+        }
+    }
+    cx /= n;
+    cy /= n;
+    for (int i = 0; i < kControls; i++)
+    {
+        if (Selected(i))
+        {
+            Resize(i, g_layout[i].r * factor);
+            Move(i, cx + (CX(i) - cx) * factor, cy + (CY(i) - cy) * factor);
+        }
+    }
+}
+
+// Moves the selection so the selected control's centre is at (x, y): snapped to the centre
+// lines of the controls that stay put and to the screen's middle, then kept off the edit
+// button, which stays where it is.
+void DragSelection(float x, float y)
+{
+    const int lead = g_selected;
+    g_guideX = g_guideY = -1;
+    float bestX = kSnap, bestY = kSnap;
+    auto tryX = [&](float t) { if (fabsf(x - t) < bestX) { bestX = fabsf(x - t); g_guideX = t; } };
+    auto tryY = [&](float t) { if (fabsf(y - t) < bestY) { bestY = fabsf(y - t); g_guideY = t; } };
+    for (int i = 0; i < kControls; i++)
+    {
+        if (!Selected(i))
+        {
+            tryX(CX(i));
+            tryY(CY(i));
+        }
+    }
+    tryX(g_aspect * 0.5f);
+    tryY(0.5f);
+    if (g_guideX >= 0)
+    {
+        x = g_guideX;
+    }
+    if (g_guideY >= 0)
+    {
+        y = g_guideY;
+    }
+    float dx = x - CX(lead), dy = y - CY(lead);
+    // Off the edit button: pushed straight away from it, as far as the nearest member needs.
+    for (int i = 0; i < kControls; i++)
+    {
+        if (!Selected(i))
+        {
+            continue;
+        }
+        const float px = CX(i) + dx - kGearX, py = CY(i) + dy - kGearY;
+        const float d = hypotf(px, py), need = g_layout[i].r + kGearR + 0.01f;
+        if (d < need)
+        {
+            const float ux = d > 1e-4f ? px / d : 1.0f, uy = d > 1e-4f ? py / d : 0.0f;
+            dx += ux * (need - d);
+            dy += uy * (need - d);
+        }
+    }
+    for (int i = 0; i < kControls; i++)
+    {
+        if (Selected(i))
+        {
+            Move(i, CX(i) + dx, CY(i) + dy);
+        }
+    }
+}
+
 void StartEditing(bool on)
 {
     g_editing = on;
@@ -441,7 +576,7 @@ void UseTool(int t)
     case kToolBigger:
         if (g_selected >= 0)
         {
-            Resize(g_selected, g_layout[g_selected].r * (t == kToolBigger ? 1.1f : 1.0f / 1.1f));
+            ResizeSelection(t == kToolBigger ? 1.1f : 1.0f / 1.1f);
         }
         break;
     case kToolFade:
@@ -482,7 +617,10 @@ void EditDown(Finger * f)
         f->pad = i;
         f->ox = CX(i) - f->x;
         f->oy = CY(i) - f->y;
+        f->group = GroupOf(i) != 0;
+        f->moved = false;
         g_selected = i;
+        g_selGroup = f->group;
         return;
     }
     // A second finger while one drags a control: pinching resizes it.
@@ -496,17 +634,34 @@ void EditDown(Finger * f)
             f->pad = other.pad;
             f->d0 = fmaxf(hypotf(f->x - other.x, f->y - other.y), 0.02f);
             f->r0 = g_layout[other.pad].r;
+            f->moved = true;   // the pinch's size so far, below
             return;
         }
     }
     f->kind = kIgnored;
 }
 
+// A drag that has not moved yet: held still long enough, it lets go of its group.
+void Detach(Finger & f)
+{
+    if (f.kind == kDrag && !f.moved && f.group && SDL_GetTicks() - f.down >= kDetachMs)
+    {
+        f.group = false;
+        g_selGroup = false;
+    }
+}
+
 void EditMotion(Finger * f)
 {
     if (f->kind == kDrag)
     {
-        Move(f->pad, f->x + f->ox, f->y + f->oy);
+        Detach(*f);
+        if (!f->moved && hypotf(CX(f->pad) - f->ox - f->x, CY(f->pad) - f->oy - f->y) < kStill)
+        {
+            return;   // not yet a drag: a tap selects, a hold detaches
+        }
+        f->moved = true;
+        DragSelection(f->x + f->ox, f->y + f->oy);
     }
     for (Finger & p : g_fingers)
     {
@@ -518,7 +673,8 @@ void EditMotion(Finger * f)
                 p.kind = kIgnored;
                 continue;
             }
-            Resize(p.pad, p.r0 * hypotf(p.x - other.x, p.y - other.y) / p.d0);
+            const float want = fminf(fmaxf(p.r0 * hypotf(p.x - other.x, p.y - other.y) / p.d0, kMinR), kMaxR);
+            ResizeSelection(want / g_layout[p.pad].r);
         }
     }
 }
@@ -664,6 +820,7 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
     else if (f && type == SDL_FINGERUP)
     {
         f->kind = kNone;
+        g_guideX = g_guideY = -1;
     }
     pthread_mutex_unlock(&g_lock);
 }
@@ -729,6 +886,10 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
         Aspect();
     }
     *alpha = g_editing ? fmaxf(g_alpha, 0.8f) : g_alpha;
+    for (Finger & f : g_fingers)
+    {
+        Detach(f);   // a control held still lets go of its group, and shows it at once
+    }
     if (!g_active || *alpha <= 0)
     {
         pthread_mutex_unlock(&g_lock);
@@ -765,7 +926,7 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
         const float x = CX(i), y = CY(i), r = g_layout[i].r;
         if (d.stick < 0)
         {
-            add(x, y, r, d.label, g_editing ? i == g_selected : (held >> d.pad) & 1, D3_TOUCH_BUTTON);
+            add(x, y, r, d.label, g_editing ? Selected(i) : (held >> d.pad) & 1, D3_TOUCH_BUTTON);
             continue;
         }
         float dx = 0, dy = 0;
@@ -773,19 +934,25 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
         {
             Deflection(*stick[i], &dx, &dy);
         }
-        add(x, y, r, 0, g_editing ? i == g_selected : stick[i] != nullptr, D3_TOUCH_STICK);
+        add(x, y, r, 0, g_editing ? Selected(i) : stick[i] != nullptr, D3_TOUCH_STICK);
         add(x + dx * r * 0.6f, y + dy * r * 0.6f, r * 0.42f, 0, stick[i] != nullptr, D3_TOUCH_KNOB);
     }
+    // The edit button, also while editing: its spot stays clear of the controls.
+    add(kGearX, kGearY, kGearR, D3_TOUCH_LABEL_EDIT, 0, D3_TOUCH_BUTTON);
     if (g_editing)
     {
         for (int t = 0; t < kTools; t++)
         {
             add(ToolX(t), kToolY, kToolR, ToolLabel(t), t == kToolDone, D3_TOUCH_BUTTON);
         }
-    }
-    else
-    {
-        add(kGearX, kGearY, kGearR, D3_TOUCH_LABEL_EDIT, 0, D3_TOUCH_BUTTON);
+        if (g_guideX >= 0)
+        {
+            add(g_guideX, 0, 0, 0, 0, D3_TOUCH_VLINE);
+        }
+        if (g_guideY >= 0)
+        {
+            add(0, g_guideY, 0, 0, 0, D3_TOUCH_HLINE);
+        }
     }
     pthread_mutex_unlock(&g_lock);
     return n;

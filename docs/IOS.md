@@ -173,9 +173,16 @@ is, by up to a second, and a tap stepped twice. Every button stays down at least
 The faint gear in the bottom-left corner opens the layout editor. While it is open the game
 gets no input from the touch controls, and the controls are drawn more strongly.
 
-- **Move:** drag any control anywhere.
+- **Move:** drag any control anywhere. Controls that belong together move as one: the row of
+  -, d-pad and + buttons, the A/B/X/Y diamond, ZL with L, and ZR with R. To move just one of
+  them, hold it still for half a second until only it lights up, then drag.
+- **Lining up:** a dragged control snaps to the centre line of any other control, and to the
+  middle of the screen, while it is within about 2 per cent of the screen. A blue guide line
+  shows what it snapped to. Nothing moves until the finger has travelled a little, so a tap
+  never nudges a control. Controls are kept clear of the gear.
 - **Resize:** tap a control to select it (it lights up), then use **-** and **+**, or hold it
-  with one finger and pinch with a second.
+  with one finger and pinch with a second. A selected group grows or shrinks together, its
+  spacing too.
 - **Opacity:** the half-filled circle steps through 30, 45, 60, 80 and 100 per cent.
 - **Stick feel:** select a stick (with none selected these change the left stick), then
   **Sens** steps its sensitivity 1 to 5 and **Dead** its dead zone 1 to 4. Sensitivity 1 and 2

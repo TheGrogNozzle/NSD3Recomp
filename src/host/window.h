@@ -108,7 +108,8 @@ void d3_input_in_game(void);
 // On-screen controls for touch screens (src/host/touch.cpp): a virtual controller for player one,
 // on iOS and Android (D3_TOUCH=0 or 1 overrides). Shown from the start and whenever the screen
 // is touched, hidden while a game controller is being used.
-enum { D3_TOUCH_BUTTON, D3_TOUCH_STICK, D3_TOUCH_KNOB };
+// D3_TOUCH_HLINE and VLINE: the editor's guide lines, across the window at y, or down it at x.
+enum { D3_TOUCH_BUTTON, D3_TOUCH_STICK, D3_TOUCH_KNOB, D3_TOUCH_HLINE, D3_TOUCH_VLINE };
 // What a control says, drawn by the renderer from its own list of the same order.
 enum {
     D3_TOUCH_LABEL_NONE, D3_TOUCH_LABEL_A, D3_TOUCH_LABEL_B, D3_TOUCH_LABEL_X, D3_TOUCH_LABEL_Y,
