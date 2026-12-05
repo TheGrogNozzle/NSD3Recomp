@@ -105,8 +105,12 @@ void ReadConfig(const std::string & path)
 
 }  // namespace
 
+// The thread running SDL_main, where the window and input live (src/nn/oe/oe.cpp).
+extern "C" long d3_android_main_thread = 0;
+
 extern "C" void d3_android_prepare(void)
 {
+    d3_android_main_thread = gettid();
     const char * external = SDL_AndroidGetExternalStoragePath();
     if (!external)
     {

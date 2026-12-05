@@ -26,6 +26,11 @@
 // Set during static initialisation, which runs on the main thread.
 static const DWORD g_mainThreadId = GetCurrentThreadId();
 #endif
+#ifdef __ANDROID__
+// On Android the game runs on SDL's thread, not the process's first (Java's UI thread):
+// src/host/android.cpp records it as SDL_main starts.
+extern "C" long d3_android_main_thread;
+#endif
 
 // Whether the caller is the process's first thread (window and input live there).
 static bool d3_is_main_thread()
@@ -34,6 +39,8 @@ static bool d3_is_main_thread()
     return pthread_main_np() != 0;
 #elif defined(_WIN32)
     return GetCurrentThreadId() == g_mainThreadId;
+#elif defined(__ANDROID__)
+    return syscall(SYS_gettid) == d3_android_main_thread;
 #else
     return syscall(SYS_gettid) == getpid();
 #endif

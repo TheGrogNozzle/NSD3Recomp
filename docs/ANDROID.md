@@ -119,6 +119,15 @@ emulator -avd d3 -gpu host -memory 8192 -feature Vulkan
 On Windows the emulator needs the Windows Hypervisor Platform. The PC's keyboard is player
 one's controller as on the desktop (WASD, space, escape...).
 
+To drive the game from the PC, put `D3_INPUT_FILE=/sdcard/Android/data/com.nsd3recomp.game/files/input.txt`
+in `d3.cfg` and append button names (`adb shell "echo A >> .../input.txt"`); `adb shell input
+keyevent` taps are too short for the game to see.
+
 ## What has been checked
 
-See the pull request that added this page for the current state.
+In the Android Studio emulator (Android 15, Google APIs x86-64, host GPU through gfxstream
+on an NVIDIA RTX card, which reports Vulkan 1.3 with BC textures), with a Switch 2.7.7 copy
+and the shader cache from the Windows build: the game starts in about 30 seconds, plays the
+intro video with sound, draws the title screen and takes input through the gamma screen to
+hero creation. The ARM64 build compiles and links but has not been run on a device yet, and
+the CPU BC decoding has not been exercised on a GPU without BC.
