@@ -171,6 +171,23 @@ if(D3_HEADLESS_HOST)
     }
     bool bPrompt = false;
     XLocale eXLocale]=])
+    # A save folder whose profile never accepted the licence agreement would show it, and the
+    # start screen would sign in again forever: the server stops and says why instead (it does
+    # not accept it for anyone). Host Server copies the player's own saves, which have.
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleEULA.cpp" [=[#include "../../../Common/SNO/SNOName.h"
+]=] [=[#include <stdio.h>
+#include <stdlib.h>
+#include "../../../Common/SNO/SNOName.h"
+]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleEULA.cpp" [=[    return nAccepted != 0;]=]
+        [=[    if (nAccepted != 0 && getenv("D3_HEADLESS"))
+    {
+        fputs("server: this save folder's profile has not accepted the game's licence agreement; play the "
+              "game once with it (Host Server copies your own saves), then start the server again\n", stderr);
+        fflush(stderr);
+        exit(1);
+    }
+    return nAccepted != 0;]=])
     # D3_SERVER_NO_HERO=1 (experimental): when the party's host starts the game, start only its
     # server, networked, as Blizzard's game servers ran (GAME_PARTS_BATTLENET_NETWORK), instead
     # of a client and server for the host's hero. Guests still reach it through the host's

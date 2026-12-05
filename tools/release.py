@@ -725,16 +725,28 @@ def server_configure(data):
     return command + ["-DD3_HEADLESS_HOST=ON", f"-DD3_SAVE_DIR={data / SERVER_SAVE}"]
 
 
+PROFILE = "44330000000000000000000000000001"   # the one local user's save folder (src/nn/account)
+
+
+def has_hero(saves):
+    """A profile that has played: its prefs (licence accepted, the hero selected) and a hero."""
+    profile = saves / PROFILE
+    return (profile / "prefs.dat").is_file() and any(p.is_file() and p.name != "prefs.dat" for p in profile.iterdir())
+
+
 def server_save(data):
-    """The server's save folder: a copy of the player's, made once (never their own folder)."""
+    """The server's save folder: a copy of the player's, made once (never their own folder).
+    A copy with no hero in it (made before the player had one) is made again; the server's
+    own files there (its key, name and passcode) are kept."""
     target = data / SERVER_SAVE
-    if target.exists():
+    if target.is_dir() and (target / PROFILE).is_dir() and has_hero(target):
         return
     source = data / "saves"
-    if not source.is_dir():
-        raise Stop(f"No saves in {source}: play the game once and make a hero, then set the server up again.")
+    if not source.is_dir() or not (source / PROFILE).is_dir() or not has_hero(source):
+        raise Stop("The server copies your saves, and they have no hero yet: play the game once and make a hero "
+                   "(of the kind your friends play, seasonal or not), then start Host Server again.")
     say(f"Copying your saves to {target} for the server (your own saves are not used by it).")
-    shutil.copytree(source, target, ignore=shutil.ignore_patterns("loose", "*.log", "cache"))
+    shutil.copytree(source, target, ignore=shutil.ignore_patterns("loose", "*.log", "cache"), dirs_exist_ok=True)
 
 
 def prepare_server(data):

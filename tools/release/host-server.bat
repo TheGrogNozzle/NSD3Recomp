@@ -61,12 +61,13 @@ set "D3_SERVER_LOG=%DATA%\logs\server.log"
 if exist "%D3_SERVER_LOG%" move /y "%D3_SERVER_LOG%" "%DATA%\logs\server-1.log" >nul
 echo Hosting '!D3_PLAYER_NAME!'. The name and passcode are in %SAVE%
 echo (server-name.txt, passcode.txt): change them there, then start Host Server again.
-echo Ctrl-C or closing this window stops the server. Its full output: %D3_SERVER_LOG%
+echo Ctrl-C or closing this window stops the server ^(after Ctrl-C, answer Y to close
+echo this window^). Its full output: %D3_SERVER_LOG%
 echo The first time, Windows asks whether d3.exe may use the network: allow it.
 echo.
 rem The server shows the lines that matter here itself (D3_SERVER_LOG), and closes the
-rem router's ports when it is stopped. After Ctrl-C, Windows may ask whether to end this
-rem batch job: either answer is fine.
+rem router's ports when it is stopped ("ldn: router: closed ..."). Windows then asks whether
+rem to end this batch job, which is all that is left of it.
 cd /d "%DATA%"
 "%SERVER%"
 echo.
