@@ -133,11 +133,11 @@ void sControlsDescription(int32 nRow, CRefString & sText)
 {
     if (nRow == CONTROLS_PLAYER)
     {
-        sText = "Each player's controller has its own layout. Player 1's is also the touch controls'. The menus' buttons stay as they are.";
+        sText = "Each controller has its own layout; player 1's is also the touch controls'. Menu buttons don't move.";
     }
     else if (nRow == CONTROLS_LAYOUT)
     {
-        sText = "Switch: potion on R, target lock on L, skills on ZL and ZR. PlayStation/Xbox: potion on L1, target lock on L2, skills on R1 and R2. The primary skill stays on the confirm button.";
+        sText = "Switch: potion R, lock L. PlayStation/Xbox: potion L1, lock L2, skills R1 and R2.";
     }
     else
     {

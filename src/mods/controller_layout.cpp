@@ -24,6 +24,8 @@
 #include <string.h>
 
 UIText & UI_GetTextFromID(const UIID & id);  // X/Client/UserInterface/UI.cpp
+const char * D3ModControlsLayoutString(int nController, int nButton);  // src/mods/controls.cpp
+extern "C" int d3_controller_scheme(void);  // src/host/window.h
 
 namespace {
 
@@ -69,12 +71,24 @@ const Label kLabels[] = {
     {"l_touchpad", "Console:ControllerLayoutInventory", NULL},
 };
 
-// The game's button (InputButton) each of the PS4 screen's labels stands beside, for the
-// buttons whose action the player can move (src/mods/controls.cpp).
+// The game's button (InputButton) each of the PS4 screen's labels stands beside
+// (src/mods/controls.cpp says what it does). The screen's face buttons are cross, circle,
+// square and triangle. The game's first button (confirm, the primary skill) is the right one
+// in the Switch scheme, as on a Switch pad, and the bottom one in the others
+// (src/host/window.cpp), so cross and circle swap with the scheme.
 int ButtonOf(const char * szControl)
 {
+    const bool bSwitch = d3_controller_scheme() == 0;
+    if (strcmp(szControl, "button1") == 0)
+    {
+        return bSwitch ? 1 : 0;
+    }
+    if (strcmp(szControl, "button2") == 0)
+    {
+        return bSwitch ? 0 : 1;
+    }
     static const struct { const char * control; int button; } kButtons[] = {
-        {"button1", 3}, {"button2", 1}, {"button3", 0}, {"button4", 2},
+        {"button3", 2}, {"button4", 3},
         {"l1", 4}, {"r1", 5}, {"l2", 6}, {"r2", 7}, {"right", 11},
     };
     for (const auto & t : kButtons)
@@ -95,8 +109,7 @@ void SetLabel(const UIID & idRoot, const Label & label)
     {
         return;
     }
-    // What the button does in the player's layout (Mods: Controls), where it can be moved.
-    const char * D3ModControlsLayoutString(int nController, int nButton);  // src/mods/controls.cpp
+    // What the button does in the player's layout (Mods: Controls).
     const int nButton = ButtonOf(label.control);
     const char * szString = nButton >= 0 ? D3ModControlsLayoutString(UI_GetPrimaryUIController(), nButton) : NULL;
     CRefString sText = StringListFetch(szString ? szString : label.string);

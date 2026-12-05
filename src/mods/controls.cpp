@@ -66,17 +66,18 @@ struct ButtonName
     const char * szKey;      // in mods.txt
     const char * szIcon;     // the game's picture, named the Xbox way as its prompts are
     const char * szSwitch, * szXbox, * szPlayStation;
+    const char * szPs4Switch;  // the PS4's pad in the Switch scheme, where 0 is on the right
 };
 const ButtonName kNames[] = {
-    {0, "a", "button1", "A", "A", "Cross"},
-    {1, "b", "button2", "B", "B", "Circle"},
-    {2, "x", "button3", "Y", "X", "Square"},
-    {3, "y", "button4", "X", "Y", "Triangle"},
-    {4, "lb", "l1", "L", "LB", "L1"},
-    {5, "rb", "r1", "R", "RB", "R1"},
-    {6, "lt", "l2", "ZL", "LT", "L2"},
-    {7, "rt", "r2", "ZR", "RT", "R2"},
-    {11, "right", "right", "D-pad right", "D-pad right", "D-pad right"},
+    {0, "a", "button1", "A", "A", "Cross", "Circle"},
+    {1, "b", "button2", "B", "B", "Circle", "Cross"},
+    {2, "x", "button3", "Y", "X", "Square", "Square"},
+    {3, "y", "button4", "X", "Y", "Triangle", "Triangle"},
+    {4, "lb", "l1", "L", "LB", "L1", "L1"},
+    {5, "rb", "r1", "R", "RB", "R1", "R1"},
+    {6, "lt", "l2", "ZL", "LT", "L2", "L2"},
+    {7, "rt", "r2", "ZR", "RT", "R2", "R2"},
+    {11, "right", "right", "D-pad right", "D-pad right", "D-pad right", "D-pad right"},
 };
 
 // The layouts. The Switch's is the game's own (ControllerSchemeDefinition.cpp's defaults).
@@ -248,10 +249,12 @@ void Save(int nPlayer, const int * arButton)
     fprintf(stderr, "controls: player %d = %s\n", nPlayer + 1, szValue);
 }
 
+// The button's name as the prompts show it: by the scheme, and in the Switch scheme from the
+// PS4's data, by the PS4 pad's pictures that data draws.
 const char * SchemeName(const ButtonName & t)
 {
     const int nScheme = d3_controller_scheme();
-    return nScheme == 1 ? t.szXbox : nScheme == 2 ? t.szPlayStation : t.szSwitch;
+    return nScheme == 1 ? t.szXbox : nScheme == 2 ? t.szPlayStation : D3ModNonSwitchData() ? t.szPs4Switch : t.szSwitch;
 }
 
 }  // namespace
@@ -286,6 +289,10 @@ const char * D3ModControlsLayoutString(int nController, int nButton)
         "Console:ControllerLayoutSkill2", "Console:ControllerLayoutSkill3", "Console:ControllerLayoutSkill4",
         "Console:ControllerLayoutSkill5", "Console:ControllerLayoutSkill6",
     };
+    if (nButton == 0)
+    {
+        return "Console:ControllerLayoutSkill1";  // the primary skill, which doesn't move
+    }
     const int * arButton = Buttons(nController);
     for (int a = 0; a < kActions; a++)
     {
@@ -317,7 +324,7 @@ int D3ModControlsButtonCount()
 void D3ModControlsButtonText(int nIndex, CRefString & sText)
 {
     const ButtonName * ptName = NameOf(kButtons[nIndex]);
-    sText.Format("{icon:%s} %s", ptName->szIcon, SchemeName(*ptName));
+    sText.Format("{icon:%s,1.6} %s", ptName->szIcon, SchemeName(*ptName));
 }
 
 int D3ModControlsButtonIndex(int nPlayer, int nAction)
@@ -365,12 +372,20 @@ void D3ModControlsSetLayout(int nPlayer, int nLayout)
     fprintf(stderr, "controls: player %d = %s\n", nPlayer + 1, kLayoutKeys[nLayout]);
 }
 
-// The description of an action's row: which button it starts on in each layout.
+// The description of an action's row: which button it starts on in each layout, each named
+// as on its own pads.
 void D3ModControlsDescription(int nAction, CRefString & sText)
 {
     const ButtonName * ptSwitch = NameOf(kLayoutButtons[LAYOUT_SWITCH][nAction]);
     const ButtonName * ptPs = NameOf(kLayoutButtons[LAYOUT_PLAYSTATION][nAction]);
-    const char * szWhat = nAction >= SKILL2 ? "The skill bar's skill on this button." : "";
-    sText.Format("%s%sSwitch layout: %s. PlayStation/Xbox layout: %s. A button taken from another action gives it this one's.",
-                 szWhat, *szWhat ? " " : "", SchemeName(*ptSwitch), SchemeName(*ptPs));
+    char szPs[32];
+    if (strcmp(ptPs->szPlayStation, ptPs->szXbox) == 0)
+    {
+        snprintf(szPs, sizeof szPs, "%s", ptPs->szXbox);
+    }
+    else
+    {
+        snprintf(szPs, sizeof szPs, "%s/%s", ptPs->szPlayStation, ptPs->szXbox);
+    }
+    sText.Format("Switch layout: %s. PlayStation/Xbox: %s. Taking another action's button swaps the two.", ptSwitch->szSwitch, szPs);
 }
