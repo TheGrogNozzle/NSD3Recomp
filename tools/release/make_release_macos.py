@@ -16,6 +16,7 @@ The release holds no game files and no built game. Inside its one top folder:
     NSD3Recomp.sh           the program RecompLauncher starts (tools/release/NSD3Recomp.sh, the
                             Linux release's): builds the game the first time, then plays
     NSD3Recomp.command      the same, opened in Terminal by a double-click
+    Host Server.command     hosts an online server in Terminal (NSD3Recomp.sh --host, docs/HOSTING.md)
     recomplauncher.json     for RecompLauncher (the same file as the other releases')
     README.txt, LICENSE.txt, THIRD-PARTY.txt, release.txt
     src/recomp/, src/decomp/  both repositories at their commits (git archive)
@@ -93,6 +94,12 @@ COMMAND = """#!/bin/sh
 # Double-clicked in Finder, this opens in Terminal and runs NSD3Recomp.sh: setup the first time,
 # then the game.
 cd "$(dirname "$0")" && exec ./NSD3Recomp.sh "$@"
+"""
+# Double-clicked, this hosts an online server in Terminal (docs/HOSTING.md).
+HOST_COMMAND = """#!/bin/sh
+# Hosts an online server: builds it the first time, asks for its name and passcode, and runs
+# it in this window until Ctrl-C (docs/HOSTING.md).
+cd "$(dirname "$0")" && exec ./NSD3Recomp.sh --host "$@"
 """
 ZIP_DATE = mr.ZIP_DATE
 
@@ -286,7 +293,8 @@ def main():
                     "; ".join(f"{url}/tree/{commit}" for _, url, commit, _ in mp.PS4SHADER_SOURCES)
                     + "; source in the toolchain-source tarball"))
 
-    for program, text in (("NSD3Recomp.sh", (HERE / "NSD3Recomp.sh").read_text()), ("NSD3Recomp.command", COMMAND)):
+    for program, text in (("NSD3Recomp.sh", (HERE / "NSD3Recomp.sh").read_text()), ("NSD3Recomp.command", COMMAND),
+                          ("Host Server.command", HOST_COMMAND)):
         (stage / program).write_text(text)
         (stage / program).chmod(0o755)
     recomp_commit, decomp_commit = head(ROOT), head(args.decomp)

@@ -97,6 +97,16 @@ To turn it off, set the LAN co-op row on the Mods menu's Picture page to off; it
 effect at the next start, and Local Communication then reports that it is unavailable. The details are in
 docs/LAN-COOP.md at https://github.com/loremipsum1077/NSD3Recomp.
 
+Hosting an online server
+------------------------
+Friends can join a game you host over the internet, with a passcode, through a server that
+runs on your computer with no window: start Host Server.bat (double-click it). The first time it
+builds the server (about as long as the game's build) and asks for its name and a passcode.
+It opens its ports on your router by itself where the router allows it (UPnP), and shows the
+address to give your friends. Windows asks whether d3.exe may use the network the first time: allow it. Ctrl-C or closing its window
+stops it. Your friends add the server in the game's Network Settings (Add online server).
+The step-by-step guide is docs/HOSTING.md at https://github.com/loremipsum1077/NSD3Recomp.
+
 Mods
 ----
 In a game, the pause menu's Mods entry (or F8).

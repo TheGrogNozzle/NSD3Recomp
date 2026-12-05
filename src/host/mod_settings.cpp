@@ -332,6 +332,17 @@ void SafeStart()
 const Table & Current()
 {
     const Table * t = g_table.load();
+#ifdef D3_DEDICATED_PROBE
+    // Game initializers ask for mods before the executable validates its
+    // scratch save. The probe neither reads nor changes any settings file.
+    if (!t)
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (!g_table.load())
+            Publish();
+        t = g_table.load();
+    }
+#else
     long long now = NowMs();
     long long checked = g_checked.load();
     if (!t || (now - checked > 1000 && g_checked.compare_exchange_strong(checked, now)))
@@ -356,6 +367,7 @@ const Table & Current()
         }
         t = g_table.load();
     }
+#endif
     return *t;
 }
 
@@ -475,6 +487,7 @@ extern "C" int d3_mod_has(const char * name, const char * item)
 
 extern "C" void d3_mod_set(const char * name, const char * value)
 {
+#ifndef D3_DEDICATED_PROBE
     Current();
     std::lock_guard<std::mutex> lock(g_mutex);
     bool found = false;
@@ -501,6 +514,7 @@ extern "C" void d3_mod_set(const char * name, const char * value)
     WriteFile();
     Publish();
     fprintf(stderr, "mods: %s set to \"%s\"\n", name, value);
+#endif
 }
 
 extern "C" void d3_mod_set_item(const char * name, const char * item, int on)
@@ -546,6 +560,7 @@ extern "C" unsigned d3_mod_generation(void)
 
 extern "C" void d3_mods_started_ok(void)
 {
+#ifndef D3_DEDICATED_PROBE
     Current();
     if (g_startOk.exchange(true))
     {
@@ -555,14 +570,17 @@ extern "C" void d3_mods_started_ok(void)
     WriteAll(Sibling("mods-lastgood.txt"), *g_startText);
     remove(Sibling("mods-starting.txt").c_str());
     fprintf(stderr, "mods: started fine; its settings are kept as the last good ones\n");
+#endif
 }
 
 extern "C" void d3_mods_clean_exit(void)
 {
+#ifndef D3_DEDICATED_PROBE
     if (g_table.load())
     {
         remove(Sibling("mods-starting.txt").c_str());
     }
+#endif
 }
 
 extern "C" int d3_mods_reverted(void)

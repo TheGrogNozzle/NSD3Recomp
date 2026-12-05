@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Batch files keep CRLF: cmd.exe misreads labels in LF-only files.
+*.bat text eol=crlf

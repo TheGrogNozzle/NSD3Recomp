@@ -12,6 +12,9 @@
 // The answer goes back to the game the way the keyboard's did, through the same queued
 // callback (the patched UtilitiesNX64.cpp's D3ModNameEntryDeliver).
 //
+// The same dialog asks for other text too (D3TextPromptShow): the online server's address
+// and passcode (src/mods/online_menu.cpp). A passcode shows as stars.
+//
 // D3_HERO_NAME, D3_HEADLESS, D3_INPUT_SCRIPT and D3_MOUSE_SCRIPT keep the old behaviour
 // (the name is D3_HERO_NAME or "Hero" at once, src/nn/swkbd/), so timed runs do not stop
 // at the dialog.
@@ -75,6 +78,9 @@ struct Prompt {
     std::string text;           // the field's text, kept as it changes
     int maxChars;
     Console::Utilities::StringInputCallback cb;
+    void (*done)(bool accepted, const char * text);   // D3TextPromptShow's, instead of cb
+    bool secret;                // shown as stars; secretText holds what was typed
+    std::string secretText;
 };
 Prompt g;
 
@@ -125,6 +131,11 @@ bool EditExists()
 
 void ReadField()
 {
+    if (g.secret)
+    {
+        g.text = g.secretText;
+        return;
+    }
     if (EditExists())
     {
         CRefString sText(UI_GetEditFromID(g.idEdit).GetText().GetText());
@@ -148,6 +159,16 @@ void Finish(bool accepted)
     if (Trace())
     {
         fprintf(stderr, "name entry: %s \"%s\"\n", accepted ? "accepted" : "cancelled", g.text.c_str());
+    }
+    if (g.done)
+    {
+        void (*done)(bool, const char *) = g.done;
+        const std::string text = accepted ? g.text : std::string();
+        g.done = NULL;
+        g.secretText.assign(g.secretText.size(), '\0');
+        g.secretText.clear();
+        done(accepted, text.c_str());
+        return;
     }
     Console::Utilities::D3ModNameEntryDeliver(g.cb, accepted ? TRUE : FALSE, accepted ? g.text.c_str() : "");
 }
@@ -206,6 +227,8 @@ BOOL D3ModNameEntryShow(int32 nUserIndex, LPCSTR szDefaultText, LPCSTR szDialogT
     {
         return FALSE;
     }
+    g.done = NULL;
+    g.secret = false;
     NotificationCreationParams tParams;
     tParams.nControllerIndex = nUserIndex;
     tParams.uszTitle = szDialogTitle;
@@ -235,6 +258,29 @@ BOOL D3ModNameEntryShow(int32 nUserIndex, LPCSTR szDefaultText, LPCSTR szDialogT
 }
 
 }}  // namespace Console::Utilities
+
+// Asks for text in the same dialog; done gets the answer (accepted, and the text) once the
+// player answers. secret: shown as stars. False when a dialog of this kind is already up.
+bool D3TextPromptShow(int32 nUserIndex, const char * szTitle, const char * szMessage, const char * szInitial, int nMaxChars,
+                      bool bSecret, void (*done)(bool accepted, const char * text))
+{
+    if (g.open)
+    {
+        return false;
+    }
+    g.done = done;
+    g.secret = bSecret;
+    g.secretText.clear();
+    Console::Utilities::StringInputCallback none;
+    Console::Utilities::D3ModNameEntryShow(nUserIndex, bSecret ? "" : szInitial, szTitle, szMessage, (uint32)nMaxChars, none);
+    // D3ModNameEntryShow cleared these for the game's own requests; set them again.
+    g.done = done;
+    g.secret = bSecret;
+    return g.open;
+}
+
+// Another mod's work while a console dialog is up (online_menu.cpp sets it).
+void (*g_d3ModalUpdateHook)() = NULL;
 
 // Called by ConsoleModalNotificationManager::CreateModalNotification (patched) once the
 // dialog's texts are set and before its frame is fitted to the content: adds the text
@@ -283,6 +329,10 @@ void D3ModNameEntryDecorate(ModalNotificationId id, UIStackPanel & tContent, UIT
 // Called every frame the console dialog is up (ConsoleModalNotification_OnUpdate, patched).
 void D3ModNameEntryUpdate()
 {
+    if (g_d3ModalUpdateHook)
+    {
+        g_d3ModalUpdateHook();
+    }
     if (!g.open)
     {
         return;
@@ -311,6 +361,49 @@ void D3ModNameEntryUpdate()
         if (!fField && events[i].key != D3_TEXT_RETURN && events[i].key != D3_TEXT_ESCAPE)
         {
             continue;
+        }
+        if (g.secret)
+        {
+            // Stars in the field, the text kept here; only typing, Backspace, Return and Escape.
+            if (events[i].key == D3_TEXT_CHARACTERS)
+            {
+                for (const unsigned char * p = (const unsigned char *)events[i].utf8; *p;)
+                {
+                    int n = *p < 0x80 ? 1 : *p < 0xe0 ? 2 : *p < 0xf0 ? 3 : 4;
+                    if ((int)g.secretText.size() + n <= g.maxChars)
+                    {
+                        for (int k = 0; k < n && p[k]; k++)
+                        {
+                            g.secretText += (char)p[k];
+                        }
+                        SendText("*");
+                    }
+                    for (int k = 0; k < n && *p; k++)
+                    {
+                        p++;
+                    }
+                }
+                continue;
+            }
+            if (events[i].key == D3_TEXT_BACKSPACE)
+            {
+                if (!g.secretText.empty())
+                {
+                    size_t at = g.secretText.size() - 1;
+                    while (at > 0 && ((unsigned char)g.secretText[at] & 0xc0) == 0x80)
+                    {
+                        at--;
+                    }
+                    g.secretText.erase(at);
+                    SendKey(KEY_END);
+                    SendKey(KEY_BACK);
+                }
+                continue;
+            }
+            if (events[i].key != D3_TEXT_RETURN && events[i].key != D3_TEXT_ESCAPE)
+            {
+                continue;
+            }
         }
         switch (events[i].key)
         {

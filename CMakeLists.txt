@@ -87,6 +87,14 @@ if(ANDROID)
 endif()
 
 option(D3_NO_SWITCH "Build offline from desktop v1 inputs, without the Switch executable or RomFS" OFF)
+option(D3_DEDICATED_PROBE "Build only the private, no-network dedicated simulation probe" OFF)
+if(D3_DEDICATED_PROBE AND (NOT D3_NO_SWITCH OR WIN32))
+    message(FATAL_ERROR "The dedicated probe requires a POSIX PS4-backed desktop build (D3_NO_SWITCH=ON)")
+endif()
+option(D3_HEADLESS_HOST "Build a headless LAN host: no window or sound, hosts Local Communication and enters the game by itself" OFF)
+if(D3_HEADLESS_HOST AND D3_DEDICATED_PROBE)
+    message(FATAL_ERROR "D3_HEADLESS_HOST and D3_DEDICATED_PROBE are separate builds")
+endif()
 option(D3_PCM_BANKS "Do not use executable-derived FMOD Vorbis setups; use PCM banks" OFF)
 include(cmake/Decomp.cmake)
 # This branch builds game version 2.7.7 (the decomp's dev branch); the 2.6.2 branches of
@@ -129,7 +137,12 @@ if(NOT APPLE OR D3_MAC_VULKAN)
     find_path(D3_VULKAN_INCLUDE vulkan/vulkan.h HINTS ${_vk_headers}
         DOC "Folder holding vulkan/vulkan.h (Vulkan-Headers, the Vulkan SDK, or libvulkan-dev)")
 endif()
-if(APPLE AND NOT D3_MAC_VULKAN)
+if(D3_DEDICATED_PROBE)
+    list(APPEND D3_PLATFORM_SOURCES src/gfx/headless/nvn_headless.cpp src/host/dedicated_probe.cpp)
+elseif(D3_HEADLESS_HOST)
+    message(STATUS "Renderer: none (headless LAN host)")
+    list(APPEND D3_PLATFORM_SOURCES src/gfx/headless/nvn_headless.cpp)
+elseif(APPLE AND NOT D3_MAC_VULKAN)
     list(APPEND D3_PLATFORM_SOURCES src/gfx/metal/nvn_metal.mm)
 elseif(D3_VULKAN_INCLUDE)
     message(STATUS "Renderer: Vulkan (headers in ${D3_VULKAN_INCLUDE})")
@@ -199,11 +212,14 @@ if(D3_BC_DECODE AND D3_VULKAN_INCLUDE)
     target_compile_definitions(d3_platform PRIVATE D3_BC_DECODE)
 endif()
 target_include_directories(d3_platform PRIVATE src)
-if((NOT APPLE OR D3_MAC_VULKAN) AND D3_VULKAN_INCLUDE)
+if(NOT D3_DEDICATED_PROBE AND NOT D3_HEADLESS_HOST AND (NOT APPLE OR D3_MAC_VULKAN) AND D3_VULKAN_INCLUDE)
     target_include_directories(d3_platform PRIVATE "${D3_VULKAN_INCLUDE}")
     target_compile_definitions(d3_platform PRIVATE D3_VULKAN)
 endif()
 target_link_libraries(d3_platform PRIVATE SDL2::SDL2)
+if(D3_DEDICATED_PROBE)
+    target_compile_definitions(d3_platform PRIVATE D3_DEDICATED_PROBE=1)
+endif()
 set_source_files_properties(src/gfx/metal/nvn_metal.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 # Where saves go until milestone 7 settles it. Ignored by git.
 set(D3_SAVE_DIR "${_default_save_dir}" CACHE PATH "Folder for save data")
@@ -293,6 +309,11 @@ set(D3_MOD_VSYNC "" CACHE STRING "Mod: vsync; 1 to turn on, empty for off")
 #   TextureDetail  textures use a sharper mip level (a bias of -0.5);
 #   Sharpen        a sharpening filter on the finished picture.
 # The first two apply at the next start, Sharpen at once.
+
+if(D3_DEDICATED_PROBE)
+    # No LAN, even if the normal default or the build cache enables it.
+    set(D3_MOD_LAN "")
+endif()
 
 # The mods' settings start from the D3_MOD_* options' values (src/host/mod_settings.cpp);
 # the game's Mods menu changes them from there, in <save>/mods.txt.
@@ -466,6 +487,12 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
         add_executable(d3 ${_d3_parts})
     endif()
     target_compile_definitions(d3 PRIVATE D3_DEFAULT_GAME_DIR="${D3_GAME_DIR}" D3_WITH_GAME)
+    if(D3_DEDICATED_PROBE)
+        target_compile_definitions(d3 PRIVATE D3_DEDICATED_PROBE=1)
+    endif()
+    if(D3_HEADLESS_HOST)
+        target_compile_definitions(d3 PRIVATE D3_HEADLESS_HOST=1)
+    endif()
     if(D3_NO_SWITCH)
         target_compile_definitions(d3 PRIVATE D3_NO_SWITCH=1 D3_DEFAULT_SAVE_DIR="${D3_SAVE_DIR}"
             D3_DEFAULT_SNO_DIR="${D3_DESKTOP_PACK_DIR}")
@@ -492,6 +519,11 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
         target_link_options(d3 PRIVATE -Wl,--error-limit=0)
         add_custom_command(TARGET d3 POST_BUILD
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_FILE:SDL2::SDL2> $<TARGET_FILE_DIR:d3>)
+        if(D3_HEADLESS_HOST)
+            # A console program, so Ctrl-C and closing its window reach it (and it closes the
+            # router's ports first). Last on the line, after SDL2's -mwindows.
+            target_link_libraries(d3 PRIVATE -Wl,--subsystem,console)
+        endif()
     elseif(APPLE)
         target_link_options(d3 PRIVATE -nostdlib++ "-Wl,-exported_symbol,_main")
         target_link_libraries(d3 PRIVATE SDL2::SDL2 "-framework Metal" "-framework QuartzCore" "-framework Foundation" "-framework AppKit"

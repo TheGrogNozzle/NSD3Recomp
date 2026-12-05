@@ -96,9 +96,19 @@ function(d3_apply_patches)
         set(_patched "${CMAKE_BINARY_DIR}/generated/mods/${relative}")
         string(MAKE_C_IDENTIFIER "${relative}" _key)
         get_property(_replacements GLOBAL PROPERTY "D3_PATCH_${_key}")
+        # The replacements go to patch_source.py in a file, one argument a line, not on the
+        # command line: Windows' cmd.exe cannot quote source text with quotes and brackets
+        # in it, and long patches would pass its command-line limit.
+        set(_args "${_patched}.args")
+        set(_lines "")
+        foreach(_arg IN LISTS _replacements)
+            string(REPLACE "\n" "@D3_PATCH_NEWLINE@" _arg "${_arg}")
+            string(APPEND _lines "${_arg}\n")
+        endforeach()
+        file(GENERATE OUTPUT "${_args}" CONTENT "${_lines}")
         add_custom_command(OUTPUT "${_patched}"
-            COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/patch_source.py" "${_original}" "${_patched}" ${_replacements}
-            DEPENDS "${_original}" "${PROJECT_SOURCE_DIR}/tools/patch_source.py"
+            COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/tools/patch_source.py" "${_original}" "${_patched}" --args-file "${_args}"
+            DEPENDS "${_original}" "${PROJECT_SOURCE_DIR}/tools/patch_source.py" "${_args}"
             COMMENT "Mod: patching a copy of ${relative}" VERBATIM)
         list(FIND D3_DECOMP_SOURCES "${_original}" _at)
         list(REMOVE_AT D3_DECOMP_SOURCES ${_at})
@@ -109,6 +119,235 @@ function(d3_apply_patches)
     endforeach()
     set(D3_DECOMP_SOURCES "${D3_DECOMP_SOURCES}" PARENT_SCOPE)
 endfunction()
+
+# The headless LAN host (D3_HEADLESS_HOST): nobody presses anything, so the start screen
+# signs in by itself and the main menu switches to Local Communication, then continues into
+# the game once local wireless is up. Guests join it through the normal LAN play menus.
+if(D3_HEADLESS_HOST)
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleStartScreen.cpp" [=[void OnUpdate(
+    const UIID &)
+{]=] [=[void OnUpdate(
+    const UIID & d3HostId)
+{
+    if (!s_bSigningIn && !::Console::Screens::IsScreenTransitioning() &&
+        !::Console::Screens::GetModalNotificationManager().IsNotificationShowing())
+    {
+        OnButtonPress(d3HostId, 0);
+    }]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp" [=[    UpdateQuestPrefetch();
+]=] [=[    UpdateQuestPrefetch();
+    {
+        // Headless host: Local Communication first, then Continue once it is running.
+        static int s_nHostStep = 0;
+        static int s_nHostWait = 0;
+        if (!::Console::Screens::IsModalDialogVisible() && !::Console::Screens::IsScreenTransitioning())
+        {
+            if (s_nHostStep == 0)
+            {
+                fputs("server: switching to Local Communication\n", stderr);
+                ::Console::Online::PartySwitchOnlineState((::Console::Online::PartyOnlineState)1);
+                s_nHostStep = 1;
+            }
+            else if (s_nHostStep == 1 && ::Console::Online::GetNetworkMode() == ::Console::Online::NET_ADHOC &&
+                     ++s_nHostWait > 120)
+            {
+                fputs("server: entering the game\n", stderr);
+                s_nHostStep = 2;
+                OnStartOrContinue(FALSE, FALSE);
+            }
+        }
+    }
+]=])
+endif()
+
+if(D3_HEADLESS_HOST)
+    # Nobody answers the offer to get a missing language's files, and while it is up the start
+    # screen signs in again and again: a server never makes it (seen on Windows with a PS4 copy
+    # holding English only).
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    bool bPrompt = false;
+    XLocale eXLocale]=] [=[    if (getenv("D3_HEADLESS"))
+    {
+        return false;
+    }
+    bool bPrompt = false;
+    XLocale eXLocale]=])
+    # A save folder whose profile never accepted the licence agreement would show it, and the
+    # start screen would sign in again forever: the server stops and says why instead (it does
+    # not accept it for anyone). Host Server copies the player's own saves, which have.
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleEULA.cpp" [=[#include "../../../Common/SNO/SNOName.h"
+]=] [=[#include <stdio.h>
+#include <stdlib.h>
+#include "../../../Common/SNO/SNOName.h"
+]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleEULA.cpp" [=[    return nAccepted != 0;]=]
+        [=[    if (nAccepted != 0 && getenv("D3_HEADLESS"))
+    {
+        fputs("server: this save folder's profile has not accepted the game's licence agreement; play the "
+              "game once with it (Host Server copies your own saves), then start the server again\n", stderr);
+        fflush(stderr);
+        exit(1);
+    }
+    return nAccepted != 0;]=])
+    # D3_SERVER_NO_HERO=1 (experimental): when the party's host starts the game, start only its
+    # server, networked, as Blizzard's game servers ran (GAME_PARTS_BATTLENET_NETWORK), instead
+    # of a client and server for the host's hero. Guests still reach it through the host's
+    # party connections (XServerSocket takes them from GameGetServerPendingConnection).
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    tParams.nGameParts = bIsHost ? GAME_PARTS_CLIENT_SERVER_NETWORK : GAME_PARTS_CLIENT_NETWORK;]=]
+        [=[    tParams.nGameParts = bIsHost ? GAME_PARTS_CLIENT_SERVER_NETWORK : GAME_PARTS_CLIENT_NETWORK;
+    if (bIsHost && getenv("D3_SERVER_NO_HERO"))
+    {
+        fputs("server: starting the game as a server only, with no hero\n", stderr);
+        tParams.nGameParts = GAME_PARTS_BATTLENET_NETWORK;
+    }]=])
+    # Blizzard's servers made each game when Battle.net asked; here the one game starts at once,
+    # with no players yet, and is kept while it has none.
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER || tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK ||
+        tParams.nGameParts == GAME_PARTS_HIDDEN_SERVER) {]=] [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER || tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK ||
+        tParams.nGameParts == GAME_PARTS_HIDDEN_SERVER || tParams.nGameParts == GAME_PARTS_BATTLENET_NETWORK) {]=])
+    d3_patch_source("X/Server/SGame.cpp"
+        --replace "        sSGameCleanupGamesWithoutPlayers()$<SEMICOLON>"
+                  "        if (!getenv(\"D3_SERVER_NO_HERO\")) sSGameCleanupGamesWithoutPlayers()$<SEMICOLON>")
+    # Where a guest's game connection goes (server: lines in the log).
+    d3_patch_source_lines("X/Client/Console/ConsoleGameConnection.cpp" [=[        stServerIncomingConnectionQueue.enqueue(ptGameConnection);]=]
+        [=[        stServerIncomingConnectionQueue.enqueue(ptGameConnection);
+        fputs("server: a player's game connection is waiting\n", stderr);]=])
+    d3_patch_source_lines("X/Server/Network/XServerSocket.cpp" [=[        tServerSocket.ptConnection = ptConnection;]=]
+        [=[        tServerSocket.ptConnection = ptConnection;
+        fputs("server: the game server took a player's connection\n", stderr);]=])
+    d3_patch_source_lines("X/Server/Network/XServerSocket.cpp" [=[    sgtAppGlobals.ptXServerAppGlobals->bListening = TRUE;]=]
+        [=[    sgtAppGlobals.ptXServerAppGlobals->bListening = TRUE;
+    fputs("server: the game server is listening\n", stderr);]=])
+    d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp" [=[            JoinConsoleGameMessage * ptJoinGameMsg = (JoinConsoleGameMessage *)pMessage;
+]=] [=[            JoinConsoleGameMessage * ptJoinGameMsg = (JoinConsoleGameMessage *)pMessage;
+            fprintf(stderr, "server: a player asks to join (%d in the game)\n", (int)PlayersGetCount());
+]=])
+    d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp" [=[    SGameID idSGame = AppServerGetFirstGame();
+
+    if (nErrorCode != 0 ||]=] [=[    SGameID idSGame = AppServerGetFirstGame();
+    fprintf(stderr, "server: player resolved (error %d, game %d)\n", (int)nErrorCode, (int)idSGame);
+
+    if (nErrorCode != 0 ||]=])
+    d3_patch_source_lines("X/Server/Network/ServerMessageReceive.cpp" [=[        tQuitMessage.eReason = QUIT_REASON_JOIN_FAILED;
+        ServerSendOutOfGameMessage(idServerSocket, &tQuitMessage, SMSG_QUIT, sizeof(tQuitMessage));
+
+        XServerSocketDisconnect(idServerSocket, SDR_JOIN_FAILED);
+        return;
+    }]=] [=[        tQuitMessage.eReason = QUIT_REASON_JOIN_FAILED;
+        ServerSendOutOfGameMessage(idServerSocket, &tQuitMessage, SMSG_QUIT, sizeof(tQuitMessage));
+        fputs("server: the join failed\n", stderr);
+
+        XServerSocketDisconnect(idServerSocket, SDR_JOIN_FAILED);
+        return;
+    }
+    fputs("server: the player was added to the game\n", stderr);]=])
+    d3_patch_source_lines("X/Server/SGame.cpp" [=[        OnlineService::PlayerResolveData & tResolvedPlayer = tPendingPlayers[i];
+
+        if (tResolvedPlayer.uJoinFlags & (1 << OnlineService::PLAYER_JOIN_CONNECTED_BIT))]=] [=[        OnlineService::PlayerResolveData & tResolvedPlayer = tPendingPlayers[i];
+        {
+            static uint32 s_uLastFlags = 0xffffffff;
+            if (s_uLastFlags != tResolvedPlayer.uJoinFlags)
+            {
+                s_uLastFlags = tResolvedPlayer.uJoinFlags;
+                fprintf(stderr, "server: pending player flags %#x primary %d exploitable %d creator %llx this %llx creator-joined %d\n",
+                    (unsigned)tResolvedPlayer.uJoinFlags, (int)tResolvedPlayer.bIsPrimary, (int)SQuestStateIsExploitable(),
+                    (unsigned long long)SGameGlobalsGet().uHeroIdCreator,
+                    (unsigned long long)tResolvedPlayer.tHeroDefinition.digest().hero_id().id_low(),
+                    (int)((SGameGlobalsGet().dwFlags & (1 << SGAMEGLOBALS_GAME_CREATOR_JOINED_BIT)) != 0));
+            }
+        }
+
+        if (tResolvedPlayer.uJoinFlags & (1 << OnlineService::PLAYER_JOIN_CONNECTED_BIT))]=])
+    d3_patch_source_lines("X/Server/SGame.cpp" [=[    PlayerWarpReason)
+
+{
+    BOOL bInitiateTesting = FALSE;]=] [=[    PlayerWarpReason)
+
+{
+    fprintf(stderr, "server: the starting world is created (%d)\n", (int)idSWorld);
+    BOOL bInitiateTesting = FALSE;]=])
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK) {
+
+        SNetworkStart();]=] [=[    if (tParams.nGameParts == GAME_PARTS_CLIENT_SERVER_NETWORK || tParams.nGameParts == GAME_PARTS_BATTLENET_NETWORK) {
+
+        SNetworkStart();]=])
+    # The client's frame drives Prefetch::Update, which finishes the server's SNO loads too; with
+    # no client nothing ran it and the starting world waited for its files forever.
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    SNOFilesUpdate();]=] [=[    SNOFilesUpdate();
+    if (getenv("D3_SERVER_NO_HERO"))
+        Prefetch::Update(FALSE);]=])
+    # With nothing drawn there is no vsync to wait on, so the main loop ran one core flat out.
+    # Hold it to 60 updates a second (the game servers' own loop has its own limit).
+    d3_patch_source_lines("X/Common/Game.cpp" [=[    uint32 dwMinFrameMs = sgtAppGlobals.dwMinFrameMs;]=]
+        [=[    uint32 dwMinFrameMs = sgtAppGlobals.dwMinFrameMs;
+    if (dwMinFrameMs == 0)
+        dwMinFrameMs = 16;]=])
+    # A server with no hero leaves the party once its game has started, so its save hero does
+    # not take one of the four places. The party and its connections stay with this copy.
+    d3_patch_source_lines("X/Client/Console/ConsoleParty.cpp" [=[        StartGameForPeer(NULL);]=]
+        [=[        StartGameForPeer(NULL);
+        if (getenv("D3_SERVER_NO_HERO"))
+        {
+            for (int32 i = GetFirstLocalPlayerIndex(); i != -1; i = GetFirstLocalPlayerIndex())
+                RemovePlayer(i);
+            fprintf(stderr, "server: the server's own hero left the party (%d players)\n", (int)m_uNumPlayers);
+        }]=])
+    # Players' lists of nearby games skip a party with no players, so while nobody has joined the
+    # server lists one entry under its own name. It is only shown; it holds no place in the party.
+    d3_patch_source_lines("X/Client/Console/ConsoleParty.cpp" [=[    tGameInfo.m_uNumPlayers = 0;]=]
+        [=[    tGameInfo.m_uNumPlayers = 0;
+    if (getenv("D3_SERVER_NO_HERO") && m_uNumPlayers == 0)
+    {
+        const char * szServerName = getenv("D3_PLAYER_NAME");
+        GameInfo::Player & tServerEntry = tGameInfo.m_tPlayers[tGameInfo.m_uNumPlayers++];
+        Blizzard::String::Copy(tServerEntry.m_tUserPresence.m_szName, szServerName ? szServerName : "Server",
+                               sizeof(tServerEntry.m_tUserPresence.m_szName));
+    }]=])
+endif()
+
+# This deliberately runs the existing hidden simulation role, not a networked game.
+# Its fresh run has no host hero and never starts the LAN or Battle.net paths.
+if(D3_DEDICATED_PROBE)
+    d3_patch_source_lines("X/Common/Shell/MainNX64.cpp" [=[        if (AppIsBlizzardServer())
+        {
+            GameStartServer();
+        }]=] [=[        if (true)
+        {
+            void D3ProbeStartGame();
+            D3ProbeStartGame();
+        }]=])
+    d3_patch_source_lines("X/Common/Shell/MainNX64.cpp" [=[        AppIdle();
+    }]=] [=[        AppIdle();
+        extern int d3_probe_poll();
+        if (d3_probe_poll() >= 0)
+            SHELL_APP_STATE_SET(APPSTATE_FINISHED);
+    }]=])
+    d3_patch_source_lines("X/Common/Game.cpp" [=[void GameStartServer()
+{]=] [=[void D3ProbeStartGame()
+{
+    GameParams params;
+    GameParamsSetDefault(params, GT_DIABLO3);
+    params.bValid = TRUE;
+    params.bResumeFromSave = FALSE;
+    params.snoInitialWorld = GlobalSNOGet(cgeGlobalSnoDefaultStartWorld);
+    params.dwSeed = GameParamsGetGameSeed();
+    params.eMode = GAMEMODE_PLAYING;
+    params.nGameParts = GAME_PARTS_HIDDEN_SERVER;
+    params.dwInitialUpdateCount = INITIAL_UPDATE_COUNT_DEFAULT;
+    params.dwMaxGameTime = (uint32)-1;
+    strcpy(params.szGameName, "DedicatedProbe");
+    GameQueueGameStart(params);
+}
+
+void GameStartServer()
+{]=])
+    d3_patch_source("X/Server/SGame.cpp"
+        --replace "if (GameGetParts() != GAME_PARTS_HIDDEN_SERVER && !(tParams.dwCreationFlags"
+                  "if (!(tParams.dwCreationFlags"
+        --replace "    sSGameProcessPendingPlayers()$<SEMICOLON>@D3_PATCH_NEWLINE@}@D3_PATCH_NEWLINE@#include"
+                  "    sSGameProcessPendingPlayers()$<SEMICOLON>@D3_PATCH_NEWLINE@    extern void d3_probe_world(int)$<SEMICOLON>@D3_PATCH_NEWLINE@    d3_probe_world(idSWorld != SWORLDID_INVALID)$<SEMICOLON>@D3_PATCH_NEWLINE@}@D3_PATCH_NEWLINE@#include"
+        --replace "        tGCD.dwServerTime++$<SEMICOLON>"
+                  "        tGCD.dwServerTime++$<SEMICOLON>@D3_PATCH_NEWLINE@        extern void d3_probe_tick(unsigned int, int)$<SEMICOLON>@D3_PATCH_NEWLINE@        d3_probe_tick(tGCD.dwServerTime, PlayerGetFirstAll() != NULL)$<SEMICOLON>")
+endif()
 
 # Host adaptations for the PS4-backed desktop profile. Keep the console decomp
 # unchanged; its original auth, achievement and save paths still build normally.
@@ -577,6 +816,41 @@ if(D3_MOD_NAME_ENTRY)
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/name_entry.cpp")
 endif()
 
+# D3_MOD_ONLINE_MENU (on unless set OFF; needs D3_MOD_NAME_ENTRY): Network Settings lists
+# the online servers this copy knows, "Add online server", "Remove an online server" and
+# Local Communication, in place of Blizzard's Online (src/mods/online_menu.cpp,
+# docs/ONLINE.md). Adding asks for the address and the passcode; the game checks them with
+# the server, keeps them in servers.txt in the save folder, and switches to Local
+# Communication, which then lists that server's game.
+option(D3_MOD_ONLINE_MENU "Mod: pick online servers in Network Settings" ON)
+if(D3_MOD_ONLINE_MENU AND NOT D3_MOD_NAME_ENTRY)
+    message(STATUS "Mod: online servers menu is off (it needs D3_MOD_NAME_ENTRY)")
+elseif(D3_MOD_ONLINE_MENU)
+    message(STATUS "Mod: online servers in Network Settings")
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleNetworkOptionsNX64.cpp"
+        --replace "namespace UINetworkOptions {"
+                  "void D3OnlineMenuOpen()$<SEMICOLON> int D3OnlineMenuItemCount()$<SEMICOLON> int D3OnlineMenuIconKind(int)$<SEMICOLON> void D3OnlineMenuLabel(int, CRefString &)$<SEMICOLON> int D3OnlineMenuSelectedIndex(int)$<SEMICOLON> int D3OnlineMenuState(int)$<SEMICOLON> bool D3OnlineMenuAccept(int32, int)$<SEMICOLON> void D3OnlineMenuStart()$<SEMICOLON> namespace Console { namespace Online { void RefreshAdHocList()$<SEMICOLON> } }@D3_PATCH_NEWLINE@namespace UINetworkOptions {"
+        --replace "        return NetworkState_Num$<SEMICOLON>"
+                  "        return D3OnlineMenuItemCount()$<SEMICOLON>"
+        --replace "        switch ( nIndex )"
+                  "        switch ( D3OnlineMenuIconKind( nIndex ) )"
+        --replace "        CRefString sLabel( CRefString().Format( \"%s %s\", sIcon.str(), sText.str() ) )$<SEMICOLON>"
+                  "        D3OnlineMenuLabel( nIndex, sText )$<SEMICOLON> CRefString sLabel( CRefString().Format( \"%s %s\", sIcon.str(), sText.str() ) )$<SEMICOLON>"
+        --replace "    sgtNetworkOptionsData.nOpeningControllerIndex = nControllerIndex$<SEMICOLON>"
+                  "    D3OnlineMenuOpen()$<SEMICOLON> sgtNetworkOptionsData.nOpeningControllerIndex = nControllerIndex$<SEMICOLON>"
+        --replace "    tListBox.SetSelectedIndex( nSelectedIndex )$<SEMICOLON>"
+                  "    tListBox.SetSelectedIndex( D3OnlineMenuSelectedIndex( eState == ::Console::Online::PARTY_ADHOC ) )$<SEMICOLON>"
+        --replace "    if ( tListBox.GetSelectedIndex() != -1 && ::Console::Online::PartyIsInParty() )"
+                  "    if ( D3OnlineMenuAccept( nControllerIndex, tListBox.GetSelectedIndex() ) ) { SoundManager::PlaySound( GlobalSNOGet( GLOBALSNO_SOUND_SELECT_GENERIC ), cgtPSODefaults )$<SEMICOLON> CloseNetworkOptions()$<SEMICOLON> D3OnlineMenuStart()$<SEMICOLON> return$<SEMICOLON> }@D3_PATCH_NEWLINE@    if ( tListBox.GetSelectedIndex() != -1 && ::Console::Online::PartyIsInParty() )"
+        --replace "        const ::Console::Online::PartyOnlineState eNewState = tListBox.GetSelectedIndex()$<SEMICOLON>"
+                  "        const ::Console::Online::PartyOnlineState eNewState = D3OnlineMenuState( tListBox.GetSelectedIndex() )$<SEMICOLON>"
+        --replace "        if ( ( eNewState == ::Console::Online::PARTY_ADHOC ) == bWasLocal )"
+                  "        if ( ( eNewState == ::Console::Online::PARTY_ADHOC ) == bWasLocal && ( ::Console::Online::RefreshAdHocList(), TRUE ) )"
+        --replace "}  // namespace UINetworkOptions"
+                  "}  // namespace UINetworkOptions@D3_PATCH_NEWLINE@// Local Communication, which now asks the server chosen (src/mods/online_menu.cpp).@D3_PATCH_NEWLINE@void D3OnlineUseLocalCommunication() { if ( ::Console::Online::PartyGetOnlineState() == ::Console::Online::PARTY_ADHOC ) { ::Console::Online::RefreshAdHocList()$<SEMICOLON> } else { ::Console::Online::PartySwitchOnlineState( ::Console::Online::PARTY_ADHOC )$<SEMICOLON> } if ( GameIsStartUp() ) { UIMainMenu::Console::RefreshMainMenu( FALSE )$<SEMICOLON> } UIPartyDisplay::Console::RefreshPartyDisplay()$<SEMICOLON> UIPartyDisplay::Console::RefreshFriendsDisplay()$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/online_menu.cpp")
+endif()
+
 
 # D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (setting controller_icons, at the
 # next start; Auto unless set empty) picks the controller scheme and shows Xbox or
@@ -794,9 +1068,11 @@ if(TRUE)
                   "    tBuffStartData.bFailsIfImmobilizeImmune = FALSE$<SEMICOLON> if (snoBuff == SNO_NONE) return$<SEMICOLON>"
         --replace "    tBuffStartData.pOnGetHitEffect = sEnrageBuffUpdateDOT$<SEMICOLON>"
                   "    tBuffStartData.pOnGetHitEffect = sEnrageBuffUpdateDOT$<SEMICOLON> if (snoBuff == SNO_NONE) return$<SEMICOLON>")
-    d3_patch_source("X/Common/Shell/MainNX64.cpp"
-        --replace "    if (gtCmdLineParams.eTestType != TESTTYPE_NONE)"
-                  "    { void D3ModDevStartup(CmdLineParams &)$<SEMICOLON> D3ModDevStartup(gtCmdLineParams)$<SEMICOLON> } if (gtCmdLineParams.eTestType != TESTTYPE_NONE)")
+    if(NOT D3_DEDICATED_PROBE)
+        d3_patch_source("X/Common/Shell/MainNX64.cpp"
+            --replace "    if (gtCmdLineParams.eTestType != TESTTYPE_NONE)"
+                      "    { void D3ModDevStartup(CmdLineParams &)$<SEMICOLON> D3ModDevStartup(gtCmdLineParams)$<SEMICOLON> } if (gtCmdLineParams.eTestType != TESTTYPE_NONE)")
+    endif()
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dev.cpp")
 endif()
 

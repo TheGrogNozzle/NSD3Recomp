@@ -5,6 +5,9 @@
 #include <cstring>
 #include <filesystem>
 #include "startup.h"
+#ifdef D3_DEDICATED_PROBE
+#include "dedicated_probe.h"
+#endif
 #ifdef __ANDROID__
 // SDL's Java activity loads libmain.so and calls SDL_main, which this makes of main.
 #include <SDL_main.h>
@@ -13,6 +16,16 @@ extern "C" int d3_android_prepare(void);   // src/host/android.cpp
 #ifdef D3_NO_SWITCH
 #include <fstream>
 #include <string>
+#endif
+#ifdef D3_HEADLESS_HOST
+#include <fcntl.h>
+#include <string>
+#include <thread>
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
 #endif
 
 namespace fs = std::filesystem;
@@ -106,6 +119,78 @@ static bool prepare_desktop_save()
 }
 #endif
 
+#ifdef D3_HEADLESS_HOST
+// setenv for every system: Windows has _putenv_s. With overwrite 0, a value already set wins.
+static void sSetEnv(const char * name, const char * value, bool overwrite)
+{
+    if (!overwrite && std::getenv(name))
+        return;
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+// D3_SERVER_LOG=<file> (Host Server sets it): everything the server prints goes to that file,
+// and only the lines its owner needs (ldn:, server:, online:) to the console. Done here, with a
+// pipe, so that Host Server needs nothing running beside the server to show them.
+static void sServerLog()
+{
+    const char * path = std::getenv("D3_SERVER_LOG");
+    if (!path || !*path)
+        return;
+    FILE * file = std::fopen(path, "ab");
+    if (!file)
+        return;
+    int pipeEnds[2];
+#ifdef _WIN32
+    if (_pipe(pipeEnds, 1 << 16, _O_BINARY) != 0)
+#else
+    if (pipe(pipeEnds) != 0)
+#endif
+    {
+        std::fclose(file);
+        return;
+    }
+    std::fflush(stdout);
+    std::fflush(stderr);
+    const int console = dup(fileno(stderr));
+    dup2(pipeEnds[1], fileno(stderr));
+    dup2(pipeEnds[1], fileno(stdout));
+    close(pipeEnds[1]);
+    std::setvbuf(stderr, nullptr, _IONBF, 0);
+    std::setvbuf(stdout, nullptr, _IOLBF, 1 << 12);
+    const int input = pipeEnds[0];
+    std::thread([input, console, file]() {
+        std::string line;
+        char buffer[4096];
+        for (;;)
+        {
+            const int n = static_cast<int>(read(input, buffer, sizeof(buffer)));
+            if (n <= 0)
+                break;
+            std::fwrite(buffer, 1, static_cast<size_t>(n), file);
+            std::fflush(file);
+            for (int i = 0; i < n; i++)
+            {
+                line += buffer[i];
+                if (buffer[i] != '\n')
+                    continue;
+                if (line.compare(0, 4, "ldn:") == 0 || line.compare(0, 7, "server:") == 0 ||
+                    line.compare(0, 7, "online:") == 0)
+                {
+                    if (write(console, line.data(), static_cast<unsigned>(line.size())) < 0)
+                    {
+                    }
+                }
+                line.clear();
+            }
+        }
+    }).detach();
+}
+#endif
+
 int main(int argc, char ** argv)
 {
 #ifdef __ANDROID__
@@ -114,7 +199,25 @@ int main(int argc, char ** argv)
     if (!d3_android_prepare())
         return 0;
 #endif
-#ifdef D3_WITH_GAME
+#ifdef D3_DEDICATED_PROBE
+    if (!d3_probe_prepare(argc, argv))
+        return 2;
+    argc = 1; // The probe switch belongs to the host, not the console command line.
+#endif
+#ifdef D3_HEADLESS_HOST
+    // A LAN host with nobody at it: no window, no sound device. The game's start screen and
+    // main menu are patched to sign in, pick Local Communication and enter the game.
+    sSetEnv("D3_HEADLESS", "1", true);
+    sSetEnv("SDL_AUDIODRIVER", "dummy", false);
+    // SDL turns SIGINT and SIGTERM into a quit event, which only the window's event loop
+    // reads; with no window the server would ignore Ctrl-C and kill. Let them stop it.
+    sSetEnv("SDL_NO_SIGNAL_HANDLERS", "1", true);
+    sServerLog();
+    std::fputs("server: headless LAN host; nothing is drawn and no sound plays\n", stderr);
+#endif
+#if defined(D3_WITH_GAME) && !defined(D3_HEADLESS_HOST)
+    // (A server has no window and never shows a frame: the watchdog would report it as still
+    // starting for as long as it runs.)
     d3_startup_begin();
 #endif
     fs::path game = D3_DEFAULT_GAME_DIR;
@@ -162,7 +265,11 @@ int main(int argc, char ** argv)
     nninitStartup();
     d3_startup_mark("the game's main");
     nnMain();
+#ifdef D3_DEDICATED_PROBE
+    return d3_probe_poll() == 0 ? 0 : 1;
+#else
     return 0;
+#endif
 #else
     (void)argc;
     (void)argv;
