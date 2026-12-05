@@ -35,3 +35,11 @@ uint32_t D3ModBonusLicenses()
 {
     return d3_mod_on("bonus_items") ? kBonusLicenses : 0;
 }
+
+// DLCManager.cpp's hook sits inside namespace Console::DLCManager, so its declaration names this one.
+namespace Console { namespace DLCManager {
+uint32_t D3ModBonusLicenses()
+{
+    return ::D3ModBonusLicenses();
+}
+}}  // namespace Console::DLCManager
