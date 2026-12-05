@@ -208,7 +208,7 @@ They hide once a controller is used (a button or a stick moved: some devices, th
 included, report a controller that is not there). They come back on a touch or when the
 controller goes away. `D3_TOUCH=0` in `d3.cfg` turns them off; `D3_TOUCH_ALPHA` (0 to 1,
 default 0.6) sets how opaque they are until the editor saves its own. Touches do not move the mouse. The input code is shared
-with Android, whose Vulkan renderer does not draw the overlay yet.
+with Android, whose Vulkan renderer draws the same overlay (docs/ANDROID.md).
 
 ## What has been checked
 
