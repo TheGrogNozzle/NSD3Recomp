@@ -101,6 +101,15 @@
       "defaults": { "stick_dead": "0" }
     },
     {
+      "id": "controls", "label": "Controller layout", "group": "Controls", "help": "Which buttons use the potion, target lock, Town Portal and skills for player 1. Switch: potion on R, target lock on L. PlayStation/Xbox: potion on L1, target lock on L2, skills on R1 and R2. Each button can be changed in the game: Options, Mods: Controls. Game's default picks by the data: Switch for the Switch's, PlayStation/Xbox for the PS4's.",
+      "choices": [
+        { "label": "Game's default", "set": { "controls": "-" } },
+        { "label": "Switch", "set": { "controls": "switch" } },
+        { "label": "PlayStation/Xbox", "set": { "controls": "playstation" } }
+      ],
+      "defaults": { "controls": "-" }
+    },
+    {
       "id": "stick_sens", "label": "Stick sensitivity", "group": "Controls", "help": "Multiplies a controller's stick tilt: above 1 reaches full tilt sooner, below 1 later.",
       "choices": [
         { "label": "Normal", "set": { "stick_sens": "1" } },

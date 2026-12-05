@@ -21,6 +21,7 @@
 #include "X/Sigma/RefString.h"
 
 #include <stdio.h>
+#include <string.h>
 
 UIText & UI_GetTextFromID(const UIID & id);  // X/Client/UserInterface/UI.cpp
 
@@ -68,6 +69,24 @@ const Label kLabels[] = {
     {"l_touchpad", "Console:ControllerLayoutInventory", NULL},
 };
 
+// The game's button (InputButton) each of the PS4 screen's labels stands beside, for the
+// buttons whose action the player can move (src/mods/controls.cpp).
+int ButtonOf(const char * szControl)
+{
+    static const struct { const char * control; int button; } kButtons[] = {
+        {"button1", 3}, {"button2", 1}, {"button3", 0}, {"button4", 2},
+        {"l1", 4}, {"r1", 5}, {"l2", 6}, {"r2", 7}, {"right", 11},
+    };
+    for (const auto & t : kButtons)
+    {
+        if (strcmp(t.control, szControl) == 0)
+        {
+            return t.button;
+        }
+    }
+    return -1;
+}
+
 void SetLabel(const UIID & idRoot, const Label & label)
 {
     UIID id;
@@ -76,7 +95,11 @@ void SetLabel(const UIID & idRoot, const Label & label)
     {
         return;
     }
-    CRefString sText = StringListFetch(label.string);
+    // What the button does in the player's layout (Mods: Controls), where it can be moved.
+    const char * D3ModControlsLayoutString(int nController, int nButton);  // src/mods/controls.cpp
+    const int nButton = ButtonOf(label.control);
+    const char * szString = nButton >= 0 ? D3ModControlsLayoutString(UI_GetPrimaryUIController(), nButton) : NULL;
+    CRefString sText = StringListFetch(szString ? szString : label.string);
     if (label.icon)
     {
         sText = CRefString().Format("%s {icon:%s,1.6}", sText.str(), label.icon);

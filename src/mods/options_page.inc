@@ -27,6 +27,18 @@
 extern "C" __attribute__((weak)) void d3_present_size(int * width, int * height);  // the renderer's
 extern "C" void d3_request_restart(void);  // src/host/restart.cpp
 
+// "Mods: Controls": controller button remapping (src/mods/controls.cpp).
+int D3ModControlsActions();
+const char * D3ModControlsActionLabel(int nAction);
+int D3ModControlsButtonCount();
+void D3ModControlsButtonText(int nIndex, CRefString & sText);
+int D3ModControlsButtonIndex(int nPlayer, int nAction);
+void D3ModControlsChoose(int nPlayer, int nAction, int nIndex);
+int D3ModControlsLayout(int nPlayer);
+void D3ModControlsSetLayout(int nPlayer, int nLayout);
+void D3ModControlsDescription(int nAction, CRefString & sText);
+int32 UI_GetPrimaryUIController();  // X/Client/UserInterface/UI.h
+
 namespace UIOptions {
 namespace Console {
 
@@ -44,7 +56,7 @@ struct ModPage
     int32 nParent;  // the page listing this one, or -1 for an entry of the first list
 };
 
-enum { PAGE_CLASSES = 3 };
+enum { PAGE_CLASSES = 3, PAGE_CONTROLS = 5 };
 
 #define D3_MOD_PAGE(Title, Rows, Parent) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent}
 const ModPage sgarModPages[] = {
@@ -53,6 +65,7 @@ const ModPage sgarModPages[] = {
     D3_MOD_PAGE("Mods: World and events", kD3ModWorldRows, -1),
     {"Mods: Classes", NULL, 0, -1},  // PAGE_CLASSES: the pages below
     D3_MOD_PAGE("Crusader", kD3ModCrusaderRows, PAGE_CLASSES),
+    {"Mods: Controls", NULL, 0, -1},  // PAGE_CONTROLS: its rows are the sControls* below
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
@@ -72,6 +85,64 @@ bool sIsRestart(int32 nOptionID)
 bool sRestartConfirming()
 {
     return sgtRestart && time(NULL) - sgtRestart < 5;
+}
+
+// "Mods: Controls": row 0 chooses the player whose layout the page shows, row 1 the layout,
+// and the rest each action's button (src/mods/controls.cpp). Each player's pad has a layout of
+// its own; the page starts on the player whose pad opened the Options menu.
+enum { CONTROLS_PLAYER = 0, CONTROLS_LAYOUT = 1, CONTROLS_ACTION = 2, CONTROLS_PLAYERS = 4 };
+int32 sgnControlsPlayer;
+
+// The page's row an option id stands for, or -1.
+int32 sControlsRow(int32 nOptionID)
+{
+    const int32 n = nOptionID - MOD_ROW - PAGE_CONTROLS * 100;
+    return n >= 0 && n < CONTROLS_ACTION + D3ModControlsActions() ? n : -1;
+}
+
+int32 sControlsCount(int32 nRow)
+{
+    return nRow == CONTROLS_PLAYER ? CONTROLS_PLAYERS : nRow == CONTROLS_LAYOUT ? 3 : D3ModControlsButtonCount();
+}
+
+void sControlsValueText(int32 nRow, int32 nIndex, CRefString & sText)
+{
+    static const char * const kLayouts[] = {"Switch", "PlayStation/Xbox", "Custom"};
+    if (nRow == CONTROLS_PLAYER)
+    {
+        sText.Format("Player %d", nIndex + 1);
+    }
+    else if (nRow == CONTROLS_LAYOUT)
+    {
+        sText = kLayouts[nIndex < 0 || nIndex > 2 ? 2 : nIndex];
+    }
+    else
+    {
+        D3ModControlsButtonText(nIndex, sText);
+    }
+}
+
+int32 sControlsIndex(int32 nRow)
+{
+    return nRow == CONTROLS_PLAYER ? sgnControlsPlayer
+         : nRow == CONTROLS_LAYOUT ? D3ModControlsLayout(sgnControlsPlayer)
+                                   : D3ModControlsButtonIndex(sgnControlsPlayer, nRow - CONTROLS_ACTION);
+}
+
+void sControlsDescription(int32 nRow, CRefString & sText)
+{
+    if (nRow == CONTROLS_PLAYER)
+    {
+        sText = "Each player's controller has its own layout. Player 1's is also the touch controls'. The menus' buttons stay as they are.";
+    }
+    else if (nRow == CONTROLS_LAYOUT)
+    {
+        sText = "Switch: potion on R, target lock on L, skills on ZL and ZR. PlayStation/Xbox: potion on L1, target lock on L2, skills on R1 and R2. The primary skill stays on the confirm button.";
+    }
+    else
+    {
+        D3ModControlsDescription(nRow - CONTROLS_ACTION, sText);
+    }
 }
 
 // The row an option id stands for, or false when it is not one of ours.
@@ -164,6 +235,17 @@ void sFillList(int32 nPage)
 {
     SelectionArray & tList = sgarModLists[nPage];
     tList.clear();
+    if (nPage == PAGE_CONTROLS)
+    {
+        for (int32 i = 0; i < CONTROLS_ACTION + D3ModControlsActions(); i++)
+        {
+            Selection tSelection;
+            tSelection.Initialize(SELECTOR, "", "", (OptionID)(MOD_ROW + nPage * 100 + i));
+            tSelection.m_sDisplayText = i == CONTROLS_PLAYER ? "Player" : i == CONTROLS_LAYOUT ? "Layout" : D3ModControlsActionLabel(i - CONTROLS_ACTION);
+            tList.push_back(tSelection);
+        }
+        return;
+    }
     if (!sgarModPages[nPage].arRows)
     {
         // A list of pages: an entry for each.
@@ -239,6 +321,11 @@ void sOpen(ConsoleOptionsListDataSource & tListData, int32 nPage)
 {
     sgszConfirm = NULL;
     sgtRestart = 0;
+    if (nPage == PAGE_CONTROLS)
+    {
+        const int32 nController = UI_GetPrimaryUIController();
+        sgnControlsPlayer = nController >= 0 && nController < CONTROLS_PLAYERS ? nController : 0;
+    }
     sFillList(nPage);
     tListData.m_ptActiveList = &sgarModLists[nPage];
     tListData.m_eCurrentMenu = (Menus)(MOD_MENU + nPage);
@@ -343,6 +430,11 @@ int32 D3ModOptionsTabIndex(int32 nMenu)
 // The selector's number of values, its text for one and the one the setting has.
 int32 D3ModOptionsCount(OptionID eID)
 {
+    const int32 nControls = sControlsRow(eID);
+    if (nControls >= 0)
+    {
+        return sControlsCount(nControls);
+    }
     D3ModRow tRow;
     if (!sModRow(eID, tRow) || !sIsSet(tRow))
     {
@@ -359,6 +451,12 @@ int32 D3ModOptionsCount(OptionID eID)
 
 void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
 {
+    const int32 nControls = sControlsRow(eID);
+    if (nControls >= 0)
+    {
+        sControlsValueText(nControls, nIndex, sText);
+        return;
+    }
     D3ModRow tRow;
     char szValue[64], szLabel[64];
     if (sModRow(eID, tRow) && sIsSet(tRow) && sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
@@ -369,6 +467,12 @@ void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
 
 void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
 {
+    const int32 nControls = sControlsRow(eID);
+    if (nControls >= 0)
+    {
+        nIndex = sControlsIndex(nControls);
+        return;
+    }
     D3ModRow tRow;
     if (sModRow(eID, tRow) && sIsSet(tRow))
     {
@@ -379,6 +483,24 @@ void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
 // OnSelectorChanged: left or right on one of our selectors.
 void D3ModOptionsChose(Selection & tSelection, int32 nIndex)
 {
+    const int32 nControls = sControlsRow(tSelection.m_eOptionID);
+    if (nControls >= 0)
+    {
+        if (nControls == CONTROLS_PLAYER)
+        {
+            sgnControlsPlayer = nIndex >= 0 && nIndex < CONTROLS_PLAYERS ? nIndex : 0;
+        }
+        else if (nControls == CONTROLS_LAYOUT)
+        {
+            D3ModControlsSetLayout(sgnControlsPlayer, nIndex);
+        }
+        else
+        {
+            D3ModControlsChoose(sgnControlsPlayer, nControls - CONTROLS_ACTION, nIndex);
+        }
+        sRefresh(tSelection);  // every row: a choice can move another action's button
+        return;
+    }
     D3ModRow tRow;
     char szValue[64], szLabel[64];
     if (!sModRow(tSelection.m_eOptionID, tRow) || !sIsSet(tRow) || !sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
@@ -455,6 +577,13 @@ void D3ModOptionsAccept(Selection & tSelection)
 // string list labels.
 CRefString D3ModOptionsTooltip(const Selection & tSelection)
 {
+    const int32 nControls = sControlsRow(tSelection.m_eOptionID);
+    if (nControls >= 0)
+    {
+        CRefString sText;
+        sControlsDescription(nControls, sText);
+        return sText;
+    }
     D3ModRow tRow;
     if (sModRow(tSelection.m_eOptionID, tRow))
     {

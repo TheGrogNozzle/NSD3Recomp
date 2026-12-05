@@ -51,8 +51,8 @@ has every mod's patch; each patched line asks the mod's setting whether to act
 All are off by default.
 
 **The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
-lists **Mods: Gameplay**, **Mods: Picture**, **Mods: World and events** and **Mods: Classes**
-after Controller.
+lists **Mods: Gameplay**, **Mods: Picture**, **Mods: World and events**, **Mods: Classes**
+and **Mods: Controls** after Controller.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
 The pages:
 
@@ -66,6 +66,21 @@ The pages:
 - **World and events**: the season, the events and the world boss.
 - **Classes**: the classes with mods of their own. Choose one to open its page, and **B** to
   go back to the classes. **Crusader**: the Whimsyshire Steed Charge.
+- **Controls**: which controller button uses the health potion, target lock, Town Portal
+  and skills 2 to 6 (issue #39). **Player** picks whose layout the page shows (each
+  player's controller has its own; it starts on the player who opened Options, and player
+  1's is also the touch controls'). **Layout** starts from **Switch** (potion on R, target
+  lock on L, skills on ZL and ZR, the game's own) or **PlayStation/Xbox** (potion on L1,
+  target lock on L2, skills on R1 and R2); then each action steps through the buttons.
+  Giving an action a button another one had swaps the two, so every button still does one
+  thing. The primary skill stays on the confirm button, which also picks up and talks, and
+  the menus' buttons (confirm, back, the shoulder tabs) don't move. The button prompts
+  follow: the potion's and the skills' buttons on the HUD, the skills screen, and, from
+  PS4 data, Options > Controller. Unset, the Switch's data starts on the Switch layout and
+  the PS4's on the PlayStation/Xbox one. Settings `controls`, `controls_p2` to
+  `controls_p4` in `mods.txt`: `switch`, `playstation`, or a layout with changes, such as
+  `playstation:potion=rb,skill5=lb` (buttons named as on an Xbox pad: `a b x y lb rb lt rt
+  right`). `src/mods/controls.cpp`.
 
 A setting the game only reads as it starts (render size, the season, LAN play, the sharper
 textures and shadows, among others) says so in its description, and its name has a ` *`
