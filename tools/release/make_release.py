@@ -293,7 +293,8 @@ def main():
                     "dist-info folder)", "https://numpy.org"))
 
     run([toolchain / "llvm-mingw" / "bin" / "clang.exe", "-O2", "-municode", "-mwindows", "-static",
-         HERE / "launcher.c", "-o", stage / "NSD3Recomp.exe", "-lshell32"], env=env)
+         HERE / "launcher.c", "-o", stage / "NSD3Recomp.exe", "-lshell32", "-lcomctl32", "-lole32", "-luuid"],
+        env=env)
 
     sources = build_ps4shader(args.work, toolchain, env)
     notices.append(("ps4shader", "built here from tools/ps4shader", "", "GPL-3.0-or-later as a whole (shadPS4's "

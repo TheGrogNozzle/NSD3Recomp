@@ -71,7 +71,38 @@ How long it takes depends on your PC. On the PC this guide was made with (a rece
 desktop with a fast SSD) it took **about 10 minutes**. A laptop or a hard drive can take an hour
 or more.
 
-There are two ways to start it.
+There are two ways to start it: double-click `NSD3Recomp.exe` and use its setup window, or use
+RecompLauncher.
+
+### The setup window
+
+1. In the `NSD3Recomp` folder, double-click **`NSD3Recomp.exe`**. Before the game is built, it
+   opens a window titled **Diablo III (NSD3Recomp) setup**.
+2. Choose **A PS4 copy** or **A Switch copy**.
+3. Next to the game folder box, press **Browse...** and pick your PS4 game folder (the
+   `CUSA00242` or `CUSA00433` folder itself, holding `eboot.bin` and `CPKs`). For a Switch copy,
+   pick the folder you extracted it into (holding `exefs` and `romfs`), or press **A .nup...**
+   and pick your `.nup`.
+4. For a PS4 copy, press **Browse...** next to the update box and pick its update folder. Leave it
+   empty if the update sits beside the game as `CUSA00242-patch` (`CUSA00433-patch`) or is
+   already copied into the game folder.
+
+Each folder is checked as soon as you pick it: the box under the folders says **Your copy looks
+right** or what is wrong and how to fix it (the update isn't the 2.7.7 one, the folder is the
+update rather than the game, `exefs` without `romfs`, not enough free space, and so on). Nothing
+long starts until you press the next button.
+
+5. Press **Set up**. A progress bar shows how far along it is and what it's doing. You can
+   leave the window open and do something else; **Stop** ends it, and setting up again carries
+   on from where it stopped.
+6. When it says **Ready to play**, press **Play**.
+
+The window remembers your folders, so setting up again (after a new release, say) only needs
+**Set up**. To open it again once the game is built, start `NSD3Recomp.exe --setup`.
+
+If the setup stops, the window shows its last lines, and **Open log** opens everything it
+printed: `recompdata\logs\setup.log` (the run before is kept as `setup-1.log`). Attach that file to
+a bug report.
 
 ### With RecompLauncher
 
@@ -85,9 +116,10 @@ RecompLauncher installs and starts recompiled games. If you use it:
 RecompLauncher keeps the setup's files in the same `recompdata` folder beside the program,
 and asks for your PS4 folders again if they have moved.
 
-### Without RecompLauncher: a shortcut
+### Without the window: a shortcut
 
-You make a shortcut to `NSD3Recomp.exe` that tells it where your two folders are.
+The setup window does all of this for you. If you'd rather run the setup from a shortcut,
+you make a shortcut to `NSD3Recomp.exe` that tells it where your two folders are.
 
 1. In the `NSD3Recomp` folder, right-click `NSD3Recomp.exe` and choose **Show more options**
    (Windows 11 only), then **Create shortcut**. A shortcut named `NSD3Recomp.exe - Shortcut`
@@ -115,7 +147,7 @@ You make a shortcut to `NSD3Recomp.exe` that tells it where your two folders are
 
 5. Double-click the shortcut. A black window titled **Diablo III (NSD3Recomp) setup** opens.
 
-### Without RecompLauncher: a command prompt
+### Without the window: a command prompt
 
 If you'd rather type it:
 
@@ -131,9 +163,10 @@ The setup then writes into the command prompt itself instead of opening a window
 It's otherwise the same, except that it ends at `Ready to play` (or a message saying why it
 stopped) with no "Press Enter" line, and you get the prompt back.
 
-### What the setup looks like
+### What the setup looks like from a shortcut or a command prompt
 
-The window fills with text as the game is compiled: lines such as
+The setup window shows only the progress bar and the step it's on. Started from a shortcut or a
+command prompt, the setup's console window fills with text as the game is compiled: lines such as
 `[392/1646] Building CXX object …`, 1,646 of them in all. Now and then a line beginning
 `progress` says how far along it is (0 to 1) and what it's doing:
 
@@ -238,7 +271,8 @@ are** after the setup: the game needs them to play.
 
 1. Download and unzip the new release into a new folder, as in [step 1](#1-download-and-unzip).
 2. Move the `recompdata` folder from your old `NSD3Recomp` folder into the new one.
-3. Run the setup again, as in [step 2](#2-set-up-the-game). It rebuilds the game, but keeps
+3. Run the setup again, as in [step 2](#2-set-up-the-game): double-click `NSD3Recomp.exe` in the
+   new folder, and the setup window already has your folders, so press **Set up**. It rebuilds the game, but keeps
    your saves and the data it already converted, so it's quicker than the first time.
 4. Play from the new folder. Once it works, delete the old one.
 
@@ -252,22 +286,29 @@ the setup if you want to keep them. Then run the setup again.
 
 ### The setup stopped
 
-When something goes wrong, the setup window ends with **The setup stopped (the lines above say
-why). Press Enter to close this window.** The setup doesn't keep a log file of its own: the
-window is the record. Before pressing Enter, scroll up to read the last lines above that
-message. Some common ones:
+When something goes wrong in the setup window, it says **The setup stopped**, shows the last
+lines it printed, and keeps all of them in `recompdata\logs\setup.log` (**Open log** opens it).
+Attach that file to a bug report.
+
+From a shortcut or a command prompt, the setup ends with **The setup stopped (the lines above
+say why). Press Enter to close this window.** There, the console window is the record: before
+pressing Enter, scroll up to read the last lines above that message. Some common ones:
 
 - **"Converting your copy needs about 40 GB free"**: free up space on that drive, or move the
   `NSD3Recomp` folder to a drive with more space. Then run the setup again.
 - **"Could not read your copy's metadata"**: the update folder is probably not the one for game
-  version 2.7.7 (update 1.47), or one of the two folders is wrong. Check the paths in your
-  shortcut.
+  version 2.7.7 (update 1.47), or one of the two folders is wrong. Check the folders in the
+  setup window (or the paths in your shortcut).
 - **"Missing: …" or "This release's Python is missing"**: the download is incomplete, or it
   wasn't extracted fully. Download the zip again and extract it again.
 - **A folder path is wrong**: check that each folder in the shortcut exists, and that the
   quotation marks are there.
+- **"Can't write to …"**: the `NSD3Recomp` folder is somewhere Windows doesn't let programs
+  write, such as `Program Files`. Move it to a folder such as `C:\Games\NSD3Recomp`.
+- **"NSD3Recomp.exe was started from inside the zip"**: you opened the zip and double-clicked
+  the program inside it. Extract the whole zip first (right-click it, **Extract All...**).
 
-If you need help, copy the last 30 or so lines into your bug report: select them with the
+From a console window, if you need help, copy the last 30 or so lines into your bug report: select them with the
 mouse and press Ctrl+C. (Copy them before pressing Enter, which closes the window.) Running
 the setup again carries on where it stopped.
 
@@ -307,8 +348,9 @@ problem.
 
 ### "The game is not built yet"
 
-You double-clicked `NSD3Recomp.exe` before the setup finished, or in a different folder from
-the one you set up. Run the setup first, and play from the same folder.
+Under RecompLauncher, the game was started before its setup finished: press **Set Up** in
+RecompLauncher first. Without it, double-clicking `NSD3Recomp.exe` opens the setup window
+instead.
 
 ### Anything else
 
