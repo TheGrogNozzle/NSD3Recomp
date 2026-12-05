@@ -55,8 +55,12 @@ git. `D3.app` holds code made from your own dump (`tools/extract_data.py`): keep
   `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` are on, so the Files app and
   Finder (device connected) can reach the folder. If the game's files or the shaders are
   missing, the app says so and closes.
-- **Restarting:** settings that apply at the next start end the game instead of restarting it
-  (an app cannot replace its own process); start it again from the home screen.
+- **Restarting:** an app cannot start itself again, so on iOS (and Android) the Options
+  menu's Mods pages end with **Save and close** instead of "Restart now": it saves, closes the
+  game, and the settings marked * (the season, for one) apply when you open it again from the
+  home screen. The settings live in `save/mods.txt`. The folders are set before anything
+  else runs, since the game asks for the save folder while it is still loading: before that,
+  `mods.txt` was written to a folder the device does not have and those settings were lost.
 - **Log:** everything the game prints goes to `save/d3.log` and to the process's standard
   error (`xcrun simctl launch --console-pty`, Xcode's console).
 
@@ -156,6 +160,11 @@ those bars and the corners. They stay clear of the Dynamic Island and of the gam
 - **ZL** above **L** in the left bar, **ZR** above **R** in the right bar.
 - One row of small buttons along the bottom middle: **-**, the d-pad's four directions, **+**.
 - Touches anywhere else do nothing.
+
+A tap on a d-pad button is one short press, however long the finger stays on the glass up
+to about half a second; held longer, it presses again and stays down, so the game's menus
+scroll. (The menus repeat a held direction after about a fifth of a second, so a plain tap
+often moved two places.) Every button stays down at least 80 ms, so a quick tap is not missed.
 
 ### Changing the layout
 

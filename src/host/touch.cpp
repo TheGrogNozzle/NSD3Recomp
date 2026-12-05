@@ -86,6 +86,11 @@ const float kFades[] = {0.3f, 0.45f, 0.6f, 0.8f, 1.0f};
 const float kStickGrab = 1.3f;      // a touch this many radii from a stick's centre takes it
 const float kDeadZone = 0.12f;      // of the radius
 const Uint32 kDoubleTapMs = 300;
+// The game's menus repeat a held d-pad direction after about a fifth of a second, and a tap
+// on glass often lasts that long, so one tap moved two places. A d-pad button sends a short
+// press (kTapMs) for a tap; held past kHoldMs it presses again and stays down, so holding
+// still scrolls. Other buttons stay down for as long as they are touched.
+const Uint32 kTapMs = 80, kHoldMs = 450;
 const float kMinR = 0.03f, kMaxR = 0.25f;
 
 struct Control {
@@ -103,6 +108,7 @@ struct Finger {
     float ox, oy;       // kDrag: the control's centre less the finger
     int partner;        // kPinch: the dragging finger, in g_fingers
     float d0, r0;       // kPinch: the fingers' first distance and the control's size then
+    Uint32 down;        // when it touched (SDL_GetTicks)
 };
 const int kFingers = 10;
 
@@ -111,6 +117,7 @@ Finger g_fingers[kFingers];
 float g_aspect = 16.0f / 9.0f;  // the window's width over its height
 bool g_active;                  // shown and read
 Uint32 g_lastStickDown[2];
+Uint32 g_tapUntil[64];          // each pad button: held at least until then, so a quick tap is seen
 Control g_layout[kControls];
 bool g_loaded, g_custom;        // the layout read; changed from the default
 float g_layoutAspect;           // the aspect the default layout was placed for
@@ -526,6 +533,7 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
             f->id = static_cast<SDL_FingerID>(id);
             f->x = x;
             f->y = y;
+            f->down = SDL_GetTicks();
             if (g_editing)
             {
                 EditDown(f);
@@ -533,6 +541,10 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
             else
             {
                 f->kind = Hit(x, y, &f->pad);
+                if (f->kind == kButton)
+                {
+                    g_tapUntil[f->pad] = f->down + kTapMs;
+                }
                 if (f->kind == kGear)
                 {
                     StartEditing(true);
@@ -570,11 +582,24 @@ extern "C" void d3_touch_add(struct d3_pad_state * s)
     pthread_mutex_lock(&g_lock);
     if (g_active && !g_editing)
     {
+        const Uint32 now = SDL_GetTicks();
+        for (int b = 0; b < 64; b++)
+        {
+            if (g_tapUntil[b] && static_cast<int32_t>(g_tapUntil[b] - now) > 0)
+            {
+                s->buttons |= 1ull << b;
+            }
+        }
         for (const Finger & f : g_fingers)
         {
             if (f.kind == kButton)
             {
-                s->buttons |= 1ull << f.pad;
+                const bool dpad = f.pad == D3_PAD_UP || f.pad == D3_PAD_DOWN || f.pad == D3_PAD_LEFT || f.pad == D3_PAD_RIGHT;
+                const Uint32 held = now - f.down;
+                if (!dpad || held < kTapMs || held >= kHoldMs)
+                {
+                    s->buttons |= 1ull << f.pad;
+                }
             }
             else if (f.kind == kStick)
             {

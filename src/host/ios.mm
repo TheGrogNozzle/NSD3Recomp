@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <mutex>
 #include <string>
 
 // The UIScene life cycle (cmake/ios/Info.plist.in). Apps built with the iOS 27 SDK must use it
@@ -193,19 +194,40 @@ extern "C" void d3_ios_attach_window(SDL_Window * window)
     fprintf(stderr, "ios: window shown in its scene, %.0fx%.0f points\n", uiWindow.bounds.size.width, uiWindow.bounds.size.height);
 }
 
+// The folders' settings (D3_SAVE_DIR and the rest) and d3.cfg's, once. Code that runs before
+// main asks for the save folder (the mods' settings, src/host/mod_settings.cpp, through
+// d3_save_dir in src/nn/fs/fs.cpp, which keeps the first answer), so it calls this too: had it
+// read D3_SAVE_DIR first, mods.txt went to the Mac build's folder, which a device does not
+// have, and a setting chosen in the Options menu was lost at the next start.
+// A function's static, not a global: this can run before the file's globals are constructed.
+static std::string & Base()
+{
+    static std::string s_base;
+    return s_base;
+}
+extern "C" void d3_ios_env(void)
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        std::string & base = Base();
+        base = ".";
+        @autoreleasepool
+        {
+            NSArray<NSString *> * paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+            if (paths.count)
+                base = paths.firstObject.UTF8String;
+        }
+        ReadConfig(base + "/d3.cfg");
+        setenv("D3_GAME_DIR", (base + "/game").c_str(), 0);
+        setenv("D3_SAVE_DIR", (base + "/save").c_str(), 0);
+        setenv("D3_SHADER_CACHE", (base + "/shaders").c_str(), 0);
+    });
+}
+
 extern "C" int d3_ios_prepare(void)
 {
-    std::string base = ".";
-    @autoreleasepool
-    {
-        NSArray<NSString *> * paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-        if (paths.count)
-            base = paths.firstObject.UTF8String;
-    }
-    ReadConfig(base + "/d3.cfg");
-    setenv("D3_GAME_DIR", (base + "/game").c_str(), 0);
-    setenv("D3_SAVE_DIR", (base + "/save").c_str(), 0);
-    setenv("D3_SHADER_CACHE", (base + "/shaders").c_str(), 0);
+    d3_ios_env();
+    const std::string base = Base();
     if (chdir(base.c_str()) != 0)
         fprintf(stderr, "ios: cannot enter %s\n", base.c_str());
 

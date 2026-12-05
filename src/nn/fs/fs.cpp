@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 
+#ifdef D3_IOS
+extern "C" void d3_ios_env(void);   // src/host/ios.mm: the app's folders, set once
+#endif
+
 
 // Windows opens files as text unless told otherwise, which would turn the game's binary
 // data into something else; elsewhere there is no such mode.
@@ -72,6 +76,9 @@ std::string GameRoot()
 
 std::string SaveRoot()
 {
+#ifdef D3_IOS
+    d3_ios_env();   // src/host/ios.mm
+#endif
     const char * env = getenv("D3_SAVE_DIR");
     return env ? env : D3_DEFAULT_SAVE_DIR;
 }
@@ -192,6 +199,9 @@ extern "C" const char * d3_save_dir(void)
     static char root[4096];
     static std::once_flag once;
     std::call_once(once, [] {
+#ifdef D3_IOS
+        d3_ios_env();   // src/host/ios.mm: this can be asked for before main has set it
+#endif
         const char * env = getenv("D3_SAVE_DIR");
         snprintf(root, sizeof root, "%s", env ? env : D3_DEFAULT_SAVE_DIR);
     });
