@@ -204,7 +204,9 @@ int main(int argc, char ** argv)
     sServerLog();
     std::fputs("server: headless LAN host; nothing is drawn and no sound plays\n", stderr);
 #endif
-#ifdef D3_WITH_GAME
+#if defined(D3_WITH_GAME) && !defined(D3_HEADLESS_HOST)
+    // (A server has no window and never shows a frame: the watchdog would report it as still
+    // starting for as long as it runs.)
     d3_startup_begin();
 #endif
     fs::path game = D3_DEFAULT_GAME_DIR;
