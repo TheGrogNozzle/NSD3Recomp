@@ -6,7 +6,22 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.10
+## Latest release: v0.4.11
+
+Released on 2026-12-05. New since v0.4.10:
+
+- **Updating on Windows rebuilds the game** ([#48](https://github.com/loremipsum1077/NSD3Recomp/pull/48),
+  for [#32](https://github.com/loremipsum1077/NSD3Recomp/issues/32)). Unpacking a new release
+  beside your old `recompdata` used to keep starting the game the old release had built, so the
+  new release's fixes never took effect. `NSD3Recomp.exe` now notices this. It tells you, then
+  opens the setup window with your folders filled in, and you press **Set up**. Your converted
+  files are kept, so this is quicker than the first setup. RecompLauncher already rebuilt after
+  an update, and Linux's `NSD3Recomp.sh` already did too.
+- **The log names the version.** `d3.log` now starts with the release and the release that
+  built the game, and the game prints `version: ...` first on every system. Reports then show
+  which build ran.
+
+## v0.4.10
 
 Released on 2026-12-05. New since v0.4.9:
 
@@ -142,7 +157,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.10 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.11 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations

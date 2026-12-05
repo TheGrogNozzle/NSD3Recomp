@@ -327,9 +327,12 @@ the next start sets everything up again from your PS4 copy.
 
 1. Download and unpack the new release next to the old one.
 2. Move the old folder's **`recompdata`** into the new folder.
-3. Start the new folder's program (`NSD3Recomp.exe` after running its `--prepare` step on
-   Windows; `NSD3Recomp.sh` on Linux, which reuses your PS4 folders by itself). It rebuilds
-   the game, which is quicker than the first setup because your converted files are kept.
+3. Start the new folder's program (`NSD3Recomp.exe` on Windows, `NSD3Recomp.sh` on Linux).
+   It sees that the game was built by the older release and rebuilds it with the folders you
+   used last (on Windows, the setup window opens with them filled in: press **Set up**). This
+   is quicker than the first setup because your converted files are kept. Until it is rebuilt,
+   the game has none of the new release's fixes. The first lines of `recompdata/logs/d3.log`
+   say which release this is and which one built the game.
 4. Delete the old folder. On the Steam Deck, point the Steam shortcut at the new
    `NSD3Recomp.sh` (its **Properties > Target**), or add the new one and remove the old.
 

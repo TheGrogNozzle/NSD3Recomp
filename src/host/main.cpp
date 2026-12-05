@@ -209,6 +209,11 @@ int main(int argc, char ** argv)
     if (!d3_ios_prepare())
         return 0;
 #endif
+#ifdef D3_RECOMP_VERSION
+    // Which source this program was built from (CMakeLists.txt: a release's release.txt, else
+    // the checkouts' commits), so a log shows what ran (issue #32).
+    std::fprintf(stderr, "version: %s\n", D3_RECOMP_VERSION);
+#endif
 #ifdef D3_DEDICATED_PROBE
     if (!d3_probe_prepare(argc, argv))
         return 2;
