@@ -144,8 +144,8 @@ Still to do:
 ## On-screen controls
 
 Without a controller the game draws a virtual Switch pad over the picture (`src/host/touch.cpp`,
-drawn by the Metal renderer after the frame, with labels set in the system font). The layout is
-fixed. On a phone the 16:9 picture leaves a black bar each side, and the controls keep to
+drawn by the Metal renderer after the frame, with labels set in the system font). The layout
+stays where it is put (it does not follow your thumb), and you can [change it](#changing-the-layout). By default, on a phone the 16:9 picture leaves a black bar each side, and the controls keep to
 those bars and the corners. They stay clear of the Dynamic Island and of the game's HUD
 (health orb, potion and skills bottom left, minimap bottom right):
 
@@ -157,10 +157,25 @@ those bars and the corners. They stay clear of the Dynamic Island and of the gam
 - One row of small buttons along the bottom middle: **-**, the d-pad's four directions, **+**.
 - Touches anywhere else do nothing.
 
+### Changing the layout
+
+The faint gear in the bottom-left corner opens the layout editor. While it is open the game
+gets no input from the touch controls, and the controls are drawn more strongly.
+
+- **Move:** drag any control anywhere.
+- **Resize:** tap a control to select it (it lights up), then use **-** and **+**, or hold it
+  with one finger and pinch with a second.
+- **Opacity:** the half-filled circle steps through 30, 45, 60, 80 and 100 per cent.
+- **Reset** puts every control back where it started. **Done** saves and locks the layout.
+
+The layout is saved in `save/touch_layout.cfg`, as fractions of the screen, so it fits any
+device. It stays through restarts and reinstalls. Delete the file to go back to the
+default layout.
+
 They hide once a controller is used (a button or a stick moved: some devices, the Simulator
 included, report a controller that is not there). They come back on a touch or when the
 controller goes away. `D3_TOUCH=0` in `d3.cfg` turns them off; `D3_TOUCH_ALPHA` (0 to 1,
-default 0.6) sets how opaque they are. Touches do not move the mouse. The input code is shared
+default 0.6) sets how opaque they are until the editor saves its own. Touches do not move the mouse. The input code is shared
 with Android, whose Vulkan renderer does not draw the overlay yet.
 
 ## What has been checked

@@ -3,11 +3,11 @@
 // finger events and adds its state to player one's pad; the renderer draws it from
 // d3_touch_overlay (src/gfx/metal/nvn_metal.mm).
 //
-// One fixed layout, the same whatever is touched, in units of the screen's height (u) on a
-// landscape screen W wide. The game's 16:9 picture leaves a black bar each side on a phone
-// (about 0.2u), so the controls keep to those bars and the corners where they can, clear of
-// the camera cut-out (the middle third of one side, about 0.1u deep) and of the HUD (health
-// orb, potion and skills in the picture's bottom-left corner, the minimap in its bottom-right):
+// The default layout, in units of the screen's height (u) on a landscape screen W wide. The
+// game's 16:9 picture leaves a black bar each side on a phone (about 0.2u), so the controls
+// keep to those bars and the corners where they can, clear of the camera cut-out (the middle
+// third of one side, about 0.1u deep) and of the HUD (health orb, potion and skills in the
+// picture's bottom-left corner, the minimap in its bottom-right):
 //   - the left stick, left middle, and a smaller right stick (the evade roll) in the bottom
 //     right corner. A touch on a stick (or just around it) moves it by how far the finger is
 //     from its centre, for as long as the finger stays down. A double tap holds its click;
@@ -15,9 +15,17 @@
 //   - ZL above L in the left bar, ZR above R in the right bar;
 //   - one row of small buttons along the bottom middle: -, the d-pad's four directions, +.
 // Touches anywhere else do nothing. Several fingers at once work: each holds one control.
+// Nothing moves with a touch.
+//
+// The player can change it: the small gear in the left bar's bottom corner starts editing. While
+// editing, nothing goes to the game; every control can be dragged anywhere, and resized with
+// a second finger (pinch) or the toolbar's - and +, which act on the last one touched. The
+// toolbar also has Reset (the default layout), a fade button (how opaque the controls are)
+// and Done, which locks the layout again and saves it in the save folder, touch_layout.cfg
+// (positions as fractions of the screen, sizes of its height), read back at the next start.
 //
 // D3_TOUCH=0 turns them off, D3_TOUCH=1 on (they are on by default only on iOS and Android).
-// D3_TOUCH_ALPHA=<0..1> sets how visible they are (default 0.6).
+// D3_TOUCH_ALPHA=<0..1> sets how visible they are (default 0.6) until the layout sets it.
 #include "window.h"
 
 #include <SDL.h>
@@ -28,67 +36,87 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <string>
+
 namespace {
 
-struct Button {
-    int pad;            // D3_PAD_*
-    float x, y;         // centre: x from the left (or, negative, from the right) and y from the top, in u
-    float r;            // radius, in u
+enum Anchor { kFromLeft, kFromRight, kFromMiddle };
+struct Default {
+    const char * name;  // in touch_layout.cfg
+    int pad;            // D3_PAD_* (for a stick, its click)
     int label;          // D3_TOUCH_LABEL_*
+    Anchor anchor;      // what x is measured from
+    float x, y, r;      // in u
+    int stick;          // -1 for a button, 0 the left stick, 1 the right
 };
 
-// The bottom row: x is from the middle of the screen.
 const float kRowY = 0.935f, kRowR = 0.038f;
-
-const Button kButtons[] = {
+const Default kDefaults[] = {
     // A B X Y: an even diamond, A a little larger.
-    {D3_PAD_A, -0.175f, 0.56f, 0.068f, D3_TOUCH_LABEL_A},
-    {D3_PAD_B, -0.29f, 0.675f, 0.056f, D3_TOUCH_LABEL_B},
-    {D3_PAD_X, -0.29f, 0.445f, 0.056f, D3_TOUCH_LABEL_X},
-    {D3_PAD_Y, -0.405f, 0.56f, 0.056f, D3_TOUCH_LABEL_Y},
+    {"a", D3_PAD_A, D3_TOUCH_LABEL_A, kFromRight, -0.175f, 0.56f, 0.068f, -1},
+    {"b", D3_PAD_B, D3_TOUCH_LABEL_B, kFromRight, -0.29f, 0.675f, 0.056f, -1},
+    {"x", D3_PAD_X, D3_TOUCH_LABEL_X, kFromRight, -0.29f, 0.445f, 0.056f, -1},
+    {"y", D3_PAD_Y, D3_TOUCH_LABEL_Y, kFromRight, -0.405f, 0.56f, 0.056f, -1},
     // Shoulders, in the side bars.
-    {D3_PAD_ZL, 0.095f, 0.13f, 0.056f, D3_TOUCH_LABEL_ZL},
-    {D3_PAD_L, 0.095f, 0.285f, 0.056f, D3_TOUCH_LABEL_L},
-    {D3_PAD_ZR, -0.095f, 0.13f, 0.056f, D3_TOUCH_LABEL_ZR},
-    {D3_PAD_R, -0.095f, 0.285f, 0.056f, D3_TOUCH_LABEL_R},
+    {"zl", D3_PAD_ZL, D3_TOUCH_LABEL_ZL, kFromLeft, 0.095f, 0.13f, 0.056f, -1},
+    {"l", D3_PAD_L, D3_TOUCH_LABEL_L, kFromLeft, 0.095f, 0.285f, 0.056f, -1},
+    {"zr", D3_PAD_ZR, D3_TOUCH_LABEL_ZR, kFromRight, -0.095f, 0.13f, 0.056f, -1},
+    {"r", D3_PAD_R, D3_TOUCH_LABEL_R, kFromRight, -0.095f, 0.285f, 0.056f, -1},
+    // The bottom row.
+    {"minus", D3_PAD_MINUS, D3_TOUCH_LABEL_MINUS, kFromMiddle, -0.33f, kRowY, kRowR, -1},
+    {"left", D3_PAD_LEFT, D3_TOUCH_LABEL_LEFT, kFromMiddle, -0.15f, kRowY, kRowR, -1},
+    {"up", D3_PAD_UP, D3_TOUCH_LABEL_UP, kFromMiddle, -0.05f, kRowY, kRowR, -1},
+    {"down", D3_PAD_DOWN, D3_TOUCH_LABEL_DOWN, kFromMiddle, 0.05f, kRowY, kRowR, -1},
+    {"right", D3_PAD_RIGHT, D3_TOUCH_LABEL_RIGHT, kFromMiddle, 0.15f, kRowY, kRowR, -1},
+    {"plus", D3_PAD_PLUS, D3_TOUCH_LABEL_PLUS, kFromMiddle, 0.33f, kRowY, kRowR, -1},
+    // Sticks.
+    {"lstick", D3_PAD_STICK_L, D3_TOUCH_LABEL_NONE, kFromLeft, 0.235f, 0.60f, 0.11f, 0},
+    {"rstick", D3_PAD_STICK_R, D3_TOUCH_LABEL_NONE, kFromRight, -0.10f, 0.845f, 0.072f, 1},
 };
-const Button kRow[] = {
-    {D3_PAD_MINUS, -0.33f, kRowY, kRowR, D3_TOUCH_LABEL_MINUS},
-    {D3_PAD_LEFT, -0.15f, kRowY, kRowR, D3_TOUCH_LABEL_LEFT},
-    {D3_PAD_UP, -0.05f, kRowY, kRowR, D3_TOUCH_LABEL_UP},
-    {D3_PAD_DOWN, 0.05f, kRowY, kRowR, D3_TOUCH_LABEL_DOWN},
-    {D3_PAD_RIGHT, 0.15f, kRowY, kRowR, D3_TOUCH_LABEL_RIGHT},
-    {D3_PAD_PLUS, 0.33f, kRowY, kRowR, D3_TOUCH_LABEL_PLUS},
-};
+const int kControls = sizeof kDefaults / sizeof kDefaults[0];
 
-struct Stick {
-    float x, y, r;      // x as for buttons
-    int click;          // D3_PAD_STICK_*
-    bool right;
-};
-const Stick kSticks[] = {
-    {0.235f, 0.60f, 0.11f, D3_PAD_STICK_L, false},
-    {-0.10f, 0.845f, 0.072f, D3_PAD_STICK_R, true},
-};
+// The edit button, fixed in the left bar's bottom corner, and the toolbar shown while editing.
+const float kGearX = 0.075f, kGearY = 0.925f, kGearR = 0.04f;
+enum Tool { kToolReset, kToolSmaller, kToolBigger, kToolFade, kToolDone, kTools };
+const int kToolLabels[kTools] = {D3_TOUCH_LABEL_RESET, D3_TOUCH_LABEL_MINUS, D3_TOUCH_LABEL_PLUS,
+                                 D3_TOUCH_LABEL_FADE, D3_TOUCH_LABEL_DONE};
+const float kToolY = 0.40f, kToolR = 0.072f, kToolStep = 0.19f;
+const float kFades[] = {0.3f, 0.45f, 0.6f, 0.8f, 1.0f};
+
 const float kStickGrab = 1.3f;      // a touch this many radii from a stick's centre takes it
 const float kDeadZone = 0.12f;      // of the radius
 const Uint32 kDoubleTapMs = 300;
+const float kMinR = 0.03f, kMaxR = 0.25f;
 
-enum Kind { kNone, kStick, kButton, kIgnored };
+struct Control {
+    float fx, fy;       // centre, as fractions of the screen's width and height
+    float r;            // in u
+};
+
+enum Kind { kNone, kStick, kButton, kIgnored, kGear, kTool, kDrag, kPinch };
 struct Finger {
     SDL_FingerID id;
     Kind kind;
-    int pad;            // the button, or for a stick its index in kSticks
+    int pad;            // the button; for a stick or a control being edited, its index in kDefaults
     bool click;         // a stick held after a double tap
     float x, y;         // in u
+    float ox, oy;       // kDrag: the control's centre less the finger
+    int partner;        // kPinch: the dragging finger, in g_fingers
+    float d0, r0;       // kPinch: the fingers' first distance and the control's size then
 };
 const int kFingers = 10;
 
-pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-Finger g_fingers[kFingers];     // under g_lock
+pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;     // everything below
+Finger g_fingers[kFingers];
 float g_aspect = 16.0f / 9.0f;  // the window's width over its height
-bool g_active;                  // shown and read; under g_lock
+bool g_active;                  // shown and read
 Uint32 g_lastStickDown[2];
+Control g_layout[kControls];
+bool g_loaded, g_custom;        // the layout read; changed from the default
+float g_layoutAspect;           // the aspect the default layout was placed for
+float g_alpha = -1;
+bool g_editing;
+int g_selected = -1;
 
 int Enabled()
 {
@@ -105,59 +133,88 @@ int Enabled()
     return on;
 }
 
-float SideX(float x) { return x < 0 ? g_aspect + x : x; }
-float RowX(float x) { return g_aspect * 0.5f + x; }
-
-// The control under a point (in u): the nearest button whose (slightly enlarged) circle holds
-// it, else a stick near it, else none.
-Kind Hit(float x, float y, int * pad)
+std::string LayoutPath()
 {
-    float best = 1e9f;
-    auto consider = [&](float bx, float by, float r, int p) {
-        const float dx = x - bx, dy = y - by, d = dx * dx + dy * dy, grab = r * 1.3f;
-        if (d <= grab * grab && d < best)
-        {
-            best = d;
-            *pad = p;
-        }
-    };
-    for (const Button & b : kButtons)
-    {
-        consider(SideX(b.x), b.y, b.r, b.pad);
-    }
-    for (const Button & b : kRow)
-    {
-        consider(RowX(b.x), b.y, b.r, b.pad);
-    }
-    if (best < 1e9f)
-    {
-        return kButton;
-    }
-    for (int i = 0; i < 2; i++)
-    {
-        const Stick & s = kSticks[i];
-        const float dx = x - SideX(s.x), dy = y - s.y, grab = s.r * kStickGrab;
-        if (dx * dx + dy * dy <= grab * grab)
-        {
-            *pad = i;
-            return kStick;
-        }
-    }
-    return kIgnored;
+    const char * save = getenv("D3_SAVE_DIR");
+    return std::string(save && *save ? save : ".") + "/touch_layout.cfg";
 }
 
-Finger * Find(SDL_FingerID id)
+void PlaceDefaults()
 {
-    for (Finger & f : g_fingers)
+    for (int i = 0; i < kControls; i++)
     {
-        if (f.kind != kNone && f.id == id)
-        {
-            return &f;
-        }
+        const Default & d = kDefaults[i];
+        const float x = d.anchor == kFromLeft ? d.x : d.anchor == kFromRight ? g_aspect + d.x : g_aspect * 0.5f + d.x;
+        g_layout[i] = {x / g_aspect, d.y, d.r};
     }
-    return nullptr;
+    g_layoutAspect = g_aspect;
 }
 
+void Load()
+{
+    g_loaded = true;
+    if (g_alpha < 0)
+    {
+        const char * env = getenv("D3_TOUCH_ALPHA");
+        g_alpha = env ? fminf(fmaxf(static_cast<float>(atof(env)), 0.0f), 1.0f) : 0.6f;
+    }
+    PlaceDefaults();
+    FILE * f = fopen(LayoutPath().c_str(), "r");
+    if (!f)
+    {
+        return;
+    }
+    char line[256], name[32];
+    float a, b, c;
+    while (fgets(line, sizeof line, f))
+    {
+        if (sscanf(line, "alpha %f", &a) == 1)
+        {
+            g_alpha = fminf(fmaxf(a, 0.1f), 1.0f);
+            continue;
+        }
+        if (sscanf(line, "%31s %f %f %f", name, &a, &b, &c) != 4)
+        {
+            continue;
+        }
+        for (int i = 0; i < kControls; i++)
+        {
+            if (strcmp(name, kDefaults[i].name) == 0)
+            {
+                g_layout[i] = {fminf(fmaxf(a, 0.0f), 1.0f), fminf(fmaxf(b, 0.0f), 1.0f), fminf(fmaxf(c, kMinR), kMaxR)};
+                g_custom = true;
+            }
+        }
+    }
+    fclose(f);
+    fprintf(stderr, "touch: layout from %s\n", LayoutPath().c_str());
+}
+
+void Save()
+{
+    // For the default layout, only the opacity.
+    const std::string path = LayoutPath();
+    FILE * f = fopen(path.c_str(), "w");
+    if (!f)
+    {
+        fprintf(stderr, "touch: cannot write %s\n", path.c_str());
+        return;
+    }
+    fprintf(f, "# On-screen controls (src/host/touch.cpp): name x y size; x and y as fractions of the\n"
+               "# screen's width and height, size (radius) of its height. Delete the file for the default.\n");
+    fprintf(f, "alpha %.2f\n", g_alpha);
+    if (g_custom)
+    {
+        for (int i = 0; i < kControls; i++)
+        {
+            fprintf(f, "%s %.4f %.4f %.4f\n", kDefaults[i].name, g_layout[i].fx, g_layout[i].fy, g_layout[i].r);
+        }
+    }
+    fclose(f);
+    fprintf(stderr, "touch: layout saved in %s\n", path.c_str());
+}
+
+// Under g_lock.
 void Aspect()
 {
     if (SDL_Window * w = static_cast<SDL_Window *>(d3_window_sdl()))
@@ -169,14 +226,211 @@ void Aspect()
             g_aspect = static_cast<float>(width) / height;
         }
     }
+    if (!g_loaded)
+    {
+        Load();
+    }
+    else if (!g_custom && g_layoutAspect != g_aspect)
+    {
+        PlaceDefaults();
+    }
+}
+
+float CX(int i) { return g_layout[i].fx * g_aspect; }
+float CY(int i) { return g_layout[i].fy; }
+float ToolX(int t) { return g_aspect * 0.5f + (t - kTools / 2) * kToolStep; }
+
+bool Within(float x, float y, float cx, float cy, float r, float * d2)
+{
+    const float dx = x - cx, dy = y - cy;
+    *d2 = dx * dx + dy * dy;
+    return *d2 <= r * r;
+}
+
+// Playing: the control under a point (in u): the nearest button whose (slightly enlarged)
+// circle holds it, else a stick near it, else none.
+Kind Hit(float x, float y, int * pad)
+{
+    float best = 1e9f, d2;
+    if (Within(x, y, kGearX, kGearY, kGearR * 1.4f, &d2))
+    {
+        return kGear;
+    }
+    for (int i = 0; i < kControls; i++)
+    {
+        if (kDefaults[i].stick < 0 && Within(x, y, CX(i), CY(i), g_layout[i].r * 1.3f, &d2) && d2 < best)
+        {
+            best = d2;
+            *pad = kDefaults[i].pad;
+        }
+    }
+    if (best < 1e9f)
+    {
+        return kButton;
+    }
+    for (int i = 0; i < kControls; i++)
+    {
+        if (kDefaults[i].stick >= 0 && Within(x, y, CX(i), CY(i), g_layout[i].r * kStickGrab, &d2))
+        {
+            *pad = i;
+            return kStick;
+        }
+    }
+    return kIgnored;
+}
+
+// Editing: the control nearest a point, relative to its size, or -1.
+int EditHit(float x, float y)
+{
+    int found = -1;
+    float best = 1e9f, d2;
+    for (int i = 0; i < kControls; i++)
+    {
+        const float r = g_layout[i].r * 1.3f;
+        if (Within(x, y, CX(i), CY(i), r, &d2) && d2 / (r * r) < best)
+        {
+            best = d2 / (r * r);
+            found = i;
+        }
+    }
+    return found;
+}
+
+void Move(int i, float x, float y)
+{
+    const float r = g_layout[i].r;
+    x = fminf(fmaxf(x, r * 0.5f), g_aspect - r * 0.5f);
+    y = fminf(fmaxf(y, r * 0.5f), 1.0f - r * 0.5f);
+    g_layout[i].fx = x / g_aspect;
+    g_layout[i].fy = y;
+    g_custom = true;
+}
+
+void Resize(int i, float r)
+{
+    g_layout[i].r = fminf(fmaxf(r, kMinR), kMaxR);
+    g_custom = true;
+}
+
+void StartEditing(bool on)
+{
+    g_editing = on;
+    g_selected = -1;
+    for (Finger & f : g_fingers)
+    {
+        if (f.kind != kNone)
+        {
+            f.kind = kIgnored;   // nothing stays held, in the game or in the editor
+        }
+    }
+    if (!on)
+    {
+        Save();
+    }
+    fprintf(stderr, "touch: %s\n", on ? "editing the layout" : "layout locked");
+}
+
+void UseTool(int t)
+{
+    switch (t)
+    {
+    case kToolReset:
+        g_custom = false;
+        PlaceDefaults();
+        g_selected = -1;
+        break;
+    case kToolSmaller:
+    case kToolBigger:
+        if (g_selected >= 0)
+        {
+            Resize(g_selected, g_layout[g_selected].r * (t == kToolBigger ? 1.1f : 1.0f / 1.1f));
+        }
+        break;
+    case kToolFade:
+    {
+        int next = 0;
+        for (int i = 0; i < 5; i++)
+        {
+            if (g_alpha >= kFades[i] - 0.01f)
+            {
+                next = (i + 1) % 5;
+            }
+        }
+        g_alpha = kFades[next];
+        break;
+    }
+    case kToolDone:
+        StartEditing(false);
+        break;
+    }
+}
+
+void EditDown(Finger * f)
+{
+    float d2;
+    for (int t = 0; t < kTools; t++)
+    {
+        if (Within(f->x, f->y, ToolX(t), kToolY, kToolR * 1.15f, &d2))
+        {
+            f->kind = kTool;
+            UseTool(t);
+            return;
+        }
+    }
+    const int i = EditHit(f->x, f->y);
+    if (i >= 0)
+    {
+        f->kind = kDrag;
+        f->pad = i;
+        f->ox = CX(i) - f->x;
+        f->oy = CY(i) - f->y;
+        g_selected = i;
+        return;
+    }
+    // A second finger while one drags a control: pinching resizes it.
+    for (int k = 0; k < kFingers; k++)
+    {
+        const Finger & other = g_fingers[k];
+        if (&other != f && other.kind == kDrag)
+        {
+            f->kind = kPinch;
+            f->partner = k;
+            f->pad = other.pad;
+            f->d0 = fmaxf(hypotf(f->x - other.x, f->y - other.y), 0.02f);
+            f->r0 = g_layout[other.pad].r;
+            return;
+        }
+    }
+    f->kind = kIgnored;
+}
+
+void EditMotion(Finger * f)
+{
+    if (f->kind == kDrag)
+    {
+        Move(f->pad, f->x + f->ox, f->y + f->oy);
+    }
+    for (Finger & p : g_fingers)
+    {
+        if (p.kind == kPinch)
+        {
+            const Finger & other = g_fingers[p.partner];
+            if (other.kind != kDrag)
+            {
+                p.kind = kIgnored;
+                continue;
+            }
+            Resize(p.pad, p.r0 * hypotf(p.x - other.x, p.y - other.y) / p.d0);
+        }
+    }
 }
 
 // A stick's deflection, -1..1 each way (y down), from a finger on it.
 void Deflection(const Finger & f, float * dx, float * dy)
 {
-    const Stick & s = kSticks[f.pad];
-    *dx = (f.x - SideX(s.x)) / s.r;
-    *dy = (f.y - s.y) / s.r;
+    const float r = g_layout[f.pad].r;
+    *dx = (f.x - CX(f.pad)) / r;
+    *dy = (f.y - CY(f.pad)) / r;
     const float len = sqrtf(*dx * *dx + *dy * *dy);
     if (len < kDeadZone)
     {
@@ -201,8 +455,8 @@ extern "C" int d3_touch_enabled(void)
 extern "C" void d3_touch_pad(int connected, int used)
 {
     static int s_started, s_connected;
-    Aspect();   // the window's shape, as it is now (it turns with the device)
     pthread_mutex_lock(&g_lock);
+    Aspect();   // the window's shape, as it is now (it turns with the device)
     if (!s_started)
     {
         s_started = 1;
@@ -221,6 +475,10 @@ extern "C" void d3_touch_pad(int connected, int used)
     if (show != g_active)
     {
         g_active = show;
+        if (!show && g_editing)
+        {
+            StartEditing(false);
+        }
         memset(g_fingers, 0, sizeof g_fingers);
         fprintf(stderr, "touch: on-screen controls %s\n", g_active ? "shown" : "hidden (a controller is being used)");
     }
@@ -233,15 +491,22 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
     {
         return;
     }
+    pthread_mutex_lock(&g_lock);
     Aspect();
     const float x = fx * g_aspect, y = fy;
-    pthread_mutex_lock(&g_lock);
     if (!g_active && type == SDL_FINGERDOWN)
     {
         g_active = true;   // touching the screen brings them back
         fprintf(stderr, "touch: on-screen controls shown\n");
     }
-    Finger * f = Find(static_cast<SDL_FingerID>(id));
+    Finger * f = nullptr;
+    for (Finger & each : g_fingers)
+    {
+        if (each.kind != kNone && each.id == static_cast<SDL_FingerID>(id))
+        {
+            f = &each;
+        }
+    }
     if (type == SDL_FINGERDOWN)
     {
         if (!f)
@@ -259,14 +524,27 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
         {
             memset(f, 0, sizeof *f);
             f->id = static_cast<SDL_FingerID>(id);
-            f->kind = Hit(x, y, &f->pad);
             f->x = x;
             f->y = y;
-            if (f->kind == kStick)
+            if (g_editing)
             {
-                const Uint32 now = SDL_GetTicks();
-                f->click = g_lastStickDown[f->pad] && now - g_lastStickDown[f->pad] < kDoubleTapMs;
-                g_lastStickDown[f->pad] = f->click ? 0 : now;
+                EditDown(f);
+            }
+            else
+            {
+                f->kind = Hit(x, y, &f->pad);
+                if (f->kind == kGear)
+                {
+                    StartEditing(true);
+                    f->kind = kIgnored;
+                }
+                else if (f->kind == kStick)
+                {
+                    const int s = kDefaults[f->pad].stick;
+                    const Uint32 now = SDL_GetTicks();
+                    f->click = g_lastStickDown[s] && now - g_lastStickDown[s] < kDoubleTapMs;
+                    g_lastStickDown[s] = f->click ? 0 : now;
+                }
             }
         }
     }
@@ -274,6 +552,10 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
     {
         f->x = x;
         f->y = y;
+        if (g_editing)
+        {
+            EditMotion(f);
+        }
     }
     else if (f && type == SDL_FINGERUP)
     {
@@ -286,7 +568,7 @@ extern "C" void d3_touch_finger(int type, long long id, float fx, float fy)
 extern "C" void d3_touch_add(struct d3_pad_state * s)
 {
     pthread_mutex_lock(&g_lock);
-    if (g_active)
+    if (g_active && !g_editing)
     {
         for (const Finger & f : g_fingers)
         {
@@ -299,7 +581,7 @@ extern "C" void d3_touch_add(struct d3_pad_state * s)
                 float dx, dy;
                 Deflection(f, &dx, &dy);
                 // Y up, as on the Switch.
-                if (kSticks[f.pad].right)
+                if (kDefaults[f.pad].stick == 1)
                 {
                     s->rightX += static_cast<int32_t>(dx * 32767);
                     s->rightY -= static_cast<int32_t>(dy * 32767);
@@ -311,7 +593,7 @@ extern "C" void d3_touch_add(struct d3_pad_state * s)
                 }
                 if (f.click)
                 {
-                    s->buttons |= 1ull << kSticks[f.pad].click;
+                    s->buttons |= 1ull << kDefaults[f.pad].pad;
                 }
             }
         }
@@ -323,22 +605,20 @@ extern "C" void d3_touch_add(struct d3_pad_state * s)
 // height (y), radii as fractions of its height. None while the controls are not shown. Any thread.
 extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * alpha)
 {
-    static float s_alpha = -1;
-    if (s_alpha < 0)
-    {
-        const char * env = getenv("D3_TOUCH_ALPHA");
-        s_alpha = env ? fminf(fmaxf(static_cast<float>(atof(env)), 0.0f), 1.0f) : 0.6f;
-    }
-    *alpha = s_alpha;
     int n = 0;
     pthread_mutex_lock(&g_lock);
-    if (!g_active || s_alpha <= 0)
+    if (!g_loaded)
+    {
+        Aspect();
+    }
+    *alpha = g_editing ? fmaxf(g_alpha, 0.8f) : g_alpha;
+    if (!g_active || *alpha <= 0)
     {
         pthread_mutex_unlock(&g_lock);
         return 0;
     }
     uint64_t held = 0;
-    const Finger * stick[2] = {};
+    const Finger * stick[kControls] = {};
     for (const Finger & f : g_fingers)
     {
         if (f.kind == kButton)
@@ -362,25 +642,33 @@ extern "C" int d3_touch_overlay(struct d3_touch_circle * out, int max, float * a
             n++;
         }
     };
-    for (const Button & b : kButtons)
+    for (int i = 0; i < kControls; i++)
     {
-        add(SideX(b.x), b.y, b.r, b.label, (held >> b.pad) & 1, D3_TOUCH_BUTTON);
-    }
-    for (const Button & b : kRow)
-    {
-        add(RowX(b.x), b.y, b.r, b.label, (held >> b.pad) & 1, D3_TOUCH_BUTTON);
-    }
-    for (int i = 0; i < 2; i++)
-    {
-        const Stick & s = kSticks[i];
-        const float sx = SideX(s.x);
+        const Default & d = kDefaults[i];
+        const float x = CX(i), y = CY(i), r = g_layout[i].r;
+        if (d.stick < 0)
+        {
+            add(x, y, r, d.label, g_editing ? i == g_selected : (held >> d.pad) & 1, D3_TOUCH_BUTTON);
+            continue;
+        }
         float dx = 0, dy = 0;
-        if (stick[i])
+        if (stick[i] && !g_editing)
         {
             Deflection(*stick[i], &dx, &dy);
         }
-        add(sx, s.y, s.r, 0, stick[i] != nullptr, D3_TOUCH_STICK);
-        add(sx + dx * s.r * 0.6f, s.y + dy * s.r * 0.6f, s.r * 0.42f, 0, stick[i] != nullptr, D3_TOUCH_KNOB);
+        add(x, y, r, 0, g_editing ? i == g_selected : stick[i] != nullptr, D3_TOUCH_STICK);
+        add(x + dx * r * 0.6f, y + dy * r * 0.6f, r * 0.42f, 0, stick[i] != nullptr, D3_TOUCH_KNOB);
+    }
+    if (g_editing)
+    {
+        for (int t = 0; t < kTools; t++)
+        {
+            add(ToolX(t), kToolY, kToolR, kToolLabels[t], t == kToolDone, D3_TOUCH_BUTTON);
+        }
+    }
+    else
+    {
+        add(kGearX, kGearY, kGearR, D3_TOUCH_LABEL_EDIT, 0, D3_TOUCH_BUTTON);
     }
     pthread_mutex_unlock(&g_lock);
     return n;
