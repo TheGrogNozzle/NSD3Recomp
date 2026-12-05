@@ -3,7 +3,7 @@
 **Status: bring-up.** The game builds for the iOS Simulator on an Apple silicon Mac and runs
 there from a Switch 2.7.7 copy: it plays the intro video and reaches the game's licence
 screen (see [What has been checked](#what-has-been-checked)). The build for
-iPhone and iPad (`ios-arm64`) is set up but has not been built or run on a device yet.
+iPhone and iPad (`ios-arm64`) compiles and links, but has not been signed or run on a device yet.
 
 As everywhere, the game's files come from your own copy and nothing from the game goes into
 git. `D3.app` holds code made from your own dump (`tools/extract_data.py`): keep it to yourself.
@@ -120,4 +120,5 @@ On an Apple silicon Mac with Xcode 27.2, the iOS 27.2 Simulator ("iPhone 18 Pro"
 compiles the shaders in about 16 seconds, plays the intro video landscape (drawn at 1600x900,
 scaled to the full screen), and with `D3_INPUT_FILE` presses skips it to the game's licence
 screen, drawn correctly with its textures (decoded from BC on the CPU) and fonts. Hero creation has not been reached yet in the Simulator.
-Sound has not been checked. The device build (`ios-arm64`) has not been compiled.
+Sound has not been checked. The device build (`ios-arm64`, with its own libc++ from
+`tools/ios_setup.py --device`) compiles and links into an unsigned `build/ios-arm64/D3.app`.
