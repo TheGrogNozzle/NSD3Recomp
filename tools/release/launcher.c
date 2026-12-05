@@ -537,15 +537,12 @@ static int BuiltBy(wchar_t * built, size_t size)
 {
     built[0] = 0;
     wchar_t * release = ReleaseText();
-    if (!release)
-    {
-        return BUILT_UNKNOWN;
-    }
     wchar_t path[LONG_PATH];
     _snwprintf(path, LONG_PATH, L"%ls\\built.txt", g_data);
     char * stamp = ReadSmall(path);
     const char * at = JsonValue(stamp, "release", 0);
-    int result = at && JsonDecode(at, built, size) && wcscmp(release, built) == 0 ? BUILT_BY_THIS : BUILT_BY_OTHER;
+    int read = at && JsonDecode(at, built, size);
+    int result = !release ? BUILT_UNKNOWN : read && wcscmp(release, built) == 0 ? BUILT_BY_THIS : BUILT_BY_OTHER;
     free(stamp);
     free(release);
     return result;
