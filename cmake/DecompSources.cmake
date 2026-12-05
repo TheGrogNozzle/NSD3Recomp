@@ -1324,6 +1324,16 @@ d3_patch_source("X/Server/SHero.cpp"
               "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
 
+# D3_MOD_BONUS_ITEMS=1 (setting bonus_items) reports the console licences the port cannot check
+# (pre-orders, linked Battle.net, Overwatch CE, the 30th anniversary, the Prime Evil Collection,
+# the Diablo II: Resurrected and Diablo IV pre-orders), so the game gives their bonus items when a
+# hero joins (src/mods/bonus_items.cpp).
+set(D3_MOD_BONUS_ITEMS "" CACHE STRING "Mod: console bonus items (pre-order, promotion and add-on rewards); 1 to turn on, empty for off")
+d3_patch_source("X/Client/Console/DLCManager.cpp"
+    --replace "    uLicenses |= (1 << LICENSE_NECROMANCER)$<SEMICOLON>"
+              "    uLicenses |= (1 << LICENSE_NECROMANCER)$<SEMICOLON> { uint32_t D3ModBonusLicenses()$<SEMICOLON> uLicenses |= D3ModBonusLicenses()$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/bonus_items.cpp")
+
 # D3_MOD_PVP=1 (setting pvp) stands in for the arena script 2.7.7 no longer ships
 # (src/mods/pvp.cpp): the announcer's callouts and the rewards of a PvP game type's match, and
 # Griffyth the Warmaster in New Tristram's inn, who trades 100 arena tokens for his treasure class.

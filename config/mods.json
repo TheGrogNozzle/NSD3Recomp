@@ -423,6 +423,15 @@
     "pattern": "^1$"
   },
   {
+    "id": "D3_MOD_BONUS_ITEMS",
+    "title": "Console bonus items",
+    "group": "Extras",
+    "description": "Gives every hero the console rewards the port cannot check a licence for: the pre-order items, the linked Battle.net account items, the Overwatch Collector's Edition items, the 30th anniversary items, the Prime Evil Collection and the Diablo II: Resurrected and Diablo IV pre-order items. They arrive once per hero when it joins a game, in the bag or the stash; seasonal heroes skip the Reaper of Souls pre-order and Battle.net rewards, as on the consoles. Turning the mod off takes the add-on items back. Without it, only the Switch's own bonus and the Necromancer arrive.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_CORRUPT",
     "title": "Corrupted legendaries",
     "group": "Extras",

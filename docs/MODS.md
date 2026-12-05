@@ -58,7 +58,7 @@ The pages:
 
 - **Gameplay**: run speed, experience, one-hit kills, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
-  Challenge Rifts, the PlayStation exclusives, PvP, Deckard Cain's gems, Kanai's Cube
+  Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
 - **Picture**: the frame counter, frame cap, vsync, the filters, render size, anisotropic
   filtering, sharper textures and shadows, reflections, the controller's button pictures
@@ -382,6 +382,18 @@ the stash. Choose mods in the game.
   `X1_PromoTransmogPlan_03` (Shadow of the Colossus's six pieces) is in the item table but
   no Switch reward gives it; the mod unlocks its appearances when a hero joins a game.
   `src/mods/exclusives.cpp`; turn it off with `-DD3_MOD_EXCLUSIVES=`.
+- `-DD3_MOD_BONUS_ITEMS=1`: the console rewards the port cannot check a licence for. The
+  game pairs each console licence with a treasure class (`ConsoleLicenses.cpp`) and gives it
+  once per hero when the hero joins a game. The port has no add-on content or PlayStation
+  Network, so only the Switch's own bonus and the Necromancer's items arrived, even from a
+  PlayStation dump. With the mod, the game also counts the licences for the pre-order items
+  (Diablo III and Reaper of Souls, which also gives 3 more hero slots, 17 in all), the linked Battle.net
+  account items, the Switch promo amulet, the Overwatch Collector's Edition items, the 30th
+  anniversary items, the Prime Evil Collection and the Diablo II: Resurrected and Diablo IV
+  pre-order items. Seasonal heroes skip the Reaper of Souls pre-order and Battle.net rewards,
+  as on the consoles; a treasure class your data lacks is skipped. Turning it off takes the
+  revokable add-on items back. `src/mods/bonus_items.cpp`; turn it off with
+  `-DD3_MOD_BONUS_ITEMS=`.
 - `-DD3_MOD_CORRUPT=1`: Kanai's Cube gains a last page, Corrupt Legendary: 1 legendary
   item, 25 Death's Breath, 5 Forgotten Souls and 1 Corrupted Angel Flesh. The item gains
   a hidden affix holding one boss skill, picked at random from 27 (Diablo, Belial,
