@@ -4,7 +4,7 @@ X/Common/Console/IO/ConsoleIO_ArchiveReader.cpp and ConsoleIO_Decompress.cpp, an
 file list CoreTOC.dat.
 Usage: cpk.py list ARCHIVE [substr]   |   cpk.py get ARCHIVE NAME OUTFILE
 """
-import struct, sys, zlib
+import os, struct, sys, zlib
 
 KEY = 0x873ae8e53c11d761  # XOR64_ENCRYPTION_KEY in the decomp's ConsoleIO_Decompress.cpp
 
@@ -33,9 +33,18 @@ class Bits:
         tot = (e - s) * 8
         return (v >> (tot - (idx - s * 8) - cnt)) & ((1 << cnt) - 1)
 
+def _open(path):
+    """open(path, 'rb'), or the archive inside a .zar the path goes through (tools/ps4/zar.py)."""
+    if '.zar' in str(path).lower():
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'ps4'))
+        import zar
+        return zar.open_file(path)
+    return open(path, 'rb')
+
+
 class CPK:
     def __init__(self, path):
-        self.f = open(path, 'rb')
+        self.f = _open(path)
         self.f.seek(0, 2); self.size = self.f.tell(); self.f.seek(0)
         h = self.f.read(0x48)
         (magic, ver, dsize, flags, nfiles, nloc, hsec, fsb, flcb, flib, lb, cs2do, ds2cs, crc, rss, css) = struct.unpack('<IIqIiiiiiiiiiIii', h[:68])

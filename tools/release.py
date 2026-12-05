@@ -212,6 +212,10 @@ def cmake_values():
     # linked into the game.
     if (TOOLCHAIN / "llvm" / "include" / "c++" / "v1").is_dir():
         values["D3_LIBCXX_ROOT"] = str(TOOLCHAIN / "llvm")
+    # zstd's source, for reading a PS4 copy kept as a .zar (make_release*.py); a checkout's build
+    # downloads it.
+    if (TOOLCHAIN / "zstd" / "lib" / "zstd.h").is_file():
+        values["D3_ZSTD_DIR"] = str(TOOLCHAIN / "zstd")
     return values
 
 
@@ -262,16 +266,19 @@ def copy_folders(game, update):
     an update of the same title (gp) for the update. The game reads the English (enUS)
     archives, so the copy must have them."""
     from ps4pack import LAST_PATCH, TITLES, game_folders, has_last_patch, has_update, languages, read_sfo
+    import zar
     ids = " or ".join(TITLES)
-    if not game or not os.path.isdir(game):
-        wrong_input("game", f"Choose your PS4 game folder ({ids}), the one holding eboot.bin and CPKs.")
+    if not game or not zar.isdir(game):
+        wrong_input("game", f"Choose your PS4 game folder ({ids}), the one holding eboot.bin and CPKs, or its .zar.")
+    if (zar.is_zar(game) or zar.is_zar(update or "")) and not zar.has_zstd():
+        wrong_input("game", "Reading a .zar needs Python 3.14 or the zstandard package; the release brings it.")
     sfo = read_sfo(game)
     if sfo and str(sfo.get("CATEGORY", "")).startswith("gp"):
         wrong_input("game", f"{game} is the update (version {sfo.get('APP_VER', '?')}), not the game. Choose the "
                             f"game folder ({ids}) as the game, and the update as its update.")
     if update:
-        if not os.path.isdir(update) or not os.path.isdir(os.path.join(update, "CPKs")):
-            wrong_input("update", f"No CPKs folder in {update}. Choose the dumped update folder itself.")
+        if not zar.isdir(update) or not zar.isdir(os.path.join(update, "CPKs")):
+            wrong_input("update", f"No CPKs folder in {update}. Choose the dumped update folder itself, or its .zar.")
     found = game_folders([game] + ([update] if update else []))
     if not found:
         wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder ({ids}) itself.")
@@ -279,8 +286,9 @@ def copy_folders(game, update):
         found = [f for f in found if os.path.abspath(f) != os.path.abspath(update)] + [update]
     if not any(has_update(f) for f in found):
         wrong_input("update", "Your copy has no update. The game needs the PS4 update to game version 2.7.7 "
-                              "(update 1.47 for CUSA00242): choose its dumped folder, or put it beside the "
-                              "game as <game folder>-patch (CUSA00242-patch, CUSA00433-patch).")
+                              "(update 1.47 for CUSA00242): choose its dumped folder or .zar, or put it beside "
+                              "the game as <game folder>-patch (CUSA00242-patch, CUSA00433-patch; a .zar such as "
+                              "CUSA00242-patch.zar or CUSA00242-UPDATE.zar works too).")
     base = read_sfo(found[0])
     for f in found[1:]:
         upd = read_sfo(f)
@@ -728,10 +736,19 @@ def check(args):
             check_space(data, sum(r.size for r in files.values()) + NUP_SPACE + SWITCH_SPACE, "Unpacking your .nup")
         print(f"ok A Switch .nup: {', '.join(p.name for p in used)}", flush=True)
         return
-    if os.path.isfile(game):
-        wrong_input("game", f"{game} is a file, not a folder or a .nup. Choose the folder holding eboot.bin and CPKs "
-                            "(PS4), or exefs and romfs (Switch).")
-    looks_ps4 = any(os.path.exists(os.path.join(game, n)) for n in ("eboot.bin", "CPKs", "sce_sys"))
+    import zar
+    if zar.is_zar(game):
+        try:
+            zar.archive(game)
+        except (OSError, zar.ZarError) as e:
+            wrong_input("game", f"{game}: {e}")
+        if args.expect == "switch":
+            wrong_input("game", f"{game} is a .zar, which holds a PS4 game here. Choose \"A PS4 copy\", or pick the "
+                                "folder you extracted your Switch game into (exefs and romfs), or its .nup.")
+    elif os.path.isfile(game):
+        wrong_input("game", f"{game} is a file, not a folder, a .zar or a .nup. Choose the folder holding eboot.bin "
+                            "and CPKs (PS4) or its .zar, or exefs and romfs (Switch).")
+    looks_ps4 = any(zar.exists(os.path.join(game, n)) for n in ("eboot.bin", "CPKs", "sce_sys"))
     if args.expect == "switch" and looks_ps4 and not os.path.isdir(os.path.join(game, "exefs")):
         wrong_input("game", f"{game} is a PS4 game folder (it holds eboot.bin or CPKs). Choose \"A PS4 copy\", or "
                             "pick the folder you extracted your Switch game into (exefs and romfs).")

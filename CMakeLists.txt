@@ -143,7 +143,7 @@ include(cmake/DecompSources.cmake)
 file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
     src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/audio.cpp
-    src/host/mod_settings.cpp src/host/startup.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp
+    src/host/mod_settings.cpp src/host/startup.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp
     src/gfx/*.mm src/host/android.cpp)
 # The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the
 # Vulkan headers, the GPU driver supplies the rest). Without the headers a stand-in with
@@ -243,6 +243,49 @@ if(D3_BC_DECODE AND (D3_VULKAN_INCLUDE OR IOS))
     target_include_directories(d3_platform PRIVATE "${CMAKE_BINARY_DIR}/generated/bcdec")
     target_compile_definitions(d3_platform PRIVATE D3_BC_DECODE)
 endif()
+# A PS4 copy kept as a ZArchive (.zar, as shadPS4 runs it) is read in place (src/host/zar.cpp):
+# its blocks are zstd frames, decompressed with zstd's decoder (BSD-3-Clause), built here from
+# its source: the release's toolchain/zstd (tools/release/make_release*.py; D3_ZSTD_DIR), or
+# downloaded at configure time at a fixed version. Phones and tablets run Switch copies only.
+if(ANDROID OR IOS)
+    set(_zar_default OFF)
+else()
+    set(_zar_default ON)
+endif()
+option(D3_ZAR "Read a PS4 copy kept as a .zar (builds zstd's decoder)" ${_zar_default})
+set(D3_ZSTD_DIR "" CACHE PATH "zstd's source (the folder holding lib/zstd.h); empty: downloaded")
+if(D3_ZAR)
+    set(_zstd "${D3_ZSTD_DIR}")
+    if(NOT _zstd)
+        set(_zstd "${CMAKE_BINARY_DIR}/generated/zstd-1.6.0")
+        if(NOT EXISTS "${_zstd}/lib/zstd.h")
+            set(_zstd_archive "${CMAKE_BINARY_DIR}/generated/zstd-1.6.0.tar.gz")
+            file(DOWNLOAD "https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz" "${_zstd_archive}"
+                EXPECTED_HASH SHA256=2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8 STATUS _zstd_status)
+            list(GET _zstd_status 0 _zstd_code)
+            if(NOT _zstd_code EQUAL 0)
+                message(FATAL_ERROR "Could not download zstd (${_zstd_status}); set D3_ZSTD_DIR to its source, or configure with -DD3_ZAR=OFF")
+            endif()
+            file(ARCHIVE_EXTRACT INPUT "${_zstd_archive}" DESTINATION "${CMAKE_BINARY_DIR}/generated")
+        endif()
+    endif()
+    if(NOT EXISTS "${_zstd}/lib/zstd.h")
+        message(FATAL_ERROR "No zstd source in ${_zstd} (it needs lib/zstd.h)")
+    endif()
+    set(_zstd_sources)
+    foreach(_f common/debug common/entropy_common common/error_private common/fse_decompress common/xxhash
+            common/zstd_common decompress/huf_decompress decompress/zstd_ddict decompress/zstd_decompress
+            decompress/zstd_decompress_block)
+        list(APPEND _zstd_sources "${_zstd}/lib/${_f}.c")
+    endforeach()
+    add_library(d3_zstd STATIC ${_zstd_sources})
+    target_include_directories(d3_zstd PUBLIC "${_zstd}/lib")
+    target_compile_definitions(d3_zstd PRIVATE ZSTD_DISABLE_ASM ZSTD_LEGACY_SUPPORT=0 XXH_NAMESPACE=D3_ZSTD_)
+    set_target_properties(d3_zstd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(d3_platform PRIVATE d3_zstd)
+    target_compile_definitions(d3_platform PRIVATE D3_ZAR)
+    message(STATUS "PS4 .zar copies: read in place (zstd from ${_zstd})")
+endif()
 target_include_directories(d3_platform PRIVATE src)
 if(NOT D3_DEDICATED_PROBE AND NOT D3_HEADLESS_HOST AND (NOT APPLE OR D3_MAC_VULKAN) AND D3_VULKAN_INCLUDE)
     target_include_directories(d3_platform PRIVATE "${D3_VULKAN_INCLUDE}")
@@ -282,8 +325,9 @@ else()
         endif()
         # Either the game folder holding CPKs/, or a folder holding the base game's and the
         # update's side by side (ps4pack.py reads the base, then the update's archives and patches).
-        file(GLOB _ps4_games "${_ps4_dir}/*/CPKs")
-        if(NOT EXISTS "${_ps4_dir}/CPKs" AND NOT _ps4_games)
+        # A copy kept as a .zar (tools/ps4/zar.py), or a folder holding them, is read in place.
+        file(GLOB _ps4_games "${_ps4_dir}/*/CPKs" "${_ps4_dir}/*.zar")
+        if(NOT EXISTS "${_ps4_dir}/CPKs" AND NOT _ps4_games AND NOT _ps4_dir MATCHES "\\.[zZ][aA][rR]$")
             message(FATAL_ERROR "D3_PS4_PACK needs your PS4 copy in D3_PS4_DIR (or game/ps4): the folder holding CPKs/, or one holding the base game's and the update's folders; ${_ps4_dir} has neither")
         endif()
         set(_ps4_args --ps4 "${_ps4_dir}")

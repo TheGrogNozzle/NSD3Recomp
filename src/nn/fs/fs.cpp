@@ -7,6 +7,7 @@
 // A mounted folder holding data.d3pack is read from that archive first (src/host/pack.h).
 #include "host/pack.h"
 #include "host/startup.h"
+#include "host/zar.h"
 #include "nn/nn_types.h"
 
 #include <dirent.h>
@@ -316,11 +317,13 @@ Result MountAddOnContent(const char *, int, void *, unsigned long)
 
 }}  // namespace nn::fs
 
-// An open file: a host file of its own, or a stretch of a shared archive (src/host/pack.h).
+// An open file: a host file of its own, a stretch of a shared archive (src/host/pack.h), or a
+// file inside the PS4 copy's .zar (src/host/zar.h).
 struct HostFile {
     int fd;
     bool packed;        // fd is the archive's: not closed here, and only [base, base + size) is read
     long long base, size;
+    void * zar;         // a file in a .zar (fd unused); size is its size
 };
 
 namespace nn { namespace fs {
@@ -332,6 +335,10 @@ static HostFile * File(FileHandle file)
 
 static long long ReadAt(const HostFile * f, void * buffer, unsigned long size, long long at)
 {
+    if (f->zar)
+    {
+        return d3_zar_read(f->zar, at, buffer, size);
+    }
     return f->packed ? d3_pack_read(f->fd, f->base, f->size, at, buffer, size) : pread(f->fd, buffer, size, at);
 }
 
@@ -344,8 +351,14 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     }
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
-    HostFile file = {-1, false, 0, 0};
-    if (!(mode & 2) && d3_pack_find(host.c_str(), &file.fd, &file.base, &file.size))
+    HostFile file = {-1, false, 0, 0, nullptr};
+    if (!(mode & 2) && d3_zar_path(host.c_str()))
+    {
+        // An archive the setup listed inside the player's .zar (ps4game-files.txt).
+        file.zar = d3_zar_open(host.c_str(), &file.size);
+        file.fd = file.zar ? 0 : -1;
+    }
+    else if (!(mode & 2) && d3_pack_find(host.c_str(), &file.fd, &file.base, &file.size))
     {
         file.packed = true;
     }
@@ -358,7 +371,8 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     static const bool trace = getenv("D3_FS_TRACE") != nullptr;
     if (trace)
     {
-        fprintf(stderr, "fs: open %s%s\n", path, file.fd < 0 ? "  (not found)" : file.packed ? "  (archive)" : "");
+        fprintf(stderr, "fs: open %s%s\n", path,
+                file.fd < 0 ? "  (not found)" : file.zar ? "  (.zar)" : file.packed ? "  (archive)" : "");
     }
     if (file.fd < 0)
     {
@@ -386,7 +400,11 @@ void CloseFile(FileHandle file)
         std::lock_guard<std::mutex> lock(g_headerMutex);
         g_headers.erase(f);
     }
-    if (!f->packed)
+    if (f->zar)
+    {
+        d3_zar_close(f->zar);
+    }
+    else if (!f->packed)
     {
         close(f->fd);
     }
@@ -396,7 +414,7 @@ void CloseFile(FileHandle file)
 Result GetFileSize(long * out, FileHandle file)
 {
     const HostFile * f = File(file);
-    if (f->packed)
+    if (f->packed || f->zar)
     {
         *out = static_cast<long>(f->size);
         return ResultSuccess();
@@ -614,9 +632,15 @@ Result OpenDirectory(DirectoryHandle * out, const char * path, int mode)
         for (const auto & kv : Listed())
         {
             struct stat st;
+            long long zarSize = 0;
+            bool zar = d3_zar_path(kv.second.c_str());
             if (kv.first.compare(0, prefix.size(), prefix) == 0 && kv.first.find('/', prefix.size()) == std::string::npos
-                && stat(kv.second.c_str(), &st) == 0)
+                && (zar ? d3_zar_size(kv.second.c_str(), &zarSize) == 0 : stat(kv.second.c_str(), &st) == 0))
             {
+                if (zar)
+                {
+                    st.st_size = static_cast<decltype(st.st_size)>(zarSize);
+                }
                 std::string name = kv.first.substr(prefix.size());
                 bool have = false;
                 for (const auto & e : d->entries)

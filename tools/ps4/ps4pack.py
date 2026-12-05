@@ -145,6 +145,8 @@ sys.path.insert(0, os.path.join(REPO, 'tools'))
 import texture as T  # noqa: E402
 from cpk import CPK, read_toc  # noqa: E402
 import make_pack_archive as packfile  # noqa: E402
+sys.path.insert(0, HERE)
+import zar  # noqa: E402
 
 ARCHIVES = ['Act1', 'Act2', 'Act3', 'Act4', 'Act5', 'ClientCommon', 'Common', 'CoreCommon', 'ServerCommon']
 B = 0x10                      # the file header before the definition
@@ -214,11 +216,11 @@ def game_folders(paths):
     update's folder beside the game (CUSA00242-patch, ...) comes last, when there is one."""
     out = []
     for p in paths:
-        if os.path.isdir(os.path.join(p, 'CPKs')):
+        if zar.isdir(os.path.join(p, 'CPKs')):
             out.append(p)
             continue
-        subs = sorted(os.path.join(p, d) for d in os.listdir(p) if os.path.isdir(os.path.join(p, d, 'CPKs')))
-        out += sorted(subs, key=lambda d: os.path.isdir(os.path.join(d, 'Update', 'CPKs')))
+        subs = sorted(os.path.join(p, d) for d in zar.listdir(p) if zar.isdir(os.path.join(p, d, 'CPKs')))
+        out += sorted(subs, key=lambda d: zar.isdir(os.path.join(d, 'Update', 'CPKs')))
     if out and not any(has_update(d) for d in out):
         out += [d for d in (patch_beside(d) for d in out) if d and d not in out][:1]
     return out
@@ -230,7 +232,7 @@ PATCH_SUFFIXES = ('-patch', '-update', '_patch', '_update')
 
 
 def has_update(folder):
-    return os.path.isdir(os.path.join(folder, 'Update', 'CPKs'))
+    return zar.isdir(os.path.join(folder, 'Update', 'CPKs'))
 
 
 # The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433)
@@ -246,7 +248,7 @@ def has_last_patch(folders):
     """Whether any of the folders' Update/CPKs holds the 2.7.7 patch (compared without case)."""
     for f in folders:
         try:
-            if any(n.lower() == LAST_PATCH.lower() for n in os.listdir(os.path.join(f, 'Update', 'CPKs'))):
+            if any(n.lower() == LAST_PATCH.lower() for n in zar.listdir(os.path.join(f, 'Update', 'CPKs'))):
                 return True
         except OSError:
             pass
@@ -259,7 +261,7 @@ def languages(folders):
     for f in folders:
         for sub in ('CPKs', os.path.join('Update', 'CPKs')):
             try:
-                names = os.listdir(os.path.join(f, sub))
+                names = zar.listdir(os.path.join(f, sub))
             except OSError:
                 continue
             for n in names:
@@ -271,18 +273,24 @@ def languages(folders):
 
 def patch_beside(game):
     """The update's folder beside a game folder (<game>-patch and the like) holding CPKs/ and
-    Update/CPKs/, or None."""
+    Update/CPKs/, or None. A game kept as a .zar (CUSA00242.zar) finds its update as a folder
+    or a .zar the same way (CUSA00242-patch, CUSA00242-UPDATE.zar), as shadPS4 does, and so
+    does a game folder."""
     parent, name = os.path.split(os.path.normpath(game))
     try:
-        names = sorted(os.listdir(parent or '.'))
+        names = sorted(zar.listdir(parent or '.'))
     except OSError:
         return None
+    if name.lower().endswith('.zar'):
+        name = name[:-4]
     wanted = [name.lower() + s for s in PATCH_SUFFIXES]
     for want in wanted:
-        for d in names:
-            path = os.path.join(parent, d)
-            if d.lower() == want and os.path.isdir(os.path.join(path, 'CPKs')) and has_update(path):
-                return path
+        for zipped in (False, True):
+            for d in names:
+                path = os.path.join(parent, d)
+                if d.lower() == want + ('.zar' if zipped else '') and zar.isdir(os.path.join(path, 'CPKs')) \
+                        and has_update(path):
+                    return path
     return None
 
 
@@ -292,7 +300,7 @@ def read_sfo(folder):
     game and gp for its update. A dump with the update copied over the game keeps the game's
     param.sfo (gd, 01.00), so its Update/CPKs, not APP_VER, says it has the update."""
     try:
-        with open(os.path.join(folder, 'sce_sys', 'param.sfo'), 'rb') as f:
+        with zar.open_file(os.path.join(folder, 'sce_sys', 'param.sfo')) as f:
             data = f.read(1 << 16)
         magic, _, keys, values, count = struct.unpack_from('<4sIIII', data)
         if magic != b'\0PSF':
@@ -307,7 +315,7 @@ def read_sfo(folder):
             else:
                 out[key] = raw.split(b'\0', 1)[0].decode('utf-8', 'replace')
         return out
-    except (OSError, struct.error, ValueError, UnicodeDecodeError):
+    except (OSError, zar.ZarError, struct.error, ValueError, UnicodeDecodeError):
         return None
 
 
@@ -333,12 +341,12 @@ def game_files(arc, folders, prefix, archive, locale=None):
 
     out, bases, patches = {}, {}, {}
     for d in folders:
-        for f in os.listdir(os.path.join(d, 'CPKs')):
+        for f in zar.listdir(os.path.join(d, 'CPKs')):
             if f.endswith('.cpk') and archive(f[:-4]):
                 bases[f] = os.path.join(d, 'CPKs', f)
         upd = os.path.join(d, 'Update', 'CPKs')
-        if os.path.isdir(upd):
-            for f in os.listdir(upd):
+        if zar.isdir(upd):
+            for f in zar.listdir(upd):
                 if f.endswith('.cpk') and (f.startswith('Patch') or (locale and f.lower().startswith(locale.lower() + '_patch'))):
                     patches[f] = os.path.join(upd, f)
     for f in sorted(bases):

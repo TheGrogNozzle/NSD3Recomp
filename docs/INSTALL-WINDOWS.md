@@ -80,12 +80,14 @@ RecompLauncher.
    opens a window titled **Diablo III (NSD3Recomp) setup**.
 2. Choose **A PS4 copy** or **A Switch copy**.
 3. Next to the game folder box, press **Browse...** and pick your PS4 game folder (the
-   `CUSA00242` or `CUSA00433` folder itself, holding `eboot.bin` and `CPKs`). For a Switch copy,
-   pick the folder you extracted it into (holding `exefs` and `romfs`), or press **A .nup...**
-   and pick your `.nup`.
-4. For a PS4 copy, press **Browse...** next to the update box and pick its update folder. Leave it
-   empty if the update sits beside the game as `CUSA00242-patch` (`CUSA00433-patch`) or is
-   already copied into the game folder.
+   `CUSA00242` or `CUSA00433` folder itself, holding `eboot.bin` and `CPKs`), or press
+   **A .zar...** and pick the game kept as a `.zar`, as shadPS4 runs it (`CUSA00242.zar`). For a
+   Switch copy, pick the folder you extracted it into (holding `exefs` and `romfs`), or press
+   **A .nup...** and pick your `.nup`.
+4. For a PS4 copy, press **Browse...** (or **A .zar...**) next to the update box and pick its
+   update. Leave it empty if the update sits beside the game as `CUSA00242-patch` or
+   `CUSA00242-patch.zar` (`CUSA00433-patch`) or is already copied into the game. A `.zar` is
+   read in place, never unpacked: keep it where it is after setup.
 
 Each folder is checked as soon as you pick it: the box under the folders says **Your copy looks
 right** or what is wrong and how to fix it (the update isn't the 2.7.7 one, the folder is the

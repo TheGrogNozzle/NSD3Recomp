@@ -7,18 +7,18 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433), or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
-      "help": "PS4: pick the CUSA00242 (or CUSA00433) folder itself, not its update; setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
-      "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }],
+      "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433) or its .zar, or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
+      "help": "PS4: pick the CUSA00242 (or CUSA00433) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place); setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
+      "formats": [{ "type": "file", "extensions": ["nup", "zar"] }, { "type": "folder" }],
       "check": { "ids": ["CUSA00242", "CUSA00433", "01001B300B9BE000"] }
     },
     {
       "id": "update",
       "role": "update",
-      "label": "For a PS4 copy, its last update (game version 2.7.7; update 1.47 for CUSA00242), if you keep it apart from the game: the folder with eboot.bin, sce_sys, CPKs and Update, such as CUSA00242-patch.",
-      "help": "Leave it out if the update is already copied into your game folder, or sits beside it as CUSA00242-patch or CUSA00242-UPDATE (CUSA00433-patch for the European copy): setup finds it there.",
+      "label": "For a PS4 copy, its last update (game version 2.7.7; update 1.47 for CUSA00242), if you keep it apart from the game: the folder with eboot.bin, sce_sys, CPKs and Update, such as CUSA00242-patch, or its .zar.",
+      "help": "Leave it out if the update is already copied into your game folder or .zar, or sits beside it as CUSA00242-patch or CUSA00242-UPDATE, a folder or a .zar (CUSA00433-patch for the European copy): setup finds it there.",
       "optional": true,
-      "formats": [{ "type": "folder" }],
+      "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["zar"] }],
       "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00433"] }
     }
   ],

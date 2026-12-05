@@ -34,14 +34,15 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ps4pack import game_folders  # noqa: E402
+import zar  # noqa: E402
 
 
 def choose(sources):
     """{name: path} of every .cpk of the folders in `sources`, a later folder's copy winning."""
     chosen = {}
     for folder in sources:
-        if os.path.isdir(folder):
-            for name in sorted(os.listdir(folder)):
+        if zar.isdir(folder):
+            for name in sorted(zar.listdir(folder)):
                 if name.lower().endswith('.cpk'):
                     chosen[name] = os.path.join(folder, name)
     return chosen
@@ -143,7 +144,10 @@ def main():
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
     out = os.path.abspath(a.out)
     romfs = os.path.join(out, 'romfs')
-    if a.list:
+    # A copy kept as a .zar (as shadPS4 can run it) can't be linked: its archives are inside it,
+    # so they are listed, and the game reads each from the .zar (src/host/zar.cpp).
+    zipped = [f for f in folders if zar.split(f)]
+    if a.list or zipped:
         n = list_in_place(folders, out, romfs)
         print('%s: the game reads the %d archives from where they are (%s)' % (out, n, os.path.join(out, LISTED)))
         return

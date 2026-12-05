@@ -323,8 +323,11 @@ static void TranslateShaders(HANDLE out)
 enum
 {
     IDC_PS4 = 100, IDC_SWITCH, IDC_GAME_LABEL, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE_LABEL,
-    IDC_UPDATE, IDC_UPDATE_BROWSE, IDC_STATUS, IDC_STEP, IDC_BAR, IDC_LOG, IDC_GO, IDC_CLOSE,
+    IDC_UPDATE, IDC_UPDATE_BROWSE, IDC_STATUS, IDC_STEP, IDC_BAR, IDC_LOG, IDC_GO, IDC_CLOSE, IDC_UPDATE_ZAR,
 };
+// What a file button picks (Browse): a folder, a Switch .nup, or a PS4 game or update kept as a
+// .zar (as shadPS4 runs it; the game reads its archives in place, tools/ps4/zar.py).
+enum { PICK_FOLDER, PICK_NUP, PICK_ZAR };
 enum { WM_APP_CHECKED = WM_APP + 1, WM_APP_PROGRESS, WM_APP_DONE };
 enum { IDLE, RUNNING, BUILT };
 
@@ -1080,11 +1083,12 @@ static void ShowKind(void)
                    sw ? L"Your Switch game: the folder you extracted it into with the 2.7.7 update (holding exefs and "
                         L"romfs), or a .nup holding it"
                       : L"Your PS4 game folder: CUSA00242 (or the European CUSA00433), the one holding eboot.bin and "
-                        L"CPKs");
-    ShowWindow(Item(IDC_GAME_NUP), sw ? SW_SHOW : SW_HIDE);
+                        L"CPKs, or the game kept as a .zar (CUSA00242.zar)");
+    SetWindowTextW(Item(IDC_GAME_NUP), sw ? L"A .nup..." : L"A .zar...");
     ShowWindow(Item(IDC_UPDATE_LABEL), sw ? SW_HIDE : SW_SHOW);
     ShowWindow(Item(IDC_UPDATE), sw ? SW_HIDE : SW_SHOW);
     ShowWindow(Item(IDC_UPDATE_BROWSE), sw ? SW_HIDE : SW_SHOW);
+    ShowWindow(Item(IDC_UPDATE_ZAR), sw ? SW_HIDE : SW_SHOW);
 }
 
 static void Folders(wchar_t * game, wchar_t * update)
@@ -1137,7 +1141,7 @@ static void Check(int force)
         free(job);
         InterlockedIncrement(&g_checks);
         Status(IsSwitch() ? L"Choose your Switch game: the folder you extracted it into, or a .nup."
-                          : L"Choose your PS4 game folder, then its update folder if it isn't beside the game "
+                          : L"Choose your PS4 game folder or .zar, then its update if it isn't beside the game "
                             L"(CUSA00242-patch) or copied into it.");
         return;
     }
@@ -1166,7 +1170,8 @@ static void GuessKind(const wchar_t * path)
 {
     size_t n = wcslen(path);
     int sw = Exists(path, L"exefs") || Exists(path, L"romfs") || (n > 4 && _wcsicmp(path + n - 4, L".nup") == 0);
-    int ps4 = Exists(path, L"eboot.bin") || Exists(path, L"CPKs") || Exists(path, L"sce_sys");
+    int ps4 = Exists(path, L"eboot.bin") || Exists(path, L"CPKs") || Exists(path, L"sce_sys")
+              || (n > 4 && _wcsicmp(path + n - 4, L".zar") == 0);
     if (sw != ps4)
     {
         SendMessageW(Item(IDC_SWITCH), BM_SETCHECK, sw ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -1175,9 +1180,10 @@ static void GuessKind(const wchar_t * path)
     }
 }
 
-// The folder picker (or, for a .nup, the file picker), starting at the field's folder.
-static void Browse(int field, int nupFile)
+// The folder picker (or, for a .nup or a .zar, the file picker), starting at the field's folder.
+static void Browse(int field, int pick)
 {
+    int nupFile = pick != PICK_FOLDER;
     IFileOpenDialog * dialog = NULL;
     if (FAILED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog,
                                 (void **)&dialog)))
@@ -1188,11 +1194,18 @@ static void Browse(int field, int nupFile)
     IFileOpenDialog_GetOptions(dialog, &options);
     options |= FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | (nupFile ? FOS_FILEMUSTEXIST : FOS_PICKFOLDERS);
     IFileOpenDialog_SetOptions(dialog, options);
-    if (nupFile)
+    if (pick == PICK_NUP)
     {
         COMDLG_FILTERSPEC types[] = {{L"Switch game and update (.nup)", L"*.nup"}, {L"All files", L"*.*"}};
         IFileOpenDialog_SetFileTypes(dialog, 2, types);
         IFileOpenDialog_SetTitle(dialog, L"Your .nup holding the game and its 2.7.7 update");
+    }
+    else if (pick == PICK_ZAR)
+    {
+        COMDLG_FILTERSPEC types[] = {{L"PS4 game kept as a ZArchive (.zar)", L"*.zar"}, {L"All files", L"*.*"}};
+        IFileOpenDialog_SetFileTypes(dialog, 2, types);
+        IFileOpenDialog_SetTitle(dialog, field == IDC_UPDATE ? L"Your PS4 update's .zar (game version 2.7.7)"
+                                                             : L"Your PS4 game's .zar (CUSA00242 or CUSA00433)");
     }
     else
     {
@@ -1241,7 +1254,7 @@ static void Browse(int field, int nupFile)
 static void Enable(int on)
 {
     static const int ids[] = {IDC_PS4, IDC_SWITCH, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE,
-                              IDC_UPDATE_BROWSE};
+                              IDC_UPDATE_BROWSE, IDC_UPDATE_ZAR};
     for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++)
     {
         EnableWindow(Item(ids[i]), on);
@@ -1338,11 +1351,12 @@ static void Build(void)
     Make(L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 188, 121, 90, 26, IDC_GAME_BROWSE);
     Make(L"BUTTON", L"A .nup...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 90, 121, 90, 26, IDC_GAME_NUP);
     Make(L"STATIC",
-         L"Its update folder, to game version 2.7.7 (update 1.47 for CUSA00242). Leave it empty when it sits "
-         L"beside the game as CUSA00242-patch, or is copied into the game folder.",
+         L"Its update folder or .zar, to game version 2.7.7 (update 1.47 for CUSA00242). Leave it empty when it "
+         L"sits beside the game as CUSA00242-patch (or CUSA00242-patch.zar), or is copied into the game.",
          0, 16, 156, WIDTH - 32, 32, IDC_UPDATE_LABEL);
     Make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 16, 190, WIDTH - 32 - 196, 24, IDC_UPDATE);
     Make(L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 188, 189, 90, 26, IDC_UPDATE_BROWSE);
+    Make(L"BUTTON", L"A .zar...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 90, 189, 90, 26, IDC_UPDATE_ZAR);
     Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 16, 228, WIDTH - 32,
          120, IDC_STATUS);
     Make(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 16, 356, WIDTH - 32, 20, IDC_STEP);
@@ -1396,11 +1410,15 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         }
         else if (id == IDC_GAME_BROWSE || id == IDC_UPDATE_BROWSE)
         {
-            Browse(id == IDC_GAME_BROWSE ? IDC_GAME : IDC_UPDATE, 0);
+            Browse(id == IDC_GAME_BROWSE ? IDC_GAME : IDC_UPDATE, PICK_FOLDER);
         }
         else if (id == IDC_GAME_NUP)
         {
-            Browse(IDC_GAME, 1);
+            Browse(IDC_GAME, IsSwitch() ? PICK_NUP : PICK_ZAR);
+        }
+        else if (id == IDC_UPDATE_ZAR)
+        {
+            Browse(IDC_UPDATE, PICK_ZAR);
         }
         else if (id == IDC_LOG)
         {

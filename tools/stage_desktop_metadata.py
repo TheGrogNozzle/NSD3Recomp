@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Stage selected metadata from local PS4 CPKs."""
 import argparse
+import fnmatch
 from contextlib import closing
 from pathlib import Path
 import re
@@ -10,7 +11,9 @@ import sys
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "port10"))
+sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
 from cpk import CPK, decxor
+import zar
 
 
 class MetadataCPK(CPK):
@@ -52,16 +55,25 @@ class MetadataCPK(CPK):
         return self.cache[index]
 
 
+def files(directory, pattern):
+    """directory.glob(pattern), for a folder inside a .zar too (tools/ps4/zar.py)."""
+    try:
+        names = zar.listdir(directory)
+    except OSError:
+        return []
+    return [directory / n for n in sorted(names) if fnmatch.fnmatch(n, pattern) and zar.isfile(directory / n)]
+
+
 def archives(folders):
     base, updates = {}, {}
     for folder in folders:
-        if not (folder / "CPKs").is_dir():
+        if not zar.isdir(folder / "CPKs"):
             raise ValueError(f"expected a CPKs directory in {folder}")
-        for path in sorted((folder / "CPKs").glob("*.cpk")):
+        for path in files(folder / "CPKs", "*.cpk"):
             if path.stem in {"CoreCommon", "CoreData", "Common", "Data", "ClientCommon", "ServerCommon",
                               "Act1", "Act2", "Act3", "Act4", "Act5"}:
                 base[path.name] = path
-        for path in sorted((folder / "Update" / "CPKs").glob("Patch*.cpk")):
+        for path in files(folder / "Update" / "CPKs", "Patch*.cpk"):
             match = re.fullmatch(r"Patch(\d+)_(\d+)_(\d+)([a-z]?)\.cpk", path.name)
             if match:
                 key = (*map(int, match.groups()[:3]), match[4])
@@ -92,7 +104,7 @@ def locale_archives(folders, locale):
     base, updates = {}, {}
     for folder in folders:
         for directory, paths in ((folder / "CPKs", base), (folder / "Update" / "CPKs", updates)):
-            for path in directory.glob(locale + "_*.cpk"):
+            for path in files(directory, locale + "_*.cpk"):
                 paths[path.name] = path
     return [*(base[k] for k in sorted(base)), *(updates[k] for k in sorted(updates))]
 

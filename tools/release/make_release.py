@@ -79,6 +79,11 @@ LICENSE_FILES = [
 ]
 VULKAN_HEADERS = ("https://github.com/KhronosGroup/Vulkan-Headers", "vulkan-sdk-1.4.363.0",
                   "6802bb4733b63ed5efd3adb308a6c885ef180ea1")
+# zstd's source, whose decoder the game's build compiles to read a PS4 copy kept as a .zar
+# (src/host/zar.cpp; CMakeLists.txt's D3_ZSTD_DIR): (url, sha256, version). The same version
+# CMakeLists.txt downloads when there is no toolchain.
+ZSTD = ("https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz",
+        "2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8", "1.6.0")
 FFMPEG_RELEASES = "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases?per_page=10"
 FFMPEG_SERIES = "8.1"
 # Other targets' files in llvm-mingw, not needed to build for x86-64 (about two thirds of it).
@@ -108,6 +113,26 @@ def fetch(url, sha256, cache):
     if got != sha256:
         raise SystemExit(f"{url}: SHA-256 {got}, expected {sha256}")
     return path
+
+
+def add_zstd(toolchain, cache, notices):
+    """toolchain/zstd: zstd's lib/ folder and licences (source only; the game's build compiles
+    the decoder from it)."""
+    url, sha, version = ZSTD
+    archive = fetch(url, sha, cache)
+    say(f"Unpacking zstd {version}'s source")
+    top = f"zstd-{version}/"
+    with tarfile.open(archive) as t:
+        for m in t.getmembers():
+            rel = m.name[len(top):] if m.name.startswith(top) else ""
+            if not m.isfile() or ".." in rel.split("/") or not (rel.startswith("lib/") or rel in ("LICENSE", "COPYING")):
+                continue
+            dest = toolchain / "zstd" / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(t.extractfile(m).read())
+    notices.append(("zstd", url.rsplit("/", 1)[1], sha, "BSD-3-Clause (dual-licensed with GPL-2.0-only)",
+                    f"https://github.com/facebook/zstd/releases/tag/v{version} (source; its decoder is built "
+                    "into the game)"))
 
 
 def unzip(archive, target, strip=True):
@@ -281,6 +306,7 @@ def main():
     shutil.copytree(vk / "include", toolchain / "vulkan-headers" / "include")
     shutil.copy2(vk / "LICENSE.md", toolchain / "vulkan-headers" / "LICENSE.md")
     notices.append(("vulkan-headers", tag, commit, "Apache-2.0 OR MIT", f"{repo}/tree/{tag}"))
+    add_zstd(toolchain, cache, notices)
 
     # The build's environment: the toolchain first on PATH, as tools/release.py sets it.
     env = dict(os.environ)
