@@ -23,6 +23,7 @@ static const RawSocket kNoSocket = -1;
 #define d3_poll poll
 #endif
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,8 +38,10 @@ namespace d3upnp {
 namespace {
 
 const int kTimeoutMs = 3000;
-const unsigned kLeaseS = 3600;        // renewed every kRenewS while the server runs
-const unsigned kRenewS = 20 * 60;
+// Renewed every kRenewS while the server runs, so a server that dies without removing them
+// leaves them open for kLeaseS at most.
+const unsigned kLeaseS = 20 * 60;
+const unsigned kRenewS = 5 * 60;
 
 typedef std::chrono::steady_clock Clock;
 
@@ -345,6 +348,41 @@ bool AddMapping(const Outcome & o, const Port & p, const std::string & descripti
 
 std::mutex g_lock;
 std::condition_variable g_wake;
+// Ctrl-C, kill or closing the console: the mappings are removed first (the headless host has
+// no other way to hear of it), then the signal does what it would have.
+volatile sig_atomic_t g_signal = 0;
+#ifdef _WIN32
+BOOL WINAPI OnConsoleClose(DWORD)
+{
+    Stop();
+    return FALSE;       // then Windows' own handling: the process ends
+}
+#else
+void OnSignal(int signal)
+{
+    g_signal = signal;   // the mapping thread sees it within a second
+}
+#endif
+
+void CatchStop()
+{
+    static bool caught = false;
+    if (caught)
+    {
+        return;
+    }
+    caught = true;
+#ifdef _WIN32
+    SetConsoleCtrlHandler(OnConsoleClose, TRUE);
+#else
+    struct sigaction action = {};
+    action.sa_handler = OnSignal;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, nullptr);
+    sigaction(SIGTERM, &action, nullptr);
+    sigaction(SIGHUP, &action, nullptr);
+#endif
+}
 std::thread * g_thread = nullptr;   // never destroyed: a server killed while it runs must not abort
 bool g_stop = false;
 
@@ -637,7 +675,10 @@ void Start(const std::vector<Port> & ports, const std::string & description, std
     g_stop = false;
     g_thread = new std::thread([ports, description, done]() {
         Outcome o;
-        for (const std::string & location : Discover())
+        // D3_UPNP_ROUTER=http://...: the router's description, for a router that does not
+        // answer the search (and for tools/test_upnp.cpp).
+        const char * named = getenv("D3_UPNP_ROUTER");
+        for (const std::string & location : named && *named ? std::vector<std::string>{named} : Discover())
         {
             o = MapAt(location, ports, description, std::string(), kLeaseS);
             if (o.found)
@@ -650,10 +691,13 @@ void Start(const std::vector<Port> & ports, const std::string & description, std
         {
             return;
         }
+        CatchStop();
         std::unique_lock<std::mutex> lock(g_lock);
-        while (!g_stop)
+        Clock::time_point renew = Clock::now() + std::chrono::seconds(kRenewS);
+        while (!g_stop && !g_signal)
         {
-            if (!g_wake.wait_for(lock, std::chrono::seconds(kRenewS), [] { return g_stop; }))
+            g_wake.wait_for(lock, std::chrono::seconds(1));
+            if (!g_stop && !g_signal && Clock::now() >= renew)
             {
                 lock.unlock();
                 for (const Port & p : o.mapped)
@@ -662,10 +706,24 @@ void Start(const std::vector<Port> & ports, const std::string & description, std
                     AddMapping(o, p, description, kLeaseS, &why);
                 }
                 lock.lock();
+                renew = Clock::now() + std::chrono::seconds(kRenewS);
             }
         }
         lock.unlock();
-        UnmapAt(o.control, o.serviceType, o.mapped);
+        const bool removed = UnmapAt(o.control, o.serviceType, o.mapped);
+        fprintf(stderr, "ldn: router: %s the ports it opened\n", removed ? "closed" : "could not close all of");
+#ifndef _WIN32
+        if (g_signal)
+        {
+            // What the signal would have done: the process ends.
+            const int signal = g_signal;
+            struct sigaction action = {};
+            action.sa_handler = SIG_DFL;
+            sigemptyset(&action.sa_mask);
+            sigaction(signal, &action, nullptr);
+            raise(signal);
+        }
+#endif
     });
 }
 

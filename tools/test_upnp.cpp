@@ -15,7 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <atomic>
@@ -285,6 +287,63 @@ int main()
         CHECK(o.found && o.mapped.size() == 2 && o.failures.empty());
         CHECK(r.added.size() == 2 && r.added[1] == "UDP 41758 to 192.168.0.74 for 0 as x");
         CHECK(o.publicAddress == "100.70.1.2" && o.publicIsPrivate);
+        StopRouter(r);
+    }
+
+    // ---- A server stopped with kill removes its mappings, then dies of the signal ----
+    {
+        Router r;
+        StartRouter(r);
+        setenv("D3_UPNP_ROUTER", ("http://127.0.0.1:" + std::to_string(r.port) + "/rootDesc.xml").c_str(), 1);
+        int ready[2];
+        CHECK(pipe(ready) == 0);
+        const pid_t child = fork();
+        if (child == 0)
+        {
+            Start({{true, 41750}, {false, 41759}}, "x", [&](const Outcome & o) {
+                const char c = o.mapped.size() == 2 ? 'y' : 'n';
+                write(ready[1], &c, 1);
+            });
+            for (;;)
+            {
+                pause();
+            }
+        }
+        char c = 0;
+        CHECK(read(ready[0], &c, 1) == 1 && c == 'y');
+        usleep(200000);      // past the handlers being set
+        kill(child, SIGTERM);
+        int how = 0;
+        waitpid(child, &how, 0);
+        CHECK(WIFSIGNALED(how) && WTERMSIG(how) == SIGTERM);
+        {
+            std::lock_guard<std::mutex> lock(r.lock);
+            CHECK(r.added.size() == 2 && r.deleted.size() == 2);
+            CHECK(r.added[0] == "TCP 41750 to 127.0.0.1 for 1200 as x");
+        }
+        unsetenv("D3_UPNP_ROUTER");
+        close(ready[0]);
+        close(ready[1]);
+        StopRouter(r);
+    }
+
+    // ---- And one stopped in the program (the network closed) ----
+    {
+        Router r;
+        StartRouter(r);
+        setenv("D3_UPNP_ROUTER", ("http://127.0.0.1:" + std::to_string(r.port) + "/rootDesc.xml").c_str(), 1);
+        std::atomic<bool> answered{false};
+        Start({{true, 41750}}, "x", [&](const Outcome &) { answered = true; });
+        for (int i = 0; i < 300 && !answered; i++)
+        {
+            usleep(10000);
+        }
+        Stop();
+        {
+            std::lock_guard<std::mutex> lock(r.lock);
+            CHECK(answered && r.added.size() == 1 && r.deleted.size() == 1);
+        }
+        unsetenv("D3_UPNP_ROUTER");
         StopRouter(r);
     }
 

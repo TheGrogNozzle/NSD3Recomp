@@ -42,8 +42,11 @@ ldn: players join with D3_ONLINE_SERVER=<this server's address>:41750#5d1c... an
 ```
 
 The server asks the router in front of it to open **TCP 41750** and its UDP game port
-(UPnP: `src/nn/ldn/upnp.cpp`, logged as `router:` lines, renewed hourly and removed when it
-stops; `D3_SERVER_UPNP=0` turns it off). Where the router will not, forward those two ports
+(UPnP: `src/nn/ldn/upnp.cpp`, logged as `router:` lines). The mappings last 20 minutes,
+are renewed every 5 while it runs, and are removed when it stops, Ctrl-C and `kill`
+included; a server that crashes leaves them for 20 minutes at most. `D3_SERVER_UPNP=0` turns
+it off; `D3_UPNP_ROUTER=http://...` names the router's description for a router that does
+not answer the search. Where the router will not, forward those two ports
 to the server's computer by hand. Allow the same in its firewall. (UDP 41750 is not needed: a server
 with a passcode does not answer LAN scans.)
 

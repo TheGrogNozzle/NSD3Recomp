@@ -120,7 +120,9 @@ that went:
 | `router: it refused ...` | the router would not open that port, often because another computer already uses it: forward by hand, or stop the other one |
 | `router: its own internet address ... is private` | another router, or your provider's NAT, is in front of yours. Forward the ports on the router in front too, or ask your provider for a public address |
 
-`D3_SERVER_UPNP=0` stops the server from asking the router.
+The ports close when the server stops (Ctrl-C, `kill` or closing its window included; after
+a crash they close by themselves within 20 minutes). `D3_SERVER_UPNP=0` stops the server
+from asking the router.
 
 ### Forwarding by hand
 
