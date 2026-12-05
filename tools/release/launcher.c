@@ -104,8 +104,11 @@ static void AppendArg(wchar_t * line, size_t size, const wchar_t * arg)
     line[n] = 0;
 }
 
+static int g_notStarted;   // the last Run could not start its program (its exit code may be anything)
+
 static DWORD Run(const wchar_t * program, wchar_t * line, const wchar_t * cwd, HANDLE out, HANDLE err)
 {
+    g_notStarted = 0;
     STARTUPINFOW si;
     PROCESS_INFORMATION pi;
     ZeroMemory(&si, sizeof si);
@@ -125,6 +128,7 @@ static DWORD Run(const wchar_t * program, wchar_t * line, const wchar_t * cwd, H
     }
     if (!CreateProcessW(program, line, NULL, NULL, TRUE, flags, NULL, cwd, &si, &pi))
     {
+        g_notStarted = 1;
         return (DWORD)-1;
     }
     WaitForSingleObject(pi.hProcess, INFINITE);
@@ -1152,6 +1156,13 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         }
         else if ((id == IDC_GAME || id == IDC_UPDATE) && code == EN_KILLFOCUS)
         {
+            if (id == IDC_GAME)
+            {
+                // A typed or pasted folder sets the kind of copy too, as a picked one does.
+                wchar_t game[LONG_PATH], update[LONG_PATH];
+                Folders(game, update);
+                GuessKind(game);
+            }
             Check(0);
         }
         else if (id == IDC_GAME_BROWSE || id == IDC_UPDATE_BROWSE)
@@ -1164,7 +1175,10 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         }
         else if (id == IDC_LOG)
         {
-            ShellExecuteW(hwnd, L"open", g_log, NULL, NULL, SW_SHOWNORMAL);
+            // In Notepad: a .log file may have no program set to open it ("Select an app").
+            wchar_t quoted[LONG_PATH + 2];
+            _snwprintf(quoted, LONG_PATH + 2, L"\"%ls\"", g_log);
+            ShellExecuteW(hwnd, L"open", L"notepad.exe", quoted, NULL, SW_SHOWNORMAL);
         }
         else if (id == IDC_GO || id == IDOK)
         {
@@ -1454,7 +1468,9 @@ static int Play(int argc, wchar_t ** argv)
     {
         CloseHandle(out);
     }
-    if (code == (DWORD)-1)
+    // Only a game that could not be started: one ended from outside (Task Manager) also exits
+    // with -1, and is not an error to report.
+    if (g_notStarted)
     {
         Message(L"The game could not be started.");
         return 1;
