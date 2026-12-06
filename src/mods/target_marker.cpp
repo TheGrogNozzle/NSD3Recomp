@@ -2,12 +2,12 @@
 //
 // The consoles draw a red outline round the targeted enemy (RActorHighlight puts it in the
 // highlight layer, PostFXHighlight blurs that into the outline) and tint it with a red
-// selection light. In local co-op the game also puts a marker in each player's colour under
+// selection light. In local co-op the game also puts an arrow in each player's colour above
 // that player's target (UIHUD::Console::UpdatePlayerTargetingIndicator, the
 // EffectGroup_PlayerTarget_1..4 effects), and leaves it off with one local player.
 //
 //   outline  (or unset) the game's own: the outline, and the markers in local co-op
-//   marker   the marker under the target, with one player too, and no outline or tint
+//   marker   the arrow above the target, with one player too, and no outline or tint
 //   both     the outline and the marker, with one player too
 //   none     neither
 //
