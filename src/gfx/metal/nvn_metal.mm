@@ -23,6 +23,7 @@
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
 #include "host/startup.h"
+#include "host/frame_log.h"
 #include "host/window.h"
 
 #include <unordered_map>
@@ -3484,7 +3485,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         }
     }
     d3_present_pace();
-    lastPresentDone = NowSeconds();
+    // The frame-pacing log, when it is on (src/host/frame_log.cpp).
+    const double presentDone = NowSeconds();
+    d3_frame_log_frame("Metal", g_presentWidth, g_presentHeight, lastPresentDone ? presentStart - lastPresentDone : 0, lastGpu);
+    lastPresentDone = presentDone;
 }
 
 }  // namespace

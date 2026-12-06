@@ -1066,6 +1066,13 @@ void * d3_window_sdl(void)
     return g_window;
 }
 
+int d3_window_refresh(void)
+{
+    SDL_DisplayMode mode;
+    const int display = g_window ? SDL_GetWindowDisplayIndex(g_window) : -1;
+    return display >= 0 && SDL_GetCurrentDisplayMode(display, &mode) == 0 ? mode.refresh_rate : 0;
+}
+
 void * d3_window_metal_layer(void)
 {
     return g_metalView ? SDL_Metal_GetLayer(g_metalView) : nullptr;

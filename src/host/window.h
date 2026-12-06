@@ -42,6 +42,9 @@ void * d3_window_metal_layer(void);
 // The SDL_Window itself (for the Vulkan renderer's surface), or null when there is none.
 void * d3_window_sdl(void);
 
+// The refresh rate of the display the window is on, in Hz, or 0 when unknown.
+int d3_window_refresh(void);
+
 // Handles pending window and input events. Call once per frame on the main thread.
 // Returns nonzero once the user has asked to quit (closed the window).
 int d3_window_pump(void);

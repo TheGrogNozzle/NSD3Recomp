@@ -323,25 +323,78 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertEqual(ps4pack.font_locales([game, upd]), ["deDE", "enGB", "esES", "frFR", "itIT"])
         self.assertEqual(sdm.game_locale([Path(game), Path(upd)]), "enGB")
 
+    def test_voice_languages(self):
+        # Setup converts the voices of the languages the player chose (mods.txt voices_<code> = 1),
+        # besides the copy's English; languages the copy lacks are named and left out.
+        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB", "frFR", "itIT"))
+        data = Path(self.root) / "data"
+        release.choose_voices(data, "itIT, ruRU")
+        text = (data / "saves" / "mods.txt").read_text()
+        self.assertIn("voices_itIT = 1", text)
+        self.assertIn("voices_frFR = 0", text)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(release.wanted_voices(data, [game]), ["itIT"])
+        self.assertIn("no voices in Russian", out.getvalue())
+        (data / "saves" / "mods.txt").write_text("fps = 1\nvoices_enGB = 1\nvoices_deDE = 1\nvoices_frFR 1\n")
+        self.assertEqual(release.wanted_voices(data, [game]), ["deDE", "frFR"])
+        release.choose_voices(data, "")
+        text = (data / "saves" / "mods.txt").read_text()
+        self.assertIn("fps = 1", text)
+        self.assertEqual(release.wanted_voices(data, [game]), [])
+        self.assertNotEqual(release.stamp([game], ["itIT"]), release.stamp([game]))
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
+        import ps4pack
+        self.assertEqual(ps4pack.voice_list("all", [game]), ["deDE", "enGB", "frFR", "itIT"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ps4pack.voice_list("itIT,xxXX", [game]), ["itIT"])
+        self.assertEqual(ps4pack.voice_list("", [game]), [])
+
     def test_no_english_archives(self):
         game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "frFR"))
         self.folder("CUSA00433-patch", "gp", "01.47", "CUSA00433", update=True, langs=())
         found, out = self.run_copy(game)
         self.assertIsNone(found)
-        self.assertIn("no English archives (enUS or enGB)", out)
+        self.assertIn("no English or Brazilian Portuguese archives (enUS, enGB or ptBR)", out)
         self.assertIn("Its languages: deDE, frFR.", out)
 
-    def test_update_for_another_title(self):
+    def test_brazilian_copy(self):
+        # CUSA00243 with English archives runs in enUS, as the American copy does.
+        game = self.folder("CUSA00243", "gd", title="CUSA00243", langs=("enUS", "ptBR"))
+        upd = self.folder("CUSA00243-UPDATE", "gp", "01.47", "CUSA00243", update=True, langs=())
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("CUSA00243 (Brazilian), languages enUS, ptBR", out)
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
+        import ps4pack
+        self.assertEqual(ps4pack.game_locale([game, upd]), "enUS")
+
+    def test_brazilian_portuguese_only_copy(self):
+        # A Brazilian copy with no English archives runs in Brazilian Portuguese (ptBR).
+        game = self.folder("CUSA00243", "gd", title="CUSA00243", langs=("esMX", "ptBR"))
+        upd = self.folder("CUSA00243-patch", "gp", "01.47", "CUSA00243", update=True, langs=())
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("CUSA00243 (Brazilian), languages esMX, ptBR", out)
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
+        import ps4pack
+        import stage_desktop_metadata as sdm
+        self.assertEqual(ps4pack.game_locale([game, upd]), "ptBR")
+        self.assertEqual(ps4pack.font_locales([game, upd]), ["esMX", "ptBR"])
+        self.assertEqual(sdm.game_locale([Path(game), Path(upd)]), "ptBR")
+
+    def test_brazilian_update_for_american_game(self):
+        # A known region's update over another's game is taken, as the European one is.
         game = self.folder("CUSA00242", "gd")
         upd = self.folder("CUSA00243-patch", "gp", "01.47", "CUSA00243", update=True)
         found, out = self.run_copy(game, upd)
-        self.assertIsNone(found)
-        self.assertIn("is the update for CUSA00243", out)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("Your update is CUSA00243's (Brazilian), not CUSA00242's", out)
 
     def test_no_update(self):
         found, out = self.run_copy(self.folder("CUSA00242", "gd"))
         self.assertIsNone(found)
         self.assertIn("wrong-input update Your copy has no update", out)
+        self.assertIn("The game alone (version 1.00) can't be played here", out)
 
     def test_patch_without_update_folder_ignored(self):
         game = self.folder("CUSA00242", "gd")

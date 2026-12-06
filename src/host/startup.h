@@ -39,6 +39,10 @@ void d3_startup_pumped(void);
 void d3_startup_keepalive(void);
 // A frame was shown.
 void d3_startup_frame(void);
+// Everything counted by d3_startup_add so far, for each counter: how many, the microseconds
+// they took and the bytes they moved (the frame-pacing log, src/host/frame_log.cpp). Any thread.
+void d3_startup_totals(long long count[D3_STARTUP_COUNTERS], long long micros[D3_STARTUP_COUNTERS],
+                       long long bytes[D3_STARTUP_COUNTERS]);
 
 #ifdef __cplusplus
 }

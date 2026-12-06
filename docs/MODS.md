@@ -61,10 +61,10 @@ The pages:
 
 - **Gameplay**: run speed, experience, one-hit kills, unlimited resource, Switch cheat codes, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
-  Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
+  Challenge Rifts, the PlayStation exclusives, the other editions' cosmetics, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
 - **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
-  counter, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
+  counter, the frame pacing log, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
   ambient occlusion, the controller's button prompts; on the Mac's Metal renderer Sharpen and
   MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 upscaling, RCAS sharpening and MSAA.
 - **Multiplayer** (the game's own page, after its rows): LAN play.
@@ -138,6 +138,13 @@ starts; a setting not in the file takes the build's value. The `-DD3_MOD_*` opti
 are those build values: what a new save starts with, so a build can ship with mods already
 on. The game reads `mods.txt` again within a second of it changing, so it can also be
 edited by hand while the game runs.
+
+A setting can also be given for one run on the command line, over `mods.txt`'s value and
+never saved: `--set name=value`, as many times as needed, for example
+`NSD3Recomp.exe --set fps_cap=120 --set render_size=2560x1440` (or `./NSD3Recomp.sh ...` on
+Linux and macOS). In a Steam shortcut, put them in the launch options. The names are
+`mods.txt`'s. Choosing the same setting in the game's menus replaces the command line's value
+(and saves it, as usual).
 
 **The Mods page is deprecated.** [`Diablo III.command`](BUILDING.md#the-easy-way) builds and starts the
 game now. `Mods.command` (`python3 tools/mods.py`) still works, and its PS4 pack and 1.0
@@ -216,6 +223,21 @@ the stash. Choose mods in the game.
   these). Seasonal heroes belong to the season they were made in, so changing the number
   turns them into normal heroes, as when a season ended online. Leaderboards and the
   other online parts of seasons stay unavailable. Turn it off with `-DD3_MOD_SEASON=`.
+- `-DD3_MOD_SEASON_ROTATE=30` (Options > Mods: World and events > New season every): a
+  new season starts by itself every 15, 30, 60 or 90 days, at the first start of the game on
+  or after its day. The game then rolls the ended season's heroes, stash and Paragon levels
+  into the normal ones, as at the end of a season online, and the next theme comes on with
+  `-DD3_MOD_THEME=Season`. The game only moves a save into a season with a higher number, so
+  after 37 the numbers go on (38, 39 and so on) and an ended season never comes back; the
+  themes go round again from 38 (38 has 14's, 39 has 15's), and the Season Journey follows
+  the game's own 12-season cycle. Everyone on the same length is on the same season on the
+  same day: the calendar started on 1 December 2026 at 00:00 UTC with season 38, so friends
+  playing seasonal heroes together online stay in step (seasonal heroes can only join a
+  game of their own season). A save already past the calendar, after a switch to a longer
+  length for example, keeps counting from its own season until the calendar catches up.
+  The Season row shows the season the rotation is on, and the rows' descriptions say how
+  many days are left in it. Turning the rotation off keeps that season. `mods.txt` keeps
+  the season's start as `season_started = <season>:<day>`.
 - `-DD3_MOD_THEME=Season`: turn on a season theme. In 2.7.7 the themes are
   "community buffs" that Blizzard's servers switched on for a season, so offline none
   start. `Season` takes the theme of the season `D3_MOD_SEASON` makes active, from a table
@@ -347,6 +369,16 @@ the stash. Choose mods in the game.
   when starting the game hides or shows it whatever the build says, and
   `D3_SCREENSHOT_WINDOW=1` makes `D3_SCREENSHOT` save the window, counter included.
   Turn it off with `-DD3_MOD_FPS=`.
+- **Frame pacing log** (setting `frame_log`, Options > Video): for bug reports about
+  stutter. While on, `d3.log` gets `frames:` lines: one when it turns on (renderer, vsync,
+  frame cap, the display's refresh rate, size drawn); every 10 seconds the frames a second,
+  median, 99th percentile and slowest frame, the stutters, a frame's split between the game's
+  work, the GPU and waiting, and the shaders, pipelines and file reads meanwhile; one line per
+  stutter (a frame over twice the recent median and 8 ms over it, at most 10 every 10 seconds)
+  with what was made or read during it; and every minute, when turned off and when the game
+  closes, a summary with percentiles, the five slowest frames and a count of frames by length.
+  It changes at once. `D3_FRAME_LOG=1` or `0` when starting the game overrides it.
+  `src/host/frame_log.cpp`.
 - `-DD3_MOD_RUN_SPEED=2.0`: heroes walk, run and sprint at that multiple of the
   game's speed. Turn it off again with `-DD3_MOD_RUN_SPEED=`.
 - **Experience** (setting `xp_multiplier`, on the Gameplay page): every grant of
@@ -469,6 +501,17 @@ the stash. Choose mods in the game.
   `X1_PromoTransmogPlan_03` (Shadow of the Colossus's six pieces) is in the item table but
   no Switch reward gives it; the mod unlocks its appearances when a hero joins a game.
   `src/mods/exclusives.cpp`; turn it off with `-DD3_MOD_EXCLUSIVES=`.
+- `-DD3_MOD_EDITION_COSMETICS=1`: the cosmetics other console editions kept for themselves.
+  Both the PS4 and the Switch data hold all of them, but each copy's rewards give only its
+  own. The mod unlocks the Switch's Echoes of the Mask wings (`P7_Cosmetic_Wings_Promo`),
+  Cucco pet (`Cosmetic_Pet_Chicken`), Triforce portrait frame
+  (`Cosmetic_PortraitFrame_Triforce`) and six Ganondorf pieces for transmog
+  (`p7_*_promo_01`), and the PlayStation 3's blue pre-order wings (`Cosmetic_Wings_Blue`)
+  and red promo wings (`Cosmetic_Wings_Red`). They are learned for the account when a hero
+  joins a game, as using their items would; anything the data lacks is skipped. Turning it
+  off keeps them. `D3_DUMP_COSMETICS=1` logs every cosmetic item in the data and the
+  treasure classes that give it (by name hash). `src/mods/edition_cosmetics.cpp`; turn it
+  off with `-DD3_MOD_EDITION_COSMETICS=`.
 - `-DD3_MOD_BONUS_ITEMS=1`: the console rewards the port cannot check a licence for. The
   game pairs each console licence with a treasure class (`ConsoleLicenses.cpp`) and gives it
   once per hero when the hero joins a game. The port has no add-on content or PlayStation
@@ -588,6 +631,24 @@ the stash. Choose mods in the game.
   pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
 
+
+## Discord presence
+
+With Discord's desktop program running on the same computer (Windows, Linux or macOS), the
+game shows what you're doing on your Discord profile: "In the menus", or your hero, such as
+"Level 70 Crusader, Paragon 312", whether you play solo or in a party (with how many of 4),
+and how long you've played. It talks only to the Discord program on your computer, through
+Discord's local connection; when Discord isn't running, nothing happens.
+
+- `discord = 0` in `mods.txt` (or RecompLauncher's **Discord presence** setting) turns it off.
+- `discord_app = <id>`: the Discord application the presence shows under. Discord needs one,
+  made in its [developer portal](https://discord.com/developers/applications); its name is the
+  game name Discord shows. A release sets it with `-DD3_MOD_DISCORD_APP=<id>`. Without one,
+  nothing is shown.
+- `discord_image = <name>`: an image uploaded to that application (Rich Presence, Art
+  Assets), shown beside the text. None is in this project.
+
+The game's log says `discord: connected` once Discord has taken it.
 
 ## Switch cheat codes
 

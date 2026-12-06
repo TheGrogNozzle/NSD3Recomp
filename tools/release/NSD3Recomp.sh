@@ -20,6 +20,10 @@
 #       first time (kept in <data>/server-save), and runs it in this terminal until Ctrl-C.
 #       Its output is in <data>/logs/server.log; the lines that matter are shown here.
 #       (On macOS, "Host Server.command" runs this in Terminal.)
+#   ./NSD3Recomp.sh --steam-shortcut [--data=<folder>] [--portrait=<image>] [--wide=<image>]
+#                   [--hero=<image>] [--logo=<image>] [--icon=<image>] [--launch-options=<text>]
+#       adds this program (or the AppImage it runs in) to Steam as a non-Steam game, with artwork
+#       made from your copy or your own images (tools/steam_shortcut.py). Steam must be closed.
 #   ./NSD3Recomp.sh [--data=<folder>] [arguments for the game]
 #       plays: starts <data>/build/d3 with its folders set from <data> and its output in
 #       <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log). When the game is not
@@ -41,6 +45,7 @@ for arg in "$@"; do
         --prepare) mode=prepare ;;
         --setup) mode=setup ;;
         --host) mode=host ;;
+        --steam-shortcut) mode=steam ;;
         --server) server=1 ;;
         --data=*) data=${arg#--data=} ;;
         --game=*) game=${arg#--game=} ;;
@@ -162,7 +167,7 @@ setup() {
             return 1
         fi
         message info "Diablo III is built on this computer from your own copy, at game version 2.7.7:
-- PS4: your dumped game folder (CUSA00242, or the European CUSA00433) and its update.
+- PS4: your dumped game folder (CUSA00242, or the Brazilian CUSA00243 or European CUSA00433) and its update.
   It needs about 45 GB free here.
 - Nintendo Switch: the folder you extracted your dump into with the 2.7.7 update
   applied, holding exefs/ and romfs/ (README.txt says how). About 2 GB free here.
@@ -170,7 +175,7 @@ setup() {
 
 Next, choose your PS4 game folder (the one holding eboot.bin and CPKs) or your
 Switch folder; for a PS4 copy, then its update folder." || true
-        game=$(pick_folder "Your PS4 game folder (CUSA00242 or CUSA00433, holding eboot.bin and CPKs), or your extracted Switch game (holding exefs and romfs)") || return 1
+        game=$(pick_folder "Your PS4 game folder (CUSA00242, CUSA00243 or CUSA00433, holding eboot.bin and CPKs), or your extracted Switch game (holding exefs and romfs)") || return 1
         # No question for a Switch copy (its update is applied when it is extracted), or when the
         # update is already in the game folder, or beside it as <game>-patch or <game>-UPDATE
         # (tools/ps4/ps4pack.py's patch_beside).
@@ -376,6 +381,22 @@ case $mode in
         ;;
     host)
         host
+        ;;
+    steam)
+        # Only the tool's own options are passed on; the program it adds is the AppImage this
+        # runs in, or this file.
+        for arg in "$@"; do
+            shift
+            case $arg in
+                --portrait=*|--wide=*|--hero=*|--logo=*|--icon=*|--launch-options=*|--steam=*|--user=*|--name=*)
+                    set -- "$@" "$arg" ;;
+            esac
+        done
+        said=$("$python" "$here/src/recomp/tools/steam_shortcut.py" --data="$data" \
+            --exe="${APPIMAGE:-$here/NSD3Recomp.sh}" "$@" 2>&1)
+        code=$?
+        if [ "$code" = 0 ]; then message info "$said"; else message error "$said"; fi
+        exit "$code"
         ;;
     setup)
         setup

@@ -180,6 +180,17 @@ extern "C" void d3_startup_add(int counter, double seconds, long long bytes)
     g_counters[counter].bytes += bytes;
 }
 
+extern "C" void d3_startup_totals(long long count[D3_STARTUP_COUNTERS], long long micros[D3_STARTUP_COUNTERS],
+                                  long long bytes[D3_STARTUP_COUNTERS])
+{
+    for (int i = 0; i < D3_STARTUP_COUNTERS; i++)
+    {
+        count[i] = g_counters[i].count.load(std::memory_order_relaxed);
+        micros[i] = g_counters[i].micros.load(std::memory_order_relaxed);
+        bytes[i] = g_counters[i].bytes.load(std::memory_order_relaxed);
+    }
+}
+
 extern "C" void d3_startup_pumped(void)
 {
     g_lastPumpMicros = NowMicros();

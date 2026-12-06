@@ -16,7 +16,7 @@ What you need
   and follow the window that opens. If you already have them, keep them up to date in
   System Settings > General > Software Update: the build needs Apple clang 17 or newer.
 - Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242, or the
-  European CUSA00433, not tested yet), dumped from your own console: the game folder and its
+  Brazilian CUSA00243 or European CUSA00433, not tested yet), dumped from your own console: the game folder and its
   update to game version 2.7.7 (update 1.47 for CUSA00242). Update 1.46 (game 2.7.6) works
   too, without 2.7.7's last balance changes and fixes.
 - About 45 GB free on the drive this folder is on.
@@ -25,7 +25,7 @@ Everything else the build needs is in toolchain/.
 
 With RecompLauncher
 -------------------
-Install it from RecompLauncher and pick CUSA00242 (or CUSA00433) as the game. Leave the update
+Install it from RecompLauncher and pick CUSA00242 (or CUSA00243, CUSA00433) as the game. Leave the update
 input empty when it sits beside the game as a -patch or -UPDATE folder, or is already copied
 into the game folder. Press Set Up. The first setup takes from a few minutes to an hour or more.
 Then press Play.

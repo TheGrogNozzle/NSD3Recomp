@@ -21,6 +21,7 @@
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
 #include "host/startup.h"
+#include "host/frame_log.h"
 #include "host/window.h"
 #include "vk_post.h"
 
@@ -3844,7 +3845,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
     // With vsync and no fps_cap this does nothing (the display paces); a cap is still kept,
     // which a variable-refresh display needs to stay below its top rate.
     d3_present_pace();
-    s_lastPresented = NowSeconds();
+    const double presented = NowSeconds();
+    // The frame-pacing log, when it is on (src/host/frame_log.cpp).
+    d3_frame_log_frame("Vulkan", g_presentWidth, g_presentHeight, s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu);
+    s_lastPresented = presented;
 }
 
 // ---- start-up ----

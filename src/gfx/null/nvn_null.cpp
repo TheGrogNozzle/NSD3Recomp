@@ -336,6 +336,11 @@ static void WaitUntil(uint64_t until)
     }
 }
 
+extern "C" int d3_present_cap(void)
+{
+    return FpsCap();
+}
+
 void d3_present_pace(void)
 {
     static uint64_t next;

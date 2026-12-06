@@ -40,10 +40,11 @@ textures and the sounds.)
 ## What you need
 
 - **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition** (`CUSA00242`,
-  or the European `CUSA00433`), dumped from your own console: the **game folder** (the one
+  or the Brazilian `CUSA00243` or European `CUSA00433`), dumped from your own console: the **game folder** (the one
   holding `eboot.bin` and `CPKs`) and its **update** to game version **2.7.7** (PS4 update
   1.47 for `CUSA00242`). Together they are about 34 GB. The European copy is not tested
-  yet: see [issue 18](https://github.com/loremipsum1077/NSD3Recomp/issues/18). This project doesn't explain how to dump a PS4 game, gives out no keys,
+  yet: see [issue 18](https://github.com/loremipsum1077/NSD3Recomp/issues/18). Neither is a real
+  Brazilian copy. This project doesn't explain how to dump a PS4 game, gives out no keys,
   and nobody can give you the game files: use your own copy.
 - **About 45 GB free** where you put the release, on top of the PS4 copy itself.
 - **A graphics card with Vulkan 1.3**: any current NVIDIA, AMD or Intel driver, and the
@@ -201,12 +202,22 @@ them rather than playing from the USB drive, since the game reads them every tim
 
 ### 4. Add it to Steam
 
-1. In Dolphin, right-click **`NSD3Recomp.sh`** and choose **Add to Steam**. (Or in the Steam
-   window: **Games > Add a Non-Steam Game to My Library... > Browse...**, pick
-   `NSD3Recomp.sh`, then **Add Selected Programs**.)
-2. Optionally, in Steam, right-click the new entry, choose **Properties**, and rename it to
-   **Diablo III**. Artwork can be set there too, from your own pictures.
-3. Return to Gaming Mode (the **Return to Gaming Mode** icon on the desktop).
+1. Close Steam: press the Steam icon in the taskbar's tray and choose **Exit**. (Steam rewrites
+   its list of non-Steam games when it exits, so it has to be closed while one is added.)
+2. Open **Konsole** in the folder you unpacked (right-click in Dolphin, **Open Terminal Here**)
+   and run `./NSD3Recomp.sh --steam-shortcut`. It adds the game as **Diablo III (NSD3Recomp)**,
+   with library artwork made from your PS4 copy's own pictures (a Switch copy has none, so it
+   gets a plain background), and says so. To use your own pictures instead, add
+   `--portrait=<image>` (600x900), `--wide=<image>` (920x430), `--hero=<image>` (1920x620),
+   `--logo=<image>` or `--icon=<image>`. `--launch-options="--set fps_cap=60"` adds launch
+   options.
+3. Start Steam again and return to Gaming Mode (the **Return to Gaming Mode** icon on the
+   desktop).
+
+Or by hand: in Dolphin, right-click **`NSD3Recomp.sh`** and choose **Add to Steam** (or in the
+Steam window: **Games > Add a Non-Steam Game to My Library... > Browse...**, pick
+`NSD3Recomp.sh`, then **Add Selected Programs**), and set its name and artwork in its
+**Properties**.
 
 The game is now in your library under **Non-Steam**. Start it like any other game.
 
@@ -279,6 +290,13 @@ still mention Switch buttons.
   menu first). Closing the window also saves and quits.
 - **Mods**: the Options menu's **Mods** pages; cheats and season themes are on the pause
   menu's **Mods** entry (or `F8`, or both sticks pressed in).
+- **Voices in other languages** (PS4 copy): setup converts your copy's English voices. To hear
+  another language your copy has when you pick it as **Audio Language** in the game's options
+  (Italian, French, German...), tick it under the setup window's voices, or turn its
+  **Voices** setting on in RecompLauncher, then set up again. Each language takes about 10 GB
+  and a few minutes. Elsewhere: `--voices=itIT,frFR` with `--prepare`, or
+  `voices_itIT = 1` in `saves/mods.txt`. A language left out keeps the English voices; its
+  text and cutscenes still change.
 
 ## Controls
 
@@ -365,18 +383,22 @@ must be the one to game version 2.7.7 (PS4 update 1.47 for `CUSA00242`): its `Up
 holds `Patch2_7_7.cpk`. The one before it, update 1.46 (game 2.7.6, `Patch2_7_6.cpk`), works
 too: every file 2.7.7 changed keeps 2.7.6's format, so the game runs on it, only without 2.7.7's
 last changes (legendary item and set bonus balance, a few skills, menus and text fixes). Setup
-says which one you have, and stops if the update is older than 1.46. The update may be another
-region's (`CUSA00242`, `CUSA00433` or `CUSA00434`, say a European update over the American
+says which one you have, and stops if the update is older than 1.46. The game alone, without its update
+(version 1.00, the base game as it came on the disc), can't be played: its data is in an older
+format than the 2.7.x game this is built from reads. The update may be another
+region's (`CUSA00242`, `CUSA00243`, `CUSA00433` or `CUSA00434`, say a European update over the American
 game): the game's archives are the same, but the languages the update has no patches for keep
 the base game's text, so some names and descriptions may be missing or old. Setup says which.
 
 Setup accepts the update in three ways: picked as its own folder; beside the game as
-`CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00433-patch`), where it finds it without being
+`CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00243-patch`, `CUSA00433-patch`), where it finds it without being
 asked; or already copied into the game folder. A merged folder needs both the base game's core
 and Act archives in `CPKs` and the update archives in `Update/CPKs`. It can keep either copy's
 `sce_sys/param.sfo`. If that file is missing or describes a patch, setup looks for the base
-archives before accepting the folder as the game. The game reads the English (`enUS`) archives,
-so setup also stops if your copy has none, and lists the languages it found.
+archives before accepting the folder as the game. The game reads the archives of one language:
+American English (`enUS`), else British English (`enGB`, a European copy), else Brazilian
+Portuguese (`ptBR`, a Brazilian copy with no English archives). Setup stops if your copy has
+none of them, and lists the languages it found.
 When a parent contains a merged game with the 2.7.7 patch, setup uses that merged folder on
 its own. If you choose a separate update explicitly, it must also contain the 2.7.7 patch.
 
@@ -411,6 +433,14 @@ Run as a program**), or run `./NSD3Recomp.sh` from a terminal in that folder.
 **Linux: "needs libraries this system does not have".** Install the library it names. For
 SDL2: `sudo apt install libsdl2-2.0-0` (Ubuntu, Debian), `sudo dnf install SDL2` (Fedora),
 `sudo pacman -S sdl2` (Arch). SteamOS has it already.
+
+**The game stutters.** Turn on Options > Video > **Frame pacing log** (in RecompLauncher:
+**Frame pacing log** under Display), play until the stutter has happened a few times, and quit.
+`d3.log` then has a `frames:` line every 10 seconds (frames a second, the median and slowest
+frame), one line for each stutter with what the game was doing in it (making shaders or
+pipelines, reading files), and a summary at the end. Attach the whole log to a bug report and
+say roughly when the stutters happened. The log names no folders or users. Turn it off again
+afterwards; it costs almost nothing, but the log grows by a few lines a minute.
 
 **Reporting a problem**: open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
