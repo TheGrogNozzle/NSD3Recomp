@@ -13,6 +13,11 @@
 //   NSD3Recomp.exe --setup [--data=<folder>]
 //       the setup window (below): picks the player's folders, checks them, runs the setup step
 //       with a progress bar, and plays when the player presses Play.
+//   NSD3Recomp.exe --steam-shortcut [--data=<folder>] [--portrait=<image>] [--wide=<image>] [--hero=<image>]
+//                  [--logo=<image>] [--icon=<image>] [--launch-options=<text>]
+//       adds this program to Steam as a non-Steam game, with artwork made from the player's
+//       copy or their own images (tools/steam_shortcut.py), and says how it went. Steam must be
+//       closed. The setup window's Add to Steam button does the same.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
 //       before the game is built, and not under RecompLauncher: the setup window; the same,
 //       after a message, when an older release built it (built.txt), as a new release must
@@ -58,6 +63,8 @@
 
 static wchar_t g_here[LONG_PATH];     // this program's folder
 static wchar_t g_data[LONG_PATH];
+static wchar_t g_baseData[LONG_PATH];  // g_data before GameFolder picks a game's folder in it
+static int SteamShortcut(int argc, wchar_t ** argv);
 
 static void Message(const wchar_t * text)
 {
@@ -326,6 +333,7 @@ enum
 {
     IDC_PS4 = 100, IDC_SWITCH, IDC_GAME_LABEL, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE_LABEL,
     IDC_UPDATE, IDC_UPDATE_BROWSE, IDC_STATUS, IDC_STEP, IDC_BAR, IDC_LOG, IDC_GO, IDC_CLOSE, IDC_UPDATE_ZAR,
+    IDC_STEAM,
 };
 // What a file button picks (Browse): a folder, a Switch .nup, or a PS4 game or update kept as a
 // .zar (as shadPS4 runs it; the game reads its archives in place, tools/ps4/zar.py).
@@ -1364,12 +1372,17 @@ static void Build(void)
     Make(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 16, 356, WIDTH - 32, 20, IDC_STEP);
     Make(PROGRESS_CLASSW, L"", 0, 16, 378, WIDTH - 32, 18, IDC_BAR);
     Make(L"BUTTON", L"Open log", BS_PUSHBUTTON | WS_TABSTOP, 16, HEIGHT - 42, 100, 28, IDC_LOG);
+    Make(L"BUTTON", L"Add to Steam", BS_PUSHBUTTON | WS_TABSTOP, 124, HEIGHT - 42, 120, 28, IDC_STEAM);
     Make(L"BUTTON", L"Set up", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 208, HEIGHT - 42, 100, 28, IDC_GO);
     Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 100, HEIGHT - 42, 100, 28, IDC_CLOSE);
     SendMessageW(Item(IDC_BAR), PBM_SETRANGE32, 0, 1000);
     ShowWindow(Item(IDC_BAR), SW_HIDE);
     ShowWindow(Item(IDC_STEP), SW_HIDE);
     ShowWindow(Item(IDC_LOG), SW_HIDE);
+    // Once there is a game to start.
+    wchar_t built[LONG_PATH];
+    _snwprintf(built, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
+    ShowWindow(Item(IDC_STEAM), GetFileAttributesW(built) != INVALID_FILE_ATTRIBUTES ? SW_SHOW : SW_HIDE);
 
     wchar_t kind[LONG_PATH] = L"", game[LONG_PATH] = L"", update[LONG_PATH] = L"";
     if (!LoadFolders(kind, game, update) && BuiltFolders(game, update))
@@ -1721,6 +1734,10 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             _snwprintf(quoted, LONG_PATH + 2, L"\"%ls\"", g_log);
             ShellExecuteW(hwnd, L"open", L"notepad.exe", quoted, NULL, SW_SHOWNORMAL);
         }
+        else if (id == IDC_STEAM)
+        {
+            SteamShortcut(0, NULL);
+        }
         else if (id == IDC_GO || id == IDOK)
         {
             if (g_state == RUNNING)
@@ -1791,6 +1808,7 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             SetWindowTextW(Item(IDC_STEP), L"Ready to play");
             Status(L"The game is built. Press Play to start it. From now on, double-click NSD3Recomp.exe to play.");
             SetWindowTextW(Item(IDC_GO), L"Play");
+            ShowWindow(Item(IDC_STEAM), SW_SHOW);
             EnableWindow(Item(IDC_GO), TRUE);
             SetFocus(Item(IDC_GO));
         }
@@ -1975,6 +1993,73 @@ static void CrashReport(const wchar_t * log, DWORD code)
     Run(python, line, g_here, NULL, NULL);
 }
 
+// Adds this program to Steam (tools/steam_shortcut.py), passing on the --portrait= and such
+// options it was given, and shows what the tool said. Its output is kept in
+// <data>\logs\steam-shortcut.log.
+static int SteamShortcut(int argc, wchar_t ** argv)
+{
+    static wchar_t python[LONG_PATH], script[LONG_PATH], arg[LONG_PATH + 32], log[LONG_PATH], line[32768];
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\steam_shortcut.py", g_here);
+    if (GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(script) == INVALID_FILE_ATTRIBUTES)
+    {
+        Message(L"This release's Python or tools are missing: download the release again and extract the whole zip.");
+        return 1;
+    }
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, script);
+    _snwprintf(arg, LONG_PATH + 32, L"--data=%ls", g_baseData);
+    AppendArg(line, 32768, arg);
+    GetModuleFileNameW(NULL, arg, LONG_PATH);
+    {
+        static wchar_t exe[LONG_PATH + 8];
+        _snwprintf(exe, LONG_PATH + 8, L"--exe=%ls", arg);
+        AppendArg(line, 32768, exe);
+    }
+    static const wchar_t * const passed[] = {L"--portrait=", L"--wide=", L"--hero=", L"--logo=", L"--icon=",
+                                             L"--launch-options=", L"--steam=", L"--user=", L"--name="};
+    for (int i = 1; i < argc; i++)
+    {
+        for (size_t k = 0; k < sizeof passed / sizeof passed[0]; k++)
+        {
+            if (StartsWith(argv[i], passed[k]))
+            {
+                AppendArg(line, 32768, argv[i]);
+            }
+        }
+    }
+    _snwprintf(log, LONG_PATH, L"%ls\\logs", g_baseData);
+    CreateDirectoryW(g_baseData, NULL);
+    CreateDirectoryW(log, NULL);
+    _snwprintf(log, LONG_PATH, L"%ls\\logs\\steam-shortcut.log", g_baseData);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE out = CreateFileW(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    HCURSOR cursor = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
+    DWORD code = Run(python, line, g_here, out == INVALID_HANDLE_VALUE ? NULL : out,
+                     out == INVALID_HANDLE_VALUE ? NULL : out);
+    SetCursor(cursor);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(out);
+    }
+    char * said = ReadSmall(log);
+    wchar_t * text = said ? FromUtf8(said, (int)strlen(said)) : NULL;
+    free(said);
+    if (g_notStarted || !text || !*text)
+    {
+        Message(L"Adding the game to Steam did not work: Python could not be started.");
+    }
+    else
+    {
+        MessageBoxW(g_win, text, L"Diablo III (NSD3Recomp)", MB_OK | (code == 0 ? MB_ICONINFORMATION : MB_ICONWARNING));
+    }
+    free(text);
+    return (int)code;
+}
+
 static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
@@ -2156,7 +2241,7 @@ int wmain(int argc, wchar_t ** argv)
     {
         *slash = 0;
     }
-    int prepare = 0, setup = 0;
+    int prepare = 0, setup = 0, steam = 0;
     g_data[0] = 0;
     for (int i = 1; i < argc; i++)
     {
@@ -2167,6 +2252,10 @@ int wmain(int argc, wchar_t ** argv)
         else if (wcscmp(argv[i], L"--setup") == 0)
         {
             setup = 1;
+        }
+        else if (wcscmp(argv[i], L"--steam-shortcut") == 0)
+        {
+            steam = 1;
         }
         else if (StartsWith(argv[i], L"--data="))
         {
@@ -2180,6 +2269,11 @@ int wmain(int argc, wchar_t ** argv)
     if (prepare)
     {
         return Prepare(argc, argv);
+    }
+    wcscpy(g_baseData, g_data);
+    if (steam)
+    {
+        return SteamShortcut(argc, argv);
     }
     GameFolder();
     if (setup && !(SetupReady() && SetupWindow()))

@@ -118,6 +118,18 @@ controllers, PlayStation and Switch Pro included, through Windows' own joystick 
 | LB / RB | the previous or next control, to reach a file picker's buttons |
 | Y (Triangle) | in a file picker: the folder above |
 
+### Adding it to Steam
+
+Once the game is built, the setup window has an **Add to Steam** button (open the window again
+with `NSD3Recomp.exe --setup`), or run `NSD3Recomp.exe --steam-shortcut`. Close Steam first
+(its tray icon > **Exit**): Steam rewrites its list of non-Steam games when it exits. It adds
+**Diablo III (NSD3Recomp)**, starting `NSD3Recomp.exe`, with library artwork made on your PC
+from your PS4 copy's own pictures (a Switch copy has none, so it gets a plain background). Start
+Steam again and it's in your library. Your own pictures can be used instead:
+`NSD3Recomp.exe --steam-shortcut --portrait=<image> --wide=<image> --hero=<image> --logo=<image>
+--icon=<image>` (600x900, 920x430 and 1920x620 for the first three; any you leave out are made as
+above). `--launch-options="--set fps_cap=120"` gives the game options each time Steam starts it.
+
 ### With RecompLauncher
 
 RecompLauncher installs and starts recompiled games. If you use it:
