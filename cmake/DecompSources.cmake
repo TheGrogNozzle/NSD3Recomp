@@ -1486,8 +1486,14 @@ d3_patch_source("X/Server/Definitions/DungeonFinderDefinition.cpp"
               "if ((tWeightedPopulation.bPlaystationOnly != FALSE && !d3_mod_on(\"exclusives\")) || tWeightedPopulation.bExcludeFromTieredRift != FALSE)")
 d3_patch_source("X/Server/SHero.cpp"
     --replace "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON>"
-              "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
+              "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> void D3ModEditionCosmeticsOnJoin(Player &)$<SEMICOLON> D3ModEditionCosmeticsOnJoin(tPlayer)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
+
+# D3_MOD_EDITION_COSMETICS=1 (setting edition_cosmetics) learns the wings, pets and portrait
+# frames the other console editions kept for themselves, when a hero joins a game (the call is in
+# the SHero.cpp patch above; src/mods/edition_cosmetics.cpp).
+set(D3_MOD_EDITION_COSMETICS "" CACHE STRING "Mod: other editions' wings, pets and portrait frames; 1 to turn on, empty for off")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/edition_cosmetics.cpp")
 
 # Local co-op saves (always built; setting coop_saves): SignIn names the player before it asks
 # the user picker for an account, so src/nn/account/account.cpp can answer with the profile
