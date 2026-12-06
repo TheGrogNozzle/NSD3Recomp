@@ -624,6 +624,16 @@ d3_patch_source("X/Client/Weather.cpp"
               "    SNO snoWeatherToUse = D3ModFiltersWeather(GetWeatherToUse(tRWindow))$<SEMICOLON>")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/filters.cpp")
 
+# D3_MOD_FXAA (setting fxaa, on unless set empty or 0): the game's own anti-aliasing, the
+# console FXAA pass PostFXFSAA runs over the 3D picture every frame. Off, the picture goes to
+# the window texture as drawn: sharper, with jagged edges, as with MSAA (setting msaa, which
+# the Vulkan renderer draws, src/gfx/vulkan/nvn_vulkan.cpp) or a big render size it needs
+# no smoothing after.
+set(D3_MOD_FXAA "1" CACHE STRING "Mod: the game's FXAA; 1 for on (the default), empty or 0 for off")
+d3_patch_source("X/Client/PostFX.cpp"
+    --replace "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON>"
+              "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON> if (!d3_mod_on(\"fxaa\")) return snoFXAASource$<SEMICOLON>")
+
 # D3_MOD_CAMERA_DISTANCE=1.5 (setting camera_distance) pulls the in-game camera back to that
 # multiple of its normal distance from the hero, along the same line of sight. Only the
 # view is moved: the camera position the game keeps for its own follow logic is unchanged.

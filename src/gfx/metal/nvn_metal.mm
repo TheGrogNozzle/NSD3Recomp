@@ -3506,7 +3506,7 @@ extern "C" void d3_set_upscale(int on)
 }
 
 // The picture filters, Sharpen and MetalFX are this renderer's: the Options menu shows them.
-extern "C" int d3_renderer_filters(void) { return 1; }
+extern "C" int d3_renderer_filters(void) { return 1 | 2; }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
 
 extern "C" void d3_present_size(int * width, int * height)
 {

@@ -71,6 +71,42 @@
       "defaults": { "fps": "0" }
     },
     {
+      "id": "fsr", "label": "FSR 1 upscaling", "group": "Display", "help": "Windows and Linux: AMD FSR 1 scales the picture up to the window, sharper than a plain stretch.",
+      "choices": [
+        { "label": "Off", "set": { "fsr": "0" } },
+        { "label": "On", "set": { "fsr": "1" } }
+      ],
+      "defaults": { "fsr": "0" }
+    },
+    {
+      "id": "sharpen", "label": "Sharpening", "group": "Display", "help": "Windows and Linux: AMD's RCAS sharpening on the whole picture.",
+      "choices": [
+        { "label": "Off", "set": { "sharpen": "0" } },
+        { "label": "Low", "set": { "sharpen": "0.25" } },
+        { "label": "Medium", "set": { "sharpen": "0.5" } },
+        { "label": "High", "set": { "sharpen": "0.75" } },
+        { "label": "Highest", "set": { "sharpen": "1" } }
+      ],
+      "defaults": { "sharpen": "0" }
+    },
+    {
+      "id": "msaa", "label": "MSAA", "group": "Display", "help": "Windows and Linux: smooths the edges of the world's shapes. 4x is slowest.",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "1" } },
+        { "label": "2x", "set": { "msaa": "2" } },
+        { "label": "4x", "set": { "msaa": "4" } }
+      ],
+      "defaults": { "msaa": "1" }
+    },
+    {
+      "id": "fxaa", "label": "FXAA", "group": "Display", "help": "The game's own edge smoothing. Off is sharper, with jagged edges.",
+      "choices": [
+        { "label": "On", "set": { "fxaa": "1" } },
+        { "label": "Off", "set": { "fxaa": "0" } }
+      ],
+      "defaults": { "fxaa": "1" }
+    },
+    {
       "id": "controller_icons", "label": "Controller buttons", "group": "Controls", "help": "Which buttons the game shows and confirms with. Auto follows your controller. Takes effect at the next start.",
       "choices": [
         { "label": "Auto", "set": { "controller_icons": "Auto" } },
