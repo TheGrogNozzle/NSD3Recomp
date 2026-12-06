@@ -9,7 +9,7 @@ docs/INSTALL-WINDOWS.md has this guide with pictures.
 What you need
 -------------
 - Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242, or the
-  European CUSA00433, not tested yet), dumped from your own console: the game folder and its
+  Brazilian CUSA00243 or European CUSA00433, not tested yet), dumped from your own console: the game folder and its
   update to game version 2.7.7 (update 1.47 for CUSA00242). Update 1.46 (game 2.7.6) works
   too, without 2.7.7's last balance changes and fixes.
 - About 45 GB free on the drive this folder is on.
@@ -20,7 +20,7 @@ Nothing else: the compiler and every other tool the build needs are in toolchain
 
 With RecompLauncher
 -------------------
-Install it from RecompLauncher and pick CUSA00242 (or CUSA00433) as the game. Leave the update
+Install it from RecompLauncher and pick CUSA00242 (or CUSA00243, CUSA00433) as the game. Leave the update
 input empty when it sits beside the game as a -patch or -UPDATE folder, or is already copied
 into the game folder. A game kept as one .zar file, as shadPS4 runs it (CUSA00242.zar), works as
 the game too, with its update as a folder or a .zar (CUSA00242-patch.zar beside it is found);

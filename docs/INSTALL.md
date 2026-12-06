@@ -40,10 +40,11 @@ textures and the sounds.)
 ## What you need
 
 - **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition** (`CUSA00242`,
-  or the European `CUSA00433`), dumped from your own console: the **game folder** (the one
+  or the Brazilian `CUSA00243` or European `CUSA00433`), dumped from your own console: the **game folder** (the one
   holding `eboot.bin` and `CPKs`) and its **update** to game version **2.7.7** (PS4 update
   1.47 for `CUSA00242`). Together they are about 34 GB. The European copy is not tested
-  yet: see [issue 18](https://github.com/loremipsum1077/NSD3Recomp/issues/18). This project doesn't explain how to dump a PS4 game, gives out no keys,
+  yet: see [issue 18](https://github.com/loremipsum1077/NSD3Recomp/issues/18). Neither is a real
+  Brazilian copy. This project doesn't explain how to dump a PS4 game, gives out no keys,
   and nobody can give you the game files: use your own copy.
 - **About 45 GB free** where you put the release, on top of the PS4 copy itself.
 - **A graphics card with Vulkan 1.3**: any current NVIDIA, AMD or Intel driver, and the
@@ -360,17 +361,19 @@ holds `Patch2_7_7.cpk`. The one before it, update 1.46 (game 2.7.6, `Patch2_7_6.
 too: every file 2.7.7 changed keeps 2.7.6's format, so the game runs on it, only without 2.7.7's
 last changes (legendary item and set bonus balance, a few skills, menus and text fixes). Setup
 says which one you have, and stops if the update is older than 1.46. The update may be another
-region's (`CUSA00242`, `CUSA00433` or `CUSA00434`, say a European update over the American
+region's (`CUSA00242`, `CUSA00243`, `CUSA00433` or `CUSA00434`, say a European update over the American
 game): the game's archives are the same, but the languages the update has no patches for keep
 the base game's text, so some names and descriptions may be missing or old. Setup says which.
 
 Setup accepts the update in three ways: picked as its own folder; beside the game as
-`CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00433-patch`), where it finds it without being
+`CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00243-patch`, `CUSA00433-patch`), where it finds it without being
 asked; or already copied into the game folder. A merged folder needs both the base game's core
 and Act archives in `CPKs` and the update archives in `Update/CPKs`. It can keep either copy's
 `sce_sys/param.sfo`. If that file is missing or describes a patch, setup looks for the base
-archives before accepting the folder as the game. The game reads the English (`enUS`) archives,
-so setup also stops if your copy has none, and lists the languages it found.
+archives before accepting the folder as the game. The game reads the archives of one language:
+American English (`enUS`), else British English (`enGB`, a European copy), else Brazilian
+Portuguese (`ptBR`, a Brazilian copy with no English archives). Setup stops if your copy has
+none of them, and lists the languages it found.
 When a parent contains a merged game with the 2.7.7 patch, setup uses that merged folder on
 its own. If you choose a separate update explicitly, it must also contain the 2.7.7 patch.
 
