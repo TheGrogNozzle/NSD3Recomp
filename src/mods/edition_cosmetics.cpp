@@ -1,0 +1,129 @@
+// Other editions' cosmetics (D3_MOD_EDITION_COSMETICS): the wings, pets and portrait frames each
+// console edition kept for itself.
+//
+// A cosmetic is known once its item is used (SCosmeticItems_LearnCosmeticItem and
+// SCosmeticItems_LearnPet, X/Server/SCosmeticItems.cpp); the account keeps the list
+// (CosmeticItemData) and the cosmetics page offers every known one. The other editions' rewards
+// are still in the item table, but nothing in this edition's licence table gives them. When a
+// hero joins a game, D3ModEditionCosmeticsOnJoin learns the ones below that the data holds, as
+// using their items would. An item the data lacks, or one whose effect, pet or frame image is
+// missing, is skipped (the learn functions check). Turning the mod off does not take them back.
+//
+// D3_DUMP_COSMETICS=1 logs every cosmetic item in the data and the treasure classes that give it.
+#include "X/Common/CosmeticItems.h"
+#include "X/Common/GameBalance.h"
+#include "X/Common/Items.h"
+#include "X/Common/Player.h"
+#include "X/Common/Definitions/GameBalanceDefinition.h"
+#include "X/Common/Definitions/TreasureClassDefinition.h"
+#include "X/Common/SNO/SNOFiles.h"
+#include "X/Common/SNO/SNOName.h"
+#include "X/Common/SNO/SNOTOC.h"
+#include "X/Server/SCosmeticItems.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// Items, by their item table name, that no reward in this port gives.
+static const char * const kEditionCosmetics[] = {
+    nullptr,
+};
+
+static void sDumpCosmetics()
+{
+    static bool s_bDumped = false;
+    const char * szDump = getenv("D3_DUMP_COSMETICS");
+    if (s_bDumped || !szDump || !*szDump || *szDump == '0')
+    {
+        return;
+    }
+    s_bDumped = true;
+
+    static const char * const kTypes[] = {"none", "wings", "pennant", "pet", "frame"};
+    GBHandleList listItems(GBGetHandlePool());
+    GBEnumerate(GB_ITEMS, listItems);
+    int32 nCount = 0;
+    for (POS pos = listItems.GetHeadPosition(); pos;)
+    {
+        const GBID gbid = listItems.GetNext(pos).gbid;
+        const CosmeticItemType eType = CosmeticItems_GetCosmeticItemTypeFromGBID(gbid);
+        if (eType <= COSMETIC_ITEM_INVALID || eType >= COSMETIC_ITEM_COUNT)
+        {
+            continue;
+        }
+        ScopedItemDefinitionLockR pdef(gbid);
+        fprintf(stderr, "cosmetics: item %s %d %s actor=%d effect=%d frame=%d\n", kTypes[eType], gbid,
+                GBIDToString(gbid, GB_ITEMS, FALSE).str(), pdef ? (int)pdef->snoActor : -1,
+                pdef ? (int)pdef->snoMainEffect : -1, pdef ? (int)(pdef->hPortraitFrame != 0) : -1);
+        ++nCount;
+    }
+    fprintf(stderr, "cosmetics: %d cosmetic items\n", nCount);
+
+    PooledSNONameList listTCs(GetSnoNameListPool());
+    SNOFileEnumerateSNOsForGroup(52, &listTCs);
+    for (POS pos = listTCs.GetHeadPosition(); pos;)
+    {
+        const SNOName snoName = listTCs.GetNext(pos);
+        ScopedTreasureClassDefinitionLockR pdefTC(snoName.snoHandle);
+        if (!pdefTC)
+        {
+            continue;
+        }
+        const CRefString strTC = SNOToString(snoName, FALSE);
+        const bool bConsole = strstr(strTC.str(), "Console") || strstr(strTC.str(), "Promo");
+        for (int32 n = 0; n < pdefTC->nModifierCount; ++n)
+        {
+            const LootDropModifier & tMod = pdefTC->ptModifierList[n];
+            const GBID gbid = tMod.tSpecificItem.gbidItem;
+            if (ItemIsCosmeticItem(gbid))
+            {
+                fprintf(stderr, "cosmetics: tc %s gives %s\n", strTC.str(), GBIDToString(gbid, GB_ITEMS, FALSE).str());
+            }
+            else if (bConsole && tMod.snoSubTreasureClass > 0)
+            {
+                fprintf(stderr, "cosmetics: tc %s sub %s\n", strTC.str(), SNOToString(52, tMod.snoSubTreasureClass, FALSE).str());
+            }
+        }
+        if (bConsole)
+        {
+            fprintf(stderr, "cosmetics: tc %s (%d rows)\n", strTC.str(), pdefTC->nModifierCount);
+        }
+    }
+}
+
+// Called by SHero.cpp once a hero's console bonus items are checked (patched in by
+// DecompSources.cmake).
+void D3ModEditionCosmeticsOnJoin(Player & tPlayer)
+{
+    sDumpCosmetics();
+    if (!d3_mod_on("edition_cosmetics"))
+    {
+        return;
+    }
+    for (const char * const * pszName = kEditionCosmetics; *pszName; ++pszName)
+    {
+        const GBID gbid = StringToGBID(*pszName);
+        if (gbid == GBID_NONE || gbid == INVALID_GBID || !GBIDExists(gbid, GB_ITEMS))
+        {
+            continue;
+        }
+        const CosmeticItemType eType = CosmeticItems_GetCosmeticItemTypeFromGBID(gbid);
+        if (eType == COSMETIC_ITEM_INVALID || CosmeticItems_KnownByPlayer(tPlayer, gbid))
+        {
+            continue;
+        }
+        const BOOL bLearned = eType == COSMETIC_ITEM_PET
+            ? SCosmeticItems_LearnPet(tPlayer.idPlayerACD, gbid, false)
+            : SCosmeticItems_LearnCosmeticItem(tPlayer.idPlayerACD, gbid, eType, false);
+        fprintf(stderr, "edition cosmetics: %s %s\n", *pszName, bLearned ? "learned" : "skipped");
+    }
+}
+
+// SHero.cpp's hook sits inside namespace SHero, so its declaration names this one.
+namespace SHero {
+void D3ModEditionCosmeticsOnJoin(Player & tPlayer)
+{
+    ::D3ModEditionCosmeticsOnJoin(tPlayer);
+}
+}  // namespace SHero
