@@ -1519,17 +1519,21 @@ set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp" PROPE
 #                  without a row of them;
 #   NoAutosaveNotice  the start-up notice about autosaving is not shown; the game goes on
 #                  as soon as the loading it covered is done, instead of after 10 seconds.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice; comma-separated); empty for off")
+#   NoTargetBar    the bar at the top of the screen with the targeted enemy's name, health
+#                  and affixes (bosses' too) is not shown (issue #60);
+#   NoHUD          the whole in-game HUD is hidden: health globe, skills, potion, the party,
+#                  the target bar, the minimap and the quest tracker. Menus still show.
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD; comma-separated); empty for off")
 string(REPLACE "," ";" _options "${D3_MOD_QOL}")
 foreach(_option IN LISTS _options)
-    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice)$")
-        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice)")
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD)")
     endif()
 endforeach()
 set(_ui "X/Client/UserInterface/Console")
 set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 # Each tweak's test, as patched-in C++.
-foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups NoAutosaveNotice)
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups NoAutosaveNotice NoTargetBar NoHUD)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
 # InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
@@ -1587,6 +1591,23 @@ d3_patch_source("X/Common/Items.cpp"
 d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
     --replace "                        if (!(ptDef->m_flags & 0x500))"
               "                        if (!${_qol_NoAchievementPopups} && !(ptDef->m_flags & 0x500))")
+# NoTargetBar: the console HUD's target bar (hp_bar_normal, _minion, _special and the rest),
+# which the game already hides while a menu is open; it is hidden the same way.
+d3_patch_source("X/Client/UserInterface/Interface/UIGame.cpp"
+    --replace "        fDisplay = !Console::Screens::IsScreenSetOpen()$<SEMICOLON>"
+              "        fDisplay = !Console::Screens::IsScreenSetOpen() && !${_qol_NoTargetBar}$<SEMICOLON>")
+# NoHUD: the game hides its HUD, minimap and quest tracker while a menu is open and shows them
+# again when it closes (sShowGameUI); with the setting on they stay hidden. A change made in
+# Options shows when Options closes.
+d3_patch_source("${_ui}/ConsoleScreenManager.cpp"
+    --replace "    UI_GetWindowFromID( UIWND_CONSOLE_HUD ).SetActive( bShow )$<SEMICOLON>"
+              "    const BOOL bD3ModShowHUD = bShow && !${_qol_NoHUD}$<SEMICOLON> UI_GetWindowFromID( UIWND_CONSOLE_HUD ).SetActive( bD3ModShowHUD )$<SEMICOLON>"
+    --replace "    UI_GetWindowFromID( UIDLG_MINIMAP_ROOT ).SetActive( bShow )$<SEMICOLON>"
+              "    UI_GetWindowFromID( UIDLG_MINIMAP_ROOT ).SetActive( bD3ModShowHUD )$<SEMICOLON>"
+    --replace "    UI_GetWindowFromID( UISTACK_OBJHUD_MAINQUEST_REGION ).SetActive( bShow )$<SEMICOLON>"
+              "    UI_GetWindowFromID( UISTACK_OBJHUD_MAINQUEST_REGION ).SetActive( bD3ModShowHUD )$<SEMICOLON>"
+    --replace "    UI_GetWindowFromID( UISTACK_OBJHUD_SIDEQUEST_REGION ).SetActive( bShow )$<SEMICOLON>"
+              "    UI_GetWindowFromID( UISTACK_OBJHUD_SIDEQUEST_REGION ).SetActive( bD3ModShowHUD )$<SEMICOLON>")
 # NoAutosaveNotice: the last start-up screen drops its 600-tick (10-second) minimum: it closes
 # as soon as the priority loading it covers is done (about half a second). Its window must
 # still open, as its update is what moves the start-up on, but its contents (the text and

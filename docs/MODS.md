@@ -254,6 +254,12 @@ the stash. Choose mods in the game.
     earned and their rewards given.
   - `NoAutosaveNotice`: the start-up screen about autosaving is skipped; the title
     screen comes up as soon as the game's first loading is done, about a second in.
+  - `NoTargetBar`: the bar at the top of the screen with the targeted enemy's name,
+    health and affixes (a boss's too) is not shown (issue #60).
+  - `NoHUD`: the whole in-game HUD is hidden: health globe, resource, skills, potion,
+    the party's frames, the target bar, the minimap and the quest tracker. Menus,
+    the inventory and the pause menu still show. Changed in Options, it shows once
+    Options is closed.
 - `-DD3_MOD_ANCIENTS=NoPrimals`: how legendary and set items roll ancient, for drops,
   Kadala, crafting and the Cube. `NoPrimals` keeps ancients but no primal ancients;
   `None` turns ancients off; `Ancient` or `Primal` makes every level-70 legendary and
