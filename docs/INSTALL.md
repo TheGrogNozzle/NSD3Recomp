@@ -201,12 +201,22 @@ them rather than playing from the USB drive, since the game reads them every tim
 
 ### 4. Add it to Steam
 
-1. In Dolphin, right-click **`NSD3Recomp.sh`** and choose **Add to Steam**. (Or in the Steam
-   window: **Games > Add a Non-Steam Game to My Library... > Browse...**, pick
-   `NSD3Recomp.sh`, then **Add Selected Programs**.)
-2. Optionally, in Steam, right-click the new entry, choose **Properties**, and rename it to
-   **Diablo III**. Artwork can be set there too, from your own pictures.
-3. Return to Gaming Mode (the **Return to Gaming Mode** icon on the desktop).
+1. Close Steam: press the Steam icon in the taskbar's tray and choose **Exit**. (Steam rewrites
+   its list of non-Steam games when it exits, so it has to be closed while one is added.)
+2. Open **Konsole** in the folder you unpacked (right-click in Dolphin, **Open Terminal Here**)
+   and run `./NSD3Recomp.sh --steam-shortcut`. It adds the game as **Diablo III (NSD3Recomp)**,
+   with library artwork made from your PS4 copy's own pictures (a Switch copy has none, so it
+   gets a plain background), and says so. To use your own pictures instead, add
+   `--portrait=<image>` (600x900), `--wide=<image>` (920x430), `--hero=<image>` (1920x620),
+   `--logo=<image>` or `--icon=<image>`. `--launch-options="--set fps_cap=60"` adds launch
+   options.
+3. Start Steam again and return to Gaming Mode (the **Return to Gaming Mode** icon on the
+   desktop).
+
+Or by hand: in Dolphin, right-click **`NSD3Recomp.sh`** and choose **Add to Steam** (or in the
+Steam window: **Games > Add a Non-Steam Game to My Library... > Browse...**, pick
+`NSD3Recomp.sh`, then **Add Selected Programs**), and set its name and artwork in its
+**Properties**.
 
 The game is now in your library under **Non-Steam**. Start it like any other game.
 
@@ -279,6 +289,13 @@ still mention Switch buttons.
   menu first). Closing the window also saves and quits.
 - **Mods**: the Options menu's **Mods** pages; cheats and season themes are on the pause
   menu's **Mods** entry (or `F8`, or both sticks pressed in).
+- **Voices in other languages** (PS4 copy): setup converts your copy's English voices. To hear
+  another language your copy has when you pick it as **Audio Language** in the game's options
+  (Italian, French, German...), tick it under the setup window's voices, or turn its
+  **Voices** setting on in RecompLauncher, then set up again. Each language takes about 10 GB
+  and a few minutes. Elsewhere: `--voices=itIT,frFR` with `--prepare`, or
+  `voices_itIT = 1` in `saves/mods.txt`. A language left out keeps the English voices; its
+  text and cutscenes still change.
 
 ## Controls
 
