@@ -144,8 +144,10 @@ resize in a layout editor.
   of a Switch copy.
 
 **Tools**
-- Cheats: one-hit kills, levels, paragon, gold, any item, Kanai's Cube, Horadric Caches,
-  spawning monsters.
+- Cheats: one-hit kills, unlimited resource, levels, paragon, gold, any item, Kanai's Cube,
+  Horadric Caches, spawning monsters.
+- Your Switch cheat codes: drop your cheat file in and the codes the game knows turn on
+  ([how](docs/MODS.md#switch-cheat-codes)).
 - Game rules: reveal the minimap, monster health bars, no durability loss, and more.
 - Blizzard's developer views and designer menu, test worlds, and the BlizzCon demo.
 - A safe start: settings that keep the game from starting are undone at the next start.

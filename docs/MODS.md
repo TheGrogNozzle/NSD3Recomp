@@ -59,7 +59,7 @@ An on/off setting is a checkbox; a setting with several values steps with left a
 Every row explains itself in the box below the list while it is chosen (issue #53).
 The pages:
 
-- **Gameplay**: run speed, experience, one-hit kills, camera distance, the chase camera, the mouse, the quality-of-life
+- **Gameplay**: run speed, experience, one-hit kills, unlimited resource, Switch cheat codes, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
   Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
@@ -306,19 +306,10 @@ the stash. Choose mods in the game.
   cheat it replaces, it only skips the cost; cooldowns and life costs (the Necromancer's
   blood skills) are the game's. `src/mods/cheats.cpp` (`D3ModUnlimitedResource`), through
   `X/Common/ActorCommonData.cpp`.
-- **Cheat codes** (setting `cheat_codes`, on the Gameplay page, on unless turned off): use
-  the Switch cheat file you already have. Copy it into the save folder as
-  `cheats/codes.txt`, or put any number of them in `cheats/codes/` under any names ending in
-  `.txt` (for example the Switch's `<build id>.txt`). Codes are for the Switch's 2.7.7. A
-  Switch code changes the Switch's own machine code, which this build doesn't have, so the
-  game knows codes by what they write and turns on the same effect from its own mods
-  instead: a cheat (`[Name]` and its lines) is on when every code in it is known. The game
-  reads the files when a game starts and a few seconds after they change, and writes
-  `cheats/codes-status.txt` beside them, listing each cheat as on or not supported. For
-  one that isn't, it gives the address the code writes; open a mod request with that line.
-  A line starting with `#` leaves a code out. Known codes so far: `[Unlimited MP]`
-  (`04000000 0047ACFC D503201F`), the same as Unlimited resource above.
-  `src/mods/cheat_codes.cpp`, where a new code is one line of its table.
+- **Cheat codes** (setting `cheat_codes`, on the Gameplay page, on unless turned off): the
+  Switch cheat codes you already have, for the effects this build knows. How to use them:
+  [Switch cheat codes](#switch-cheat-codes) below. `src/mods/cheat_codes.cpp`, where a new
+  code is one line of its table.
 - **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods: Classes >
   Crusader**, at the next start): the Crusader's Steed Charge spirit horse, and its rider, in Whimsyshire's bright
   pastel rainbow instead of the skill's blue (or a rune's colour). Bands of pink, lemon,
@@ -535,6 +526,51 @@ the stash. Choose mods in the game.
   pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
 
+
+## Switch cheat codes
+
+If you used cheats on the Switch, you can give the game the same cheat file. Nothing is
+compiled, and nothing in the file is run: a Switch code changes the Switch's own machine code,
+which this build doesn't have. Instead the game knows codes by the address and value they
+write, and a known code turns on the mod in this build that does the same thing.
+
+**Codes known so far** (for the Switch's version 2.7.7, the one this build is made from):
+
+| Cheat | Code | Turns on |
+|---|---|---|
+| Unlimited MP (any resource) | `04000000 0047ACFC D503201F` | **Unlimited resource** |
+
+**How to use them**
+
+1. Find your save folder, the one that holds `mods.txt`: `recompdata/saves` inside the
+   NSD3Recomp folder (`recompdata\saves` on Windows). RecompLauncher keeps it in its own
+   data folder for the game instead.
+2. In it, make a folder called `cheats` if there isn't one.
+3. Copy your Switch cheat file into `cheats` and name it `codes.txt`. Or make a folder
+   `cheats/codes` and put any number of `.txt` cheat files in it under any names, for example
+   the Switch's own `<build id>.txt` from `atmosphere/contents/<title id>/cheats/`.
+   You can also paste codes into a new text file yourself, like this:
+   ```
+   [Unlimited MP]
+   04000000 0047ACFC D503201F
+   ```
+4. Start the game, or keep playing: the game reads the files when a game starts, and again a
+   few seconds after you change them.
+5. Open `cheats/codes-status.txt`. It lists every cheat in your files as **on** or **not
+   supported**. Every cheat the game knows is on; there is no per-cheat switch in the game yet.
+   To leave one out, delete its lines or put `#` at the start of them.
+
+To turn every code off at once, set Options > **Mods: Gameplay** > **Cheat codes** to off. To
+stop using them, delete the files.
+
+The codes work only in the game you host. In someone else's game, their settings decide.
+
+**A cheat that's not supported.** `codes-status.txt` gives a reason, and for a code the game
+doesn't know yet, the address it writes, such as
+`main+0x123456 = 52800000 is not known yet`. Open a
+[mod request](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose) with the cheat's
+name, its code lines and that line. Codes that write to the heap, or that use conditions or
+buttons (code types other than 0), can't be matched; ask for the effect as a mod instead.
 
 ## 1.0 arenas
 
