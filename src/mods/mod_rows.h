@@ -127,8 +127,10 @@ static inline bool sRowOn(const D3ModRow & tRow, bool bStart)
 // Video: rows added to the end of the game's own Options > Video page (issue #53), after its
 // brightness and subtitles, as a PC version's display settings would be.
 static const char * const kD3ModVideoRows[][3] = {
-    {"Render size", "set* render_size 1600x900|1920x1080|2560x1440|3840x2160",
-     "Drawing size; the window scales it. Bigger is sharper, slower."},
+    {"Render size", "set* render_size 1600x900=1600x900 (16:9)|1920x1080=1920x1080 (16:9)|2560x1440=2560x1440 (16:9)|"
+     "3840x2160=3840x2160 (16:9)|1920x1200=1920x1200 (16:10)|2560x1600=2560x1600 (16:10)|2560x1080=2560x1080 (21:9)|"
+     "3440x1440=3440x1440 (21:9)|3840x1080=3840x1080 (32:9)|5120x1440=5120x1440 (32:9)",
+     "Size and shape drawn. Match your screen's shape for a wider view. Bigger is slower."},
     {"Frame cap", "set fps_cap -1=60 (console)|30|120|0=none",
      "Most frames a second. None leaves the game's own limit of 150. Game speed stays the same."},
     {"Vsync", "on vsync",
