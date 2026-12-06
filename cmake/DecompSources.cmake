@@ -1608,6 +1608,22 @@ d3_patch_source("${_ui}/ConsoleScreenManager.cpp"
               "    UI_GetWindowFromID( UISTACK_OBJHUD_MAINQUEST_REGION ).SetActive( bD3ModShowHUD )$<SEMICOLON>"
     --replace "    UI_GetWindowFromID( UISTACK_OBJHUD_SIDEQUEST_REGION ).SetActive( bShow )$<SEMICOLON>"
               "    UI_GetWindowFromID( UISTACK_OBJHUD_SIDEQUEST_REGION ).SetActive( bD3ModShowHUD )$<SEMICOLON>")
+# A game that starts or loads shows the HUD from its layout without sShowGameUI, and the map
+# turns the quest tracker back on, so with NoHUD the console HUD's per-frame update hides
+# whichever of them is showing.
+d3_patch_source_lines("${_ui}/UIConsoleHUD.cpp"
+    [=[extern UIID UIWND_CONSOLE_HUD; BOOL PowerBuffIconDisplayDuration(]=]
+    [=[extern UIID UIDLG_MINIMAP_ROOT, UISTACK_OBJHUD_MAINQUEST_REGION, UISTACK_OBJHUD_SIDEQUEST_REGION; extern UIID UIWND_CONSOLE_HUD; BOOL PowerBuffIconDisplayDuration(]=])
+d3_patch_source_lines("${_ui}/UIConsoleHUD.cpp"
+    [=[    uint32 dwFrameCount = sgtAppGlobals.dwFrameCounter;]=]
+    "    uint32 dwFrameCount = sgtAppGlobals.dwFrameCounter;
+    if (${_qol_NoHUD}) {
+        for (const UIID * pid : { &UIWND_CONSOLE_HUD, &UIDLG_MINIMAP_ROOT, &UISTACK_OBJHUD_MAINQUEST_REGION, &UISTACK_OBJHUD_SIDEQUEST_REGION }) {
+            if (UI_GetWindowFromID(*pid).IsActive()) {
+                UI_GetWindowFromID(*pid).SetActive(FALSE);
+            }
+        }
+    }")
 # NoAutosaveNotice: the last start-up screen drops its 600-tick (10-second) minimum: it closes
 # as soon as the priority loading it covers is done (about half a second). Its window must
 # still open, as its update is what moves the start-up on, but its contents (the text and
