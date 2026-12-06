@@ -1084,7 +1084,7 @@ static void ShowKind(void)
     SetWindowTextW(Item(IDC_GAME_LABEL),
                    sw ? L"Your Switch game: the folder you extracted it into with the 2.7.7 update (holding exefs and "
                         L"romfs), or a .nup holding it"
-                      : L"Your PS4 game folder: CUSA00242 (or the European CUSA00433), the one holding eboot.bin and "
+                      : L"Your PS4 game folder: CUSA00242 (or the Brazilian CUSA00243 or European CUSA00433), the one holding eboot.bin and "
                         L"CPKs, or the game kept as a .zar (CUSA00242.zar)");
     SetWindowTextW(Item(IDC_GAME_NUP), sw ? L"A .nup..." : L"A .zar...");
     ShowWindow(Item(IDC_UPDATE_LABEL), sw ? SW_HIDE : SW_SHOW);
@@ -1207,13 +1207,13 @@ static void Browse(int field, int pick)
         COMDLG_FILTERSPEC types[] = {{L"PS4 game kept as a ZArchive (.zar)", L"*.zar"}, {L"All files", L"*.*"}};
         IFileOpenDialog_SetFileTypes(dialog, 2, types);
         IFileOpenDialog_SetTitle(dialog, field == IDC_UPDATE ? L"Your PS4 update's .zar (game version 2.7.7)"
-                                                             : L"Your PS4 game's .zar (CUSA00242 or CUSA00433)");
+                                                             : L"Your PS4 game's .zar (CUSA00242, CUSA00243 or CUSA00433)");
     }
     else
     {
         IFileOpenDialog_SetTitle(dialog, field == IDC_UPDATE ? L"Your PS4 update folder (game version 2.7.7)"
                                          : IsSwitch() ? L"The folder you extracted your Switch game into"
-                                                      : L"Your PS4 game folder (CUSA00242 or CUSA00433)");
+                                                      : L"Your PS4 game folder (CUSA00242, CUSA00243 or CUSA00433)");
     }
     wchar_t current[LONG_PATH];
     GetWindowTextW(Item(field), current, LONG_PATH);

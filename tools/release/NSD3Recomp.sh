@@ -162,7 +162,7 @@ setup() {
             return 1
         fi
         message info "Diablo III is built on this computer from your own copy, at game version 2.7.7:
-- PS4: your dumped game folder (CUSA00242, or the European CUSA00433) and its update.
+- PS4: your dumped game folder (CUSA00242, or the Brazilian CUSA00243 or European CUSA00433) and its update.
   It needs about 45 GB free here.
 - Nintendo Switch: the folder you extracted your dump into with the 2.7.7 update
   applied, holding exefs/ and romfs/ (README.txt says how). About 2 GB free here.
@@ -170,7 +170,7 @@ setup() {
 
 Next, choose your PS4 game folder (the one holding eboot.bin and CPKs) or your
 Switch folder; for a PS4 copy, then its update folder." || true
-        game=$(pick_folder "Your PS4 game folder (CUSA00242 or CUSA00433, holding eboot.bin and CPKs), or your extracted Switch game (holding exefs and romfs)") || return 1
+        game=$(pick_folder "Your PS4 game folder (CUSA00242, CUSA00243 or CUSA00433, holding eboot.bin and CPKs), or your extracted Switch game (holding exefs and romfs)") || return 1
         # No question for a Switch copy (its update is applied when it is extracted), or when the
         # update is already in the game folder, or beside it as <game>-patch or <game>-UPDATE
         # (tools/ps4/ps4pack.py's patch_beside).
