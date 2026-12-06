@@ -11,7 +11,7 @@ as it is.
 Released on 2026-12-06. New since v0.4.16:
 
 - **RecompLauncher asks for one copy again**
-  ([#69](https://github.com/loremipsum1077/NSD3Recomp/pull/69)). v0.4.16 listed the Switch and
+  ([#70](https://github.com/loremipsum1077/NSD3Recomp/pull/70)). v0.4.16 listed the Switch and
   PS4 copies as two games, but RecompLauncher showed one game that asked for both copies, with
   no way to go on with just one. It's back to one game that takes your PS4 or Switch copy, with
   the PS4 update box. If v0.4.16's setup already ran, the next setup moves your game and its
