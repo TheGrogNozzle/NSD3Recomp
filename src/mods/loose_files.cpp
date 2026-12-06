@@ -321,7 +321,7 @@ extern "C" const char * d3_loose_sound_path(const char * szPath)
     static const char * szLog = getenv("D3_LOOSE_LOG");
     if (szLog && *szLog)
     {
-        fprintf(stderr, "loose: %s\n", sFile.c_str());
+        fprintf(stderr, "loose: %s\n", sFull.c_str() + sFolder.size() + 1);   // the copy taken
     }
     return szOut;
 }

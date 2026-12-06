@@ -876,6 +876,9 @@ def prepare(args):
             raise Stop(f"Converting your copy needs about {PACK_SPACE >> 30} GB free on the game's drive; "
                        f"it has {free >> 30} GB. Free some space, then set up again.")
         progress.stage(0.40, 0.80, "Converting your copy (about 30 GB; this takes a while)", CONVERSION)
+    elif not (pack / "voices.txt").exists():
+        # A converted copy from before each language had its own voices (tools/mods.py update_pack).
+        progress.stage(0.40, 0.80, "Converting your copy's voices (a few minutes)", [("sound banks", 1, "voices")])
     else:
         progress.stage(0.40, 0.85, "Your converted copy is already there")
     # finish_ps4: the data layouts, the pack, the shaders' translations and the final build.

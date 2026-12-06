@@ -2025,7 +2025,9 @@ def main():
 
 def build_parts(a, arc, ps4, romfs, out, write, part):
     """The parts asked for, in order; `part` names the one being written."""
-    with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
+    # Appended to: a later run of one part (setup converting the voices again) keeps the first's.
+    with open(os.path.join(out, 'ps4pack_log.txt'), 'a') as log:
+        log.write('# ps4pack.py %s\n' % time.strftime('%Y-%m-%d %H:%M:%S'))
         if a.all_textures:
             part[0] = 'textures'
             build_all_textures(arc, ps4, romfs, out, write, log, a.locale)
