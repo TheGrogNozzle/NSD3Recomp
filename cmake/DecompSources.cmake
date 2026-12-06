@@ -743,6 +743,18 @@ d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
 d3_patch_source("X/Client/Console/LobbyService.cpp"
     --replace "blz::atomic_bool sbSeasonsInitialized(false)$<SEMICOLON>" "blz::atomic_bool sbSeasonsInitialized(${_season} > 0)$<SEMICOLON>"
     --replace "::execute>(pfnCallback, FALSE))$<SEMICOLON>" "::execute>(pfnCallback, ${_season} > 0 ? TRUE : FALSE))$<SEMICOLON>")
+# A season's end leaves its stash items in the Mailbox's Season Cache tab, which offline could
+# not be opened: the Mailbox starts on its mail tab, and that tab's "sign in" box closes the
+# Mailbox. Offline, outside a seasonal game, it opens on the Season Cache (src/mods/season_cache.cpp).
+d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
+    "                Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, 0, ptHeader->nControllerIndex, FALSE);"
+    "                int D3ModMailboxScreen(int, int);
+                const BOOL bD3ModSeasonal = (sgtAppGlobals.dwGameCreateParamFlags & (1 << GAMECREATEPARAM_SEASON)) != 0;
+                const int nD3ModScreen = D3ModMailboxScreen(ptHeader->nControllerIndex, bD3ModSeasonal);
+                if (nD3ModScreen == 1)
+                    Console::Screens::EnableScreen(Console::Screens::MAIL_SCREEN_SET, 1, TRUE);
+                Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, nD3ModScreen, ptHeader->nControllerIndex, FALSE);")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/season_cache.cpp")
 # Starting a seasonal game warns that players not signed in online miss the leaderboards;
 # offline there are none, so the check is skipped.
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"

@@ -186,17 +186,21 @@ bool sConfirming(const D3ModRow & tRow)
 
 bool sIsChoice(const D3ModRow & tRow, const char * szCurrent);
 
-// A set row whose setting holds a value none of its choices has (a season the rotation moved
-// on to, or a value typed into mods.txt): that value, offered as one more choice at the end so
-// the row shows it and stepping through the choices can come back to it.
+// A set row whose setting holds, or started with, a value none of its choices has (a season
+// the rotation moved on to, or a value typed into mods.txt): that value, offered as one more
+// choice at the end so the row shows it and stepping through the choices can come back to it.
 bool sExtraValue(const D3ModRow & tRow, char * szExtra, size_t nSize)
 {
-    const char * szCurrent = d3_mod_str(tRow.szName);
-    if (sIsChoice(tRow, szCurrent) || strlen(szCurrent) >= nSize)
+    const char * szValue = d3_mod_str(tRow.szName);
+    if (sIsChoice(tRow, szValue))
+    {
+        szValue = d3_mod_start_str(tRow.szName);
+    }
+    if (sIsChoice(tRow, szValue) || strlen(szValue) >= nSize)
     {
         return false;
     }
-    snprintf(szExtra, nSize, "%s", szCurrent);
+    snprintf(szExtra, nSize, "%s", szValue);
     return true;
 }
 
@@ -293,12 +297,11 @@ void sDescription(const D3ModRow & tRow, const char * szHelp, CRefString & sText
         const size_t n = strlen(szText);
         if (nDaysLeft > 0)
         {
-            snprintf(szText + n, sizeof szText - n, " Now season %d; the next begins in %d day%s.", nSeason, nDaysLeft,
-                     nDaysLeft == 1 ? "" : "s");
+            snprintf(szText + n, sizeof szText - n, " Season %d ends in %d day%s.", nSeason, nDaysLeft, nDaysLeft == 1 ? "" : "s");
         }
         else
         {
-            snprintf(szText + n, sizeof szText - n, " Now season %d; the next begins at the next start.", nSeason);
+            snprintf(szText + n, sizeof szText - n, " Season %d ends at the next start.", nSeason);
         }
     }
     if (strcmp(tRow.szName, "render_size") == 0 && d3_present_size)
@@ -595,7 +598,9 @@ void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
     if (sModRow(eID, tRow) && sIsSet(tRow))
     {
         char szExtra[64];
-        nIndex = sExtraValue(tRow, szExtra, sizeof szExtra) ? D3ModOptionsCount(eID) - 1 : sSetIndex(tRow, d3_mod_str(tRow.szName));
+        const char * szCurrent = d3_mod_str(tRow.szName);
+        nIndex = !sIsChoice(tRow, szCurrent) && sExtraValue(tRow, szExtra, sizeof szExtra) ? D3ModOptionsCount(eID) - 1
+                                                                                          : sSetIndex(tRow, szCurrent);
     }
 }
 
@@ -626,9 +631,8 @@ void D3ModOptionsChose(Selection & tSelection, int32 nIndex)
     {
         return;
     }
-    if (!sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
+    if (!sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue) && !sExtraValue(tRow, szValue, sizeof szValue))
     {
-        sRefresh(tSelection);  // the extra value at the end (sExtraValue): the setting already has it
         return;
     }
     d3_mod_set(tRow.szName, *szValue ? szValue : "-");
