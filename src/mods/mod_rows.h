@@ -240,6 +240,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Skips the start-up screen about autosaving."},
     {"No target health bar", "item qol NoTargetBar",
      "Hides the bar at the top with the targeted enemy's name and health."},
+    {"Target marker", "set target_marker outline|marker=marker under it|both=outline and marker|none",
+     "How the targeted enemy is shown. Outline is the game's; the marker is local co-op's."},
     {"No HUD", "item qol NoHUD",
      "Hides the HUD while playing: globe, skills, party, map, quests. Menus still show."},
     {"Ancient items", "set ancients -=the game's|NoPrimals=no primals|None=none|Ancient=all ancient|Primal=all primal",
