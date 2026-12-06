@@ -712,11 +712,17 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
               "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
 # The mods' settings are pages of the game's own Options menu too (#10), after Controller:
-# "Mods: Gameplay", "Mods: Picture", "Mods: World and events" and "Mods: Classes", drawn by the menu's own
+# "Mods: Gameplay", "Mods: Looks", "Mods: World and events", "Mods: Classes" and "Mods: Controls", drawn by the menu's own
 # list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
 set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
-d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &);  // src/mods/options_page.inc
+d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &); void D3ModOptionsAddRows(SelectionArray &, int32);  // src/mods/options_page.inc
 struct ConsoleOptionsDataSourceGlobals {]=])
+# The PC's display settings go on the game's own Video page and LAN play on its Multiplayer
+# page (issue #53), after the game's rows.
+d3_patch_source_lines("${_options}" [=[    m_tVideo.push_back(tSubtitlesCinematics);]=]
+                      [=[    m_tVideo.push_back(tSubtitlesCinematics); D3ModOptionsAddRows(m_tVideo, VIDEO);]=])
+d3_patch_source_lines("${_options}" [=[    m_tMultiplayer.push_back(tLanguagePreference);]=]
+                      [=[    m_tMultiplayer.push_back(tLanguagePreference); D3ModOptionsAddRows(m_tMultiplayer, MULTIPLAYER);]=])
 d3_patch_source_lines("${_options}" [=[    m_tSubMenuSelector.push_back(tController);]=]
                       [=[    m_tSubMenuSelector.push_back(tController); D3ModOptionsAddTabs(m_tSubMenuSelector);]=])
 d3_patch_source_lines("${_options}" [=[    case BATTLENET_TAB:
@@ -747,7 +753,7 @@ d3_patch_source_lines("${_options}" [=[    CRefString sTooltip = StringListFetch
 d3_patch_source_lines("${_options}" [=[    case VIDEO:
         OnAcceptVideo(tSelection);
         break;]=] [=[    case VIDEO:
-        OnAcceptVideo(tSelection);
+        OnAcceptVideo(tSelection); D3ModOptionsAccept(tSelection);
         break;
     default: D3ModOptionsAccept(tSelection); break;]=])
 d3_patch_source("${_options}" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/options_page.inc\"")

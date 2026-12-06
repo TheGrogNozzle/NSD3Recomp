@@ -332,7 +332,7 @@ void ConsoleListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, cons
     sSetCommandRow(tListBox, idItemUI, nIndex, ".ConsoleName", tOption.m_displayText, tOption.m_command, tOption.bHasBeenSelected);
 }
 
-// The rows are in src/mods/mod_rows.h (kD3ModPictureRows, then the classes' rows such as
+// The rows are in src/mods/mod_rows.h (kD3ModVideoRows, kD3ModLooksRows, then the classes' rows such as
 // kD3ModCrusaderRows), shared with the Options menu's pages.
 
 // Season themes (src/mods/theme.cpp): the first season of each, and off.
@@ -415,11 +415,18 @@ DesignerMenuGlobals::DesignerMenuGlobals()
     listDataCharacterFollowerMenu.Initialize();
     listDataCharacterBoostOptionsMenu.Initialize();
     listDataMusicMenu.Initialize();
-    for (size_t i = 0; i < sizeof(kD3ModPictureRows) / sizeof(kD3ModPictureRows[0]); i++)
+    for (size_t i = 0; i < sizeof(kD3ModVideoRows) / sizeof(kD3ModVideoRows[0]); i++)
     {
         MultipleTypeOption tOption;
-        tOption.m_displayText = kD3ModPictureRows[i][0];
-        tOption.m_command = kD3ModPictureRows[i][1];
+        tOption.m_displayText = kD3ModVideoRows[i][0];
+        tOption.m_command = kD3ModVideoRows[i][1];
+        listDataConsoleMenu.m_MultipleTypeItems.push_back(tOption);
+    }
+    for (size_t i = 0; i < sizeof(kD3ModLooksRows) / sizeof(kD3ModLooksRows[0]); i++)
+    {
+        MultipleTypeOption tOption;
+        tOption.m_displayText = kD3ModLooksRows[i][0];
+        tOption.m_command = kD3ModLooksRows[i][1];
         listDataConsoleMenu.m_MultipleTypeItems.push_back(tOption);
     }
     for (size_t i = 0; i < sizeof(kD3ModCrusaderRows) / sizeof(kD3ModCrusaderRows[0]); i++)

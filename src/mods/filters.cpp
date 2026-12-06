@@ -8,7 +8,7 @@
 // chain, reading the picture and the scene's depth buffer (the last depth target the game
 // drew with, which the HUD pass only clears later), with the main camera's projection.
 //
-// The filters can be changed while the game runs, from the Mods menu's Picture page: each is
+// The filters can be changed while the game runs, from Options > Mods: Looks: each is
 // a setting (src/compat/d3_mod_settings.h) named filter_<name>:
 //   look       none, vivid, gritty, noir, sepia, warm, cold or bleach (a colour grade)
 //   strength   how much of the look, 0 to 1

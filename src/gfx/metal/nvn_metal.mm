@@ -3505,6 +3505,9 @@ extern "C" void d3_set_upscale(int on)
     g_upscale = on;
 }
 
+// The picture filters, Sharpen and MetalFX are this renderer's: the Options menu shows them.
+extern "C" int d3_renderer_filters(void) { return 1; }
+
 extern "C" void d3_present_size(int * width, int * height)
 {
     *width = g_presentWidth;
