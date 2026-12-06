@@ -9,7 +9,8 @@
 // The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets more
 // entries: "Mods: Gameplay", "Mods: Looks" and "Mods: World and events" (src/mods/mod_rows.h),
 // "Mods: Classes", which lists the classes that have mods of their own; choosing one
-// (Crusader) opens its page, and B goes back to the classes; and "Mods: Controls". Each opens a list drawn
+// (Crusader) opens its page, and B goes back to the classes; "Mods: Controls"; and "Mods: Keyboard and
+// mouse", whose key rows take the next key pressed once chosen. Each opens a list drawn
 // by the game's own Options code: an on/off setting is a checkbox, a setting with several
 // values a selector that left and right step through, as the game's volume rows do. A change
 // is saved to mods.txt and takes effect at once; a setting that needs the next start says
@@ -41,6 +42,21 @@ int D3ModControlsLayout(int nPlayer);
 void D3ModControlsSetLayout(int nPlayer, int nLayout);
 void D3ModControlsDescription(int nAction, CRefString & sText);
 int32 UI_GetPrimaryUIController();  // X/Client/UserInterface/UI.h
+// "Mods: Keyboard and mouse": the keyboard's keys (src/host/keys.cpp) and the mouse's buttons
+// (src/mods/mouse.cpp).
+extern "C" {
+int d3_keys_text(int row, char * out, int size);
+void d3_keys_choose(int row);
+int d3_keys_choosing(void);
+unsigned d3_keys_changes(void);
+void d3_keys_reset(void);
+}
+const char * D3ModControlsButtonName(int nButton);
+const char * D3ModControlsLayoutString(int nController, int nButton);
+int D3ModMouseChoices();
+int D3ModMouseChoicePad(int nChoice);
+int D3ModMouseChoice(int nButton);
+void D3ModMouseChoose(int nButton, int nChoice);
 
 namespace UIOptions {
 namespace Console {
@@ -61,7 +77,7 @@ struct ModPage
     int32 nGameMenu;  // with PARENT_GAME: the game's page (Menus: VIDEO, MULTIPLAYER)
 };
 
-enum { PAGE_LOOKS = 1, PAGE_CLASSES = 3, PAGE_CONTROLS = 5, PARENT_GAME = -2 };
+enum { PAGE_LOOKS = 1, PAGE_CLASSES = 3, PAGE_CONTROLS = 5, PAGE_KEYS = 8, PARENT_GAME = -2 };
 
 // A page's number is part of its rows' option ids: add new pages at the end.
 #define D3_MOD_PAGE(Title, Rows, Parent, Menu) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent, Menu}
@@ -74,6 +90,7 @@ const ModPage sgarModPages[] = {
     {"Mods: Controls", NULL, 0, -1, -1},  // PAGE_CONTROLS: its rows are the sControls* below
     D3_MOD_PAGE("Video", kD3ModVideoRows, PARENT_GAME, VIDEO),
     D3_MOD_PAGE("Multiplayer", kD3ModMultiplayerRows, PARENT_GAME, MULTIPLAYER),
+    {"Mods: Keyboard and mouse", NULL, 0, -1, -1},  // PAGE_KEYS: its rows are the sKeys* below
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
@@ -151,6 +168,180 @@ void sControlsDescription(int32 nRow, CRefString & sText)
     else
     {
         D3ModControlsDescription(nRow - CONTROLS_ACTION, sText);
+    }
+}
+
+// "Mods: Keyboard and mouse". The keyboard is player 1's controller: a row for each way it
+// pushes a stick and each button it presses, showing its keys; A on one waits for the next
+// key pressed, which becomes its key (src/host/keys.cpp). Then "Use the mouse" (the Mouse
+// setting, as on Mods: Gameplay), what each mouse button does in a game, and a reset.
+enum {
+    KEYS_KEY = 0, KEYS_KEYS = 24,  // rows 0 to 23: window.h's D3_KEY_ROWS, in its order
+    KEYS_MOUSE_ON = 30, KEYS_MOUSE = 31, KEYS_MOUSE_BUTTONS = 5, KEYS_RESET = 40
+};
+// The mouse rows' buttons, by D3_MOUSE_* (left, middle, right, back, forward).
+const int32 sgarKeysMouseButton[KEYS_MOUSE_BUTTONS] = {0, 2, 1, 3, 4};
+const char * const sgarKeysMouseLabel[KEYS_MOUSE_BUTTONS] = {"Left mouse button", "Right mouse button", "Middle mouse button",
+                                                             "Back side button", "Forward side button"};
+time_t sgtKeysReset;  // when the reset row was pressed once
+
+int32 sKeysRow(int32 nOptionID)
+{
+    const int32 n = nOptionID - MOD_ROW - PAGE_KEYS * 100;
+    return (n >= KEYS_KEY && n < KEYS_KEYS) || n == KEYS_MOUSE_ON || (n >= KEYS_MOUSE && n < KEYS_MOUSE + KEYS_MOUSE_BUTTONS) || n == KEYS_RESET ? n : -1;
+}
+
+// A key row's pad button (D3_PAD_*: A, B, X, Y, L3, R3, L, R, ZL, ZR, Plus, Minus, Left, Up,
+// Right, Down), or -1 for a stick's.
+const int32 sgarKeysPad[KEYS_KEYS] = {-1, -1, -1, -1, -1, -1, -1, -1, 0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 13, 15, 12, 14, 4, 5};
+
+// A pad button's name (D3_PAD_*), as the prompts name it where the game has a picture of it.
+void sKeysPadName(int32 nPad, CRefString & sText)
+{
+    // The game's InputButton for each, named the Xbox way: the Switch's X is on top (Xbox Y).
+    static const int32 kGameButton[16] = {0, 1, 3, 2, -1, -1, 4, 5, 6, 7, -1, -1, -1, -1, 11, -1};
+    static const char * const kOther[16] = {NULL, NULL, NULL, NULL, "Left stick press", "Right stick press", NULL, NULL, NULL, NULL,
+                                            "Inventory button", "Pause menu button", "D-pad left", "D-pad up", NULL, "D-pad down"};
+    const char * szName = nPad >= 0 && nPad < 16 && kGameButton[nPad] >= 0 ? D3ModControlsButtonName(kGameButton[nPad]) : NULL;
+    if (szName && nPad == 14)
+    {
+        sText = szName;  // "D-pad right"
+    }
+    else if (szName)
+    {
+        sText.Format("%s button", szName);
+    }
+    else
+    {
+        sText = nPad >= 0 && nPad < 16 && kOther[nPad] ? kOther[nPad] : "?";
+    }
+}
+
+// What a pad button does for player 1, as the game's controller screen says it, or "".
+void sKeysPadDoes(int32 nPad, CRefString & sText)
+{
+    static const int32 kGameButton[16] = {0, 1, 3, 2, -1, -1, 4, 5, 6, 7, -1, -1, -1, -1, 11, -1};
+    const char * szString = nPad >= 0 && nPad < 16 && kGameButton[nPad] >= 0 ? D3ModControlsLayoutString(0, kGameButton[nPad]) : NULL;
+    sText = szString ? StringListFetch(szString) : CRefString("");
+}
+
+void sKeysLabel(int32 nRow, CRefString & sText)
+{
+    static const char * const kSticks[8] = {"Move up", "Move down", "Move left", "Move right",
+                                            "Right stick up", "Right stick down", "Right stick left", "Right stick right"};
+    if (nRow == KEYS_MOUSE_ON)
+    {
+        sText = "Use the mouse";
+        return;
+    }
+    if (nRow >= KEYS_MOUSE && nRow < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
+    {
+        sText = sgarKeysMouseLabel[nRow - KEYS_MOUSE];
+        return;
+    }
+    if (nRow == KEYS_RESET)
+    {
+        sText = "Reset keys and mouse";
+        return;
+    }
+    CRefString sName;
+    if (sgarKeysPad[nRow] < 0)
+    {
+        sName = kSticks[nRow];
+    }
+    else
+    {
+        sKeysPadName(sgarKeysPad[nRow], sName);
+    }
+    char szKeys[96];
+    if (d3_keys_choosing() == nRow)
+    {
+        sText.Format("%s: press a key", sName.str());
+    }
+    else if (d3_keys_text(nRow, szKeys, sizeof szKeys) > 0)
+    {
+        sText.Format("%s: %s", sName.str(), szKeys);
+    }
+    else
+    {
+        sText.Format("%s: no key", sName.str());
+    }
+}
+
+int32 sKeysMouseCount()
+{
+    return D3ModMouseChoices();
+}
+
+void sKeysMouseValueText(int32 nChoice, CRefString & sText)
+{
+    const int32 nPad = D3ModMouseChoicePad(nChoice);
+    if (nPad == -2)
+    {
+        sText = "Walk to the pointer";
+        return;
+    }
+    if (nPad < 0)
+    {
+        sText = "Nothing";
+        return;
+    }
+    sKeysPadName(nPad, sText);
+}
+
+void sKeysDescription(int32 nRow, CRefString & sText)
+{
+    if (nRow == KEYS_MOUSE_ON)
+    {
+        sText = "The pointer picks menu entries, and the mouse's buttons play in a game as set below. The same as Mouse on Mods: Gameplay.";
+        return;
+    }
+    if (nRow >= KEYS_MOUSE && nRow < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
+    {
+        const char * szOff = d3_mod_on("mouse") ? "" : " Turn on Use the mouse first.";
+        if (nRow == KEYS_MOUSE)
+        {
+            sText.Format("What holding it does in a game: walk toward the pointer, nothing, or hold a controller button. A left click on a menu still clicks it.%s", szOff);
+        }
+        else
+        {
+            sText.Format("What holding it does in a game, with the pointer over the world: walk toward the pointer, nothing, or hold a controller button.%s", szOff);
+        }
+        return;
+    }
+    if (nRow == KEYS_RESET)
+    {
+        sText = sgtKeysReset ? "Press again to put every key and mouse button back as it started."
+                             : "Puts every key and mouse button back as it started: W A S D move, Space or Return accepts, Escape goes back.";
+        return;
+    }
+    if (d3_keys_choosing() == nRow)
+    {
+        sText = "Press the key for it now. Escape cancels (on the B button's row it is chosen); F1 to F12 stay hotkeys.";
+        return;
+    }
+    static const char * const kSticks[8] = {
+        "Walks the hero, as the left stick does.", "Walks the hero, as the left stick does.",
+        "Walks the hero, as the left stick does.", "Walks the hero, as the left stick does.",
+        "Pushes the right stick: the hero rolls that way.", "Pushes the right stick: the hero rolls that way.",
+        "Pushes the right stick: the hero rolls that way.", "Pushes the right stick: the hero rolls that way."};
+    const char * szTail = "Press accept here, then the new key. A key another row had moves there in exchange.";
+    const int32 nPad = sgarKeysPad[nRow];
+    if (nPad < 0)
+    {
+        sText.Format("%s %s", kSticks[nRow], szTail);
+        return;
+    }
+    CRefString sDoes;
+    sKeysPadDoes(nPad, sDoes);
+    const char * szMenus = nPad == 0 ? " It also accepts in menus." : nPad == 1 ? " It also goes back in menus." : "";
+    if (sDoes.Length())
+    {
+        sText.Format("In a game: %s.%s %s", sDoes.str(), szMenus, szTail);
+    }
+    else
+    {
+        sText.Format("Presses the controller's button.%s %s", szMenus, szTail);
     }
 }
 
@@ -272,6 +463,23 @@ void sFillList(int32 nPage)
         }
         return;
     }
+    if (nPage == PAGE_KEYS)
+    {
+        for (int32 i = 0; i <= KEYS_RESET; i++)
+        {
+            if (sKeysRow(MOD_ROW + nPage * 100 + i) < 0)
+            {
+                continue;
+            }
+            const bool bMouse = i >= KEYS_MOUSE && i < KEYS_MOUSE + KEYS_MOUSE_BUTTONS;
+            Selection tSelection;
+            tSelection.Initialize(i == KEYS_MOUSE_ON ? CHECKBOX : bMouse ? SELECTOR : TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + i));
+            sKeysLabel(i, tSelection.m_sDisplayText);
+            tSelection.m_bChecked = i == KEYS_MOUSE_ON && d3_mod_on("mouse");
+            tList.push_back(tSelection);
+        }
+        return;
+    }
     if (!sgarModPages[nPage].arRows)
     {
         // A list of pages: an entry for each.
@@ -354,10 +562,46 @@ void sRefresh(Selection & tSelection)
     sShowDescription(tSelection);
 }
 
+// "Mods: Keyboard and mouse", while shown: every row's label again (choosing a key changes the
+// row's and maybe another's) and the chosen row's description.
+void sKeysRefresh()
+{
+    ConsoleOptionsListDataSource & tListData = GetListDataSource();
+    if (tListData.m_eCurrentMenu != (Menus)(MOD_MENU + PAGE_KEYS) || tListData.m_ptActiveList != &sgarModLists[PAGE_KEYS])
+    {
+        return;
+    }
+    SelectionArray & tList = sgarModLists[PAGE_KEYS];
+    for (uint32 i = 0; i < tList.size(); i++)
+    {
+        const int32 nRow = sKeysRow(tList[i].m_eOptionID);
+        if (nRow >= 0)
+        {
+            sKeysLabel(nRow, tList[i].m_sDisplayText);
+        }
+    }
+    UIConsoleListBox & tListBox = UI_GetConsoleListBoxFromID(tListData.m_idList);
+    if (!tListBox.IsActive())
+    {
+        return;
+    }
+    tListBox.RefreshVisibleItems();
+    const int32 nSelected = tListBox.GetSelectedIndex();
+    if (nSelected >= 0 && nSelected < (int32)tList.size())
+    {
+        sShowDescription(tList[nSelected]);
+    }
+}
+
 void sOpen(ConsoleOptionsListDataSource & tListData, int32 nPage)
 {
     sgszConfirm = NULL;
     sgtRestart = 0;
+    sgtKeysReset = 0;
+    if (d3_keys_choosing() >= 0)
+    {
+        d3_keys_choose(-1);
+    }
     if (nPage == PAGE_CONTROLS)
     {
         const int32 nController = UI_GetPrimaryUIController();
@@ -486,6 +730,11 @@ int32 D3ModOptionsCount(OptionID eID)
     {
         return sControlsCount(nControls);
     }
+    const int32 nKeys = sKeysRow(eID);
+    if (nKeys >= KEYS_MOUSE && nKeys < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
+    {
+        return sKeysMouseCount();
+    }
     D3ModRow tRow;
     if (!sModRow(eID, tRow) || !sIsSet(tRow))
     {
@@ -508,6 +757,12 @@ void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
         sControlsValueText(nControls, nIndex, sText);
         return;
     }
+    const int32 nKeys = sKeysRow(eID);
+    if (nKeys >= KEYS_MOUSE && nKeys < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
+    {
+        sKeysMouseValueText(nIndex, sText);
+        return;
+    }
     D3ModRow tRow;
     char szValue[64], szLabel[64];
     if (sModRow(eID, tRow) && sIsSet(tRow) && sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
@@ -522,6 +777,12 @@ void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
     if (nControls >= 0)
     {
         nIndex = sControlsIndex(nControls);
+        return;
+    }
+    const int32 nKeys = sKeysRow(eID);
+    if (nKeys >= KEYS_MOUSE && nKeys < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
+    {
+        nIndex = D3ModMouseChoice(sgarKeysMouseButton[nKeys - KEYS_MOUSE]);
         return;
     }
     D3ModRow tRow;
@@ -552,6 +813,13 @@ void D3ModOptionsChose(Selection & tSelection, int32 nIndex)
         sRefresh(tSelection);  // every row: a choice can move another action's button
         return;
     }
+    const int32 nKeys = sKeysRow(tSelection.m_eOptionID);
+    if (nKeys >= KEYS_MOUSE && nKeys < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
+    {
+        D3ModMouseChoose(sgarKeysMouseButton[nKeys - KEYS_MOUSE], nIndex);
+        sRefresh(tSelection);
+        return;
+    }
     D3ModRow tRow;
     char szValue[64], szLabel[64];
     if (!sModRow(tSelection.m_eOptionID, tRow) || !sIsSet(tRow) || !sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
@@ -566,6 +834,14 @@ void D3ModOptionsChose(Selection & tSelection, int32 nIndex)
 // OnCheckboxToggle: one of our checkboxes was pressed.
 void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
 {
+    if (sKeysRow(tSelection.m_eOptionID) == KEYS_MOUSE_ON)
+    {
+        const bool bOn = tCheckbox.IsChecked() != FALSE;
+        d3_mod_set("mouse", bOn ? "1" : "0");
+        fprintf(stderr, "options: mouse %s\n", bOn ? "on" : "off");
+        sRefresh(tSelection);
+        return;
+    }
     D3ModRow tRow;
     if (!sModRow(tSelection.m_eOptionID, tRow) || sIsSet(tRow))
     {
@@ -609,6 +885,29 @@ void D3ModOptionsAccept(Selection & tSelection)
         sShowList(tListData, 0, true);
         return;
     }
+    const int32 nKeys = sKeysRow(tSelection.m_eOptionID);
+    if (nKeys >= KEYS_KEY && nKeys < KEYS_KEYS)
+    {
+        d3_keys_choose(nKeys);  // D3ModOptionsKeysPoll shows the key once it's pressed
+        sKeysRefresh();
+        return;
+    }
+    if (nKeys == KEYS_RESET)
+    {
+        if (!sgtKeysReset)
+        {
+            sgtKeysReset = time(NULL);
+        }
+        else
+        {
+            sgtKeysReset = 0;
+            d3_keys_reset();
+            d3_mod_set("mouse_buttons", "");
+            fprintf(stderr, "options: keys and mouse reset\n");
+        }
+        sKeysRefresh();
+        return;
+    }
     if (!sIsRestart(tSelection.m_eOptionID))
     {
         return;
@@ -631,6 +930,21 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
     if (!sIsRestart(tSelection.m_eOptionID))
     {
         sgtRestart = 0;  // another row chosen: "Restart now" asks again
+    }
+    const int32 nKeys = sKeysRow(tSelection.m_eOptionID);
+    if (nKeys != KEYS_RESET)
+    {
+        sgtKeysReset = 0;
+    }
+    if (d3_keys_choosing() >= 0 && d3_keys_choosing() != nKeys)
+    {
+        d3_keys_choose(-1);  // another row chosen: stop waiting for a key
+    }
+    if (nKeys >= 0)
+    {
+        CRefString sText;
+        sKeysDescription(nKeys, sText);
+        return sText;
     }
     const int32 nControls = sControlsRow(tSelection.m_eOptionID);
     if (nControls >= 0)
@@ -684,3 +998,17 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
 
 }  // namespace Console
 }  // namespace UIOptions
+
+// Each input update (InputNX64.cpp's patch): once a key was chosen on "Mods: Keyboard and
+// mouse", or the choosing stopped, its rows show it.
+void D3ModOptionsKeysPoll()
+{
+    static unsigned s_nSeen;
+    const unsigned nChanges = d3_keys_changes();
+    if (nChanges == s_nSeen)
+    {
+        return;
+    }
+    s_nSeen = nChanges;
+    UIOptions::Console::sKeysRefresh();
+}

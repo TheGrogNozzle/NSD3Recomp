@@ -785,7 +785,8 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
               "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
 # The mods' settings are pages of the game's own Options menu too (#10), after Controller:
-# "Mods: Gameplay", "Mods: Looks", "Mods: World and events", "Mods: Classes" and "Mods: Controls", drawn by the menu's own
+# "Mods: Gameplay", "Mods: Looks", "Mods: World and events", "Mods: Classes", "Mods: Controls" and "Mods: Keyboard
+# and mouse", drawn by the menu's own
 # list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
 set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
 d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &); void D3ModOptionsAddRows(SelectionArray &, int32);  // src/mods/options_page.inc
@@ -1431,11 +1432,13 @@ endif()
 
 # D3_MOD_MOUSE=1 (setting mouse) lets the mouse play alongside the controller
 # (src/mods/mouse.cpp): it selects and presses menu entries and dialog buttons, and walks the
-# hero toward the pointer. Each input update first hands the window's mouse events to the mod.
+# hero toward the pointer. Each input update first hands the window's mouse events to the mod,
+# after the Options page's "Mods: Keyboard and mouse" checks whether a key was chosen
+# (src/mods/options_page.inc).
 set(D3_MOD_MOUSE "" CACHE STRING "Mod: mouse input alongside the controller; 1 to turn on, empty for off")
 d3_patch_source("X/Client/Input/InputNX64.cpp"
     --replace "    if ( sCSAIsActive() )"
-              "    { void D3ModMouseUpdate()$<SEMICOLON> bool D3ModExiting()$<SEMICOLON> if (!D3ModExiting()) D3ModMouseUpdate()$<SEMICOLON> } if ( sCSAIsActive() )")
+              "    { void D3ModMouseUpdate()$<SEMICOLON> void D3ModOptionsKeysPoll()$<SEMICOLON> bool D3ModExiting()$<SEMICOLON> if (!D3ModExiting()) { D3ModOptionsKeysPoll()$<SEMICOLON> D3ModMouseUpdate()$<SEMICOLON> } } if ( sCSAIsActive() )")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/mouse.cpp")
 
 # Mods that use the shared hooks (src/mods/hooks.cpp) add their name to this list.

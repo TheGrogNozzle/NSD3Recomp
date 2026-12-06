@@ -79,6 +79,21 @@ struct d3_text_event {
 void d3_text_capture(int on);
 int d3_text_take(struct d3_text_event * out, int max);
 
+// Keyboard remapping (src/host/keys.cpp; the "keys" setting). The keyboard is player one's
+// controller; each of its D3_KEY_ROWS rows presses one button or pushes a stick one way:
+// up, down, left, right (left stick), the same four for the right stick, A, B, X, Y, L, R,
+// ZL, ZR, Plus, Minus, d-pad up, down, left, right, L3, R3. Any thread.
+enum { D3_KEY_ROWS = 24 };
+// A row's keys as SDL names them, ", " between ("Space, Return"); returns how many.
+int d3_keys_text(int row, char * out, int size);
+// The next key pressed (other than F1-F12) becomes the row's only key; Escape cancels,
+// except on B's row. The row that had that key gets this row's old one. -1 cancels. After
+// ten seconds without a key, it gives up.
+void d3_keys_choose(int row);
+int d3_keys_choosing(void);   // the row waiting for a key, or -1
+unsigned d3_keys_changes(void);  // goes up whenever a key or the choosing changes
+void d3_keys_reset(void);     // every row back to its default keys
+
 // Hotkeys pressed since the last call (D3_HOTKEY_* bits), then cleared. Any thread.
 // d3_hotkeys_take takes the cheat keys (F1-F3), which only the Cheats mod (D3_MOD_CHEATS)
 // acts on; d3_hotkeys_take_mask takes the given ones. F5-F7 are the developer tools'
@@ -93,7 +108,7 @@ int d3_hotkeys_take_mask(int mask);
 // window (0..1; the game's image fills the window). Any thread. Only the Mouse mod
 // (D3_MOD_MOUSE) reads them; unread events beyond the queue's size are dropped.
 enum { D3_MOUSE_MOVE, D3_MOUSE_DOWN, D3_MOUSE_UP, D3_MOUSE_WHEEL };
-enum { D3_MOUSE_LEFT, D3_MOUSE_MIDDLE, D3_MOUSE_RIGHT };
+enum { D3_MOUSE_LEFT, D3_MOUSE_MIDDLE, D3_MOUSE_RIGHT, D3_MOUSE_BACK, D3_MOUSE_FORWARD };
 struct d3_mouse_event {
     int type;       // D3_MOUSE_*
     int button;     // D3_MOUSE_LEFT etc., for DOWN and UP
