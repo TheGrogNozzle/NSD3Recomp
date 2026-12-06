@@ -907,8 +907,6 @@ def prepare(args):
     data.mkdir(parents=True, exist_ok=True)
     progress.stage(0.0, 0.01, "Checking your copy")
     game = args.game
-    if args.input == "game" and game:
-        undo_games_layout(data, "switch" if is_nup(game) or os.path.isdir(os.path.join(game, "exefs")) else "ps4")
     if is_nup(game):
         if args.update:
             wrong_input("update", "A .nup holds its update: make it with the 2.7.7 update in it and leave the "
@@ -1116,33 +1114,23 @@ def move_old_layout(data):
         return
     kind = "switch" if (data / "build" / SWITCH_MARK).exists() or (data / NUP_FOLDER).exists() else "ps4"
     target = data / kind
-    if target.exists():
-        return
+    # v0.4.17 moved a v0.4.16 game back to the top and could leave its emptied folder behind:
+    # that one is filled. One that still holds any of the same files (an older build or saves) is
+    # never merged: keeping either side could open the wrong saves, so nothing moves and the
+    # player chooses.
+    clashes = [name for name in OLD_LAYOUT if (data / name).exists() and (target / name).exists()]
+    if clashes:
+        raise Stop(f"Setup stopped and moved nothing: {data} and {target} both hold a {GAMES[kind]} game "
+                   f"({', '.join(clashes)}), so either could have your newest saves. Keep the one you play "
+                   f"(its saves folder holds your heroes): move or rename the other out of {data} "
+                   f"(for example, rename {target} to {kind}-old), then set up again.")
     say(f"Moving the {GAMES[kind]} game set up before, with its saves, into {target}.")
-    target.mkdir()
+    target.mkdir(exist_ok=True)
     for name in OLD_LAYOUT:
         if (data / name).exists():
             os.replace(data / name, target / name)
     if (target / "saves" / "mods.txt").is_file() and not (data / "mods.txt").exists():
         shutil.copy2(target / "saves" / "mods.txt", data / "mods.txt")
-
-
-def undo_games_layout(data, kind):
-    """v0.4.16's games list (taken back in v0.4.17: RecompLauncher showed one game asking for both
-    copies) put a copy's files in <data>/<kind>, with its saves, and the settings in <data>/mods.txt.
-    A data folder set up that way moves back to its top for the copy being set up, so its build,
-    converted files and saves are used again."""
-    folder = data / kind
-    if not (data / GAMES_DONE).exists() or not folder.is_dir() or (data / "build").exists():
-        return
-    say(f"Moving the {GAMES[kind]} game, with its saves, from {folder} back to {data}.")
-    for name in OLD_LAYOUT:
-        if (folder / name).exists() and not (data / name).exists():
-            os.replace(folder / name, data / name)
-    if (data / "mods.txt").is_file() and not (data / "saves" / "mods.txt").exists():
-        (data / "saves").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(data / "mods.txt", data / "saves" / "mods.txt")
-    (data / GAMES_DONE).unlink()
 
 
 def prepare_games(args):
@@ -1161,7 +1149,9 @@ def prepare_games(args):
         if args.server:
             command.append("--server")
         say(f"Setting up the {GAMES[kind]} game from {copy}.")
-        env = dict(os.environ, NSD3RECOMP_PROGRESS=f"{i / len(copies):.4f} {(i + 1) / len(copies):.4f}")
+        # Both games read one mods.txt (the voices to convert, too), as their start's D3_MODS_FILE.
+        env = dict(os.environ, NSD3RECOMP_PROGRESS=f"{i / len(copies):.4f} {(i + 1) / len(copies):.4f}",
+                   D3_MODS_FILE=os.environ.get("D3_MODS_FILE") or str(data / "mods.txt"))
         code = subprocess.run(command, env=env).returncode
         if code:
             return code
