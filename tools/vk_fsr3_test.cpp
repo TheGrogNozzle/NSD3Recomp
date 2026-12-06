@@ -166,7 +166,7 @@ void Shade(const Cam & c, float ndcX, float ndcY, float rgb[3], float * dist)
     if (fabsf(ndcX) < 0.08f && fabsf(ndcY + 0.1f) < 0.2f)
     {
         *dist = kHero;
-        const bool stripe = fmodf((ndcY + 1.0f) * 60.0f, 1.0f) < 0.35f;
+        const bool stripe = (fmodf((ndcY + 1.0f) * 60.0f, 1.0f) < 0.35f) != (fmodf((ndcX + 1.0f) * 40.0f, 1.0f) < 0.5f);
         rgb[0] = stripe ? 0.9f : 0.5f, rgb[1] = 0.2f, rgb[2] = 0.2f;
         return;
     }
@@ -385,6 +385,13 @@ int main(int argc, char ** argv)
         f.fovY = kFovY;
         f.deltaMs = 16.6f;
         f.reset = frame == 0;
+        // The hero stays in the middle of the screen, as the game's camera follows them (set
+        // D3_TEST_NO_HERO to see the pass without it).
+        f.hero = !getenv("D3_TEST_NO_HERO");
+        const float heroRect[4] = {0.44f, 0.43f, 0.56f, 0.67f};
+        memcpy(f.heroRect, heroRect, sizeof heroRect);
+        f.heroNear = kHero - 2.0f;
+        f.heroFar = kHero + 2.0f;
         BeginCb();
         VkBufferImageCopy c = {};
         c.bufferRowLength = ow;

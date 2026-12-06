@@ -180,11 +180,11 @@ the stash. Choose mods in the game.
     moved by a fraction of a pixel each frame, and AMD FidelityFX FSR 3.1 (MIT licence,
     `src/gfx/vulkan/vk_fsr3.cpp`, `src/mods/fsr3.cpp`) builds the full-size picture from it
     and the frames before; the HUD is then drawn at full size. The game keeps no motion for
-    each object, so the motion vectors come from the camera and the depth: the ground and
-    walls come out sharp and steady, while monsters and effects that move on their own lean
+    each object, so the motion vectors come from the camera and the depth, and the hero's from
+    where they stand: the ground, walls and hero come out sharp and steady, while monsters and effects that move on their own lean
     on the new frame and can smear a little. The game's FXAA is skipped while it's on.
     `D3_FSR3_DEBUG=motion` or `reactive` shows the motion vectors or the reactive mask instead
-    of the picture; `D3_FSR3_THRESHOLD` (0.02), `D3_FSR3_COLOUR_THRESHOLD` (1, off) and `D3_FSR3_REACTIVE` (0.8) tune how moving
+    of the picture; `D3_FSR3_THRESHOLD` (0.02) and `D3_FSR3_REACTIVE` (0.8) tune how moving
     things are found. `tools/vk_fsr3_test.cpp` runs it on a made-up moving scene without the
     game; after changing a shader in `src/gfx/vulkan/fsr3/`, run `python tools/fsr3_shaders.py`.
   - `sharpen` (Sharpening, 0 to 1): AMD's RCAS sharpening over the whole picture as it's

@@ -313,6 +313,38 @@ struct Bound
 };
 typedef std::map<std::string, Bound> Bindings;
 
+// Two floats as half floats in one word, as GLSL's unpackHalf2x16 reads them (a first, in the low half).
+uint32_t PackHalves(float a, float b)
+{
+    auto half = [](float v) -> uint32_t {
+        uint32_t x;
+        memcpy(&x, &v, sizeof x);
+        const uint32_t sign = (x >> 16) & 0x8000u;
+        const int exponent = static_cast<int>((x >> 23) & 0xff) - 127 + 15;
+        uint32_t mantissa = x & 0x7fffffu;
+        if (exponent <= 0)
+        {
+            return sign;    // too small: zero
+        }
+        if (exponent >= 31)
+        {
+            return sign | 0x7bffu;  // too big: the largest half
+        }
+        mantissa += 0x1000u;    // round to nearest
+        if (mantissa & 0x800000u)
+        {
+            mantissa = 0;
+            if (exponent + 1 >= 31)
+            {
+                return sign | 0x7bffu;
+            }
+            return sign | (static_cast<uint32_t>(exponent + 1) << 10);
+        }
+        return sign | (static_cast<uint32_t>(exponent) << 10) | (mantissa >> 13);
+    };
+    return half(a) | (half(b) << 16);
+}
+
 bool Dispatch(VkCommandBuffer cb, int pass, const Bindings & bound, uint32_t x, uint32_t y, const void * push = nullptr,
               uint32_t pushSize = 0)
 {
@@ -413,7 +445,7 @@ struct SpdConstants
 UpscalerConstants g_c;
 unsigned g_resourceFrame;       // which of each pair of images is this frame's
 int g_debug;                    // D3_FSR3_DEBUG: 1 motion vectors, 2 reactive mask, drawn instead of the picture
-float g_threshold = 0.02f, g_reactiveMost = 0.8f, g_colourThreshold = 1.0f;     // 1: colour never counts (on the test scene it marked fine detail, not motion)
+float g_threshold = 0.02f, g_reactiveMost = 0.8f;
 
 float Lanczos2(float x)
 {
@@ -591,10 +623,6 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     if (const char * t = getenv("D3_FSR3_THRESHOLD"))
     {
         g_threshold = static_cast<float>(atof(t));
-    }
-    if (const char * t = getenv("D3_FSR3_COLOUR_THRESHOLD"))
-    {
-        g_colourThreshold = static_cast<float>(atof(t));
     }
     if (const char * r = getenv("D3_FSR3_REACTIVE"))
     {
@@ -802,7 +830,6 @@ bool Upscale(VkCommandBuffer cb, const Frame & f)
     b["cbSPD_t"] = {VK_NULL_HANDLE, spdAt, sizeof spd};
     auto view = [&](const char * name, const Owned & o) { b[name].view = o.view; };
     view("outColor", m.color[cur]);
-    view("previousColor", m.color[prev]);
     view("outDepth", m.depth[cur]);
     view("outMotion", m.motion);
     view("outReactive", m.reactive);
@@ -868,13 +895,16 @@ bool Upscale(VkCommandBuffer cb, const Frame & f)
     push.a[3] = f.farPlane;
     push.b[0] = static_cast<float>(rw);
     push.b[1] = static_cast<float>(rh);
-    push.b[2] = g_threshold;
-    push.b[3] = g_reactiveMost;
-    push.c[0] = reset ? 0 : 1;
+    push.b[2] = f.hero ? f.heroMotion[0] : 0.0f;
+    push.b[3] = f.hero ? f.heroMotion[1] : 0.0f;
+    push.c[0] = (reset ? 0 : 1) | (f.hero ? 2 : 0);
     push.c[1] = g_debug;
-    push.c[2] = push.c[3] = 0;
-    push.e[0] = g_colourThreshold;
-    push.e[1] = push.e[2] = push.e[3] = 0;
+    push.c[2] = static_cast<int32_t>(PackHalves(f.heroNear, f.heroFar));
+    push.c[3] = static_cast<int32_t>(PackHalves(g_threshold, g_reactiveMost));
+    for (int i = 0; i < 4; i++)
+    {
+        push.e[i] = f.hero ? f.heroRect[i] : 0.0f;
+    }
     static_assert(sizeof push <= 128, "push constants");
 
     const uint32_t sx = (static_cast<uint32_t>(rw) + 7) / 8, sy = (static_cast<uint32_t>(rh) + 7) / 8;

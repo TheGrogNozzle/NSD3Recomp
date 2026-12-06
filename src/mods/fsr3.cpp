@@ -18,9 +18,12 @@
 // and the depth (see src/gfx/vulkan/fsr3/inputs.comp): the ground and walls are right; things
 // that move on their own lean on the new frame instead. The game's FXAA is skipped while FSR 3
 // is on, as FSR 3 smooths the edges itself.
+#include "X/Client/CPlayer.h"
 #include "X/Client/Camera/Camera.h"
 #include "X/Client/Definitions/TextureDefinition.h"
+#include "X/Client/Gfx/GfxAPI.h"
 #include "X/Client/Gfx/NX64/NX64NVN.h"
+#include "X/Client/RActors/RActors.h"
 #include "X/Client/RWindow.h"
 #include "X/Sigma/Math/Matrix.h"
 #include "X/Sigma/Math/Rect.h"
@@ -44,6 +47,10 @@ struct D3Fsr3Frame
     float reproject[16];        // column-major: this frame's unjittered clip position to the last frame's
     float nearPlane, farPlane, fovY, deltaMs;
     int reset;
+    int hero;                   // the hero's part of the picture below is set
+    float heroRect[4];          // where the hero may be: left, top, right, bottom in 0 to 1 of the 3D picture
+    float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
+    float heroNear, heroFar;    // the hero's distances from the camera (along its view)
 };
 extern "C" __attribute__((weak)) int d3_fsr3_upscale(const D3Fsr3Frame * ptFrame);
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
@@ -64,6 +71,8 @@ Matrix4x4 sgmJittered;
 bool sgbHavePrevious;
 double sgdPrevViewProj[16];
 double sgdPrevEye[3];
+bool sgbHavePreviousHero;
+double sgdPrevHero[3];
 int sgnPrevWidth, sgnPrevHeight;
 std::chrono::steady_clock::time_point sgtPrevTime;
 
@@ -160,6 +169,73 @@ bool sInvert(const double m[16], double out[16])
     return true;
 }
 
+// A point (row vector) through a view projection: 0 to 1 of the picture (y down) and the
+// distance along the view. False behind the camera.
+bool sProject(const double m[16], const double wp[3], double & u, double & v, double & w)
+{
+    const double x = wp[0] * m[0] + wp[1] * m[4] + wp[2] * m[8] + m[12];
+    const double y = wp[0] * m[1] + wp[1] * m[5] + wp[2] * m[9] + m[13];
+    w = wp[0] * m[3] + wp[1] * m[7] + wp[2] * m[11] + m[15];
+    if (w < 1e-3)
+    {
+        return false;
+    }
+    u = x / w * 0.5 + 0.5;
+    v = 0.5 - y / w * 0.5;
+    return true;
+}
+
+// Where the hero is on screen this frame and how far they moved since the last (into t). The
+// camera follows the hero, so the camera's motion is wrong for them: FSR 3 would smear the
+// ground's motion over them.
+void sHero(const double dViewProj[16], bool bReset, D3Fsr3Frame & t)
+{
+    const RActor * ptRActor = RActorTryToGet(LocalPlayerRActorGet());
+    if (!ptRActor)
+    {
+        sgbHavePreviousHero = false;
+        return;
+    }
+    const Vector3D & wp = RActorGetClientTransform(ptRActor).wp;
+    const AxialCylinder & cyl = ptRActor->tLocation.tWorldLocation.wcylBounds;
+    // Room for weapons, capes and a stride beyond the body's own cylinder.
+    const double dRadius = (cyl.wdRadius > 0.1f ? cyl.wdRadius : 2.0f) * 1.5 + 1.5;
+    const double dHeight = (cyl.wdHeight > 0.1f ? cyl.wdHeight : 6.0f) * 1.25 + 1.0;
+    const double dHero[3] = {wp.x, wp.y, wp.z};
+    double dLeft = 1e9, dTop = 1e9, dRight = -1e9, dBottom = -1e9, dNear = 1e9, dFar = -1e9;
+    for (int i = 0; i < 8; i++)
+    {
+        const double dCorner[3] = {dHero[0] + (i & 1 ? dRadius : -dRadius), dHero[1] + (i & 2 ? dRadius : -dRadius),
+                                   dHero[2] + (i & 4 ? dHeight : -0.5)};
+        double u, v, w;
+        if (!sProject(dViewProj, dCorner, u, v, w))
+        {
+            sgbHavePreviousHero = false;
+            return;
+        }
+        dLeft = fmin(dLeft, u);
+        dRight = fmax(dRight, u);
+        dTop = fmin(dTop, v);
+        dBottom = fmax(dBottom, v);
+        dNear = fmin(dNear, w);
+        dFar = fmax(dFar, w);
+    }
+    double u, v, w, uPrev, vPrev, wPrev;
+    const bool bMoved = !bReset && sgbHavePreviousHero && sProject(dViewProj, dHero, u, v, w) &&
+                        sProject(sgdPrevViewProj, sgdPrevHero, uPrev, vPrev, wPrev);
+    memcpy(sgdPrevHero, dHero, sizeof dHero);
+    sgbHavePreviousHero = true;
+    t.hero = 1;
+    t.heroRect[0] = static_cast<float>(dLeft);
+    t.heroRect[1] = static_cast<float>(dTop);
+    t.heroRect[2] = static_cast<float>(dRight);
+    t.heroRect[3] = static_cast<float>(dBottom);
+    t.heroMotion[0] = bMoved ? static_cast<float>(uPrev - u) : 0.0f;
+    t.heroMotion[1] = bMoved ? static_cast<float>(vPrev - v) : 0.0f;
+    t.heroNear = static_cast<float>(dNear);
+    t.heroFar = static_cast<float>(dFar);
+}
+
 // The scale chosen, or 0 for off (or not drawn by this renderer).
 float sScale()
 {
@@ -191,7 +267,15 @@ void D3ModFsr3Viewport(RWindow & tRWindow, IRect2D & rectViewport3D)
         sgbHavePrevious = false;
         return;
     }
-    const int nFullWidth = rectViewport3D.right, nFullHeight = rectViewport3D.bottom;
+    // The full size comes from the target itself: the game's own variable resolution may have
+    // shrunk the rect already (it does when the GPU is busy), and shrinking that again would
+    // change the render size, and restart FSR 3, every time it moves.
+    uint32 dwFullWidth = 0, dwFullHeight = 0;
+    {
+        ScopedTextureDefinitionLockR pdefTex(tRWindow.GetDefaultColorTarget());
+        gptGFXAPI->GetRenderTargetCurrentResolution(pdefTex->tTexData.htex, dwFullWidth, dwFullHeight);
+    }
+    const int nFullWidth = static_cast<int>(dwFullWidth), nFullHeight = static_cast<int>(dwFullHeight);
     if (nFullWidth < 64 || nFullHeight < 64)
     {
         return;
@@ -272,6 +356,8 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
     // in order are the same matrix column-major for the shader (column vectors).
     double dReproject[16];
     sMultiply(dInverse, bReset ? dViewProj : sgdPrevViewProj, dReproject);
+    D3Fsr3Frame t = {};
+    sHero(dViewProj, bReset, t);
     memcpy(sgdPrevViewProj, dViewProj, sizeof dViewProj);
     memcpy(sgdPrevEye, dEye, sizeof dEye);
     sgnPrevWidth = sgnRenderWidth;
@@ -279,7 +365,6 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
     sgtPrevTime = tNow;
     sgbHavePrevious = true;
 
-    D3Fsr3Frame t = {};
     {
         ScopedTextureDefinitionLockR pdefColor(snoSource);
         ScopedTextureDefinitionLockR pdefDepth(tRWindow.GetDefaultDepthTarget());

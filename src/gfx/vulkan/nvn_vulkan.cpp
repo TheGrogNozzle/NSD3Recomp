@@ -4272,6 +4272,10 @@ struct D3Fsr3Frame
     float reproject[16];
     float nearPlane, farPlane, fovY, deltaMs;
     int reset;
+    int hero;                   // the hero's part of the picture below is set
+    float heroRect[4];          // where the hero may be: left, top, right, bottom in 0 to 1 of the 3D picture
+    float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
+    float heroNear, heroFar;    // the hero's distances from the camera (along its view)
 };
 extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
 {
@@ -4309,6 +4313,11 @@ extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
     f.fovY = frame->fovY;
     f.deltaMs = frame->deltaMs;
     f.reset = frame->reset != 0;
+    f.hero = frame->hero != 0;
+    memcpy(f.heroRect, frame->heroRect, sizeof f.heroRect);
+    memcpy(f.heroMotion, frame->heroMotion, sizeof f.heroMotion);
+    f.heroNear = frame->heroNear;
+    f.heroFar = frame->heroFar;
     static int s_logged[4];
     const int now[4] = {f.renderWidth, f.renderHeight, f.targetWidth, f.targetHeight};
     if (memcmp(now, s_logged, sizeof now) != 0)
