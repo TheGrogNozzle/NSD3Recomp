@@ -79,6 +79,13 @@ jobs:
           set -e
           echo "$out"
           [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
+          # RecompLauncher's games list: each copy is its own input (recomplauncher.json).
+          set +e
+          out=$("$top/toolchain/python/python.exe" "$top/src/recomp/tools/release.py" --prepare --ps4="$RUNNER_TEMP" --data="$RUNNER_TEMP/data-games" 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input ps4 "
 
       - uses: actions/upload-artifact@v7
         with:
@@ -145,6 +152,13 @@ jobs:
           set -e
           echo "$out"
           [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
+          # RecompLauncher's games list: each copy is its own input (recomplauncher.json).
+          set +e
+          out=$("$top/NSD3Recomp.sh" --prepare --switch="$RUNNER_TEMP" --data="$RUNNER_TEMP/data-games" 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input switch "
           # The AppImage, unpacked as RecompLauncher runs it: its AppRun reaches the same setup step.
           mkdir -p "$RUNNER_TEMP/appimage"
           image=$(ls "$PWD"/dist/*-linux-x64.AppImage)
@@ -225,6 +239,13 @@ jobs:
           set -e
           echo "$out"
           [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input game "
+          # RecompLauncher's games list: each copy is its own input (recomplauncher.json).
+          set +e
+          out=$("$top/NSD3Recomp.sh" --prepare --switch="$RUNNER_TEMP" --data="$RUNNER_TEMP/data-games" 2>&1)
+          code=$?
+          set -e
+          echo "$out"
+          [ $code -ne 0 ] && echo "$out" | grep -q "^wrong-input switch "
 
       - uses: actions/upload-artifact@v7
         with:

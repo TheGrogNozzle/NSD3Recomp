@@ -26,7 +26,8 @@
 //       what the game folder's list of the archives' paths is written from (ListCopy).
 //
 // <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata
-// beside this program. It is a window program, so playing opens no console. Run from a
+// beside this program. Under RecompLauncher's games list the setup step gets --switch= and
+// --ps4= (passed on to release.py) and each game is played with --data=<data>\<kind>. It is a window program, so playing opens no console. Run from a
 // console, the setup step writes to it.
 //
 // Built with llvm-mingw:
@@ -1785,6 +1786,35 @@ static int Play(int argc, wchar_t ** argv)
     return (int)code;
 }
 
+// RecompLauncher's games list (recomplauncher.json, tools/release.py's prepare_games): each game
+// starts with --data=<data>\<kind>. A launcher too old for the list starts with <data> itself,
+// which then holds no build but games.txt: the first copy built there is played.
+static void GameFolder(void)
+{
+    wchar_t path[LONG_PATH], kind[16] = L"";
+    _snwprintf(path, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
+    if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
+    {
+        return;
+    }
+    _snwprintf(path, LONG_PATH, L"%ls\\games.txt", g_data);
+    FILE * f = _wfopen(path, L"r");
+    if (!f)
+    {
+        return;
+    }
+    if (fgetws(kind, 16, f))
+    {
+        kind[wcscspn(kind, L"\r\n")] = 0;
+    }
+    fclose(f);
+    if ((wcscmp(kind, L"switch") == 0 || wcscmp(kind, L"ps4") == 0) && wcslen(g_data) + 8 < LONG_PATH)
+    {
+        wcscat(g_data, L"\\");
+        wcscat(g_data, kind);
+    }
+}
+
 int wmain(int argc, wchar_t ** argv)
 {
     GetModuleFileNameW(NULL, g_here, LONG_PATH);
@@ -1818,6 +1848,7 @@ int wmain(int argc, wchar_t ** argv)
     {
         return Prepare(argc, argv);
     }
+    GameFolder();
     if (setup && !(SetupReady() && SetupWindow()))
     {
         return 1;

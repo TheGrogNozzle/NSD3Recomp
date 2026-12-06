@@ -120,7 +120,9 @@ class Progress:
     def show(self, value, force=False):
         if force or value - self.shown >= 0.005 or value == 1.0:
             self.shown = value
-            number = f"{value:.3f}".rstrip("0").rstrip(".")
+            # One copy of several (prepare_games): this run's share of the whole setup.
+            low, high = (float(n) for n in os.environ.get("NSD3RECOMP_PROGRESS", "0 1").split())
+            number = f"{low + (high - low) * value:.3f}".rstrip("0").rstrip(".")
             print(f"progress {number} {self.text}", flush=True)
 
     def line(self, line):
@@ -156,7 +158,12 @@ class Stop(Exception):
     """Ends the step: the message is printed last, for the player."""
 
 
+GAME_INPUT = "game"   # the copy's input id in RecompLauncher: --input (switch or ps4) under its games list
+
+
 def wrong_input(input_id, reason):
+    if input_id == "game":
+        input_id = GAME_INPUT
     print(f"wrong-input {input_id} {reason}", flush=True)
     raise Stop(reason)
 
@@ -793,6 +800,12 @@ def prepare(args):
                                   "update out here.")
         game = unpack_nup(game, data)
     switch = switch_copy(game, args.update)
+    if switch and args.expect == "ps4":
+        wrong_input("game", f"{args.game} is a Switch copy (it holds exefs and romfs). Pick your PS4 game folder "
+                            "(CUSA00242 or CUSA00433) or its .zar here, and the Switch copy for the Switch game.")
+    if not switch and args.expect == "switch":
+        wrong_input("game", f"{args.game} is not a Switch copy. Pick the folder you extracted your Switch game into "
+                            "(exefs and romfs) or its .nup here, and the PS4 copy for the PS4 game.")
     if switch:
         prepare_switch(data, switch)
         return switch
@@ -911,7 +924,7 @@ def server_save(data):
     target = data / SERVER_SAVE
     if target.is_dir() and (target / PROFILE).is_dir() and has_hero(target):
         return
-    source = data / "saves"
+    source = saves_folder(data)
     if not source.is_dir() or not (source / PROFILE).is_dir() or not has_hero(source):
         raise Stop("The server copies your saves, and they have no hero yet: play the game once and make a hero "
                    "(of the kind your friends play, seasonal or not), then start Host Server again.")
@@ -951,6 +964,70 @@ def prepare_server(data):
     progress.stage(1.0, 1.0, "The server is ready: start it with Host Server (docs/HOSTING.md)")
 
 
+# --- RecompLauncher's games list: a Switch game and a PS4 game in one install ----------------
+#
+# recomplauncher.json lists two games, each with its own copy (inputs `switch` and `ps4`). The
+# setup step gets whichever copies the player has picked (--switch=, --ps4=, and --update= for the
+# PS4's) and builds each into a folder of its own, <data>/switch and <data>/ps4, by running
+# itself once per copy. Each game starts with --data=<data>/<kind>. The saves stay in <data>/saves,
+# shared by both (one hero list, and one mods.txt, which the launcher's settings write), as the
+# game program and its saves are the same for both copies.
+
+GAMES = {"switch": "Switch", "ps4": "PS4"}
+GAMES_DONE = "games.txt"       # in the data folder: the copies built, one kind a line
+# What one copy's setup made in the data folder before the games list (all but saves/).
+OLD_LAYOUT = ["decomp", "work", "pack", "build", "build-server", "server-save", "cache", "logs",
+              "switch-copy", "setup-folders.txt", "built.txt", "built-server.txt"]
+
+
+def saves_folder(data):
+    """The saves: <data>/saves, or the shared one above a games-list copy's folder."""
+    data = pathlib.Path(data)
+    if not (data / "saves").is_dir() and data.name in GAMES and (data.parent / GAMES_DONE).exists():
+        return data.parent / "saves"
+    return data / "saves"
+
+
+def move_old_layout(data):
+    """A data folder set up before the games list held one copy's files at its top: they move
+    into that copy's folder (a rename on the same drive, so the converted files are kept), and
+    the saves stay where they are."""
+    if not any((data / name).exists() for name in ("built.txt", "build", "pack", NUP_FOLDER)):
+        return
+    kind = "switch" if (data / "build" / SWITCH_MARK).exists() or (data / NUP_FOLDER).exists() else "ps4"
+    target = data / kind
+    if target.exists():
+        return
+    say(f"Moving the {GAMES[kind]} game set up before into {target}; your saves stay in {data / 'saves'}.")
+    target.mkdir()
+    for name in OLD_LAYOUT:
+        if (data / name).exists():
+            os.replace(data / name, target / name)
+
+
+def prepare_games(args):
+    """--prepare with --switch= and/or --ps4=: each copy built into its own folder."""
+    data = pathlib.Path(args.data).resolve()
+    data.mkdir(parents=True, exist_ok=True)
+    move_old_layout(data)
+    copies = [(kind, getattr(args, kind)) for kind in GAMES if getattr(args, kind)]
+    for i, (kind, copy) in enumerate(copies):
+        command = [sys.executable, "-u", __file__, "--prepare", f"--game={copy}", f"--data={data / kind}",
+                   f"--expect={kind}", f"--input={kind}"]
+        if kind == "ps4" and args.update:
+            command.append(f"--update={args.update}")
+        if args.server:
+            command.append("--server")
+        say(f"Setting up the {GAMES[kind]} game from {copy}.")
+        env = dict(os.environ, NSD3RECOMP_PROGRESS=f"{i / len(copies):.4f} {(i + 1) / len(copies):.4f}")
+        code = subprocess.run(command, env=env).returncode
+        if code:
+            return code
+    built = [kind for kind in GAMES if (data / kind / "built.txt").exists()]
+    (data / GAMES_DONE).write_text("".join(f"{kind}\n" for kind in built))
+    return 0
+
+
 def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
@@ -969,6 +1046,11 @@ def main():
                                    "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/), "
                                    "or a .nup holding it")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
+    ap.add_argument("--switch", help="with --prepare, in place of --game: your Switch copy, built into <data>/switch "
+                                     "(RecompLauncher's Switch game)")
+    ap.add_argument("--ps4", help="with --prepare, in place of --game: your PS4 copy, built into <data>/ps4 "
+                                  "(RecompLauncher's PS4 game)")
+    ap.add_argument("--input", default="game", help=argparse.SUPPRESS)   # the copy's input id in wrong-input lines
     ap.add_argument("--server", action="store_true",
                     help="with --prepare: also build the copy that hosts an online server (docs/HOSTING.md); "
                          "without --game, the game must be built already")
@@ -986,6 +1068,14 @@ def main():
     if not (args.prepare or args.shaders or args.check or args.android):
         ap.error("only --prepare, --check, --shaders and --android are handled here; NSD3Recomp.exe starts the game")
     args.data = args.data or os.environ.get("RECOMPLAUNCHER_DATA") or str(RELEASE / "recompdata")
+    global GAME_INPUT
+    GAME_INPUT = args.input
+    if args.prepare and (args.switch or args.ps4):
+        try:
+            return prepare_games(args)
+        except Stop as e:
+            print(str(e), flush=True)
+            return 1
     if args.shaders:
         data = pathlib.Path(args.data).resolve()
         if not (data / "build" / SWITCH_MARK).exists():
