@@ -23,6 +23,7 @@
 #include "host/startup.h"
 #include "host/frame_log.h"
 #include "host/window.h"
+#include "vk_fsr3.h"
 #include "vk_post.h"
 
 #define VK_NO_PROTOTYPES
@@ -980,6 +981,7 @@ void SubmitAndWait()
     vkResetCommandPool(g_device, g_pool, 0);
     vkResetDescriptorPool(g_device, g_descriptors, 0);
     d3post::FrameDone();
+    d3fsr3::FrameDone();
     g_frameRing.Reset();
     g_uploadRing.Reset();
     for (Image * im : g_dying)
@@ -2919,6 +2921,9 @@ void QueueFinish(void * queue)
 
 // ---- presenting ----
 
+// FSR 3 (vk_fsr3.cpp): whether the GPU has what it needs, and whether its passes could be made.
+bool g_fsr3Possible, g_fsr3;
+
 // The passes of vk_post.cpp: whether they could be made, and their settings (fsr: FSR 1
 // upscaling; sharpen: RCAS, 0 to 1), read again when the settings change.
 bool g_post;
@@ -3980,6 +3985,11 @@ bool Start()
             g_decodeBC ? "decoded on the CPU" : have.textureCompressionBC ? "on the GPU" : "not supported; they stay blank");
     want.occlusionQueryPrecise = have.occlusionQueryPrecise;
     g_queryFlags = have.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0;
+    // FSR 3 (vk_fsr3.cpp) writes images from compute shaders in formats beyond the basic ones,
+    // and its output without naming a format.
+    g_fsr3Possible = d3fsr3::Supported(have);
+    want.shaderStorageImageWriteWithoutFormat = have.shaderStorageImageWriteWithoutFormat;
+    want.shaderStorageImageExtendedFormats = have.shaderStorageImageExtendedFormats;
     g_fillNonSolid = have.fillModeNonSolid;
     // What the PS4 shaders (tools/ps4shader) use, where the GPU has it: 8-, 16- and 64-bit
     // integers, 8- and 16-bit storage access, draw parameters, gathers with offsets and
@@ -4099,6 +4109,11 @@ bool Start()
     if (!g_post)
     {
         fprintf(stderr, "vulkan: FSR, sharpening and the picture filters are not available\n");
+    }
+    g_fsr3 = g_fsr3Possible && d3fsr3::Start(vkGetInstanceProcAddr, g_instance, g_gpu, g_device);
+    if (!g_fsr3)
+    {
+        fprintf(stderr, "vulkan: FSR 3 is not available\n");
     }
     fprintf(stderr, "vulkan: %s (Vulkan %u.%u), vsync %s, shader cache %s\n", g_gpuProps.deviceName,
             VK_API_VERSION_MAJOR(g_gpuProps.apiVersion), VK_API_VERSION_MINOR(g_gpuProps.apiVersion), d3_vsync() ? "on" : "off",
@@ -4245,7 +4260,84 @@ extern "C" void d3_scene_filters(const void * filters)
 extern "C" void d3_set_upscale(int) {}      // MetalFX's setting; FSR 1 has its own (fsr)
 // What the Options menu offers with this renderer (src/mods/mod_rows.h): the picture filters
 // (1) and the Vulkan passes, FSR 1, RCAS and MSAA (4); not MetalFX or the Metal sharpen (2).
-extern "C" int d3_renderer_filters(void) { return g_post ? 1 | 4 : 0; }
+// 8: FSR 3 (src/mods/fsr3.cpp draws the 3D picture smaller and calls d3_fsr3_upscale).
+extern "C" int d3_renderer_filters(void) { return (g_post ? 1 | 4 : 0) | (g_fsr3 ? 8 : 0); }
+
+// FSR 3 (src/mods/fsr3.cpp, which calls this once the game has stretched its 3D picture into the
+// window texture, the current colour target): builds the full-size picture from the 3D picture
+// (`source`, an NVN texture, drawn at 0, 0 at the render size) and its depth, over the stretched
+// one. Shared with src/mods/fsr3.cpp (keep the two in step). 0 when it could not.
+struct D3Fsr3Frame
+{
+    const void * color;         // NVN textures
+    const void * depth;
+    int renderWidth, renderHeight;
+    float jitter[2];
+    float reproject[16];
+    float nearPlane, farPlane, fovY, deltaMs;
+    int reset;
+    int hero;                   // the hero's part below is set
+    float heroLocal[16];        // column-major: this frame's unjittered clip position to the hero's cylinder
+                                // (x, y within 1 inside it, z 0 at the feet and 1 at the top)
+    float heroFloor;            // the z above which a pixel inside counts as the hero, not the ground
+    float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
+};
+extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    Image * target = ImageOf(g_color);
+    Image * color = ImageOf(static_cast<const TextureState *>(frame ? frame->color : nullptr));
+    Image * depth = ImageOf(static_cast<const TextureState *>(frame ? frame->depth : nullptr));
+    if (!g_fsr3 || !frame || !target || !color || !depth || target->isDepth || color->isDepth || !depth->isDepth ||
+        color == target)
+    {
+        static bool s_logged;
+        if (!s_logged)
+        {
+            s_logged = true;
+            fprintf(stderr, "fsr3: nothing to upscale (target %p, colour %p, depth %p)\n", static_cast<void *>(target),
+                    static_cast<void *>(color), static_cast<void *>(depth));
+        }
+        return 0;
+    }
+    FlushClears();
+    EndPass();
+    d3fsr3::Frame f = {};
+    f.color = {color->image, color->view, color->format, color->width, color->height};
+    f.depth = {depth->image, depth->view, depth->format, depth->width, depth->height};
+    f.target = target->image;
+    f.targetFormat = target->format;
+    f.targetWidth = target->width;
+    f.targetHeight = target->height;
+    f.renderWidth = frame->renderWidth;
+    f.renderHeight = frame->renderHeight;
+    memcpy(f.jitter, frame->jitter, sizeof f.jitter);
+    memcpy(f.reproject, frame->reproject, sizeof f.reproject);
+    f.nearPlane = frame->nearPlane;
+    f.farPlane = frame->farPlane;
+    f.fovY = frame->fovY;
+    f.deltaMs = frame->deltaMs;
+    f.reset = frame->reset != 0;
+    f.hero = frame->hero != 0;
+    memcpy(f.heroLocal, frame->heroLocal, sizeof f.heroLocal);
+    f.heroFloor = frame->heroFloor;
+    memcpy(f.heroMotion, frame->heroMotion, sizeof f.heroMotion);
+    static int s_logged[4];
+    const int now[4] = {f.renderWidth, f.renderHeight, f.targetWidth, f.targetHeight};
+    if (memcmp(now, s_logged, sizeof now) != 0)
+    {
+        memcpy(s_logged, now, sizeof now);
+        fprintf(stderr, "fsr3: 3D picture %dx%d (of %dx%d, format %d; depth %dx%d format %d) to %dx%d (format %d)\n",
+                f.renderWidth, f.renderHeight, color->width, color->height, static_cast<int>(color->format), depth->width,
+                depth->height, static_cast<int>(depth->format), f.targetWidth, f.targetHeight, static_cast<int>(target->format));
+    }
+    if (!d3fsr3::Upscale(FrameCmd(), f))
+    {
+        return 0;
+    }
+    target->msaaFresh = false;
+    return 1;
+}
 extern "C" void d3_loading_frame(double seconds) { LoadingFrame(seconds); }
 extern "C" void d3_present_size(int * width, int * height)
 {

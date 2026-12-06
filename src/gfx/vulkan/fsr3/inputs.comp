@@ -1,0 +1,104 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// FSR 3's inputs from the game's picture (src/gfx/vulkan/vk_fsr3.cpp): the part of the colour
+// and depth targets the 3D picture was drawn in, copied into images of exactly that size, and
+// the motion vectors and reactive mask the game does not make.
+//
+// Motion vectors: the game keeps no per-object motion, so each pixel's comes from its depth and
+// the camera: where the same point of the world was in the previous frame (`reproject` takes
+// this frame's unjittered clip position to the previous frame's). That is right for the ground,
+// walls and anything standing still. The hero, whom the camera follows, gets their own: the
+// renderer passes their cylinder (as a matrix from clip position) and how far they moved on
+// screen, and pixels whose point of the world is inside it, above the ground under their
+// feet, move with them. Elsewhere two guesses
+// are checked against the previous frame's depth: the camera's, and "stayed on the same spot
+// of the screen". The camera's is kept unless it fails and the other fits. Where neither fits
+// (a monster walking, an arm swinging) the pixel is marked reactive, so FSR leans on the new
+// frame there instead of smearing the old one.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform texture2D gameColor;
+layout(set = 0, binding = 1) uniform texture2D gameDepth;
+layout(set = 0, binding = 2) uniform texture2D previousDepth;
+layout(set = 0, binding = 3, rgba16f) writeonly uniform image2D outColor;
+layout(set = 0, binding = 4, r32f) writeonly uniform image2D outDepth;
+layout(set = 0, binding = 5, rg16f) writeonly uniform image2D outMotion;
+layout(set = 0, binding = 6, r8) writeonly uniform image2D outReactive;
+
+layout(push_constant) uniform Constants
+{
+    mat4 reproject;     // this frame's clip position (unjittered) to the previous frame's
+    mat4 hero;          // the same to the hero's cylinder: x, y within 1 inside, z 0 at the feet, 1 at the top
+    vec4 a;             // jitter in clip units (x, y), near, far
+    vec4 b;             // the picture's width, height; the hero's move (0 to 1 units, last minus now)
+    ivec4 c;            // flags (1 previous frame there, 2 hero set); debug view (1 motion, 2 reactive);
+                        // half floats: depth mismatch (share of the distance) that starts to count,
+                        // most reactive; unused
+    vec4 e;             // the hero's floor: z in their cylinder below which a pixel is the ground; unused x3
+} p;
+float Distance(float d)
+{
+    float n = p.a.z, f = p.a.w;
+    return n * f / max(f - d * (f - n), 1e-6);
+}
+
+void main()
+{
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = ivec2(p.b.xy);
+    if (px.x >= size.x || px.y >= size.y)
+    {
+        return;
+    }
+    vec3 color = texelFetch(gameColor, px, 0).rgb;
+    float d = texelFetch(gameDepth, px, 0).r;
+    imageStore(outDepth, px, vec4(d));
+
+    // Clip space has y up (the Vulkan renderer flips the viewport), so the picture's top row is +1.
+    vec2 uv = (vec2(px) + 0.5) / vec2(size);
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - p.a.xy;
+    vec2 here = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    vec4 prev = p.reproject * vec4(ndc, d, 1.0);
+    vec2 motion = vec2(0.0);
+    float reactive = 0.0;
+    if (prev.w > 1e-6)
+    {
+        vec2 pn = prev.xy / prev.w;
+        vec2 there = vec2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
+        motion = there - here;
+        vec2 tuning = unpackHalf2x16(uint(p.c.z));
+        float z = Distance(d);
+        vec4 h = p.hero * vec4(ndc, d, 1.0);
+        vec3 local = h.xyz / max(abs(h.w), 1e-6) * sign(h.w);
+        if ((p.c.x & 2) != 0 && d < 0.99999 && dot(local.xy, local.xy) <= 1.0 && local.z >= p.e.x && local.z <= 1.0)
+        {
+            motion = p.b.zw;
+        }
+        else if ((p.c.x & 1) != 0 && d < 0.99999)
+        {
+            float expected = Distance(clamp(prev.z / prev.w, 0.0, 1.0));
+            ivec2 at = clamp(ivec2(there * vec2(size)), ivec2(0), size - 1);
+            float errCamera = abs(Distance(texelFetch(previousDepth, at, 0).r) - expected) / max(expected, 1e-4);
+            float errStill = abs(Distance(texelFetch(previousDepth, px, 0).r) - z) / max(z, 1e-4);
+            float t = tuning.x;
+            float miss = smoothstep(t, 4.0 * t, errCamera);
+            if (errCamera > t && errStill <= t)
+            {
+                motion = vec2(0.0);
+                miss = 0.0;
+            }
+            reactive = miss * tuning.y;
+        }
+    }
+    if (p.c.y == 1)
+    {
+        color = vec3(abs(motion) * vec2(size) * 0.1, 0.0);
+    }
+    else if (p.c.y == 2)
+    {
+        color = vec3(reactive);
+    }
+    imageStore(outColor, px, vec4(color, 1.0));
+    imageStore(outMotion, px, vec4(motion, 0.0, 0.0));
+    imageStore(outReactive, px, vec4(reactive));
+}

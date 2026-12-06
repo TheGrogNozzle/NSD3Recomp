@@ -66,7 +66,7 @@ The pages:
 - **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
   counter, the frame pacing log, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
   ambient occlusion, the controller's button prompts; on the Mac's Metal renderer Sharpen and
-  MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 upscaling, RCAS sharpening and MSAA.
+  MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 and FSR 3 upscaling, RCAS sharpening and MSAA.
 - **Multiplayer** (the game's own page, after its rows): LAN play.
 - **Looks**: the picture filters (colour looks, vignette, film grain and the rest), which the
   Metal and Vulkan renderers draw, and the Darkening of Tristram look, which every renderer
@@ -193,6 +193,18 @@ the stash. Choose mods in the game.
     the picture up to the window when the window is bigger than the render size, keeping
     edges sharper than the plain stretch. A 1920x1080 render size on a 4K screen is the
     case it's for.
+  - `fsr3` (FSR 3 upscaling, experimental): 1 quality, 2 balanced, 3 performance, 4 native,
+    0 off. The 3D picture is drawn 1/1.5, 1/1.7, 1/2 or the full size each way, with the camera
+    moved by a fraction of a pixel each frame, and AMD FidelityFX FSR 3.1 (MIT licence,
+    `src/gfx/vulkan/vk_fsr3.cpp`, `src/mods/fsr3.cpp`) builds the full-size picture from it
+    and the frames before; the HUD is then drawn at full size. The game keeps no motion for
+    each object, so the motion vectors come from the camera and the depth, and the hero's from
+    where they stand: the ground, walls and hero come out sharp and steady, while monsters and effects that move on their own lean
+    on the new frame and can smear a little. The game's FXAA is skipped while it's on.
+    `D3_FSR3_DEBUG=motion` or `reactive` shows the motion vectors or the reactive mask instead
+    of the picture; `D3_FSR3_THRESHOLD` (0.02) and `D3_FSR3_REACTIVE` (0.8) tune how moving
+    things are found. `tools/vk_fsr3_test.cpp` runs it on a made-up moving scene without the
+    game; after changing a shader in `src/gfx/vulkan/fsr3/`, run `python tools/fsr3_shaders.py`.
   - `sharpen` (Sharpening, 0 to 1): AMD's RCAS sharpening over the whole picture as it's
     shown, after FSR 1 or on its own.
   - `msaa` (1, 2 or 4): multisample anti-aliasing for the 3D scene. The renderer draws the
