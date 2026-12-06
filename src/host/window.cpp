@@ -689,7 +689,8 @@ void Sample()
     pthread_mutex_lock(&g_lock);
     for (int b = 0; b < 64; b++)
     {
-        if (g_tapUntil[b] && SDL_TICKS_PASSED(g_tapUntil[b], SDL_GetTicks()) == SDL_FALSE)
+        // Held until its time is up (SDL_TICKS_PASSED(now, until) is "until has come"; #91).
+        if (g_tapUntil[b] && !SDL_TICKS_PASSED(SDL_GetTicks(), g_tapUntil[b]))
         {
             s.buttons |= 1ull << b;
         }
