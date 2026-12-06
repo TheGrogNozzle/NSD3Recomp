@@ -2,7 +2,8 @@
 // about stutter. Off unless the frame_log setting (Options > Video > Frame pacing log) is on;
 // D3_FRAME_LOG=1 or 0 when starting the game overrides the setting.
 //
-// Everything goes to the game's own output (logs/d3.log in a release), as "frames:" lines:
+// Everything goes to the game's own output (logs/d3.log in a release), as "frames:" lines,
+// written a line at a time by a thread of their own so the presenting thread never waits:
 //   - one when it turns on, with the renderer, vsync, the frame cap, the display's refresh
 //     rate and the size drawn;
 //   - one every 10 seconds: frames a second, the median, 99th percentile and slowest frame,
@@ -27,8 +28,11 @@ extern "C" {
 void d3_frame_log_frame(const char * renderer, int width, int height, double game, double gpu);
 // The same, at <now> seconds since the start (tools/test_frame_log.cpp).
 void d3_frame_log_frame_at(double now, const char * renderer, int width, int height, double game, double gpu);
-// The game is closing: logs the summary if the log is on. Any thread.
+// The game is closing: logs the summary if the log is on, writes out every line still queued
+// and keeps the log off from then on. Any thread.
 void d3_frame_log_end(void);
+// Writes out the lines queued so far (they are written on a thread of their own). Any thread.
+void d3_frame_log_flush(void);
 
 #ifdef __cplusplus
 }

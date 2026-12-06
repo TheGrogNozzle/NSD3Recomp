@@ -3,13 +3,17 @@
 #include "host/startup.h"
 #include "compat/d3_mod_settings.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
+#include <string>
+#include <thread>
 #include <vector>
 
 extern "C" int d3_vsync(void);              // src/gfx/null/nvn_null.cpp
@@ -30,6 +34,65 @@ const int kWorst = 5;
 const double kBuckets[] = {8.75, 17.5, 35, 52.5, 105};
 const char * const kBucketRates[] = {"120+", "60+", "30+", "20+", "10+", "under 10"};
 const int kBucketCount = sizeof kBuckets / sizeof kBuckets[0] + 1;
+
+// Lines are written by a thread of their own, each in one fwrite: stderr is unbuffered, and
+// fprintf to it from the presenting thread wrote a character at a time, which slowed the
+// next frame enough to show up as a stutter of its own (PR 87's test on Windows).
+// Never destroyed: destroying the condition variable while the writer waits on it hangs a
+// process that ends with exit().
+std::mutex & g_queueLock = *new std::mutex;
+std::mutex & g_writeLock = *new std::mutex;
+std::condition_variable & g_queued = *new std::condition_variable;
+std::string & g_queue = *new std::string;
+
+void WriteQueued()
+{
+    std::lock_guard<std::mutex> writing(g_writeLock);    // keeps the lines in order with Drain
+    std::string lines;
+    {
+        std::lock_guard<std::mutex> lock(g_queueLock);
+        lines.swap(g_queue);
+    }
+    if (!lines.empty())
+    {
+        fwrite(lines.data(), 1, lines.size(), stderr);
+        fflush(stderr);
+    }
+}
+
+void Writer()
+{
+    for (;;)
+    {
+        {
+            std::unique_lock<std::mutex> lock(g_queueLock);
+            g_queued.wait(lock, [] { return !g_queue.empty(); });
+        }
+        WriteQueued();
+    }
+}
+
+void Emit(const char * format, ...)
+{
+    static std::once_flag s_started;
+    std::call_once(s_started, [] { std::thread(Writer).detach(); });
+    char line[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    {
+        std::lock_guard<std::mutex> lock(g_queueLock);
+        g_queue += line;
+    }
+    g_queued.notify_one();
+}
+
+// Writes what is queued now, on this thread (at exit, which does not wait for the writer).
+void Drain()
+{
+    WriteQueued();
+}
 
 struct Work {
     long long count[D3_STARTUP_COUNTERS], micros[D3_STARTUP_COUNTERS], bytes[D3_STARTUP_COUNTERS];
@@ -85,6 +148,7 @@ struct Worst {
 
 struct State {
     bool on = false;
+    bool ended = false;             // the game is closing: stays off
     double last = 0;                // when the previous frame was shown, 0 before the first
     float recent[kRecent];
     int recentCount = 0, recentNext = 0;
@@ -150,7 +214,7 @@ void Summary(const State & s, double now, const char * why)
     {
         at += snprintf(worst + at, sizeof worst - at, "%s%.1f ms at %.1f s", i ? ", " : "", s.worst[i].ms, s.worst[i].at);
     }
-    fprintf(stderr,
+    Emit(
             "frames: %s: %.1f s, %lld frames, %.1f a second; median %.1f ms, 99%% under %.1f ms, 99.9%% under %.1f ms; "
             "%lld stutter%s; slowest %s\n",
             why, span, s.frames, span > 0 ? s.frames / span : 0.0, SessionPercentile(s, 0.5), SessionPercentile(s, 0.99),
@@ -175,8 +239,7 @@ void Summary(const State & s, double now, const char * why)
                            s.buckets[i]);
         }
     }
-    fprintf(stderr, "frames: frames by length: %s\n", counts);
-    fflush(stderr);
+    Emit( "frames: frames by length: %s\n", counts);
 }
 
 void WindowLine(State & s, double now)
@@ -199,17 +262,16 @@ void WindowLine(State & s, double now)
     char work[256];
     const Work nowWork = TakeWork();
     DescribeWork(nowWork, s.windowWork, work, sizeof work);
-    fprintf(stderr,
+    Emit(
             "frames: %.1f s: %zu frames, %.1f a second; median %.1f ms, 99%% under %.1f ms, slowest %.1f ms; %d stutter%s; "
             "a frame: game %.1f ms, GPU %.1f ms, waiting %.1f ms%s%s\n",
             span, n, span > 0 ? n / span : 0.0, sorted[n / 2], sorted[std::min(n - 1, n * 99 / 100)], sorted[n - 1],
             s.windowStutters, s.windowStutters == 1 ? "" : "s", game, gpu, waiting, work[0] ? "; meanwhile " : "", work);
     if (s.windowUnlisted)
     {
-        fprintf(stderr, "frames: %d more stutter%s in those %.1f s not listed\n", s.windowUnlisted,
+        Emit( "frames: %d more stutter%s in those %.1f s not listed\n", s.windowUnlisted,
                 s.windowUnlisted == 1 ? "" : "s", span);
     }
-    fflush(stderr);
     s.windowStart = now;
     s.windowMs.clear();
     s.windowGame = s.windowGpu = 0;
@@ -232,19 +294,17 @@ void TurnOn(State & s, double now, const char * renderer, int width, int height)
     char capText[32], refreshText[32];
     snprintf(capText, sizeof capText, cap ? "%d" : "none", cap);
     snprintf(refreshText, sizeof refreshText, refresh ? "%d Hz" : "unknown", refresh);
-    fprintf(stderr,
+    Emit(
             "frames: pacing log on at %.1f s (%s, vsync %s, frame cap %s, display %s, drawing at %dx%d); a line every "
             "%.0f s, each stutter as it happens\n",
             now, renderer ? renderer : "?", d3_vsync() ? "on" : "off", capText, refreshText, width, height, kWindowSeconds);
-    fflush(stderr);
 }
 
 void TurnOff(State & s, double now)
 {
     WindowLine(s, now);
     Summary(s, now, "since turned on");
-    fprintf(stderr, "frames: pacing log off at %.1f s\n", now);
-    fflush(stderr);
+    Emit( "frames: pacing log off at %.1f s\n", now);
     s.on = false;
 }
 
@@ -269,7 +329,7 @@ void Frame(State & s, double now, double game, double gpu)
             char what[256];
             DescribeWork(work, s.frameWork, what, sizeof what);
             const double waiting = std::max(0.0, ms - 1000 * (game + gpu));
-            fprintf(stderr, "frames: stutter at %.2f s: %.1f ms (typical %.1f ms; game %.1f ms, GPU %.1f ms, waiting %.1f ms)%s%s%s\n",
+            Emit( "frames: stutter at %.2f s: %.1f ms (typical %.1f ms; game %.1f ms, GPU %.1f ms, waiting %.1f ms)%s%s%s\n",
                     now, ms, typical, 1000 * game, 1000 * gpu, waiting, what[0] ? "; during it " : "", what,
                     ms >= 1000 ? "; over a second: loading, or the window was held" : "");
         }
@@ -321,6 +381,10 @@ void Frame(State & s, double now, double game, double gpu)
 extern "C" void d3_frame_log_frame_at(double now, const char * renderer, int width, int height, double game, double gpu)
 {
     std::lock_guard<std::mutex> lock(g_lock);
+    if (g_state.ended)
+    {
+        return;     // frames shown while the game closes would turn it on again
+    }
     const bool wanted = Wanted();
     if (wanted && !g_state.on)
     {
@@ -341,6 +405,11 @@ extern "C" void d3_frame_log_frame(const char * renderer, int width, int height,
     d3_frame_log_frame_at(NowSeconds(), renderer, width, height, game, gpu);
 }
 
+extern "C" void d3_frame_log_flush(void)
+{
+    Drain();
+}
+
 extern "C" void d3_frame_log_end(void)
 {
     std::lock_guard<std::mutex> lock(g_lock);
@@ -351,4 +420,6 @@ extern "C" void d3_frame_log_end(void)
         Summary(g_state, now, "at exit");
         g_state.on = false;
     }
+    g_state.ended = true;
+    Drain();
 }

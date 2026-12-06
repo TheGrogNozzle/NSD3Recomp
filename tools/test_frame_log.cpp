@@ -1,7 +1,7 @@
 // Checks the frame-pacing log (src/host/frame_log.cpp) with made-up frames: nothing is logged
 // while it is off, the line when it turns on, a stutter and what was made during it, the
 // 10-second lines, the cap of 10 stutter lines in 10 seconds, the summary when it is turned
-// off and at exit, and that it turns on again cleanly. No game files are needed:
+// off and at exit, that it turns on again cleanly, and that it stays off once the game closes. No game files are needed:
 //
 //   c++ -std=c++17 -g -fsanitize=address,undefined -I src tools/test_frame_log.cpp src/host/frame_log.cpp
 //       -pthread -o build/test_frame_log && build/test_frame_log
@@ -44,6 +44,7 @@ static long g_read;
 // What was logged since the last call.
 static std::string Logged()
 {
+    d3_frame_log_flush();
     fflush(stderr);
     FILE * f = fopen(g_path.c_str(), "rb");
     fseek(f, g_read, SEEK_SET);
@@ -144,8 +145,7 @@ int main()
     Check(text.find("frames: pacing log off at") != std::string::npos && text.find("since turned on") != std::string::npos,
           "turned off: the summary, then off");
     Frames(100, 16.7);
-    d3_frame_log_end();
-    Check(Logged().empty(), "nothing while off again, nor at exit");
+    Check(Logged().empty(), "nothing while off again");
 
     g_on = true;
     Frames(50, 8.0);
@@ -154,6 +154,9 @@ int main()
     Check(Count(text, "pacing log on at") == 1 && text.find("frames: at exit: ") != std::string::npos
               && text.find("49 frames") != std::string::npos,
           "on again counts afresh; the summary at exit");
+    Frames(100, 8.0);
+    d3_frame_log_end();
+    Check(Logged().empty(), "nothing after the exit summary, though frames are still shown");
     Check(text.find("/home") == std::string::npos && text.find("Users") == std::string::npos, "no folders in the log");
 
     unlink(path);
