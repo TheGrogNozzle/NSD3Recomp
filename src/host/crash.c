@@ -86,9 +86,8 @@ static LONG WINAPI OnCrash(EXCEPTION_POINTERS * info)
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// Ends that skip the filter above, which v0.4.x left silent (issue #32's stack overflow):
-// abort() (the game's own aborts, std::terminate) and a bad argument to a C library function
-// end in a fast-fail by default, which no handler sees. Here they print the stack first.
+// abort() (the game's own aborts, std::terminate) ends in a fast-fail by default, which no
+// handler sees, so v0.4.x logged nothing for it. Here it prints the stack first.
 static void PrintHere(const char * what)
 {
     CONTEXT here;
@@ -104,12 +103,19 @@ static void OnAbort(int sig)
     _exit(3);
 }
 
+// A bad argument to a C library function: the call fails with an error and the game goes on
+// (as it did before this handler), but the first few are logged with their stack.
 static void OnBadArgument(const wchar_t * expression, const wchar_t * function, const wchar_t * file, unsigned line,
                           uintptr_t reserved)
 {
+    static volatile LONG count;
     (void)expression, (void)function, (void)file, (void)line, (void)reserved;
-    PrintHere("invalid argument to a C library function");
-    _exit(3);
+    if (InterlockedIncrement(&count) > 3)
+        return;
+    CONTEXT here;
+    RtlCaptureContext(&here);
+    fprintf(stderr, "\nC library: a call got an invalid argument and failed (the game goes on)\nCall stack (offsets into d3.exe):\n");
+    PrintStack(GetModuleHandleW(NULL), here);
 }
 
 // A thread's stack overflow leaves the handler no stack to run on unless some is kept back.

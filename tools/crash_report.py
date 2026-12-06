@@ -30,7 +30,7 @@ import subprocess
 import sys
 import urllib.parse
 
-HERE = pathlib.Path(__file__).resolve().parent
+HERE = pathlib.Path(os.path.abspath(__file__)).parent   # not resolved: src\recomp may be a junction
 # <release>/src/recomp/tools in a release; release.txt is in <release>.
 RELEASE = HERE.parent.parent.parent if HERE.parent.parent.name == "src" else None
 
@@ -68,6 +68,8 @@ def describe_exit(code, windows):
         return None
     if windows:
         code &= 0xFFFFFFFF
+        if code == 0xFFFFFFFF:   # ended from outside (PowerShell's Stop-Process), as launcher.c says
+            return None
         if code >= 0x80000000:
             return NTSTATUS.get(code, "the program was ended by Windows")
         if code == 3:
@@ -182,7 +184,12 @@ def log_excerpt(text):
     """The lines before the first crash line and everything after it: the crash section
     (with its call stack), and what the game was doing just before."""
     lines = private(text).splitlines()
-    at = next((i for i, line in enumerate(lines) if line.startswith(CRASH_MARKS) or line.startswith("exit:")), None)
+    # The crash section; else this script's own line for a silent end (the last one: the game
+    # writes "exit: closing after ..." lines of its own, and a restart goes on in the same log).
+    at = next((i for i, line in enumerate(lines) if line.startswith(CRASH_MARKS)), None)
+    if at is None:
+        at = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith("exit: the game ended with code")),
+                  None)
     if at is None:
         return lines[-LOG_TAIL:]
     head = [line for line in lines[:8] if line.startswith(("release:", "version:"))]
@@ -214,7 +221,8 @@ def report_url(text, code, meaning, data, windows):
 QUESTION = ("Diablo III stopped because of a crash ({meaning}).\n\n"
             "Report it on GitHub? Your browser opens NSD3Recomp's bug report form with the version, "
             "your system and the end of the game's log filled in, and the log's folder opens so you "
-            "can add the whole log. Nothing is sent until you read it and press Create.")
+            "can add the whole log (its file paths may show your user name: check it first). Nothing is sent "
+            "until you read it and press Create.")
 
 
 def in_terminal():

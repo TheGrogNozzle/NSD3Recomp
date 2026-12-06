@@ -37,6 +37,8 @@ class Exits(unittest.TestCase):
         self.assertIn("fast fail", cr.describe_exit(0xC0000409, windows=True))
         self.assertEqual(cr.describe_exit(-1073741819, windows=True), "invalid memory access")  # signed 0xC0000005
         self.assertEqual(cr.describe_exit(3, windows=True), "abort")
+        self.assertIsNone(cr.describe_exit(0xFFFFFFFF, windows=True))   # Stop-Process
+        self.assertIsNone(cr.describe_exit(-1, windows=True))
 
     def test_posix_signals(self):
         self.assertIn("SIGSEGV", cr.describe_exit(139, windows=False))
@@ -92,6 +94,20 @@ class Logs(unittest.TestCase):
         self.assertIn("d3.exe+0xbf0d30", fields["log"])
         self.assertIn("0xc0000005", fields["what"])
         self.assertNotIn("Someone", url)
+
+    def test_crash_after_restart(self):
+        text = ("version: v0.4.18\nexit: closing after 5 ms\nversion: v0.4.18\n"
+                + "".join(f"line {i}\n" for i in range(150)) + "Crash: invalid memory access at 0x10\n  frame 0\n")
+        log = cr.log_excerpt(text)
+        self.assertIn("Crash: invalid memory access at 0x10", log)
+        self.assertIn("  frame 0", log)
+
+    def test_silent_end_after_restart(self):
+        text = ("version: v0.4.18\nexit: closing after 5 ms\n" + "".join(f"line {i}\n" for i in range(150))
+                + "\nexit: the game ended with code 0xC0000409 (fast fail)\n")
+        log = cr.log_excerpt(text)
+        self.assertEqual(log[-1], "exit: the game ended with code 0xC0000409 (fast fail)")
+        self.assertIn("line 149", log)
 
     def test_long_log_is_cut_to_fit(self):
         text = "version: v0.4.18\n" + "".join(f"line {i} " + "x" * 80 + "\n" for i in range(400)) \
