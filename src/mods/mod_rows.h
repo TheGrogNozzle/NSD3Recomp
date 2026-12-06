@@ -202,6 +202,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Any hit from your side kills a monster. Bosses still change phase in order."},
     {"Unlimited resource", "on unlimited_resource",
      "Skills cost no Mana, Fury, Spirit, Hatred, Discipline, Wrath, Arcane Power or Essence."},
+    {"Cheat codes", "set cheat_codes -1=on|0=off",
+     "Switch cheat codes from cheats/codes.txt in the save folder. See codes-status.txt there."},
     {"Camera distance", "set camera_distance 1|1.25|1.5|2",
      "Moves the camera further from the hero, to see more."},
     {"Chase camera on F4", "on chase_camera",

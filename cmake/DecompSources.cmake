@@ -1003,6 +1003,8 @@ d3_patch_source("X/Client/Scene.cpp"
     --replace "        if (nVisibleSubObjectCount >= 2560)"
               "        if (nVisibleSubObjectCount >= 32768)")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheats.cpp")
+# Switch cheat codes the player supplies, matched to the mods above (issue 69).
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheat_codes.cpp")
 
 # Developer starts (src/mods/dev.cpp), which the release still has the code for, at the
 # next start: D3_MOD_LOAD_WORLD=<world name> (setting load_world) skips the menus and starts a

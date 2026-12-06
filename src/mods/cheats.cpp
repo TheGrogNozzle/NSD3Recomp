@@ -887,9 +887,11 @@ float D3ModOneHitKill(const ActorCommonData & tTarget, ACDID idSource, float flH
 // and, for a hero, then neither refuses a cost nor takes it, but still heals from it and
 // counts it, so items and passives that work on resource spent still do. The Switch cheat
 // in issue 69 skipped the same subtraction.
+// A Switch cheat code the player supplied can turn it on too (src/mods/cheat_codes.cpp).
+bool D3ModCheatCodeOn(const char * szEffect);
 bool D3ModUnlimitedResource()
 {
-    return d3_mod_on("unlimited_resource") != 0;
+    return d3_mod_on("unlimited_resource") != 0 || D3ModCheatCodeOn("unlimited_resource");
 }
 
 // Once per server update with the setting on: every hero's resources are topped up, so a
@@ -931,8 +933,11 @@ void D3ModCheatsQueue(const char * szLine)
     gQueue.push_back(szLine);
 }
 
+void D3ModCheatCodesUpdate();  // src/mods/cheat_codes.cpp
+
 void D3ModCheatsUpdate()
 {
+    D3ModCheatCodesUpdate();
     static bool listed;
     static unsigned updates;
     if (!listed)

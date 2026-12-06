@@ -306,6 +306,19 @@ the stash. Choose mods in the game.
   cheat it replaces, it only skips the cost; cooldowns and life costs (the Necromancer's
   blood skills) are the game's. `src/mods/cheats.cpp` (`D3ModUnlimitedResource`), through
   `X/Common/ActorCommonData.cpp`.
+- **Cheat codes** (setting `cheat_codes`, on the Gameplay page, on unless turned off): use
+  the Switch cheat file you already have. Copy it into the save folder as
+  `cheats/codes.txt`, or put any number of them in `cheats/codes/` under any names ending in
+  `.txt` (for example the Switch's `<build id>.txt`). Codes are for the Switch's 2.7.7. A
+  Switch code changes the Switch's own machine code, which this build doesn't have, so the
+  game knows codes by what they write and turns on the same effect from its own mods
+  instead: a cheat (`[Name]` and its lines) is on when every code in it is known. The game
+  reads the files when a game starts and a few seconds after they change, and writes
+  `cheats/codes-status.txt` beside them, listing each cheat as on or not supported. For
+  one that isn't, it gives the address the code writes; open a mod request with that line.
+  A line starting with `#` leaves a code out. Known codes so far: `[Unlimited MP]`
+  (`04000000 0047ACFC D503201F`), the same as Unlimited resource above.
+  `src/mods/cheat_codes.cpp`, where a new code is one line of its table.
 - **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods: Classes >
   Crusader**, at the next start): the Crusader's Steed Charge spirit horse, and its rider, in Whimsyshire's bright
   pastel rainbow instead of the skill's blue (or a rune's colour). Bands of pink, lemon,
