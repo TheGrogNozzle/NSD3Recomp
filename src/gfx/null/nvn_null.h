@@ -31,6 +31,9 @@ void d3_nvn_last_buffer(void ** memory, size_t * size);
 // Waits so that frames are presented at the display rate (60 a second divided by the
 // interval the game asked for).
 void d3_present_pace(void);
+// The frames a second presenting is paced to (D3_MOD_FPS_CAP, D3_FPS_CAP), 0 when the display
+// or nothing paces it.
+int d3_present_cap(void);
 // 1 when presenting waits for the display (D3_MOD_VSYNC, D3_VSYNC).
 int d3_vsync(void);
 

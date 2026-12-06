@@ -119,6 +119,7 @@ static std::atomic<bool> g_exitHandled;
 static const std::chrono::seconds kExitTimeout(10);
 
 extern "C" int d3_restart_exit_code(void);
+extern "C" void d3_frame_log_end(void);
 static void sExitWhenSaved()
 {
     const auto start = std::chrono::steady_clock::now();
@@ -132,6 +133,7 @@ static void sExitWhenSaved()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    d3_frame_log_end();     // the frame-pacing log's summary, when it is on (src/host/frame_log.cpp)
     fprintf(stderr, "exit: closing after %d ms\n", static_cast<int>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));
     fflush(nullptr);

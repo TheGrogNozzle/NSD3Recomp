@@ -77,6 +77,14 @@
       "defaults": { "fps": "0" }
     },
     {
+      "id": "frame_log", "label": "Frame pacing log", "group": "Display", "help": "Writes frame times and stutters to the game's log (logs/d3.log), to attach to a bug report about stutter.",
+      "choices": [
+        { "label": "Off", "set": { "frame_log": "0" } },
+        { "label": "On", "set": { "frame_log": "1" } }
+      ],
+      "defaults": { "frame_log": "0" }
+    },
+    {
       "id": "fsr", "label": "FSR 1 upscaling", "group": "Display", "help": "Windows and Linux: AMD FSR 1 scales the picture up to the window, sharper than a plain stretch.",
       "choices": [
         { "label": "Off", "set": { "fsr": "0" } },

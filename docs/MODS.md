@@ -64,7 +64,7 @@ The pages:
   Challenge Rifts, the PlayStation exclusives, the other editions' cosmetics, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
 - **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
-  counter, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
+  counter, the frame pacing log, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
   ambient occlusion, the controller's button prompts; on the Mac's Metal renderer Sharpen and
   MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 upscaling, RCAS sharpening and MSAA.
 - **Multiplayer** (the game's own page, after its rows): LAN play.
@@ -358,6 +358,16 @@ the stash. Choose mods in the game.
   when starting the game hides or shows it whatever the build says, and
   `D3_SCREENSHOT_WINDOW=1` makes `D3_SCREENSHOT` save the window, counter included.
   Turn it off with `-DD3_MOD_FPS=`.
+- **Frame pacing log** (setting `frame_log`, Options > Video): for bug reports about
+  stutter. While on, `d3.log` gets `frames:` lines: one when it turns on (renderer, vsync,
+  frame cap, the display's refresh rate, size drawn); every 10 seconds the frames a second,
+  median, 99th percentile and slowest frame, the stutters, a frame's split between the game's
+  work, the GPU and waiting, and the shaders, pipelines and file reads meanwhile; one line per
+  stutter (a frame over twice the recent median and 8 ms over it, at most 10 every 10 seconds)
+  with what was made or read during it; and every minute, when turned off and when the game
+  closes, a summary with percentiles, the five slowest frames and a count of frames by length.
+  It changes at once. `D3_FRAME_LOG=1` or `0` when starting the game overrides it.
+  `src/host/frame_log.cpp`.
 - `-DD3_MOD_RUN_SPEED=2.0`: heroes walk, run and sprint at that multiple of the
   game's speed. Turn it off again with `-DD3_MOD_RUN_SPEED=`.
 - **Experience** (setting `xp_multiplier`, on the Gameplay page): every grant of

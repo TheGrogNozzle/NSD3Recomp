@@ -428,6 +428,14 @@ Run as a program**), or run `./NSD3Recomp.sh` from a terminal in that folder.
 SDL2: `sudo apt install libsdl2-2.0-0` (Ubuntu, Debian), `sudo dnf install SDL2` (Fedora),
 `sudo pacman -S sdl2` (Arch). SteamOS has it already.
 
+**The game stutters.** Turn on Options > Video > **Frame pacing log** (in RecompLauncher:
+**Frame pacing log** under Display), play until the stutter has happened a few times, and quit.
+`d3.log` then has a `frames:` line every 10 seconds (frames a second, the median and slowest
+frame), one line for each stutter with what the game was doing in it (making shaders or
+pipelines, reading files), and a summary at the end. Attach the whole log to a bug report and
+say roughly when the stutters happened. The log names no folders or users. Turn it off again
+afterwards; it costs almost nothing, but the log grows by a few lines a minute.
+
 **Reporting a problem**: open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
 (and `setup.log` for a setup problem). Never attach game files.

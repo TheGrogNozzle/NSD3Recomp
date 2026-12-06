@@ -70,7 +70,7 @@ body:
     id: log
     attributes:
       label: Log
-      description: Drag in the newest file from `recompdata/logs/`, or paste the end of it.
+      description: Drag in the newest file from `recompdata/logs/`, or paste the end of it. For stutter, turn on Options > Video > Frame pacing log first.
       render: text
   - type: checkboxes
     id: checks

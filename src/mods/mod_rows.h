@@ -137,6 +137,8 @@ static const char * const kD3ModVideoRows[][3] = {
      "Shows each frame in step with the display so the picture doesn't tear."},
     {"Frame counter", "on fps",
      "Shows frames a second and frame time in the top-left corner."},
+    {"Frame pacing log", "on frame_log",
+     "Writes frame times and stutters to d3.log. Turn on to report stutter, then attach the log."},
     {"Anisotropic filtering", "item* graphics Anisotropic",
      "Keeps slanted surfaces such as the ground sharp into the distance."},
     {"Sharper textures", "item* graphics TextureDetail",
