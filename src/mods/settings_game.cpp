@@ -91,3 +91,17 @@ float D3ModMenuFOV(float aFOV, float flAspectRatio)
     }
     return aFOV;
 }
+
+// The menus' backdrop on a screen wider than 21:9: drawn at 21:9 in the middle. Returns the
+// shape to draw at, and in <flSide> the fraction of the width left out on each side.
+float D3ModMenuAspect(float flAspectRatio, float & flSide)
+{
+    const float kUltrawide = 64.0f / 27.0f;
+    flSide = 0.0f;
+    if (flAspectRatio <= kUltrawide + 0.01f)
+    {
+        return flAspectRatio;
+    }
+    flSide = (1.0f - kUltrawide / flAspectRatio) * 0.5f;
+    return kUltrawide;
+}
