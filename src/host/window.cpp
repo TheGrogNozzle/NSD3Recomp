@@ -698,9 +698,8 @@ std::string WindowFile()
 // it). "auto" is the kind of the first controller attached when the game starts (Switch,
 // PlayStation, or Xbox for anything else). With none attached yet, it is the controller
 // RecompLauncher reports (RECOMPLAUNCHER_PAD: xbox or playstation), else the Switch's.
-int PickScheme()
+void SchemeWord(char (&word)[32])
 {
-    char word[32];
     snprintf(word, sizeof word, "%s", g_schemeDefault);
     if (const char * env = getenv("D3_CONTROLLER_SCHEME"))
     {
@@ -719,6 +718,42 @@ int PickScheme()
     {
         *c = (char)tolower((unsigned char)*c);
     }
+}
+
+// Auto picks by the first controller, but SDL reports some only a moment after it starts: on
+// Windows, a PlayStation or Xbox pad it finds through raw input, Windows.Gaming.Input or
+// HIDAPI. With none yet, the scheme fell back to the Switch's, whose confirm is the right
+// button, so cross and circle (A and B) were swapped for the whole run (issue #61). Wait up to
+// a second for one. Not with RecompLauncher's report of the pad, nor on phones and tablets.
+void WaitForController()
+{
+#if !defined(__ANDROID__) && !TARGET_OS_IPHONE
+    char word[32];
+    SchemeWord(word);
+    const bool known = strcmp(word, "switch") == 0 || strcmp(word, "xbox") == 0 || strcmp(word, "playstation") == 0 ||
+                       strcmp(word, "ps") == 0 || strcmp(word, "ps4") == 0;
+    if (g_controller || known || getenv("RECOMPLAUNCHER_PAD"))
+    {
+        return;
+    }
+    const Uint32 start = SDL_GetTicks();
+    while (!g_controller && SDL_GetTicks() - start < 1000)
+    {
+        SDL_Delay(20);
+        SDL_PumpEvents();  // updates SDL's list of controllers; the events stay queued
+        OpenControllers();
+    }
+    if (g_controller)
+    {
+        fprintf(stderr, "controller: found after %u ms\n", (unsigned)(SDL_GetTicks() - start));
+    }
+#endif
+}
+
+int PickScheme()
+{
+    char word[32];
+    SchemeWord(word);
     if (strcmp(word, "switch") == 0)
     {
         return D3_SCHEME_SWITCH;
@@ -920,6 +955,7 @@ void d3_window_create(void)
     }
 #endif
     OpenControllers();
+    WaitForController();
     g_scheme = PickScheme();
     {
         static const char * const kNames[] = {"Switch", "Xbox", "PlayStation"};
