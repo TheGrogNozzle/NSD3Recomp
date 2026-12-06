@@ -120,6 +120,14 @@
         { "label": "0.5", "set": { "stick_sens": "0.5" } }
       ],
       "defaults": { "stick_sens": "1" }
+    },
+    {
+      "id": "coop_saves", "label": "Local co-op saves", "group": "Controls", "help": "Players 2 to 4 on this computer. Own saves: each controller signs in with a profile of its own, remembered by the controller, and keeps its own heroes, stash and Paragon levels. Guests: they play as the game's guests, whose heroes aren't kept. Player 1 always plays the main save.",
+      "choices": [
+        { "label": "Own saves", "set": { "coop_saves": "own" } },
+        { "label": "Guests", "set": { "coop_saves": "guest" } }
+      ],
+      "defaults": { "coop_saves": "own" }
     }
   ],
   "saves": ["{data}/saves"],

@@ -1403,6 +1403,13 @@ d3_patch_source("X/Server/SHero.cpp"
               "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
 
+# Local co-op saves (always built; setting coop_saves): SignIn names the player before it asks
+# the user picker for an account, so src/nn/account/account.cpp can answer with the profile
+# bound to that player's controller, each with a save folder of its own, rather than player 1's.
+d3_patch_source("X/Client/Console/GamerProfileNX64.cpp"
+    --replace "        const nn::Result selectResult = nn::account::ShowUserSelector(&idUser, tSettings)$<SEMICOLON>"
+              "        void D3AccountSigningIn(int32)$<SEMICOLON> D3AccountSigningIn(nUserIdx)$<SEMICOLON> const nn::Result selectResult = nn::account::ShowUserSelector(&idUser, tSettings)$<SEMICOLON>")
+
 # D3_MOD_BONUS_ITEMS=1 (setting bonus_items) reports the console licences the port cannot check
 # (pre-orders, linked Battle.net, Overwatch CE, the 30th anniversary, the Prime Evil Collection,
 # the Diablo II: Resurrected and Diablo IV pre-orders), so the game gives their bonus items when a

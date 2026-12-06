@@ -155,6 +155,8 @@ static const char * const kD3ModVideoRows[][3] = {
 static const char * const kD3ModMultiplayerRows[][3] = {
     {"LAN play", "on* lan",
      "Play with copies on your network or VPN: Network Settings > Local Communication."},
+    {"Local co-op saves", "set coop_saves own=each pad its own|guest=guests",
+     "Own: each controller plays its own heroes. Guests: players 2-4 aren't kept."},
 };
 
 // Looks: the Options menu's "Mods: Looks", effects drawn over the finished 3D picture.

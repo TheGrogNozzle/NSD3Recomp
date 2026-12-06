@@ -55,7 +55,7 @@ Measured in the decomp source (occurrences of each `nn::` area):
 | Area | Uses | Plan |
 |---|---:|---|
 | `os` (threads, mutexes, events, memory) | 273 | Implement on pthreads |
-| `account` (user profiles) | 152 | One fixed local user |
+| `account` (user profiles) | 152 | Profile 1 for player 1; local co-op players get a profile bound to their controller (`profiles.txt`) |
 | `ldn` (local wireless play) | 126 | Over the LAN with the LAN co-op mod ([LAN-COOP.md](LAN-COOP.md)); otherwise reports unavailable |
 | `nfp` (amiibo) | 109 | Stub: reports unavailable |
 | `fs` (files, save data) | 77 | Implement: `game/romfs` and a save folder |

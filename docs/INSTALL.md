@@ -287,6 +287,17 @@ Xbox or PlayStation button pictures, the bottom button confirms instead). Up to 
 the keyboard and the first controller are player 1, and each further controller is the next
 player, for local co-op (the game's own drop-in) and local PvP.
 
+Each player keeps their own saves. Player 1 plays the main save. When player 2, 3 or 4 joins,
+their controller signs in with a profile of its own (Profile 2 to 8), with its own heroes,
+stash and Paragon levels, and the game remembers which controller plays which profile, by its
+serial number where it reports one (most PlayStation and Switch controllers), else by its model.
+`profiles.txt` in the save folder lists them, one line each: `<profile> <controller> <name>`.
+With the game closed, write a name in place of `-` to name the profile, or delete a line to
+free its profile. Two controllers of the same model without a serial number each get a profile,
+given in the order they join. Options > Multiplayer > **Local co-op saves** set to **guests**
+makes players 2-4 the game's guests instead, whose heroes aren't kept. Earlier versions signed
+every player in as player 1, so player 2 played player 1's heroes; those stay in the main save.
+
 | Keyboard | Switch controller |
 |---|---|
 | W A S D | Left stick |
