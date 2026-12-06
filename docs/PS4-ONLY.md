@@ -1,7 +1,7 @@
 # Running from a PS4 copy alone
 
 This guide builds and runs the game from your own copy of the PS4 release (Reaper of Souls -
-Ultimate Evil Edition, `CUSA00242`, base game plus its update to game version 2.7.7), with
+Ultimate Evil Edition, `CUSA00242`, base game plus its update to game version 2.7.7, or 2.7.6 with update 1.46), with
 no Switch files at all: no Switch executable, RomFS or debug file. The code is still the
 decomp of the Switch's 2.7.7 program. The PS4's data is converted on your machine so that
 program can read it.

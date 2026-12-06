@@ -36,7 +36,7 @@ def game_files(category="gd", version="01.00", title="CUSA00242", update=False, 
         files[f"CPKs/{lang}_Common.cpk"] = lang.encode()
     if update:
         # The 2.7.7 patch must at least start like an archive (a CPK header), as setup checks.
-        files["Update/CPKs/" + ("Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk")] = archive_header()
+        files["Update/CPKs/" + ("Patch2_7_7.cpk" if last_patch else "Patch2_7_5.cpk")] = archive_header()
     if category:
         files["sce_sys/param.sfo"] = sfo({"APP_VER": version, "CATEGORY": category, "TITLE_ID": title})
     return files

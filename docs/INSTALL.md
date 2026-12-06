@@ -351,7 +351,11 @@ RecompLauncher does all of this for you.
 **Setup says a folder isn't the game.** Pick the dumped folder itself, the one holding
 `eboot.bin` and `CPKs` (for the update, the one holding `CPKs` and `Update`). The update
 must be the one to game version 2.7.7 (PS4 update 1.47 for `CUSA00242`): its `Update/CPKs`
-holds `Patch2_7_7.cpk`. Setup says so if it's missing or older.
+holds `Patch2_7_7.cpk`. The one before it, update 1.46 (game 2.7.6, `Patch2_7_6.cpk`), works
+too: every file 2.7.7 changed keeps 2.7.6's format, so the game runs on it, only without 2.7.7's
+last changes (legendary item and set bonus balance, a few skills, menus and text fixes). Setup
+says which one you have, and stops if the update is older than 1.46. The update must be for the
+same title as the game (a `CUSA00434` update over a `CUSA00242` game is refused).
 
 Setup accepts the update in three ways: picked as its own folder; beside the game as
 `CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00433-patch`), where it finds it without being

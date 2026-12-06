@@ -17,7 +17,8 @@ What you need
   System Settings > General > Software Update: the build needs Apple clang 17 or newer.
 - Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242, or the
   European CUSA00433, not tested yet), dumped from your own console: the game folder and its
-  update to game version 2.7.7 (update 1.47 for CUSA00242).
+  update to game version 2.7.7 (update 1.47 for CUSA00242). Update 1.46 (game 2.7.6) works
+  too, without 2.7.7's last balance changes and fixes.
 - About 45 GB free on the drive this folder is on.
 
 Everything else the build needs is in toolchain/.

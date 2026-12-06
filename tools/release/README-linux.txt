@@ -10,7 +10,8 @@ What you need
 -------------
 - Your PS4 copy of Diablo III: Reaper of Souls - Ultimate Evil Edition (CUSA00242, or the
   European CUSA00433, not tested yet), dumped from your own console: the game folder and its
-  update to game version 2.7.7 (update 1.47 for CUSA00242).
+  update to game version 2.7.7 (update 1.47 for CUSA00242). Update 1.46 (game 2.7.6) works
+  too, without 2.7.7's last balance changes and fixes.
 - About 45 GB free on the drive this folder is on. It must be a Linux drive (ext4, btrfs,
   ...): not a FAT or exFAT one, which cannot hold the links the setup makes. A Steam Deck's
   internal storage, and a microSD card formatted by the Deck, are both fine.

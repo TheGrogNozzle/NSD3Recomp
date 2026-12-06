@@ -82,7 +82,8 @@ nothing you would see, as the files they write equal the Switch's in what the ga
                   python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --all-textures \
                       --fonts --strings --ui --materials --particles --models --soundbanks --shaders PROGRAMS
 
-The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
+The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version; update
+1.46, game 2.7.6, works too, with 2.7.7's few changes left out): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
 replacements and its patches in version order.
 
@@ -257,17 +258,30 @@ TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European'}
 # whatever its APP_VER (update 1.47 for CUSA00242).
 LAST_PATCH = 'Patch2_7_7.cpk'
 
+# The one before it, 2.7.6 (update 1.46), is accepted too. Every file 2.7.7 changes keeps 2.7.6's
+# format (the same header version, group by group), and the game applies whatever patches its
+# Update/CPKs holds (SNOFilesApplyAllHotfixInFolder), so 2.7.6's data runs as it is. It lacks
+# the 104 files of 2.7.7's patch (legendary item and set bonus balance, some powers, UI layouts and
+# shaders, a few collision actors) and its English, Spanish and French string fixes.
+PREVIOUS_PATCH = 'Patch2_7_6.cpk'
 
-def has_last_patch(folders):
-    """Whether any of the folders' Update/CPKs holds the 2.7.7 patch (compared without case)."""
+
+def has_patch(folders, patch):
+    """Whether any of the folders' Update/CPKs holds the patch archive `patch` (compared without
+    case), a readable CPK."""
     for f in folders:
         try:
-            if any(n.lower() == LAST_PATCH.lower() and has_cpk_header(os.path.join(f, 'Update', 'CPKs', n))
+            if any(n.lower() == patch.lower() and has_cpk_header(os.path.join(f, 'Update', 'CPKs', n))
                    for n in zar.listdir(os.path.join(f, 'Update', 'CPKs'))):
                 return True
         except OSError:
             pass
     return False
+
+
+def has_last_patch(folders):
+    """Whether any of the folders' Update/CPKs holds the 2.7.7 patch (compared without case)."""
+    return has_patch(folders, LAST_PATCH)
 
 
 def languages(folders):

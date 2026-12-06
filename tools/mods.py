@@ -528,7 +528,7 @@ def ps4_mods(listed):
          "pattern": r"^[^;\"\n\r]+$",
          "description": "Required. A folder holding the base game's and the update's folders side by side "
                         "(each with its CPKs folder), or one game folder holding CPKs. The update must be the "
-                        "one to game version 2.7.7 (PS4 update 1.47). Only the archives are read. "
+                        "one to game version 2.7.7 (PS4 update 1.47), or 1.46 (game 2.7.6). Only the archives are read. "
                         "Off: game/ps4 in this folder."},
         {"id": "D3_SNO_DIR", "title": "Converted files", "group": "PS4 files", "type": "path", "default": "",
          "pattern": r"^[^;\"\n\r]+$",
