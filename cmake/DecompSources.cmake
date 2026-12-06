@@ -1377,6 +1377,16 @@ AnalogStickInputFilter::Rule::ID AnalogStickInputFilter::HandleInput(const Vecto
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dev.cpp")
 endif()
 
+# Discord presence (setting discord; src/mods/presence.cpp, src/host/discord.cpp): the hero's
+# level and class on the player's Discord profile, through the Discord program on their
+# computer. D3ModDevToolsUpdate calls the mod once per input update. It needs a Discord
+# application's id (D3_MOD_DISCORD_APP, setting discord_app); D3_MOD_DISCORD_IMAGE names an
+# image uploaded to that application, shown beside the text.
+set(D3_MOD_DISCORD 1 CACHE STRING "Mod: Discord presence through the Discord program; 1 for on, empty for off")
+set(D3_MOD_DISCORD_APP "" CACHE STRING "Mod: the Discord application id the presence shows under (empty: no presence)")
+set(D3_MOD_DISCORD_IMAGE "" CACHE STRING "Mod: the name of an image uploaded to that Discord application, shown beside the presence")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/presence.cpp")
+
 # D3_MOD_LOOSE_FILES=1 reads game data files from <save folder>/loose (or D3_SNO_DIR) before
 # the archives (src/mods/loose_files.cpp): a file there replaces the game's copy, and new ones
 # named in its index.txt are added to the game's file list. tools/port10 makes such files from

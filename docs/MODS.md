@@ -128,6 +128,13 @@ are those build values: what a new save starts with, so a build can ship with mo
 on. The game reads `mods.txt` again within a second of it changing, so it can also be
 edited by hand while the game runs.
 
+A setting can also be given for one run on the command line, over `mods.txt`'s value and
+never saved: `--set name=value`, as many times as needed, for example
+`NSD3Recomp.exe --set fps_cap=120 --set render_size=2560x1440` (or `./NSD3Recomp.sh ...` on
+Linux and macOS). In a Steam shortcut, put them in the launch options. The names are
+`mods.txt`'s. Choosing the same setting in the game's menus replaces the command line's value
+(and saves it, as usual).
+
 **The Mods page is deprecated.** [`Diablo III.command`](BUILDING.md#the-easy-way) builds and starts the
 game now. `Mods.command` (`python3 tools/mods.py`) still works, and its PS4 pack and 1.0
 arena tools are still there, but its mod switches only
@@ -588,6 +595,24 @@ the stash. Choose mods in the game.
   pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
 
+
+## Discord presence
+
+With Discord's desktop program running on the same computer (Windows, Linux or macOS), the
+game shows what you're doing on your Discord profile: "In the menus", or your hero, such as
+"Level 70 Crusader, Paragon 312", whether you play solo or in a party (with how many of 4),
+and how long you've played. It talks only to the Discord program on your computer, through
+Discord's local connection; when Discord isn't running, nothing happens.
+
+- `discord = 0` in `mods.txt` (or RecompLauncher's **Discord presence** setting) turns it off.
+- `discord_app = <id>`: the Discord application the presence shows under. Discord needs one,
+  made in its [developer portal](https://discord.com/developers/applications); its name is the
+  game name Discord shows. A release sets it with `-DD3_MOD_DISCORD_APP=<id>`. Without one,
+  nothing is shown.
+- `discord_image = <name>`: an image uploaded to that application (Rich Presence, Art
+  Assets), shown beside the text. None is in this project.
+
+The game's log says `discord: connected` once Discord has taken it.
 
 ## Switch cheat codes
 
