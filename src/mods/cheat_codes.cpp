@@ -331,7 +331,12 @@ void Read(const std::vector<std::string> & arFiles)
     }
     fprintf(stderr, "cheat codes: %d of %d on\n", nOn, (int)arCheats.size());
     gEffectsOn.store(uEffects, std::memory_order_relaxed);
-    if (!arFiles.empty())
+    struct stat st;
+    if (arFiles.empty())
+    {
+        sStatus += "No code files: none of the cheats are on.\n";
+    }
+    if (!arFiles.empty() || stat((Folder() + "/codes-status.txt").c_str(), &st) == 0)  // files removed: say so
     {
         if (FILE * file = fopen((Folder() + "/codes-status.txt").c_str(), "wb"))
         {
