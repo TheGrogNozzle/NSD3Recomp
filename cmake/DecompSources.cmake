@@ -581,6 +581,15 @@ d3_patch_source("X/Client/Camera/Camera.cpp"
               "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
     --replace "    float flTanHalfFOV = Math::Tan(aFOV * 0.5f)$<SEMICOLON>"
               "    float flTanHalfFOV = Math::Tan(aD3FOV * 0.5f)$<SEMICOLON>")
+# The menus' backdrops (title, main menu, hero select) are painted scenes made for 16:9:
+# wider, their unfinished edges show. Their camera keeps 16:9's width of view instead,
+# cropping a little above and below, and on a taller screen keeps its height (no taller view),
+# so the hero stays where the menus' UI expects it.
+d3_patch_source("X/Client/Battlenet/Subsystems/FrontendBackgroundCameraManager.cpp"
+    --replace "CameraStateSetPerspective(newState, transform, aFOV, flAspectRatioToUse,"
+              "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newState, transform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,"
+    --replace "CameraStateSetPerspective(newStateTarget, newTransform, aFOV, flAspectRatioToUse,"
+              "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newStateTarget, newTransform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,")
 d3_patch_source("X/Common/SceneCommon.cpp"
     --replace "    Frustum::ComputeCorners(wpLookFrom, wpLookTo, cgwvZAxis, aFOV, cflAspectRatio,"
               "    float D3ModSceneView(float &, float)$<SEMICOLON> const float flD3Aspect = D3ModSceneView(aFOV, cflAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    Frustum::ComputeCorners(wpLookFrom, wpLookTo, cgwvZAxis, aFOV, flD3Aspect,")

@@ -75,3 +75,19 @@ float D3ModSceneView(float & aFOV, float flAspectRatio)
     }
     return flAspectRatio;
 }
+
+// The menus' backdrop camera (X/Client/Battlenet/Subsystems/FrontendBackgroundCameraManager.cpp):
+// on a wider screen, 16:9's width of view (a narrower vertical angle, so the painted scene
+// fills the screen); on a taller one the game's own angle, undoing D3ModTallFOV's change.
+float D3ModMenuFOV(float aFOV, float flAspectRatio)
+{
+    if (flAspectRatio > kWide + 0.01f)
+    {
+        return sTallFOV(aFOV, flAspectRatio);
+    }
+    if (D3ModTallFOV(aFOV, flAspectRatio) != aFOV)
+    {
+        return 2.0f * atanf(tanf(aFOV * 0.5f) * flAspectRatio / kWide);
+    }
+    return aFOV;
+}
