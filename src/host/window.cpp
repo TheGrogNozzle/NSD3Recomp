@@ -530,7 +530,8 @@ void OpenControllers()
                         g_controllers[p] ? SDL_GameControllerName(g_controllers[p]) : SDL_GetError());
             }
         }
-    }    NoteControllerKeys();
+    }
+    NoteControllerKeys();
 }
 
 // A controller stick through the Mods settings "Stick dead zone" (stick_dead, a fraction of
