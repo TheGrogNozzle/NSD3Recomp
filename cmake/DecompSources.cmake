@@ -1440,6 +1440,33 @@ d3_patch_source("X/Server/SHero.cpp"
               "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
 
+# Local co-op saves (always built; setting coop_saves): SignIn names the player before it asks
+# the user picker for an account, so src/nn/account/account.cpp can answer with the profile
+# bound to that player's controller, each with a save folder of its own, rather than player 1's.
+d3_patch_source("X/Client/Console/GamerProfileNX64.cpp"
+    --replace "        const nn::Result selectResult = nn::account::ShowUserSelector(&idUser, tSettings)$<SEMICOLON>"
+              "        void D3AccountSigningIn(int32)$<SEMICOLON> D3AccountSigningIn(nUserIdx)$<SEMICOLON> const nn::Result selectResult = nn::account::ShowUserSelector(&idUser, tSettings)$<SEMICOLON>")
+
+# Hero flags in co-op (always built): the server sends SMSG_HERO_STATE_PLAYERFLAGS as a
+# PlayerDWord2DataMessage {flags, flags2, player index} (SPlayer.cpp, and ByteswapMessage.cpp's
+# table), but the client read it as a PlayerDWordDataMessage {flags, player index}: flags2 (0)
+# became the player index, so a second local player's flags (the hero's gender, hardcore and
+# deceased bits) were written onto player 1's hero and saved with it.
+d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp" [=[            PlayerDWordDataMessage * ptStateMsg = (PlayerDWordDataMessage *)pMessage;
+
+            Player * ptPlayer = PlayerGetByPlayerIndex(ptStateMsg->nPlayerIndex);
+            if (ptPlayer != NULL)
+            {
+                ptPlayer->tHeroStateData.uPlayerFlags = ptStateMsg->dwData;
+            }]=] [=[            PlayerDWord2DataMessage * ptStateMsg = (PlayerDWord2DataMessage *)pMessage;
+
+            Player * ptPlayer = PlayerGetByPlayerIndex(ptStateMsg->unk_10);
+            if (ptPlayer != NULL)
+            {
+                ptPlayer->tHeroStateData.uPlayerFlags = ptStateMsg->unk_08;
+                ptPlayer->tHeroStateData.uPlayerFlags2 = ptStateMsg->unk_0c;
+            }]=])
+
 # D3_MOD_BONUS_ITEMS=1 (setting bonus_items) reports the console licences the port cannot check
 # (pre-orders, linked Battle.net, Overwatch CE, the 30th anniversary, the Prime Evil Collection,
 # the Diablo II: Resurrected and Diablo IV pre-orders), so the game gives their bonus items when a
