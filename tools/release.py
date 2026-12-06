@@ -1114,14 +1114,20 @@ def move_old_layout(data):
         return
     kind = "switch" if (data / "build" / SWITCH_MARK).exists() or (data / NUP_FOLDER).exists() else "ps4"
     target = data / kind
-    # A folder of that copy's own already built is kept, and so is the top. v0.4.17 moved a
-    # v0.4.16 game back to the top and could leave its emptied folder behind: that one is filled.
-    if (target / "built.txt").exists() or (target / "build").exists():
-        return
+    # v0.4.17 moved a v0.4.16 game back to the top and could leave its emptied folder behind:
+    # that one is filled. One that still holds any of the same files (an older build or saves) is
+    # never merged: keeping either side could open the wrong saves, so nothing moves and the
+    # player chooses.
+    clashes = [name for name in OLD_LAYOUT if (data / name).exists() and (target / name).exists()]
+    if clashes:
+        raise Stop(f"Setup stopped and moved nothing: {data} and {target} both hold a {GAMES[kind]} game "
+                   f"({', '.join(clashes)}), so either could have your newest saves. Keep the one you play "
+                   f"(its saves folder holds your heroes): move or rename the other out of {data} "
+                   f"(for example, rename {target} to {kind}-old), then set up again.")
     say(f"Moving the {GAMES[kind]} game set up before, with its saves, into {target}.")
     target.mkdir(exist_ok=True)
     for name in OLD_LAYOUT:
-        if (data / name).exists() and not (target / name).exists():
+        if (data / name).exists():
             os.replace(data / name, target / name)
     if (target / "saves" / "mods.txt").is_file() and not (data / "mods.txt").exists():
         shutil.copy2(target / "saves" / "mods.txt", data / "mods.txt")
