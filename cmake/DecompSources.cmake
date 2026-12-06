@@ -643,7 +643,7 @@ d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
 set(D3_MOD_FILTERS "" CACHE STRING "Mod: picture filters (unused: they are chosen in the game's Mods menu)")
 d3_patch_source("X/Client/CGame.cpp"
     --replace "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON>"
-              "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON> { void D3ModSceneFilters(RWindow &, const IRect2D &)$<SEMICOLON> D3ModSceneFilters(tRWindow, rectViewport3D)$<SEMICOLON> }")
+              "        PostFXFilterRender(GlobalSNOGet(GLOBALSNO_POSTFX_UPSCALE_SHADER), snoFXAAResult)$<SEMICOLON> { void D3ModFsr3Upscale(RWindow &, const IRect2D &, SNO)$<SEMICOLON> D3ModFsr3Upscale(tRWindow, rectViewport3D, snoFXAAResult)$<SEMICOLON> void D3ModSceneFilters(RWindow &, const IRect2D &)$<SEMICOLON> D3ModSceneFilters(tRWindow, rectViewport3D)$<SEMICOLON> }")
 d3_patch_source("X/Client/Weather.cpp"
     --replace "void Weather::Update("
               "SNO D3ModFiltersWeather(SNO)$<SEMICOLON> void Weather::Update("
@@ -659,7 +659,21 @@ list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/filters.cpp")
 set(D3_MOD_FXAA "1" CACHE STRING "Mod: the game's FXAA; 1 for on (the default), empty or 0 for off")
 d3_patch_source("X/Client/PostFX.cpp"
     --replace "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON>"
-              "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON> if (!d3_mod_on(\"fxaa\")) return snoFXAASource$<SEMICOLON>")
+              "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON> { bool D3ModFsr3Active()$<SEMICOLON> if (!d3_mod_on(\"fxaa\") || D3ModFsr3Active()) return snoFXAASource$<SEMICOLON> }")
+
+# fsr3 (setting, Vulkan renderer only, experimental): AMD FSR 3 upscaling. src/mods/fsr3.cpp draws
+# the 3D picture smaller (in the top-left part of its targets, as the Switch's variable
+# resolution does), with the main camera's projection jittered by a fraction of a pixel each
+# frame, and has the renderer (src/gfx/vulkan/vk_fsr3.cpp) build the full-size picture once the
+# game has stretched it over the window texture (the patch on the upscale line above). The
+# game's FXAA is skipped while it runs (the fxaa patch above).
+d3_patch_source("X/Client/CGame.cpp"
+    --replace "    sSceneDraw(tRWindow, rectViewport3D, rgbaSkyColor)$<SEMICOLON>"
+              "    { void D3ModFsr3Viewport(RWindow &, IRect2D &)$<SEMICOLON> D3ModFsr3Viewport(tRWindow, rectViewport3D)$<SEMICOLON> }@D3_PATCH_NEWLINE@    sSceneDraw(tRWindow, rectViewport3D, rgbaSkyColor)$<SEMICOLON>")
+d3_patch_source("X/Client/Camera/CameraManager.cpp"
+    --replace "        GfxProjectionMatrixSet(cam.mProjection)$<SEMICOLON>"
+              "        { const Matrix4x4 & D3ModFsr3Projection(int32, const Matrix4x4 &)$<SEMICOLON> GfxProjectionMatrixSet(D3ModFsr3Projection(nCameraIndex, cam.mProjection))$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/fsr3.cpp")
 
 # D3_MOD_CAMERA_DISTANCE=1.5 (setting camera_distance) pulls the in-game camera back to that
 # multiple of its normal distance from the hero, along the same line of sight. Only the

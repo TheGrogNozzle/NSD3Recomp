@@ -85,6 +85,17 @@
       "defaults": { "fsr": "0" }
     },
     {
+      "id": "fsr3", "label": "FSR 3 upscaling (experimental)", "group": "Display", "help": "Windows and Linux: draws the world smaller and rebuilds it with AMD FSR 3. Moving things may smear.",
+      "choices": [
+        { "label": "Off", "set": { "fsr3": "0" } },
+        { "label": "Quality", "set": { "fsr3": "1" } },
+        { "label": "Balanced", "set": { "fsr3": "2" } },
+        { "label": "Performance", "set": { "fsr3": "3" } },
+        { "label": "Native", "set": { "fsr3": "4" } }
+      ],
+      "defaults": { "fsr3": "0" }
+    },
+    {
       "id": "sharpen", "label": "Sharpening", "group": "Display", "help": "Windows and Linux: AMD's RCAS sharpening on the whole picture.",
       "choices": [
         { "label": "Off", "set": { "sharpen": "0" } },
