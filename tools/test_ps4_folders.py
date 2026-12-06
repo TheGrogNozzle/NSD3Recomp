@@ -323,6 +323,32 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertEqual(ps4pack.font_locales([game, upd]), ["deDE", "enGB", "esES", "frFR", "itIT"])
         self.assertEqual(sdm.game_locale([Path(game), Path(upd)]), "enGB")
 
+    def test_voice_languages(self):
+        # Setup converts the voices of the languages the player chose (mods.txt voices_<code> = 1),
+        # besides the copy's English; languages the copy lacks are named and left out.
+        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB", "frFR", "itIT"))
+        data = Path(self.root) / "data"
+        release.choose_voices(data, "itIT, ruRU")
+        text = (data / "saves" / "mods.txt").read_text()
+        self.assertIn("voices_itIT = 1", text)
+        self.assertIn("voices_frFR = 0", text)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(release.wanted_voices(data, [game]), ["itIT"])
+        self.assertIn("no voices in Russian", out.getvalue())
+        (data / "saves" / "mods.txt").write_text("fps = 1\nvoices_enGB = 1\nvoices_deDE = 1\nvoices_frFR 1\n")
+        self.assertEqual(release.wanted_voices(data, [game]), ["deDE", "frFR"])
+        release.choose_voices(data, "")
+        text = (data / "saves" / "mods.txt").read_text()
+        self.assertIn("fps = 1", text)
+        self.assertEqual(release.wanted_voices(data, [game]), [])
+        self.assertNotEqual(release.stamp([game], ["itIT"]), release.stamp([game]))
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
+        import ps4pack
+        self.assertEqual(ps4pack.voice_list("all", [game]), ["deDE", "enGB", "frFR", "itIT"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ps4pack.voice_list("itIT,xxXX", [game]), ["itIT"])
+        self.assertEqual(ps4pack.voice_list("", [game]), [])
+
     def test_no_english_archives(self):
         game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "frFR"))
         self.folder("CUSA00433-patch", "gp", "01.47", "CUSA00433", update=True, langs=())

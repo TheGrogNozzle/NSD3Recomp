@@ -91,6 +91,12 @@ const SeasonTheme sarThemes[] = {
 
 const SeasonTheme * sFindSeason(int nSeason)
 {
+    // Past 37 (the seasons the rotation adds, season_rotation.h) the themes go round again
+    // from 14's, a theme a season, every 24 seasons.
+    if (nSeason > 37)
+    {
+        nSeason = 14 + (nSeason - 38) % 24;
+    }
     for (const SeasonTheme & tTheme : sarThemes)
     {
         if (tTheme.nSeason == nSeason)

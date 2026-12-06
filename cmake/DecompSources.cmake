@@ -729,6 +729,13 @@ set(D3_MOD_SEASON "" CACHE STRING "Mod: make this season number active offline (
 if(D3_MOD_SEASON AND NOT D3_MOD_SEASON MATCHES "^[0-9]+$")
     message(FATAL_ERROR "D3_MOD_SEASON must be a season number")
 endif()
+# D3_MOD_SEASON_ROTATE=<days> (setting season_rotate: 15, 30, 60 or 90) starts a new season
+# by itself every so many days, at a start of the game: src/host/mod_settings.cpp moves the
+# season setting on before the game reads it (the calendar is in src/host/season_rotation.h).
+set(D3_MOD_SEASON_ROTATE "" CACHE STRING "Mod: start a new offline season every this many days (empty: off)")
+if(D3_MOD_SEASON_ROTATE AND NOT D3_MOD_SEASON_ROTATE MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "D3_MOD_SEASON_ROTATE must be a number of days")
+endif()
 set(_season "d3_mod_start_int(\"season\", 0)")
 d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
     --replace "DEFAULT_SEASON_NUM = 1$<SEMICOLON>" "DEFAULT_SEASON_NUM = ${_season} > 0 ? ${_season} : 1$<SEMICOLON>"
@@ -736,6 +743,24 @@ d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
 d3_patch_source("X/Client/Console/LobbyService.cpp"
     --replace "blz::atomic_bool sbSeasonsInitialized(false)$<SEMICOLON>" "blz::atomic_bool sbSeasonsInitialized(${_season} > 0)$<SEMICOLON>"
     --replace "::execute>(pfnCallback, FALSE))$<SEMICOLON>" "::execute>(pfnCallback, ${_season} > 0 ? TRUE : FALSE))$<SEMICOLON>")
+# A season's end leaves its stash items in the Mailbox's Season Cache tab, which offline could
+# not be opened: the Mailbox starts on its mail tab, and that tab's "sign in" box closes the
+# Mailbox. Offline, outside a seasonal game, it opens on the Season Cache (src/mods/season_cache.cpp).
+d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
+    "                Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, 0, ptHeader->nControllerIndex, FALSE);"
+    "                int D3ModMailboxScreen(int, int);
+                const BOOL bD3ModSeasonal = (sgtAppGlobals.dwGameCreateParamFlags & (1 << GAMECREATEPARAM_SEASON)) != 0;
+                const int nD3ModScreen = D3ModMailboxScreen(ptHeader->nControllerIndex, bD3ModSeasonal);
+                if (nD3ModScreen == 1)
+                    Console::Screens::EnableScreen(Console::Screens::MAIL_SCREEN_SET, 1, TRUE);
+                Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, nD3ModScreen, ptHeader->nControllerIndex, FALSE);")
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    "    UIMail::Console::OpenForController( nControllerOpening );"
+    "    extern int gnD3ModMailboxScreen;
+    if (gnD3ModMailboxScreen == 0)
+        UIMail::Console::OpenForController( nControllerOpening );
+    gnD3ModMailboxScreen = 0;")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/season_cache.cpp")
 # Starting a seasonal game warns that players not signed in online miss the leaderboards;
 # offline there are none, so the check is skipped.
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
@@ -1418,6 +1443,16 @@ AnalogStickInputFilter::Rule::ID AnalogStickInputFilter::HandleInput(const Vecto
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dev.cpp")
 endif()
 
+# Discord presence (setting discord; src/mods/presence.cpp, src/host/discord.cpp): the hero's
+# level and class on the player's Discord profile, through the Discord program on their
+# computer. D3ModDevToolsUpdate calls the mod once per input update. It needs a Discord
+# application's id (D3_MOD_DISCORD_APP, setting discord_app); D3_MOD_DISCORD_IMAGE names an
+# image uploaded to that application, shown beside the text.
+set(D3_MOD_DISCORD 1 CACHE STRING "Mod: Discord presence through the Discord program; 1 for on, empty for off")
+set(D3_MOD_DISCORD_APP "" CACHE STRING "Mod: the Discord application id the presence shows under (empty: no presence)")
+set(D3_MOD_DISCORD_IMAGE "" CACHE STRING "Mod: the name of an image uploaded to that Discord application, shown beside the presence")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/presence.cpp")
+
 # D3_MOD_LOOSE_FILES=1 reads game data files from <save folder>/loose (or D3_SNO_DIR) before
 # the archives (src/mods/loose_files.cpp): a file there replaces the game's copy, and new ones
 # named in its index.txt are added to the game's file list. tools/port10 makes such files from
@@ -1517,8 +1552,14 @@ d3_patch_source("X/Server/Definitions/DungeonFinderDefinition.cpp"
               "if ((tWeightedPopulation.bPlaystationOnly != FALSE && !d3_mod_on(\"exclusives\")) || tWeightedPopulation.bExcludeFromTieredRift != FALSE)")
 d3_patch_source("X/Server/SHero.cpp"
     --replace "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON>"
-              "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> }")
+              "        ConsoleUpdateBonusItems(tPlayer, tACD, uConsoleLicenses)$<SEMICOLON> { void D3ModExclusivesOnJoin(Player &)$<SEMICOLON> D3ModExclusivesOnJoin(tPlayer)$<SEMICOLON> void D3ModEditionCosmeticsOnJoin(Player &)$<SEMICOLON> D3ModEditionCosmeticsOnJoin(tPlayer)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
+
+# D3_MOD_EDITION_COSMETICS=1 (setting edition_cosmetics) learns the wings, pets and portrait
+# frames the other console editions kept for themselves, when a hero joins a game (the call is in
+# the SHero.cpp patch above; src/mods/edition_cosmetics.cpp).
+set(D3_MOD_EDITION_COSMETICS "" CACHE STRING "Mod: other editions' wings, pets and portrait frames; 1 to turn on, empty for off")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/edition_cosmetics.cpp")
 
 # Local co-op saves (always built; setting coop_saves): SignIn names the player before it asks
 # the user picker for an account, so src/nn/account/account.cpp can answer with the profile

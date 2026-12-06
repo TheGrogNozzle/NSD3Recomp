@@ -50,10 +50,11 @@ On the Steam Deck
 Set it up in Desktop Mode (Steam button > Power > Switch to Desktop), as above. Then add it to
 Steam, to play it in Gaming Mode:
 
-1. In Dolphin (the file manager), right-click NSD3Recomp.sh and choose "Add to Steam". Or in
-   Steam: Games > Add a Non-Steam Game to My Library > Browse, pick NSD3Recomp.sh, and Add.
-2. Optionally, in Steam, rename the shortcut to "Diablo III" (its Properties).
-3. Back in Gaming Mode, it is in your library under Non-Steam.
+1. Close Steam (its tray icon > Exit), then in a terminal in this folder run
+   ./NSD3Recomp.sh --steam-shortcut
+   It adds "Diablo III (NSD3Recomp)" to Steam with artwork made from your copy's own pictures.
+   (Or by hand: in Dolphin, right-click NSD3Recomp.sh and choose "Add to Steam".)
+2. Start Steam again. Back in Gaming Mode, it is in your library under Non-Steam.
 
 The Deck's controls work as an Xbox-style controller: A (the bottom face button) confirms,
 B goes back, as in the game's own button pictures.

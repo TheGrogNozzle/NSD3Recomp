@@ -184,11 +184,60 @@ bool sConfirming(const D3ModRow & tRow)
     return sgszConfirm && strcmp(sgszConfirm, tRow.szName) == 0 && time(NULL) - sgtConfirm < 5;
 }
 
+bool sIsChoice(const D3ModRow & tRow, const char * szCurrent);
+
+// A set row whose setting holds, or started with, a value none of its choices has (a season
+// the rotation moved on to, or a value typed into mods.txt): that value, offered as one more
+// choice at the end so the row shows it and stepping through the choices can come back to it.
+bool sExtraValue(const D3ModRow & tRow, char * szExtra, size_t nSize)
+{
+    const char * szValue = d3_mod_str(tRow.szName);
+    if (sIsChoice(tRow, szValue))
+    {
+        szValue = d3_mod_start_str(tRow.szName);
+    }
+    if (sIsChoice(tRow, szValue) || strlen(szValue) >= nSize)
+    {
+        return false;
+    }
+    snprintf(szExtra, nSize, "%s", szValue);
+    return true;
+}
+
+// Whether a value is one of a set row's choices ("", "-" and "0" stand for the empty one).
+bool sIsChoice(const D3ModRow & tRow, const char * szCurrent)
+{
+    if (!*szCurrent || strcmp(szCurrent, "-") == 0 || strcmp(szCurrent, "0") == 0)
+    {
+        return true;
+    }
+    char szValue[64], szLabel[64];
+    for (int i = 0; sSetValue(tRow.szArg, i, szValue, szLabel, sizeof szValue); i++)
+    {
+        if (strcasecmp(szValue, szCurrent) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Whether two values of a set row are the same choice; a value that is none of its choices
+// (sExtraValue) must match exactly.
+bool sSameValue(const D3ModRow & tRow, const char * szA, const char * szB)
+{
+    if (sIsChoice(tRow, szA) && sIsChoice(tRow, szB))
+    {
+        return sSetIndex(tRow, szA) == sSetIndex(tRow, szB);
+    }
+    return strcasecmp(szA, szB) == 0;
+}
+
 // The row's name, with " *" while a change waits for the next start (the description says
 // so: the name column is too narrow for words).
 bool sWaiting(const D3ModRow & tRow)
 {
-    const bool bChanged = sIsSet(tRow) ? sSetIndex(tRow, d3_mod_str(tRow.szName)) != sSetIndex(tRow, d3_mod_start_str(tRow.szName))
+    const bool bChanged = sIsSet(tRow) ? !sSameValue(tRow, d3_mod_str(tRow.szName), d3_mod_start_str(tRow.szName))
                                        : sRowOn(tRow, false) != sRowOn(tRow, true);
     return tRow.bRestart && bChanged;
 }
@@ -240,6 +289,20 @@ void sDescription(const D3ModRow & tRow, const char * szHelp, CRefString & sText
     else
     {
         snprintf(szText, sizeof szText, "%s", szHelp);
+    }
+    int nSeason = 0, nDaysLeft = 0;
+    if ((strcmp(tRow.szName, "season_rotate") == 0 || strcmp(tRow.szName, "season") == 0) &&
+        d3_season_rotation(&nSeason, &nDaysLeft))
+    {
+        const size_t n = strlen(szText);
+        if (nDaysLeft > 0)
+        {
+            snprintf(szText + n, sizeof szText - n, " Season %d ends in %d day%s.", nSeason, nDaysLeft, nDaysLeft == 1 ? "" : "s");
+        }
+        else
+        {
+            snprintf(szText + n, sizeof szText - n, " Season %d ends at the next start.", nSeason);
+        }
     }
     if (strcmp(tRow.szName, "render_size") == 0 && d3_present_size)
     {
@@ -497,7 +560,7 @@ int32 D3ModOptionsCount(OptionID eID)
     {
         n++;
     }
-    return n;
+    return n + (sExtraValue(tRow, szValue, sizeof szValue) ? 1 : 0);
 }
 
 void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
@@ -510,9 +573,16 @@ void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
     }
     D3ModRow tRow;
     char szValue[64], szLabel[64];
-    if (sModRow(eID, tRow) && sIsSet(tRow) && sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
+    if (sModRow(eID, tRow) && sIsSet(tRow))
     {
-        sText = szLabel;
+        if (sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
+        {
+            sText = szLabel;
+        }
+        else if (sExtraValue(tRow, szValue, sizeof szValue))
+        {
+            sText = szValue;
+        }
     }
 }
 
@@ -527,7 +597,10 @@ void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
     D3ModRow tRow;
     if (sModRow(eID, tRow) && sIsSet(tRow))
     {
-        nIndex = sSetIndex(tRow, d3_mod_str(tRow.szName));
+        char szExtra[64];
+        const char * szCurrent = d3_mod_str(tRow.szName);
+        nIndex = !sIsChoice(tRow, szCurrent) && sExtraValue(tRow, szExtra, sizeof szExtra) ? D3ModOptionsCount(eID) - 1
+                                                                                          : sSetIndex(tRow, szCurrent);
     }
 }
 
@@ -554,7 +627,11 @@ void D3ModOptionsChose(Selection & tSelection, int32 nIndex)
     }
     D3ModRow tRow;
     char szValue[64], szLabel[64];
-    if (!sModRow(tSelection.m_eOptionID, tRow) || !sIsSet(tRow) || !sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue))
+    if (!sModRow(tSelection.m_eOptionID, tRow) || !sIsSet(tRow))
+    {
+        return;
+    }
+    if (!sSetValue(tRow.szArg, nIndex, szValue, szLabel, sizeof szValue) && !sExtraValue(tRow, szValue, sizeof szValue))
     {
         return;
     }

@@ -299,7 +299,19 @@ extern "C" const char * d3_loose_sound_path(const char * szPath)
             c = '/';
         }
     }
-    std::string sFull = sFolder + "/" + sFile;
+    // The game's language's copy first, SoundBank/<locale>/<bank>/0000.fsb (its voices: the PS4
+    // pack converts each language's, tools/ps4/ps4pack.py bank_sets), then the shared one.
+    std::string sFull;
+    size_t uSlash = sFile.find('/');
+    if (uSlash != std::string::npos)
+    {
+        sFull = sFolder + "/" + sFile.substr(0, uSlash) + "/" + XLocaleToString(UnicodeText::GetCurrentLocale()) +
+                sFile.substr(uSlash);
+    }
+    if (sFull.empty() || !sLooseHas(sFull))
+    {
+        sFull = sFolder + "/" + sFile;
+    }
     if (!sLooseHas(sFull))
     {
         return nullptr;
@@ -309,7 +321,7 @@ extern "C" const char * d3_loose_sound_path(const char * szPath)
     static const char * szLog = getenv("D3_LOOSE_LOG");
     if (szLog && *szLog)
     {
-        fprintf(stderr, "loose: %s\n", sFile.c_str());
+        fprintf(stderr, "loose: %s\n", sFull.c_str() + sFolder.size() + 1);   // the copy taken
     }
     return szOut;
 }
