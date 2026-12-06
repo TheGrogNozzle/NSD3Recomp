@@ -161,6 +161,10 @@ static const char * const kD3ModVideoRows[][3] = {
      "Soft shading where surfaces meet, worked out from the depth of the picture."},
     {"Button prompts", "set* controller_icons Auto|Switch|Xbox|PlayStation",
      "Which controller's buttons are shown. Auto follows your controller."},
+    {"Text size", "set* text_size 0=normal|2=larger",
+     "Draws menu and HUD text bigger. A few labels, such as Equipped in the inventory, get clipped."},
+    {"Full effects in co-op", "item qol CoopEffects",
+     "Keeps every spell effect with 2 to 4 players on one screen; the game cuts some."},
 };
 
 // Multiplayer: rows added to the end of the game's own Options > Multiplayer page.
@@ -296,6 +300,8 @@ static const char * const kD3ModWorldRows[][3] = {
      "Opens the Darkening of Tristram all year."},
     {"Cow level", "item* events CowLevel",
      "The game's not-a-cow-level easter egg."},
+    {"Mystic in story order", "item qol MysticStoryOrder",
+     "In the story the Mystic waits for Act V, where you rescue her. Adventure mode is unchanged."},
 };
 
 // Whether a row's setting does anything with this renderer, which says what it draws

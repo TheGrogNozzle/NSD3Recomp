@@ -146,10 +146,10 @@
     "id": "D3_MOD_QOL",
     "title": "Quality of life",
     "group": "Gameplay",
-    "description": "Small changes for playing alone offline. Instant portal and identify skip the Town Portal channel, the wait when identifying an item and the Book of Cain's reading. Instant crafting skips the blacksmith's, the Mystic's and Kanai's Cube's waits. A free Cube still needs the materials to start a recipe but keeps them, and its gold; the item a recipe changes is still used up. Gem upgrades always succeed at the Urshi, or one upgrade takes a gem to rank 150. Any socket takes any gem, legendary gems included (a normal gem gives no bonus where the game has none for it). Any slot puts armour and jewellery in any armour or jewellery slot, so a ring can go on the head; weapons and off-hands stay in the hands. Unique-equipped legendaries, such as some rings, can be worn twice. Auto-pickup picks up legendary and set items when the hero walks over them, like gold. No achievement popups keeps the banner the game shows for each achievement off the screen (they are still earned), so a new game starts without a row of them. No autosave notice skips the start-up screen about autosaving; the game goes on as soon as its loading is done. No target health bar hides the bar at the top of the screen with the targeted enemy's name and health. No HUD hides the whole in-game HUD (health globe, skills, party, target bar, minimap and quest tracker); menus still show.",
+    "description": "Small changes for playing alone offline. Instant portal and identify skip the Town Portal channel, the wait when identifying an item and the Book of Cain's reading. Instant crafting skips the blacksmith's, the Mystic's and Kanai's Cube's waits. A free Cube still needs the materials to start a recipe but keeps them, and its gold; the item a recipe changes is still used up. Gem upgrades always succeed at the Urshi, or one upgrade takes a gem to rank 150. Any socket takes any gem, legendary gems included (a normal gem gives no bonus where the game has none for it). Any slot puts armour and jewellery in any armour or jewellery slot, so a ring can go on the head; weapons and off-hands stay in the hands. Unique-equipped legendaries, such as some rings, can be worn twice. Auto-pickup picks up legendary and set items when the hero walks over them, like gold. No achievement popups keeps the banner the game shows for each achievement off the screen (they are still earned), so a new game starts without a row of them. No autosave notice skips the start-up screen about autosaving; the game goes on as soon as its loading is done. No target health bar hides the bar at the top of the screen with the targeted enemy's name and health. No HUD hides the whole in-game HUD (health globe, skills, party, target bar, minimap and quest tracker); menus still show. Full effects in co-op keeps every spell effect when two to four players share one screen (the game turns some off). Mystic in story order keeps the Mystic out of the story's towns until Act V, where you rescue her; adventure mode is unchanged.",
     "type": "multi",
     "default": "InstantPortal,InstantIdentify,InstantCraft,NoAutosaveNotice",
-    "pattern": "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD)(,(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD))*$",
+    "pattern": "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)(,(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder))*$",
     "choices": [
       "InstantPortal",
       "InstantIdentify",
@@ -164,7 +164,9 @@
       "NoAchievementPopups",
       "NoAutosaveNotice",
       "NoTargetBar",
-      "NoHUD"
+      "NoHUD",
+      "CoopEffects",
+      "MysticStoryOrder"
     ],
     "labels": [
       "Instant Town Portal",
@@ -180,7 +182,9 @@
       "No achievement popups",
       "No autosave notice at start",
       "No target health bar",
-      "No HUD"
+      "No HUD",
+      "Full effects in local co-op",
+      "Mystic in story order"
     ]
   },
   {

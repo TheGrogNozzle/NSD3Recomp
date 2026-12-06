@@ -284,6 +284,20 @@ the stash. Choose mods in the game.
     the party's frames, the target bar, the minimap and the quest tracker. Menus,
     the inventory and the pause menu still show. Changed in Options, it shows once
     Options is closed.
+  - `CoopEffects`: two to four players on one screen keep every spell effect. When a
+    second local player joins, the game turns on its low-effects mode, which drops the
+    effects marked to go on consoles; with this it never does (PvP still uses it).
+  - `MysticStoryOrder`: in the story (not adventure mode) the Mystic stays out of the
+    towns of Acts I to IV, and in Act V she joins once her marker's quest is reached,
+    after you rescue her. Without it she stands in every town from Act I, as she has
+    since 2.x made her account-wide. On the World and events page.
+- Text size (setting `text_size`, on Options > Video, at the next start): `2` (larger)
+  is added to the size of every text in the menus and HUD. The game's fonts come in
+  fixed sizes, so text takes the next size up that the font has; text that must fit its
+  box (the game's shrink-to-fit) still steps back down to fit. Some boxes don't shrink:
+  "Equipped" under an item's name in the inventory is cut off at the bottom. `4` can be
+  written in mods.txt but clips much more (the skill buttons' labels run off the bottom
+  of the HUD, Game Settings' cards overflow), so the menu doesn't offer it.
 - `-DD3_MOD_ANCIENTS=NoPrimals`: how legendary and set items roll ancient, for drops,
   Kadala, crafting and the Cube. `NoPrimals` keeps ancients but no primal ancients;
   `None` turns ancients off; `Ancient` or `Primal` makes every level-70 legendary and
