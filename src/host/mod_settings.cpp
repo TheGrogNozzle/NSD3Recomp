@@ -89,6 +89,12 @@ Pairs & Chosen()
 
 Str Path()
 {
+    // D3_MODS_FILE: one mods.txt for several save folders. RecompLauncher's games list
+    // (recomplauncher.json) gives its Switch and PS4 games a save folder each, as their saves
+    // differ, and one settings file, which its settings page writes.
+    const char * file = getenv("D3_MODS_FILE");
+    if (file && *file)
+        return Str(file);
     return Str(d3_save_dir()) + "/mods.txt";
 }
 

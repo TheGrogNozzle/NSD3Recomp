@@ -33,7 +33,7 @@
   "start": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp-linux-x64.AppImage", "NSD3Recomp.sh"],
     "args": [],
-    "env": { "D3_SAVE_DIR": "{data}/saves" }
+    "env": { "D3_MODS_FILE": "{data}/mods.txt" }
   },
   "prepare": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp-linux-x64.AppImage", "NSD3Recomp.sh"],
@@ -43,11 +43,11 @@
   },
   "games": [
     { "id": "switch", "name": "Diablo III: Eternal Collection (Switch copy)", "inputs": ["switch"],
-      "args": ["--data={data}/switch", "--game={input:switch}"] },
+      "args": ["--data={data}/switch", "--game={input:switch}"], "saves": ["{data}/switch/saves"] },
     { "id": "ps4", "name": "Diablo III: Reaper of Souls – Ultimate Evil Edition (PS4 copy)", "inputs": ["ps4", "update"],
-      "args": ["--data={data}/ps4", "--game={input:ps4}", "--update={input:update}"] }
+      "args": ["--data={data}/ps4", "--game={input:ps4}", "--update={input:update}"], "saves": ["{data}/ps4/saves"] }
   ],
-  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/saves/mods.txt" }] }],
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/mods.txt" }] }],
   "settings": [
     {
       "id": "render_size", "label": "Render size", "group": "Display", "help": "The size the game draws at; the window scales it to fit. Takes effect at the next start.",
@@ -137,9 +137,9 @@
       "defaults": { "stick_sens": "1" }
     }
   ],
-  "saves": ["{data}/saves"],
+  "saves": ["{data}/switch/saves", "{data}/ps4/saves"],
   "folders": {
-    "saves": [{ "path": "{data}/saves" }],
+    "saves": [{ "path": "{data}/switch/saves", "if": "{data}/switch/built.txt" }, { "path": "{data}/ps4/saves" }],
     "logs": [{ "path": "{data}/switch/logs", "if": "{data}/switch/built.txt" }, { "path": "{data}/ps4/logs" }]
   },
   "system": {
