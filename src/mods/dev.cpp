@@ -1003,6 +1003,8 @@ void CutscenePlayActCutscene(const Act eAct, const BOOL fUseNoLogoVersion, void 
 
 void D3ModDevToolsUpdate()
 {
+    void D3ModPresenceUpdate();  // src/mods/presence.cpp
+    D3ModPresenceUpdate();
     // F8, the Mods menu, opens anywhere.
     if (d3_hotkeys_take_mask(D3_HOTKEY_DESIGNER))
     {

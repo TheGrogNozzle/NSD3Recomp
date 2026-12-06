@@ -13,6 +13,11 @@
 //   NSD3Recomp.exe --setup [--data=<folder>]
 //       the setup window (below): picks the player's folders, checks them, runs the setup step
 //       with a progress bar, and plays when the player presses Play.
+//   NSD3Recomp.exe --steam-shortcut [--data=<folder>] [--portrait=<image>] [--wide=<image>] [--hero=<image>]
+//                  [--logo=<image>] [--icon=<image>] [--launch-options=<text>]
+//       adds this program to Steam as a non-Steam game, with artwork made from the player's
+//       copy or their own images (tools/steam_shortcut.py), and says how it went. Steam must be
+//       closed. The setup window's Add to Steam button does the same.
 //   NSD3Recomp.exe [--data=<folder>] [arguments for the game]
 //       before the game is built, and not under RecompLauncher: the setup window; the same,
 //       after a message, when an older release built it (built.txt), as a new release must
@@ -58,6 +63,8 @@
 
 static wchar_t g_here[LONG_PATH];     // this program's folder
 static wchar_t g_data[LONG_PATH];
+static wchar_t g_baseData[LONG_PATH];  // g_data before GameFolder picks a game's folder in it
+static int SteamShortcut(int argc, wchar_t ** argv);
 
 static void Message(const wchar_t * text)
 {
@@ -326,6 +333,7 @@ enum
 {
     IDC_PS4 = 100, IDC_SWITCH, IDC_GAME_LABEL, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE_LABEL,
     IDC_UPDATE, IDC_UPDATE_BROWSE, IDC_STATUS, IDC_STEP, IDC_BAR, IDC_LOG, IDC_GO, IDC_CLOSE, IDC_UPDATE_ZAR,
+    IDC_STEAM,
     IDC_VOICES_LABEL, IDC_VOICE, /* IDC_VOICE + i: kVoices[i]'s box */
 };
 // What a file button picks (Browse): a folder, a Switch .nup, or a PS4 game or update kept as a
@@ -1499,12 +1507,17 @@ static void Build(void)
     Make(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 16, 356 + BELOW, WIDTH - 32, 20, IDC_STEP);
     Make(PROGRESS_CLASSW, L"", 0, 16, 378 + BELOW, WIDTH - 32, 18, IDC_BAR);
     Make(L"BUTTON", L"Open log", BS_PUSHBUTTON | WS_TABSTOP, 16, HEIGHT - 42, 100, 28, IDC_LOG);
+    Make(L"BUTTON", L"Add to Steam", BS_PUSHBUTTON | WS_TABSTOP, 124, HEIGHT - 42, 120, 28, IDC_STEAM);
     Make(L"BUTTON", L"Set up", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 208, HEIGHT - 42, 100, 28, IDC_GO);
     Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 100, HEIGHT - 42, 100, 28, IDC_CLOSE);
     SendMessageW(Item(IDC_BAR), PBM_SETRANGE32, 0, 1000);
     ShowWindow(Item(IDC_BAR), SW_HIDE);
     ShowWindow(Item(IDC_STEP), SW_HIDE);
     ShowWindow(Item(IDC_LOG), SW_HIDE);
+    // Once there is a game to start.
+    wchar_t built[LONG_PATH];
+    _snwprintf(built, LONG_PATH, L"%ls\\build\\d3.exe", g_data);
+    ShowWindow(Item(IDC_STEAM), GetFileAttributesW(built) != INVALID_FILE_ATTRIBUTES ? SW_SHOW : SW_HIDE);
 
     wchar_t kind[LONG_PATH] = L"", game[LONG_PATH] = L"", update[LONG_PATH] = L"";
     if (!LoadFolders(kind, game, update) && BuiltFolders(game, update))
@@ -1528,6 +1541,298 @@ static void Build(void)
     TickedVoices();
     ShowKind();
     Check(1);
+}
+
+// --- controllers ------------------------------------------------------------------------------
+//
+// The setup window, and the messages and file pickers it opens, work with a controller too, so
+// a player on the couch (or in Steam's Big Picture) needs no keyboard or mouse. Polled on a
+// timer; the buttons become the keys those windows already know:
+//   D-pad or left stick   up/left: the control before (Shift+Tab), down/right: the next one (Tab);
+//                         in a message or file picker: the arrow keys
+//   A (Cross)             press the button, pick the choice; on a folder's text box, its Browse...
+//                         In a message or file picker: Enter
+//   B (Circle)            Escape: closes a message or picker, or asks to close the window
+//   Start (Options, +)    Enter: the window's main button (Set up, Stop, Play)
+//   LB / RB               Shift+Tab / Tab, to reach a picker's buttons
+//   Y (Triangle)          in a file picker: the folder above (Alt+Up)
+// XInput controllers (Xbox and the many pads that act as one) are read through xinput1_4.dll or
+// xinput9_1_0.dll; when none is connected, other controllers through winmm's joystick API, with
+// the PlayStation's and Switch's button orders. Both DLLs are loaded when the window opens, so a
+// PC without them just has no controller support.
+
+#define PAD_TIMER 1
+#define PAD_UP 0x0001
+#define PAD_DOWN 0x0002
+#define PAD_LEFT 0x0004
+#define PAD_RIGHT 0x0008
+#define PAD_START 0x0010
+#define PAD_BACK 0x0020
+#define PAD_LB 0x0100
+#define PAD_RB 0x0200
+#define PAD_A 0x1000
+#define PAD_B 0x2000
+#define PAD_X 0x4000
+#define PAD_Y 0x8000
+
+typedef struct
+{
+    DWORD packet;
+    WORD buttons;
+    BYTE leftTrigger, rightTrigger;
+    SHORT lx, ly, rx, ry;
+} PadXState;
+typedef DWORD(WINAPI * XInputGetStateFn)(DWORD, PadXState *);
+
+typedef struct
+{
+    DWORD size, flags, x, y, z, r, u, v, buttons, buttonNumber, pov, reserved1, reserved2;
+} PadJoyInfo;   // JOYINFOEX
+typedef UINT(WINAPI * JoyGetNumDevsFn)(void);
+typedef UINT(WINAPI * JoyGetPosExFn)(UINT, PadJoyInfo *);
+typedef UINT(WINAPI * JoyGetDevCapsFn)(UINT_PTR, void *, UINT);
+
+static XInputGetStateFn g_xinput;
+static JoyGetNumDevsFn g_joyCount;
+static JoyGetPosExFn g_joyPos;
+static JoyGetDevCapsFn g_joyCaps;
+static WORD g_padHeld;          // the buttons down at the last poll
+static DWORD g_padRepeatAt;     // when a held direction moves again
+static int g_padJoyVendor[16];  // each winmm joystick's maker (0: not looked at yet, -1: unknown)
+
+static void PadLoad(void)
+{
+    HMODULE x = LoadLibraryW(L"xinput1_4.dll");
+    if (!x)
+    {
+        x = LoadLibraryW(L"xinput9_1_0.dll");
+    }
+    if (x)
+    {
+        g_xinput = (XInputGetStateFn)(void (*)(void))GetProcAddress(x, "XInputGetState");
+    }
+    HMODULE w = LoadLibraryW(L"winmm.dll");
+    if (w)
+    {
+        g_joyCount = (JoyGetNumDevsFn)(void (*)(void))GetProcAddress(w, "joyGetNumDevs");
+        g_joyPos = (JoyGetPosExFn)(void (*)(void))GetProcAddress(w, "joyGetPosEx");
+        g_joyCaps = (JoyGetDevCapsFn)(void (*)(void))GetProcAddress(w, "joyGetDevCapsW");
+    }
+}
+
+static WORD PadStick(int x, int y, int dead)
+{
+    WORD b = 0;
+    if (x < -dead) b |= PAD_LEFT;
+    if (x > dead) b |= PAD_RIGHT;
+    if (y < -dead) b |= PAD_DOWN;
+    if (y > dead) b |= PAD_UP;
+    return b;
+}
+
+// Every connected controller's buttons together, in XInput's bits.
+static WORD PadRead(void)
+{
+    WORD all = 0;
+    int xinput = 0;
+    for (DWORD i = 0; g_xinput && i < 4; i++)
+    {
+        PadXState s;
+        if (g_xinput(i, &s) == ERROR_SUCCESS)
+        {
+            xinput = 1;
+            all |= s.buttons | PadStick(s.lx, s.ly, 16000);
+        }
+    }
+    // An XInput controller shows up in winmm too: read winmm only when there is none.
+    if (xinput || !g_joyCount || !g_joyPos)
+    {
+        return all;
+    }
+    UINT count = g_joyCount();
+    for (UINT i = 0; i < count && i < 16; i++)
+    {
+        PadJoyInfo j;
+        ZeroMemory(&j, sizeof j);
+        j.size = sizeof j;
+        j.flags = 0xFF;   // JOY_RETURNALL
+        if (g_joyPos(i, &j) != 0)
+        {
+            g_padJoyVendor[i] = 0;
+            continue;
+        }
+        if (!g_padJoyVendor[i])
+        {
+            BYTE caps[1024];   // JOYCAPSW, of which only the maker (wMid, first) is read
+            g_padJoyVendor[i] = g_joyCaps && g_joyCaps(i, caps, 728) == 0 ? *(WORD *)caps : -1;
+        }
+        DWORD b = j.buttons;
+        WORD pad = PadStick((int)j.x - 32767, 32767 - (int)j.y, 16000);
+        if (j.pov != 0xFFFF && j.pov <= 36000)
+        {
+            DWORD p = j.pov;
+            if (p >= 31500 || p <= 4500) pad |= PAD_UP;
+            if (p >= 4500 && p <= 13500) pad |= PAD_RIGHT;
+            if (p >= 13500 && p <= 22500) pad |= PAD_DOWN;
+            if (p >= 22500 && p <= 31500) pad |= PAD_LEFT;
+        }
+        if (g_padJoyVendor[i] == 0x054C)
+        {
+            // PlayStation: Square, Cross, Circle, Triangle, L1, R1, L2, R2, Share, Options.
+            if (b & 0x002) pad |= PAD_A;
+            if (b & 0x004) pad |= PAD_B;
+            if (b & 0x001) pad |= PAD_X;
+            if (b & 0x008) pad |= PAD_Y;
+            if (b & 0x100) pad |= PAD_BACK;
+            if (b & 0x200) pad |= PAD_START;
+        }
+        else if (g_padJoyVendor[i] == 0x057E)
+        {
+            // Nintendo: B, A, Y, X, L, R, ZL, ZR, Minus, Plus. A (on the right) picks.
+            if (b & 0x002) pad |= PAD_A;
+            if (b & 0x001) pad |= PAD_B;
+            if (b & 0x008) pad |= PAD_X;
+            if (b & 0x004) pad |= PAD_Y;
+            if (b & 0x100) pad |= PAD_BACK;
+            if (b & 0x200) pad |= PAD_START;
+        }
+        else
+        {
+            // Most others: A, B, X, Y, LB, RB, Back, Start.
+            if (b & 0x001) pad |= PAD_A;
+            if (b & 0x002) pad |= PAD_B;
+            if (b & 0x004) pad |= PAD_X;
+            if (b & 0x008) pad |= PAD_Y;
+            if (b & 0x040) pad |= PAD_BACK;
+            if (b & 0x080) pad |= PAD_START;
+        }
+        if (b & 0x010) pad |= PAD_LB;
+        if (b & 0x020) pad |= PAD_RB;
+        all |= pad;
+    }
+    return all;
+}
+
+static void PadKeys(const WORD * keys, int count)
+{
+    INPUT in[8];
+    int n = 0;
+    for (int i = 0; i < count && n < 8; i++)
+    {
+        ZeroMemory(&in[n], sizeof in[n]);
+        in[n].type = INPUT_KEYBOARD;
+        in[n].ki.wVk = keys[i];
+        n++;
+    }
+    for (int i = count - 1; i >= 0 && n < 8; i--)
+    {
+        ZeroMemory(&in[n], sizeof in[n]);
+        in[n].type = INPUT_KEYBOARD;
+        in[n].ki.wVk = keys[i];
+        in[n].ki.dwFlags = KEYEVENTF_KEYUP;
+        n++;
+    }
+    SendInput(n, in, sizeof in[0]);
+}
+
+static void PadKey(WORD key)
+{
+    PadKeys(&key, 1);
+}
+
+static void PadPoll(void)
+{
+    // Only while one of this program's windows is in front: the setup window, a message it
+    // shows, or a file picker. Not while the player is in another program.
+    HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!front || (GetWindowThreadProcessId(front, &pid), pid != GetCurrentProcessId()))
+    {
+        g_padHeld = PadRead();   // buttons already down when coming back do nothing
+        return;
+    }
+    WORD now = PadRead(), pressed = now & ~g_padHeld;
+    WORD dirs = now & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
+    DWORD tick = GetTickCount();
+    if (dirs && !(pressed & dirs) && (LONG)(tick - g_padRepeatAt) >= 0)
+    {
+        pressed |= dirs;   // held: again every so often
+        g_padRepeatAt = tick + 120;
+    }
+    else if (pressed & dirs)
+    {
+        g_padRepeatAt = tick + 400;
+    }
+    g_padHeld = now;
+    if (!pressed)
+    {
+        return;
+    }
+    int mine = front == g_win;
+    static const WORD backTab[] = {VK_SHIFT, VK_TAB}, parent[] = {VK_MENU, VK_UP};
+    if (pressed & (PAD_UP | PAD_LEFT))
+    {
+        if (mine)
+        {
+            PadKeys(backTab, 2);
+        }
+        else
+        {
+            PadKey(pressed & PAD_UP ? VK_UP : VK_LEFT);
+        }
+    }
+    if (pressed & (PAD_DOWN | PAD_RIGHT))
+    {
+        PadKey(!mine ? (pressed & PAD_DOWN ? VK_DOWN : VK_RIGHT) : VK_TAB);
+    }
+    if (pressed & PAD_LB)
+    {
+        PadKeys(backTab, 2);
+    }
+    if (pressed & PAD_RB)
+    {
+        PadKey(VK_TAB);
+    }
+    if (pressed & PAD_A)
+    {
+        if (!mine)
+        {
+            PadKey(VK_RETURN);
+        }
+        else
+        {
+            int id = GetDlgCtrlID(GetFocus());
+            if (id == IDC_GAME || id == IDC_UPDATE)
+            {
+                // A text box: its Browse... (typing a path needs a keyboard anyway).
+                PostMessageW(g_win, WM_COMMAND, MAKEWPARAM(id == IDC_GAME ? IDC_GAME_BROWSE : IDC_UPDATE_BROWSE,
+                                                           BN_CLICKED), 0);
+            }
+            else if (id != IDC_STATUS)
+            {
+                PadKey(VK_SPACE);   // presses the focused button or picks the choice
+            }
+        }
+    }
+    if (pressed & PAD_B)
+    {
+        PadKey(VK_ESCAPE);
+    }
+    if (pressed & PAD_START)
+    {
+        if (mine)
+        {
+            PostMessageW(g_win, WM_COMMAND, MAKEWPARAM(IDC_GO, BN_CLICKED), 0);
+        }
+        else
+        {
+            PadKey(VK_RETURN);
+        }
+    }
+    if ((pressed & PAD_Y) && !mine)
+    {
+        PadKeys(parent, 2);
+    }
 }
 
 static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
@@ -1576,6 +1881,10 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             wchar_t quoted[LONG_PATH + 2];
             _snwprintf(quoted, LONG_PATH + 2, L"\"%ls\"", g_log);
             ShellExecuteW(hwnd, L"open", L"notepad.exe", quoted, NULL, SW_SHOWNORMAL);
+        }
+        else if (id == IDC_STEAM)
+        {
+            SteamShortcut(0, NULL);
         }
         else if (id == IDC_GO || id == IDOK)
         {
@@ -1647,6 +1956,7 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             SetWindowTextW(Item(IDC_STEP), L"Ready to play");
             Status(L"The game is built. Press Play to start it. From now on, double-click NSD3Recomp.exe to play.");
             SetWindowTextW(Item(IDC_GO), L"Play");
+            ShowWindow(Item(IDC_STEAM), SW_SHOW);
             EnableWindow(Item(IDC_GO), TRUE);
             SetFocus(Item(IDC_GO));
         }
@@ -1668,6 +1978,12 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         free(r);
         return 0;
     }
+    case WM_TIMER:
+        if (wParam == PAD_TIMER)
+        {
+            PadPoll();
+        }
+        return 0;
     case WM_CLOSE:
         if (g_state == RUNNING && !AskStop())
         {
@@ -1749,6 +2065,8 @@ static int SetupWindow(void)
         return 0;
     }
     Build();
+    PadLoad();
+    SetTimer(g_win, PAD_TIMER, 33, NULL);
     ShowWindow(g_win, SW_SHOWNORMAL);
     SetForegroundWindow(g_win);
     MSG msg;
@@ -1821,6 +2139,73 @@ static void CrashReport(const wchar_t * log, DWORD code)
     SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
     SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
     Run(python, line, g_here, NULL, NULL);
+}
+
+// Adds this program to Steam (tools/steam_shortcut.py), passing on the --portrait= and such
+// options it was given, and shows what the tool said. Its output is kept in
+// <data>\logs\steam-shortcut.log.
+static int SteamShortcut(int argc, wchar_t ** argv)
+{
+    static wchar_t python[LONG_PATH], script[LONG_PATH], arg[LONG_PATH + 32], log[LONG_PATH], line[32768];
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\steam_shortcut.py", g_here);
+    if (GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(script) == INVALID_FILE_ATTRIBUTES)
+    {
+        Message(L"This release's Python or tools are missing: download the release again and extract the whole zip.");
+        return 1;
+    }
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, script);
+    _snwprintf(arg, LONG_PATH + 32, L"--data=%ls", g_baseData);
+    AppendArg(line, 32768, arg);
+    GetModuleFileNameW(NULL, arg, LONG_PATH);
+    {
+        static wchar_t exe[LONG_PATH + 8];
+        _snwprintf(exe, LONG_PATH + 8, L"--exe=%ls", arg);
+        AppendArg(line, 32768, exe);
+    }
+    static const wchar_t * const passed[] = {L"--portrait=", L"--wide=", L"--hero=", L"--logo=", L"--icon=",
+                                             L"--launch-options=", L"--steam=", L"--user=", L"--name="};
+    for (int i = 1; i < argc; i++)
+    {
+        for (size_t k = 0; k < sizeof passed / sizeof passed[0]; k++)
+        {
+            if (StartsWith(argv[i], passed[k]))
+            {
+                AppendArg(line, 32768, argv[i]);
+            }
+        }
+    }
+    _snwprintf(log, LONG_PATH, L"%ls\\logs", g_baseData);
+    CreateDirectoryW(g_baseData, NULL);
+    CreateDirectoryW(log, NULL);
+    _snwprintf(log, LONG_PATH, L"%ls\\logs\\steam-shortcut.log", g_baseData);
+    SECURITY_ATTRIBUTES sa = {sizeof sa, NULL, TRUE};
+    HANDLE out = CreateFileW(log, GENERIC_WRITE, FILE_SHARE_READ, &sa, CREATE_ALWAYS, 0, NULL);
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    HCURSOR cursor = SetCursor(LoadCursorW(NULL, (LPCWSTR)IDC_WAIT));
+    DWORD code = Run(python, line, g_here, out == INVALID_HANDLE_VALUE ? NULL : out,
+                     out == INVALID_HANDLE_VALUE ? NULL : out);
+    SetCursor(cursor);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        CloseHandle(out);
+    }
+    char * said = ReadSmall(log);
+    wchar_t * text = said ? FromUtf8(said, (int)strlen(said)) : NULL;
+    free(said);
+    if (g_notStarted || !text || !*text)
+    {
+        Message(L"Adding the game to Steam did not work: Python could not be started.");
+    }
+    else
+    {
+        MessageBoxW(g_win, text, L"Diablo III (NSD3Recomp)", MB_OK | (code == 0 ? MB_ICONINFORMATION : MB_ICONWARNING));
+    }
+    free(text);
+    return (int)code;
 }
 
 static int Play(int argc, wchar_t ** argv)
@@ -2016,7 +2401,7 @@ int wmain(int argc, wchar_t ** argv)
     {
         *slash = 0;
     }
-    int prepare = 0, setup = 0;
+    int prepare = 0, setup = 0, steam = 0;
     g_data[0] = 0;
     for (int i = 1; i < argc; i++)
     {
@@ -2027,6 +2412,10 @@ int wmain(int argc, wchar_t ** argv)
         else if (wcscmp(argv[i], L"--setup") == 0)
         {
             setup = 1;
+        }
+        else if (wcscmp(argv[i], L"--steam-shortcut") == 0)
+        {
+            steam = 1;
         }
         else if (StartsWith(argv[i], L"--data="))
         {
@@ -2040,6 +2429,11 @@ int wmain(int argc, wchar_t ** argv)
     if (prepare)
     {
         return Prepare(argc, argv);
+    }
+    wcscpy(g_baseData, g_data);
+    if (steam)
+    {
+        return SteamShortcut(argc, argv);
     }
     GameFolder();
     if (setup && !(SetupReady() && SetupWindow()))

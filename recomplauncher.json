@@ -234,6 +234,14 @@
         { "label": "On", "set": { "voices_ruRU": "1" } }
       ],
       "defaults": { "voices_ruRU": "0" }
+    },
+    {
+      "id": "discord", "label": "Discord presence", "group": "Other", "help": "Shows your hero and whether you play solo or in a party on your Discord profile, while Discord runs on this computer.",
+      "choices": [
+        { "label": "On", "set": { "discord": "1" } },
+        { "label": "Off", "set": { "discord": "0" } }
+      ],
+      "defaults": { "discord": "1" }
     }
   ],
   "saves": ["{data}/saves"],

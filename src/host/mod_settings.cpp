@@ -86,6 +86,13 @@ Pairs & Chosen()
     return *chosen;
 }
 #define g_chosen Chosen()
+// Values given on the command line (--set name=value, src/host/main.cpp): over the file's for
+// this run only, never written to mods.txt.
+Pairs & Overrides()
+{
+    static Pairs * overrides = HostNew<Pairs>();
+    return *overrides;
+}
 
 Str Path()
 {
@@ -143,7 +150,12 @@ void Publish()
     {
         t->values.emplace_back(kDefaults[i][0], kDefaults[i][1]);
     }
-    for (const auto & kv : g_chosen)
+    Pairs all = g_chosen;
+    for (const auto & kv : Overrides())
+    {
+        all.push_back(kv);
+    }
+    for (const auto & kv : all)
     {
         bool found = false;
         for (auto & existing : t->values)
@@ -496,6 +508,15 @@ extern "C" void d3_mod_set(const char * name, const char * value)
 #ifndef D3_DEDICATED_PROBE
     Current();
     std::lock_guard<std::mutex> lock(g_mutex);
+    // A value chosen in the game wins over one from the command line from now on.
+    for (auto it = Overrides().begin(); it != Overrides().end(); ++it)
+    {
+        if (it->first == name)
+        {
+            Overrides().erase(it);
+            break;
+        }
+    }
     bool found = false;
     for (auto it = g_chosen.begin(); it != g_chosen.end(); ++it)
     {
@@ -521,6 +542,37 @@ extern "C" void d3_mod_set(const char * name, const char * value)
     Publish();
     fprintf(stderr, "mods: %s set to \"%s\"\n", name, value);
 #endif
+}
+
+extern "C" void d3_mod_override(const char * name, const char * value)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    bool found = false;
+    for (auto & kv : Overrides())
+    {
+        if (kv.first == name)
+        {
+            kv.second = value;
+            found = true;
+        }
+    }
+    if (!found)
+    {
+        Overrides().emplace_back(name, value);
+    }
+    fprintf(stderr, "mods: %s %s (from the command line, for this run only)\n", name, value);
+    // Usually before anything has read a setting. If something has, the start's values are
+    // made again too: the game itself has not started yet, so settings read at the start
+    // (render size, frame cap) still follow the command line.
+    if (g_table.load())
+    {
+        const bool atStart = g_table.load() == g_start;
+        Publish();
+        if (atStart)
+        {
+            g_start = g_table.load();
+        }
+    }
 }
 
 extern "C" void d3_mod_set_item(const char * name, const char * item, int on)
