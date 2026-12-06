@@ -46,6 +46,9 @@ unsigned d3_mod_generation(void);
 void d3_mods_started_ok(void);
 void d3_mods_clean_exit(void);
 int d3_mods_reverted(void);
+// Rotating seasons (setting season_rotate): 1 with the season this start is in and the whole
+// days until the next begins (at 00:00 UTC), or 0 when the rotation is off.
+int d3_season_rotation(int * season, int * days_left);
 // Opens the Mods menu for a controller (src/mods/designer_menu.inc), as F8 does.
 void d3_mod_open_menu(int controller);
 // 1 when the Mods menu can open: the game's screens are loaded (in a game).

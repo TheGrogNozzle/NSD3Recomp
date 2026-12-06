@@ -10,6 +10,7 @@
 // from it, under g_mutex, would wait on g_mutex forever. Everything is on the host's heap.
 #include "../compat/d3_mod_settings.h"
 #include "../compat/d3_host_malloc.h"
+#include "season_rotation.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -335,6 +336,89 @@ void SafeStart()
     WriteAll(marker, "This start of the game has not got to the title screen yet (mods.txt's safe start).\n");
 }
 
+// ---- rotating seasons ----
+// With season_rotate set to a number of days, each start works out which season it is
+// (season_rotation.h) and, when a new one has begun, sets season to it before anything reads
+// the settings, so the game starts in the new season. season_started keeps "<season>:<day>",
+// the season the rotation last set and the UTC day it began; a season chosen by hand since
+// has no recorded start and is counted from the day it was chosen.
+int g_rotationSeason;  // the season rotation chose at this start (0: rotation off)
+long g_rotationEnds;   // the UTC day its successor starts
+
+Pair * FindChosen(const char * name)
+{
+    for (auto & kv : g_chosen)
+    {
+        if (kv.first == name)
+        {
+            return &kv;
+        }
+    }
+    return nullptr;
+}
+
+const char * ChosenOrDefault(const char * name)
+{
+    if (const Pair * kv = FindChosen(name))
+    {
+        return kv->second.c_str();
+    }
+    for (int i = 0; kDefaults[i][0]; i++)
+    {
+        if (strcmp(kDefaults[i][0], name) == 0)
+        {
+            return kDefaults[i][1];
+        }
+    }
+    return "";
+}
+
+void SetChosen(const char * name, const Str & value)
+{
+    if (Pair * kv = FindChosen(name))
+    {
+        kv->second = value;
+    }
+    else
+    {
+        g_chosen.emplace_back(name, value);
+    }
+}
+
+// With g_mutex held, after the first ReadFile and before the table is published as the start's.
+// Returns true when it changed the settings.
+bool RotateSeason()
+{
+    const int days = atoi(ChosenOrDefault("season_rotate"));
+    if (days <= 0)
+    {
+        return false;
+    }
+    const long today = static_cast<long>(time(nullptr) / 86400);
+    D3SeasonRotation::State now{atoi(ChosenOrDefault("season")), -1};
+    int recordedSeason = 0;
+    long recordedDay = -1;
+    if (sscanf(ChosenOrDefault("season_started"), "%d:%ld", &recordedSeason, &recordedDay) == 2 &&
+        recordedSeason == now.nSeason)
+    {
+        now.nStarted = recordedDay;
+    }
+    const D3SeasonRotation::State next = D3SeasonRotation::Rotate(days, today, now);
+    g_rotationSeason = next.nSeason;
+    g_rotationEnds = next.nStarted + days;
+    char started[48];
+    snprintf(started, sizeof started, "%d:%ld", next.nSeason, next.nStarted);
+    const bool changed = next.nSeason != now.nSeason || strcmp(ChosenOrDefault("season_started"), started) != 0;
+    if (next.nSeason != now.nSeason)
+    {
+        fprintf(stderr, "mods: season %d ended; season %d began (season_rotate %d days)\n", now.nSeason, next.nSeason, days);
+        SetChosen("season", std::to_string(next.nSeason).c_str());
+    }
+    SetChosen("season_started", started);
+    fprintf(stderr, "mods: season %d, %ld day(s) left in it\n", next.nSeason, g_rotationEnds - today);
+    return changed;
+}
+
 const Table & Current()
 {
     const Table * t = g_table.load();
@@ -358,6 +442,13 @@ const Table & Current()
         {
             SafeStart();
             ReadFile();
+            if (RotateSeason())
+            {
+                WriteFile();
+                ReadAll(Path(), *g_startText);  // kept as the last good settings once started
+                g_start = nullptr;  // the start's table is the one with the new season
+                Publish();
+            }
             for (const auto & kv : g_table.load()->values)
             {
                 if (!kv.second.empty())
@@ -587,6 +678,19 @@ extern "C" void d3_mods_clean_exit(void)
         remove(Sibling("mods-starting.txt").c_str());
     }
 #endif
+}
+
+extern "C" int d3_season_rotation(int * season, int * days_left)
+{
+    Current();
+    if (!g_rotationSeason)
+    {
+        return 0;
+    }
+    *season = g_rotationSeason;
+    const long left = g_rotationEnds - static_cast<long>(time(nullptr) / 86400);
+    *days_left = left > 0 ? static_cast<int>(left) : 0;
+    return 1;
 }
 
 extern "C" int d3_mods_reverted(void)

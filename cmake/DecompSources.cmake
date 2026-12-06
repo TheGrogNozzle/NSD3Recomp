@@ -729,6 +729,13 @@ set(D3_MOD_SEASON "" CACHE STRING "Mod: make this season number active offline (
 if(D3_MOD_SEASON AND NOT D3_MOD_SEASON MATCHES "^[0-9]+$")
     message(FATAL_ERROR "D3_MOD_SEASON must be a season number")
 endif()
+# D3_MOD_SEASON_ROTATE=<days> (setting season_rotate: 15, 30, 60 or 90) starts a new season
+# by itself every so many days, at a start of the game: src/host/mod_settings.cpp moves the
+# season setting on before the game reads it (the calendar is in src/host/season_rotation.h).
+set(D3_MOD_SEASON_ROTATE "" CACHE STRING "Mod: start a new offline season every this many days (empty: off)")
+if(D3_MOD_SEASON_ROTATE AND NOT D3_MOD_SEASON_ROTATE MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "D3_MOD_SEASON_ROTATE must be a number of days")
+endif()
 set(_season "d3_mod_start_int(\"season\", 0)")
 d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
     --replace "DEFAULT_SEASON_NUM = 1$<SEMICOLON>" "DEFAULT_SEASON_NUM = ${_season} > 0 ? ${_season} : 1$<SEMICOLON>"
