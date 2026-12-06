@@ -729,6 +729,13 @@ set(D3_MOD_SEASON "" CACHE STRING "Mod: make this season number active offline (
 if(D3_MOD_SEASON AND NOT D3_MOD_SEASON MATCHES "^[0-9]+$")
     message(FATAL_ERROR "D3_MOD_SEASON must be a season number")
 endif()
+# D3_MOD_SEASON_ROTATE=<days> (setting season_rotate: 15, 30, 60 or 90) starts a new season
+# by itself every so many days, at a start of the game: src/host/mod_settings.cpp moves the
+# season setting on before the game reads it (the calendar is in src/host/season_rotation.h).
+set(D3_MOD_SEASON_ROTATE "" CACHE STRING "Mod: start a new offline season every this many days (empty: off)")
+if(D3_MOD_SEASON_ROTATE AND NOT D3_MOD_SEASON_ROTATE MATCHES "^[0-9]+$")
+    message(FATAL_ERROR "D3_MOD_SEASON_ROTATE must be a number of days")
+endif()
 set(_season "d3_mod_start_int(\"season\", 0)")
 d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
     --replace "DEFAULT_SEASON_NUM = 1$<SEMICOLON>" "DEFAULT_SEASON_NUM = ${_season} > 0 ? ${_season} : 1$<SEMICOLON>"
@@ -736,6 +743,24 @@ d3_patch_source("X/Common/OnlineService/OnlineService.cpp"
 d3_patch_source("X/Client/Console/LobbyService.cpp"
     --replace "blz::atomic_bool sbSeasonsInitialized(false)$<SEMICOLON>" "blz::atomic_bool sbSeasonsInitialized(${_season} > 0)$<SEMICOLON>"
     --replace "::execute>(pfnCallback, FALSE))$<SEMICOLON>" "::execute>(pfnCallback, ${_season} > 0 ? TRUE : FALSE))$<SEMICOLON>")
+# A season's end leaves its stash items in the Mailbox's Season Cache tab, which offline could
+# not be opened: the Mailbox starts on its mail tab, and that tab's "sign in" box closes the
+# Mailbox. Offline, outside a seasonal game, it opens on the Season Cache (src/mods/season_cache.cpp).
+d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
+    "                Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, 0, ptHeader->nControllerIndex, FALSE);"
+    "                int D3ModMailboxScreen(int, int);
+                const BOOL bD3ModSeasonal = (sgtAppGlobals.dwGameCreateParamFlags & (1 << GAMECREATEPARAM_SEASON)) != 0;
+                const int nD3ModScreen = D3ModMailboxScreen(ptHeader->nControllerIndex, bD3ModSeasonal);
+                if (nD3ModScreen == 1)
+                    Console::Screens::EnableScreen(Console::Screens::MAIL_SCREEN_SET, 1, TRUE);
+                Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, nD3ModScreen, ptHeader->nControllerIndex, FALSE);")
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    "    UIMail::Console::OpenForController( nControllerOpening );"
+    "    extern int gnD3ModMailboxScreen;
+    if (gnD3ModMailboxScreen == 0)
+        UIMail::Console::OpenForController( nControllerOpening );
+    gnD3ModMailboxScreen = 0;")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/season_cache.cpp")
 # Starting a seasonal game warns that players not signed in online miss the leaderboards;
 # offline there are none, so the check is skipped.
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"

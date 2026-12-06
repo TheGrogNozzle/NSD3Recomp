@@ -212,6 +212,21 @@ the stash. Choose mods in the game.
   these). Seasonal heroes belong to the season they were made in, so changing the number
   turns them into normal heroes, as when a season ended online. Leaderboards and the
   other online parts of seasons stay unavailable. Turn it off with `-DD3_MOD_SEASON=`.
+- `-DD3_MOD_SEASON_ROTATE=30` (Options > Mods: World and events > New season every): a
+  new season starts by itself every 15, 30, 60 or 90 days, at the first start of the game on
+  or after its day. The game then rolls the ended season's heroes, stash and Paragon levels
+  into the normal ones, as at the end of a season online, and the next theme comes on with
+  `-DD3_MOD_THEME=Season`. The game only moves a save into a season with a higher number, so
+  after 37 the numbers go on (38, 39 and so on) and an ended season never comes back; the
+  themes go round again from 38 (38 has 14's, 39 has 15's), and the Season Journey follows
+  the game's own 12-season cycle. Everyone on the same length is on the same season on the
+  same day: the calendar started on 1 December 2026 at 00:00 UTC with season 38, so friends
+  playing seasonal heroes together online stay in step (seasonal heroes can only join a
+  game of their own season). A save already past the calendar, after a switch to a longer
+  length for example, keeps counting from its own season until the calendar catches up.
+  The Season row shows the season the rotation is on, and the rows' descriptions say how
+  many days are left in it. Turning the rotation off keeps that season. `mods.txt` keeps
+  the season's start as `season_started = <season>:<day>`.
 - `-DD3_MOD_THEME=Season`: turn on a season theme. In 2.7.7 the themes are
   "community buffs" that Blizzard's servers switched on for a season, so offline none
   start. `Season` takes the theme of the season `D3_MOD_SEASON` makes active, from a table

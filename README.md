@@ -118,6 +118,8 @@ resize in a layout editor.
 **Seasons and events, offline**
 - Any season's Season Journey and seasonal heroes, with that season's theme (switchable while
   you play).
+- Seasons that rotate by themselves every 15, 30, 60 or 90 days, on one calendar for
+  everyone, so friends' seasonal heroes stay in step online.
 - Challenge Rifts, from challenge files you saved yourself.
 - Events the servers used to run: the Darkening of Tristram, the cow level, double blood
   shards and rift keystones.

@@ -298,6 +298,17 @@
     "follows": "D3_MOD_SEASON"
   },
   {
+    "id": "D3_MOD_SEASON_ROTATE",
+    "title": "Rotating seasons",
+    "group": "Seasons and events",
+    "description": "Start a new season by itself every 15, 30, 60 or 90 days, as Blizzard's servers once did, with the Seasons mod. When one ends, its seasonal heroes, stash and Paragon levels move to the normal ones, as at the end of a season online, and the next season begins with the next theme. After season 37 the numbers go on (38, 39 and so on) so a season never comes back: the game only moves a save into a season with a higher number. The themes go round again from season 38, and the Season Journey's from the game's own 12-season cycle. Everyone on the same rotation length has the same season on the same day (the calendar started on 1 December 2026, at midnight UTC), so friends playing seasonal heroes together online stay in step. The new season starts at the first start of the game on or after its day.",
+    "type": "choice",
+    "default": "30",
+    "pattern": "^[0-9]{1,4}$",
+    "choices": ["15", "30", "60", "90"],
+    "labels": ["Every 15 days", "Every 30 days", "Every 60 days", "Every 90 days"]
+  },
+  {
     "id": "D3_MOD_CHALLENGE",
     "title": "Challenge Rifts",
     "group": "Seasons and events",

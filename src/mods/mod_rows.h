@@ -294,6 +294,8 @@ static const char * const kD3ModGameplayRows[][3] = {
 static const char * const kD3ModWorldRows[][3] = {
     {"Season", "set* season 0=off|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37",
      "This season offline: Season Journey and seasonal heroes."},
+    {"New season every", "set* season_rotate 0=off|15=15 days|30=30 days|60=60 days|90=90 days",
+     "A new season starts by itself, with the next theme."},
     {"World boss", "item events WorldBoss",
      "Now and then a rift guardian waits nearby, marked on the minimap."},
     {"World boss every", "set world_boss_minutes 10=10 minutes|15=15 minutes|30=30 minutes|5=5 minutes",
