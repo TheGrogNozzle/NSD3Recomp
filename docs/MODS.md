@@ -256,7 +256,7 @@ the stash. Choose mods in the game.
   unavailable. Challenge Rifts open once a hero on the account has cleared a solo
   Greater Rift; the `rifts 70` cheat below does that. `src/mods/challenge.cpp`; turn it
   off with `-DD3_MOD_CHALLENGE=`.
-- `-DD3_MOD_QOL=InstantPortal,InstantIdentify,InstantCraft,NoAutosaveNotice`: quality-of-life changes for
+- `-DD3_MOD_QOL=InstantPortal,InstantIdentify,InstantCraft,QuietStart,NoAutosaveNotice`: quality-of-life changes for
   offline play, comma-separated:
   - `InstantPortal`: Town Portal skips its 3-second channel.
   - `InstantIdentify`: identifying an item, and reading the Book of Cain, take no time.
@@ -276,6 +276,13 @@ the stash. Choose mods in the game.
   - `NoAchievementPopups`: the banner the game shows for each achievement earned is not
     shown, so a new game or world starts without a row of them. Achievements are still
     earned and their rewards given.
+  - `QuietStart` (on by default): when a hero joins a game, the game catches up on the
+    achievements the account already qualifies for (the bonus items, cosmetics and the
+    like). On a new save that is a dozen or more at once, and a banner for each fills
+    the first minute of play (issue #76). With this on, achievements awarded in a
+    player's first 60 seconds in a game show no banner; they are still earned and
+    their rewards given. Achievements earned after that show their banner as usual.
+    Every award is logged (`achievement: ...` in `d3.log`).
   - `NoAutosaveNotice`: the start-up screen about autosaving is skipped; the title
     screen comes up as soon as the game's first loading is done, about a second in.
   - `NoTargetBar`: the bar at the top of the screen with the targeted enemy's name,

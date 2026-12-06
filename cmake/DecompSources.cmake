@@ -1600,6 +1600,9 @@ d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
 #   NoAchievementPopups  achievements are still earned (and their rewards given), but the
 #                  banner the game shows for each is not, so a new game or world starts
 #                  without a row of them;
+#   QuietStart     the achievements a player's first moments in a game catch up on (bonus
+#                  items, cosmetics and the like, a dozen or more on a new save) show no
+#                  banner; achievements earned later still do (issue #76);
 #   NoAutosaveNotice  the start-up notice about autosaving is not shown; the game goes on
 #                  as soon as the loading it covered is done, instead of after 10 seconds.
 #   NoTargetBar    the bar at the top of the screen with the targeted enemy's name, health
@@ -1612,17 +1615,17 @@ d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
 #   MysticStoryOrder  in the story (not adventure mode) the Mystic stays away until Act V,
 #                  where she joins after her rescue, as before 2.x made her account-wide
 #                  and put her in every act's town from Act I.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
 string(REPLACE "," ";" _options "${D3_MOD_QOL}")
 foreach(_option IN LISTS _options)
-    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)$")
-        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder)")
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder)")
     endif()
 endforeach()
 set(_ui "X/Client/UserInterface/Console")
 set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 # Each tweak's test, as patched-in C++.
-foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups NoAutosaveNotice NoTargetBar NoHUD CoopEffects MysticStoryOrder)
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD CoopEffects MysticStoryOrder)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
 # InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
@@ -1675,11 +1678,16 @@ d3_patch_source("X/Common/Items.cpp"
               "static BOOL sD3ModGemHasEffect(GBID gbidGem, GBHandle hgbInto) { GBHandleList lstEffects(GBGetHandlePool())$<SEMICOLON> GBEnumerate(GB_SOCKETED_EFFECTS, lstEffects)$<SEMICOLON> BOOL bFound = FALSE$<SEMICOLON> POS pos = lstEffects.GetHeadPosition()$<SEMICOLON> while (pos && !bFound) { const GBHandle & hGB = lstEffects.GetNext(pos)$<SEMICOLON> const GameBalanceDefinition * pdefGB$<SEMICOLON> SocketedEffectsTableEntry * ptEffectDef = (SocketedEffectsTableEntry *)GBLockR(hGB, pdefGB, TRUE)$<SEMICOLON> bFound = ptEffectDef->gbidItemBeingSocketed == gbidGem && (ptEffectDef->gbidItemTypeSocketedInto == StringToGBID(\"All\") || ItemIsOfType(hgbInto, ptEffectDef->gbidItemTypeSocketedInto))$<SEMICOLON> GBUnlockR(pdefGB)$<SEMICOLON> } return bFound$<SEMICOLON> } static BOOL sD3ModRemoveSocketed(ActorCommonData &, const ActorCommonData &)$<SEMICOLON> BOOL ItemRemoveSocketedItemAttributes(ActorCommonData & a, const ActorCommonData & b) { if (ItemIsGem(a.hGB.gbid) && !ItemIsJewel(a.hGB.gbid) && !sD3ModGemHasEffect(a.hGB.gbid, b.hGB)) { return TRUE$<SEMICOLON> } return sD3ModRemoveSocketed(a, b)$<SEMICOLON> } static BOOL sD3ModRemoveSocketed(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
     --replace "BOOL ItemAddSocketedItemAttributes(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)"
               "static BOOL sD3ModAddSocketed(ActorCommonData &, const ActorCommonData &)$<SEMICOLON> BOOL ItemAddSocketedItemAttributes(ActorCommonData & a, const ActorCommonData & b) { if (ItemIsGem(a.hGB.gbid) && !ItemIsJewel(a.hGB.gbid) && !sD3ModGemHasEffect(a.hGB.gbid, b.hGB)) { return TRUE$<SEMICOLON> } return sD3ModAddSocketed(a, b)$<SEMICOLON> } static BOOL sD3ModAddSocketed(ActorCommonData & tACDItemToSocket, const ActorCommonData & tACDItemSocketedInto)")
-# NoAchievementPopups: the client's handler for an awarded achievement: the banner (fanfare)
-# and its console unlock note are skipped; the profile award above it still happens.
+# NoAchievementPopups, QuietStart: the client's handler for an awarded achievement: the banner
+# (fanfare) and its console unlock note are skipped; the profile award above it still happens.
+# src/mods/quiet_start.cpp decides and logs each award; SMSG_NEW_PLAYER tells it when each
+# player joined, as QuietStart skips only the catch-up awarded in a player's first minute.
 d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
     --replace "                        if (!(ptDef->m_flags & 0x500))"
-              "                        if (!${_qol_NoAchievementPopups} && !(ptDef->m_flags & 0x500))")
+              "                        int D3ModAchievementBanner(int, unsigned long long, const char *)$<SEMICOLON>@D3_PATCH_NEWLINE@                        if (!(ptDef->m_flags & 0x500) && D3ModAchievementBanner(ptPlayer->nPlayerIndex, (unsigned long long)idAchievement, ptDef->m_pszNameKey))"
+    --replace "            CPlayerNewPlayer(*ptNewPlayerMsg, nControllerIndex)$<SEMICOLON>"
+              "            CPlayerNewPlayer(*ptNewPlayerMsg, nControllerIndex)$<SEMICOLON> { void D3ModAchievementsOnJoin(int)$<SEMICOLON> D3ModAchievementsOnJoin(ptNewPlayerMsg->nPlayerIndex)$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/quiet_start.cpp")
 # NoTargetBar: the console HUD's target bar (hp_bar_normal, _minion, _special and the rest),
 # which the game already hides while a menu is open; it is hidden the same way.
 d3_patch_source("X/Client/UserInterface/Interface/UIGame.cpp"

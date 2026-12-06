@@ -252,6 +252,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Walking over a legendary or set item picks it up, like gold."},
     {"No achievement banners", "item qol NoAchievementPopups",
      "Hides achievement banners. Achievements are still earned."},
+    {"Quiet start", "item qol QuietStart",
+     "No banners for the achievements a game's first minute catches up on. Later ones still show."},
     {"No autosave notice", "item qol NoAutosaveNotice",
      "Skips the start-up screen about autosaving."},
     {"No target health bar", "item qol NoTargetBar",
