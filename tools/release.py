@@ -794,6 +794,8 @@ def prepare(args):
     data.mkdir(parents=True, exist_ok=True)
     progress.stage(0.0, 0.01, "Checking your copy")
     game = args.game
+    if args.input == "game" and game:
+        undo_games_layout(data, "switch" if is_nup(game) or os.path.isdir(os.path.join(game, "exefs")) else "ps4")
     if is_nup(game):
         if args.update:
             wrong_input("update", "A .nup holds its update: make it with the 2.7.7 update in it and leave the "
@@ -998,6 +1000,24 @@ def move_old_layout(data):
             os.replace(data / name, target / name)
     if (target / "saves" / "mods.txt").is_file() and not (data / "mods.txt").exists():
         shutil.copy2(target / "saves" / "mods.txt", data / "mods.txt")
+
+
+def undo_games_layout(data, kind):
+    """v0.4.16's games list (taken back in v0.4.17: RecompLauncher showed one game asking for both
+    copies) put a copy's files in <data>/<kind>, with its saves, and the settings in <data>/mods.txt.
+    A data folder set up that way moves back to its top for the copy being set up, so its build,
+    converted files and saves are used again."""
+    folder = data / kind
+    if not (data / GAMES_DONE).exists() or not folder.is_dir() or (data / "build").exists():
+        return
+    say(f"Moving the {GAMES[kind]} game, with its saves, from {folder} back to {data}.")
+    for name in OLD_LAYOUT:
+        if (folder / name).exists() and not (data / name).exists():
+            os.replace(folder / name, data / name)
+    if (data / "mods.txt").is_file() and not (data / "saves" / "mods.txt").exists():
+        (data / "saves").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(data / "mods.txt", data / "saves" / "mods.txt")
+    (data / GAMES_DONE).unlink()
 
 
 def prepare_games(args):

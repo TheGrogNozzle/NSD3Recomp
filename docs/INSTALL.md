@@ -251,21 +251,15 @@ The game draws with Metal and carries SDL inside it, so nothing else needs insta
 ## With RecompLauncher
 
 [RecompLauncher](https://recomplauncher.com/game/nsd3recomp) installs and updates releases for
-you. It lists NSD3Recomp as two games, one for each kind of copy, installed and updated
-together:
+you. Install NSD3Recomp from it, then pick your copy:
 
-- **Diablo III: Eternal Collection (Switch copy)**: your extracted folder or your `.nup`, with
-  no update.
-- **Diablo III: Reaper of Souls – Ultimate Evil Edition (PS4 copy)**: your game folder (or its
-  `.zar`). Leave the update input empty if the update is already merged into the game or sits
-  beside it as `CUSA00242-patch` or `CUSA00242-UPDATE`; otherwise pick its update folder.
+- **PS4**: your game folder (or its `.zar`). Leave the update input empty if the update is
+  already merged into the game or sits beside it as `CUSA00242-patch` or `CUSA00242-UPDATE`;
+  otherwise pick its update folder.
+- **Switch** (release v0.4.3 or newer): your extracted folder or your `.nup`, with no update.
 
-Pick the one for your copy, press **Set Up**, then **Play**. With both copies, set up both: each
-is built into a folder of its own (`switch` and `ps4` in the launcher's data folder) with its
-own saves: the PS4 and Switch builds' saves differ, so heroes are not shared. The launcher's
-settings and the Mods pages' choices are one file, `mods.txt` in the data folder, used by both.
-A game set up before this layout is moved, with its saves, into its copy's folder by the next
-setup. The launcher keeps your saves when it updates to a new release.
+Press **Set Up**, then **Play**. It keeps the game's files in its own data folder instead of
+`recompdata`, and keeps your saves when it updates to a new release.
 
 ## Playing
 

@@ -6,7 +6,19 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.16
+## Latest release: v0.4.17
+
+Released on 2026-12-06. New since v0.4.16:
+
+- **RecompLauncher asks for one copy again**
+  ([#70](https://github.com/loremipsum1077/NSD3Recomp/pull/70)). v0.4.16 listed the Switch and
+  PS4 copies as two games, but RecompLauncher showed one game that asked for both copies, with
+  no way to go on with just one. It's back to one game that takes your PS4 or Switch copy, with
+  the PS4 update box. If v0.4.16's setup already ran, the next setup moves your game and its
+  saves back where they were. Two separate games come back once RecompLauncher supports them
+  for this game.
+
+## v0.4.16
 
 Released on 2026-12-06. New since v0.4.15:
 
@@ -258,7 +270,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.16 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.17 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
