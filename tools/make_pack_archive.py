@@ -30,6 +30,7 @@ no index record covers (replaced files, older indexes) are skipped; --compact re
 """
 import argparse
 import os
+import shutil
 import struct
 import sys
 import time
@@ -205,6 +206,11 @@ def compact_if_wasteful(writer, say=print):
     """Compacts when dead space passes 1 GB and a tenth of the archive."""
     dead = writer.dead()
     if dead > (1 << 30) and dead > writer.live // 10:
+        free = shutil.disk_usage(os.path.dirname(os.path.abspath(writer.path))).free
+        if free < writer.live + (1 << 30):
+            say(f"{writer.path} has {dead / 1e9:.1f} GB of replaced copies; taking them out needs "
+                f"{writer.live / 1e9:.0f} GB free for a moment, and the drive has {free / 1e9:.0f} GB: left as it is")
+            return
         say(f"compacting {writer.path}: {dead / 1e9:.1f} GB of replaced copies")
         writer.compact()
 
