@@ -6,7 +6,53 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.18
+## Latest release: v0.4.19
+
+Released on 2026-12-06. New since v0.4.18:
+
+- **Ultrawide and 16:10 screens**
+  ([#78](https://github.com/loremipsum1077/NSD3Recomp/pull/78)). Options > Video > **Render
+  size** now has 21:9 (2560x1080, 3440x1440), 32:9 (3840x1080, 5120x1440) and 16:10 (1920x1200,
+  the Steam Deck's shape, and 2560x1600) sizes. Wider screens see more to the sides instead of
+  black bars, and 16:10 sees more above and below. The title screen's backdrop shows a
+  thin seam at the sides.
+- **Upscaling, anti-aliasing and picture filters on Windows and Linux**
+  ([#81](https://github.com/loremipsum1077/NSD3Recomp/pull/81)). New rows in Options > Video:
+  **FSR 1 upscaling**, **Sharpening**, **MSAA** (2x or 4x) and **Ambient occlusion**, and the
+  Mac's picture filters (colour looks, vignette, fog, outlines and the rest) are now in Mods:
+  Looks here too. All are off unless you turn them on. **FXAA**, the game's own edge smoothing,
+  can be turned off on every system. Tested on an NVIDIA card only so far.
+- **Each controller keeps its own heroes in local co-op**
+  ([#80](https://github.com/loremipsum1077/NSD3Recomp/pull/80)). Players 2 to 4 used to sign in
+  as player 1 and share that save. Now each controller gets a profile of its own, with its own
+  heroes, stash and Paragon levels, and the game remembers which controller plays which. Player
+  1's save stays where it is. Options > Multiplayer > **Local co-op saves** set to **guests**
+  makes players 2 to 4 guests instead, whose heroes aren't kept. This also fixes player 1's hero
+  being saved with player 2's gender after playing together.
+- **European PS4 copies with only British English**
+  ([#84](https://github.com/loremipsum1077/NSD3Recomp/pull/84),
+  [#85](https://github.com/loremipsum1077/NSD3Recomp/pull/85), for
+  [#18](https://github.com/loremipsum1077/NSD3Recomp/issues/18)). Setup stopped with "Your copy
+  has no English (enUS) archives" on copies such as CUSA00433. It now takes them, and the game
+  runs in British English, also with a save from an American copy. Tested with a simulated
+  European copy, not a real one yet.
+- **Quiet start** ([#77](https://github.com/loremipsum1077/NSD3Recomp/pull/77), for
+  [#76](https://github.com/loremipsum1077/NSD3Recomp/issues/76)). A new save no longer starts
+  with about a minute of achievement banners. Achievements from a hero's first minute in a game
+  are still earned, without a banner; later ones show as usual. It's on for new installs; if
+  you already have the game, turn it on in Options > **Mods: Gameplay**.
+- **Text size, full co-op effects, Mystic in story order**
+  ([#82](https://github.com/loremipsum1077/NSD3Recomp/pull/82)). Three new options, all off by
+  default. **Text size** (Options > Video) draws menu and HUD text larger; a few labels get cut
+  off. **Full effects in co-op** (Options > Video) keeps the spell effects the game drops when
+  two to four players share a screen. **Mystic in story order** (Mods: World and events) keeps
+  the Mystic out of the story's towns until Act V, where you rescue her.
+- **Crash reports** ([#79](https://github.com/loremipsum1077/NSD3Recomp/pull/79)). After a
+  crash the game offers to open a GitHub bug report with your version, system and the end of
+  the log filled in. Nothing is sent until you read it and press **Create**. If the game closes
+  without a message, the last line of `d3.log` now says how it ended.
+
+## v0.4.18
 
 Released on 2026-12-06. New since v0.4.17:
 
@@ -292,7 +338,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.18 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.19 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
