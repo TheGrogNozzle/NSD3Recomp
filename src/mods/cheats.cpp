@@ -719,35 +719,58 @@ const Rule kRules[] = {
 std::atomic<unsigned long long> gRulesOn(0), gRulesOff(0);
 bool gHeroNoDamage;
 
-// HERO_NO_DAMAGE (or D3_HERO_NO_DAMAGE=1 at start-up, which the showcase captures use): the
-// hero absorbs all damage, as hirelings absorb part of theirs (SHireling.cpp), so monsters
-// still attack but life never drops and the screen never flashes red. Making the hero
+// Hero takes no damage (setting no_damage, on the Gameplay page; issue 92), the game rule
+// HERO_NO_DAMAGE, or D3_HERO_NO_DAMAGE=1 at start-up, which the showcase captures use: heroes
+// absorb all damage, as hirelings absorb part of theirs (SHireling.cpp), so monsters still
+// attack but life never drops and the screen never flashes red. Making a hero
 // ATTRIBUTE_INVULNERABLE instead would stop monsters swinging at all. Life is topped up too,
-// for damage that does not go through the absorb (falls, scripted hits).
-void HeroNoDamage(ActorCommonData & tACD)
+// for damage that does not go through the absorb (falls, scripted hits). Like Unlimited
+// resource, it covers every hero in the game this copy hosts. Once per server update.
+bool D3ModHeroNoDamage()
+{
+    static const bool s_bEnv = getenv("D3_HERO_NO_DAMAGE") && atoi(getenv("D3_HERO_NO_DAMAGE")) != 0;
+    return gHeroNoDamage || s_bEnv || d3_mod_on("no_damage") != 0;
+}
+
+void HeroNoDamage()
 {
     static bool s_bSet;
-    static const bool s_bEnv = getenv("D3_HERO_NO_DAMAGE") && atoi(getenv("D3_HERO_NO_DAMAGE")) != 0;
-    const bool bOn = gHeroNoDamage || s_bEnv;
-    if (bOn)
+    const bool bOn = D3ModHeroNoDamage();
+    if (!bOn && !s_bSet)
     {
-        if (tACD.AttributesGetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL) != 1.0f)
-        {
-            tACD.AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 1.0f);
-        }
-        const float flMax = tACD.AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL);
-        if (flMax > 0.0f && tACD.AttributesGetFloat(ATTRIBUTE_HITPOINTS_CUR) < flMax)
-        {
-            tACD.AttributesSetFloat(ATTRIBUTE_HITPOINTS_CUR, flMax);
-        }
+        return;
     }
-    else if (s_bSet)
+    for (Player * ptPlayer = PlayerGetFirstInGame(); ptPlayer; ptPlayer = PlayerGetNextInGame(ptPlayer))
     {
-        tACD.AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 0.0f);
+        ActorCommonData * ptACD = ACDTryToGet(ptPlayer->idPlayerACD);
+        if (!ptACD)
+        {
+            continue;
+        }
+        if (!bOn)
+        {
+            ptACD->AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 0.0f);
+            continue;
+        }
+        // A dead hero is left alone: filling a corpse's life closes the death screen but
+        // doesn't resurrect it, which strands the hero. It is covered again once it's back.
+        if (!ptACD->IsAlive())
+        {
+            continue;
+        }
+        if (ptACD->AttributesGetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL) != 1.0f)
+        {
+            ptACD->AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 1.0f);
+        }
+        const float flMax = ptACD->AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL);
+        if (flMax > 0.0f && ptACD->AttributesGetFloat(ATTRIBUTE_HITPOINTS_CUR) < flMax)
+        {
+            ptACD->AttributesSetFloat(ATTRIBUTE_HITPOINTS_CUR, flMax);
+        }
     }
     if (bOn != s_bSet)
     {
-        fprintf(stderr, "cheats: hero takes %s\n", bOn ? "no damage" : "damage again");
+        fprintf(stderr, "cheats: heroes take %s\n", bOn ? "no damage" : "damage again");
     }
     s_bSet = bOn;
 }
@@ -951,6 +974,7 @@ void D3ModCheatsUpdate()
         ReadRules();
     }
 
+    HeroNoDamage();
     Player * ptPlayer = PlayerGetFirstInGame();
     ActorCommonData * ptACD = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
     if (!ptACD)
@@ -963,7 +987,6 @@ void D3ModCheatsUpdate()
     }
     d3_input_in_game();
     TraceFight();
-    HeroNoDamage(*ptACD);
     UnlimitedResourceTopUp();
     static unsigned s_nGotoUpdates;
     if (gGotoEvery && ++s_nGotoUpdates % gGotoEvery == 0 && !Goto(*ptACD))
