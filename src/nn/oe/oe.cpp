@@ -174,16 +174,25 @@ FocusState GetCurrentFocusState()
 extern "C" bool d3_game_has_file(const char * relative);   // src/nn/fs/fs.cpp
 
 // The language the game should use. Set D3_LANGUAGE to one of the Switch's codes
-// (en-US, fr, de, ja ...); otherwise American English, or British English for a copy with
-// no American English archives: the European PS4 release (CUSA00433) has enGB_*.cpk and
-// no enUS_*.cpk, and the game opens the archives of the language it runs in.
+// (en-US, fr, de, ja ...); otherwise American English, or the language of a copy with no
+// American English archives: British English for the European PS4 release (CUSA00433 has
+// enGB_*.cpk and no enUS_*.cpk), Brazilian Portuguese for a Brazilian one (CUSA00243) with no
+// English archives ("pt" is the game's ptBR). The game opens the archives of the language it runs
+// in, and tools/ps4/ps4pack.py (GAME_LOCALES) picks the same one.
 settings::LanguageCode GetDesiredLanguage()
 {
     static const settings::Language fallback = [] {
-        if (!d3_game_has_file("romfs/CPKs/enUS_Common.cpk") && d3_game_has_file("romfs/CPKs/enGB_Common.cpk"))
+        if (d3_game_has_file("romfs/CPKs/enUS_Common.cpk"))
         {
-            fprintf(stderr, "language: en-GB (the copy has no enUS archives)\n");
+            return settings::Language_AmericanEnglish;
+        }
+        if (d3_game_has_file("romfs/CPKs/enGB_Common.cpk"))
+        {
             return settings::Language_BritishEnglish;
+        }
+        if (d3_game_has_file("romfs/CPKs/ptBR_Common.cpk"))
+        {
+            return settings::Language_Portuguese;
         }
         return settings::Language_AmericanEnglish;
     }();
@@ -195,6 +204,19 @@ settings::LanguageCode GetDesiredLanguage()
             return settings::LanguageCode::Make(static_cast<settings::Language>(i));
         }
     }
+    // Said once, and only when D3_LANGUAGE didn't choose another.
+    static const bool said = [] {
+        if (fallback == settings::Language_BritishEnglish)
+        {
+            fprintf(stderr, "language: en-GB (the copy has no enUS archives)\n");
+        }
+        else if (fallback == settings::Language_Portuguese)
+        {
+            fprintf(stderr, "language: pt (ptBR; the copy has no English archives)\n");
+        }
+        return true;
+    }();
+    (void)said;
     return settings::LanguageCode::Make(fallback);
 }
 

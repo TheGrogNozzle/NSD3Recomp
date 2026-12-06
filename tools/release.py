@@ -266,15 +266,15 @@ def missing_tools(switch=False):
 
 def copy_folders(game, update):
     """The PS4 copy's folders, base game first, the update (with Update/CPKs) last. The game
-    is the CUSA00242 (American) or CUSA00433 (European) folder itself, or a folder holding it
+    is the CUSA00242 (American), CUSA00243 (Brazilian) or CUSA00433 (European) folder itself, or a folder holding it
     and its update. The update is its own folder, or found beside the game (<game>-patch,
     <game>-UPDATE), or already copied into the game folder, and must hold the 2.7.7 patch, or
     the 2.7.6 one (update 1.46), which runs with 2.7.7's few changes left out (ps4pack.py,
     PREVIOUS_PATCH) when no folder of the copy holds a newer one.
     A merged dump can carry the patch's param.sfo if it holds both the base and update archives.
     A separate update's param.sfo must describe a patch (gp) of the same title. Each may be a
-    folder or a .zar. The game reads the English archives (enUS, or enGB in a European copy),
-    so the copy must have them."""
+    folder or a .zar. The game reads the archives of one language (enUS, else enGB in a European
+    copy, else ptBR in a Brazilian one: ps4pack.py GAME_LOCALES), so the copy must have them."""
     from ps4pack import (LAST_PATCH, PREVIOUS_PATCH, TITLES, game_folders, has_last_patch, has_patch, has_update,
                          game_locale, is_base_game, languages, patched_languages, read_sfo)
     import zar
@@ -309,7 +309,8 @@ def copy_folders(game, update):
                               "(update 1.47 for CUSA00242; 1.46, game 2.7.6, works too): choose its dumped "
                               "folder or .zar, or put it beside the game as <game folder>-patch (CUSA00242-patch, "
                               "CUSA00433-patch; a .zar such as CUSA00242-patch.zar or CUSA00242-UPDATE.zar works "
-                              "too).")
+                              "too). The game alone (version 1.00) can't be played here: its data is in an older "
+                              "format than the 2.7.x game this is built from reads.")
     other_region = None
     for f in found[1:]:
         upd = read_sfo(f)
@@ -336,7 +337,8 @@ def copy_folders(game, update):
                                   "update (1.47 for CUSA00242), or the one before it (1.46).")
     langs = languages(found)
     if not game_locale(found):
-        wrong_input("game", "Your copy has no English archives (enUS or enGB), which the game reads. Its languages: "
+        wrong_input("game", "Your copy has no English or Brazilian Portuguese archives (enUS, enGB or ptBR), one of "
+                            "which the game reads. Its languages: "
                             f"{', '.join(langs) or 'none found'}. Please report this, with that list, at "
                             "https://github.com/loremipsum1077/NSD3Recomp/issues/18.")
     title = (base or {}).get("TITLE_ID")
@@ -548,8 +550,79 @@ def release_text():
     return f"checkout {head}"
 
 
-def stamp(folders):
-    return json.dumps({"release": release_text(), "copy": folders}, indent=2) + "\n"
+def stamp(folders, voices=None, chosen=""):
+    """built.txt: the release and the copy the game was built from, and for a PS4 copy the other
+    languages whose voices were converted and the voices_<code> chosen in mods.txt (chosen_voices:
+    the setup window opens again when they change, tools/release/launcher.c)."""
+    made = {"release": release_text(), "copy": folders}
+    if voices:
+        made["voices"] = voices
+    if chosen:
+        made["chosen"] = chosen
+    return json.dumps(made, indent=2) + "\n"
+
+
+# --- voice languages ---------------------------------------------------------------------------
+
+VOICE_SPACE = 11 << 30   # free space each other language's converted voices take (about 10 GB)
+
+
+def mods_file(data):
+    """The settings file the game and RecompLauncher's settings page share."""
+    return pathlib.Path(os.environ.get("D3_MODS_FILE") or data / "saves" / "mods.txt")
+
+
+def read_settings(path):
+    """[(name, value)] from mods.txt ("name = value" or "name value" a line), in order."""
+    out = []
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line[0] in "#;[":
+            continue
+        name, _, value = line.replace("=", " ", 1).partition(" ")
+        out.append((name.strip(), value.strip()))
+    return out
+
+
+def choose_voices(data, chosen):
+    """--voices from the setup window (a comma list of language codes): written to mods.txt as
+    voices_<code> = 1 or 0, where RecompLauncher's settings show them too."""
+    from ps4pack import VOICE_NAMES
+    wanted = {v.strip() for v in chosen.split(",") if v.strip()}
+    path = mods_file(data)
+    settings = [(n, v) for n, v in read_settings(path) if not n.startswith("voices_")]
+    settings += [(f"voices_{code}", "1" if code in wanted else "0") for code in sorted(VOICE_NAMES)]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "".join(f"{n} = {v}\n" for n, v in settings)
+    if not path.exists() or path.read_text(encoding="utf-8", errors="replace") != text:
+        path.write_text("# The mods' settings, chosen in the game's Options menu (Mods pages) or in RecompLauncher. "
+                        "One\n# \"name = value\" a line (\"name value\" is read too); a name left out takes the "
+                        "build's value.\n" + text, encoding="utf-8")
+
+
+def chosen_voices(data):
+    """The voices_<code> = 1 in mods.txt, as "deDE,itIT" (VOICE_NAMES' codes, sorted), as
+    tools/release/launcher.c reads them."""
+    from ps4pack import VOICE_NAMES
+    settings = dict(read_settings(mods_file(data)))
+    return ",".join(c for c in sorted(VOICE_NAMES) if settings.get(f"voices_{c}") == "1")
+
+
+def wanted_voices(data, folders):
+    """The other languages of the copy whose voices the player chose (mods.txt voices_<code> = 1),
+    besides the one the game runs in, which is always converted. Each takes about 10 GB."""
+    from ps4pack import VOICE_NAMES, font_locales, game_locale
+    chosen = [c for c in chosen_voices(data).split(",") if c]
+    langs, own = font_locales(folders), game_locale(folders)
+    missing = [c for c in chosen if c not in langs and c != own]
+    if missing:
+        print("Your copy has no voices in " + ", ".join(VOICE_NAMES.get(c, c) for c in missing) + "; its languages: "
+              + ", ".join(langs) + ".", flush=True)
+    return sorted(c for c in set(chosen) if c in langs and c != own)
 
 
 def decomp_source():
@@ -796,7 +869,7 @@ def check(args):
     switch = switch_copy(game, args.update)
     if switch and args.expect == "ps4":
         wrong_input("game", f"{game} is a Switch copy (it holds exefs and romfs). Choose \"A Switch copy\", or pick "
-                            "your PS4 game folder (CUSA00242 or CUSA00433).")
+                            "your PS4 game folder (CUSA00242, CUSA00243 or CUSA00433).")
     if switch:
         check_switch_program(switch)
         if not built:
@@ -807,14 +880,26 @@ def check(args):
         wrong_input("game", f"{game} has no exefs\\main. Extract both the game's ExeFS (exefs) and RomFS (romfs) "
                             "into this folder, with the 2.7.7 update applied.")
     folders = copy_folders(game, args.update)
+    if getattr(args, "voices", None) is not None:
+        choose_voices(data, args.voices)
+    voices = wanted_voices(data, folders)
+    if voices:
+        print(f"Voices: your copy's English, and {', '.join(voices)} (about {len(voices) * 10} GB more)", flush=True)
     if not built and not mp.check_pack(data / "pack"):
-        check_space(data, PS4_SPACE, "The setup")
+        check_space(data, PS4_SPACE + VOICE_SPACE * len(voices), "The setup")
+    elif mp.check_pack(data / "pack"):
+        have = mp.pack_voices(data / "pack") or []
+        check_space(data, VOICE_SPACE * len(set(voices) - set(have[1:])), "Converting the voices you chose")
     from ps4pack import read_sfo
     title = (read_sfo(folders[0]) or {}).get("TITLE_ID", "")
     from ps4pack import has_last_patch
     version = "2.7.7" if has_last_patch(folders) else "2.7.6"
+    # The setup window shows only this line: the voices chosen that the copy lacks go in it too.
+    from ps4pack import VOICE_NAMES, font_locales, game_locale
+    lacks = [VOICE_NAMES[c] for c in chosen_voices(data).split(",")
+             if c and c not in font_locales(folders) and c != game_locale(folders)]
     print(f"ok A PS4 copy{f' ({title})' if title else ''} with the {version} update, in "
-          f"{', '.join(folders)}", flush=True)
+          f"{', '.join(folders)}{'. It has no voices in ' + ', '.join(lacks) if lacks else ''}", flush=True)
 
 
 def prepare(args):
@@ -832,7 +917,7 @@ def prepare(args):
     switch = switch_copy(game, args.update)
     if switch and args.expect == "ps4":
         wrong_input("game", f"{args.game} is a Switch copy (it holds exefs and romfs). Pick your PS4 game folder "
-                            "(CUSA00242 or CUSA00433) or its .zar here, and the Switch copy for the Switch game.")
+                            "(CUSA00242, CUSA00243 or CUSA00433) or its .zar here, and the Switch copy for the Switch game.")
     if not switch and args.expect == "switch":
         wrong_input("game", f"{args.game} is not a Switch copy. Pick the folder you extracted your Switch game into "
                             "(exefs and romfs) or its .nup here, and the PS4 copy for the PS4 game.")
@@ -843,9 +928,12 @@ def prepare(args):
         wrong_input("game", "The Android step needs a Switch copy (exefs/ and romfs/, or a .nup of it): Android "
                             "runs the Switch build only (docs/ANDROID.md).")
     folders = copy_folders(args.game, args.update)
+    if getattr(args, "voices", None) is not None:
+        choose_voices(data, args.voices)
+    voices = wanted_voices(data, folders)
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
-    if built.exists() and exe.exists() and built.read_text() == stamp(folders):
+    if built.exists() and exe.exists() and built.read_text() == stamp(folders, voices, chosen_voices(data)):
         progress.stage(1.0, 1.0, "Already built")
         return
 
@@ -871,11 +959,20 @@ def prepare(args):
         progress.stage(0.10, 0.40, "Building the game (first pass)")
         if not (mp.run(mp.ps4_configure(values, False, pack)) and mp.run(["cmake", "--build", mp.PS4_BUILD])):
             raise Stop("The build failed: the lines above say why.")
-        free = shutil.disk_usage(data).free
-        if free < PACK_SPACE:
-            raise Stop(f"Converting your copy needs about {PACK_SPACE >> 30} GB free on the game's drive; "
-                       f"it has {free >> 30} GB. Free some space, then set up again.")
+        free, need = shutil.disk_usage(data).free, PACK_SPACE + VOICE_SPACE * len(voices)
+        if free < need:
+            raise Stop(f"Converting your copy needs about {need >> 30} GB free on the game's drive"
+                       f"{' (with the voices you chose)' if voices else ''}; it has {free >> 30} GB. Free some "
+                       "space, or choose fewer voices, then set up again.")
         progress.stage(0.40, 0.80, "Converting your copy (about 30 GB; this takes a while)", CONVERSION)
+    elif mp.pack_voices(pack) is None or sorted((mp.pack_voices(pack) or [])[1:]) != voices:
+        # A converted copy from before voices.txt, or other voices chosen (tools/mods.py update_pack).
+        need = VOICE_SPACE * len(set(voices) - set((mp.pack_voices(pack) or [])[1:]))
+        free = shutil.disk_usage(data).free
+        if free < need:
+            raise Stop(f"Converting the voices you chose needs about {need >> 30} GB free on the game's drive; it "
+                       f"has {free >> 30} GB. Free some space, or choose fewer voices, then set up again.")
+        progress.stage(0.40, 0.80, "Converting your copy's voices (a few minutes)", [("sound banks", 1, "voices")])
     else:
         progress.stage(0.40, 0.85, "Your converted copy is already there")
     # finish_ps4: the data layouts, the pack, the shaders' translations and the final build.
@@ -891,12 +988,12 @@ def prepare(args):
 
     mp.run = run
     try:
-        ok = mp.finish_ps4({**values, "D3_SNO_DIR": str(pack)}, folders, archive=True)
+        ok = mp.finish_ps4({**values, "D3_SNO_DIR": str(pack)}, folders, archive=True, voices=voices)
     finally:
         mp.run = original_run
     if not ok or not exe.exists():
         raise Stop("The setup stopped: the lines above say why.")
-    built.write_text(stamp(folders))
+    built.write_text(stamp(folders, voices, chosen_voices(data)))
     progress.stage(1.0, 1.0, "Ready to play")
 
 
@@ -1059,6 +1156,8 @@ def prepare_games(args):
                    f"--expect={kind}", f"--input={kind}"]
         if kind == "ps4" and args.update:
             command.append(f"--update={args.update}")
+        if kind == "ps4" and getattr(args, "voices", None) is not None:
+            command.append(f"--voices={args.voices}")
         if args.server:
             command.append("--server")
         say(f"Setting up the {GAMES[kind]} game from {copy}.")
@@ -1085,10 +1184,13 @@ def main():
     ap.add_argument("--shaders", action="store_true",
                     help="a Switch build: translate the shaders the game met since the last time (the program "
                          "runs this before each start)")
-    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242 or CUSA00433), or the folder you "
+    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242, CUSA00243 or CUSA00433), or the folder you "
                                    "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/), "
                                    "or a .nup holding it")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")
+    ap.add_argument("--voices", help="PS4: the other languages whose voices to convert besides the game's English, a "
+                                     "comma list such as frFR,itIT (about 10 GB each); kept in mods.txt as "
+                                     "voices_<code> (default: as mods.txt has them)")
     ap.add_argument("--switch", help="with --prepare, in place of --game: your Switch copy, built into <data>/switch "
                                      "(RecompLauncher's Switch game)")
     ap.add_argument("--ps4", help="with --prepare, in place of --game: your PS4 copy, built into <data>/ps4 "

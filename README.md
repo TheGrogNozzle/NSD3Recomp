@@ -24,7 +24,7 @@ and many more [mods](docs/MODS.md), all switched in the game's own Options menu.
 
 | Your copy | What to point the setup at |
 |---|---|
-| **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the European `CUSA00433`) | Your dumped game folder and its update to 2.7.7 (PS4 update 1.47; 1.46, game 2.7.6, works too, without 2.7.7's last balance changes and fixes) |
+| **PS4**: Reaper of Souls – Ultimate Evil Edition (`CUSA00242`, or the Brazilian `CUSA00243` or European `CUSA00433`) | Your dumped game folder and its update to 2.7.7 (PS4 update 1.47; 1.46, game 2.7.6, works too, without 2.7.7's last balance changes and fixes) |
 | **Nintendo Switch**: Eternal Collection, updated to 2.7.7 | The folder you extracted it into (`exefs/` and `romfs/`), or a `.nup` ([how to get one](docs/INSTALL.md#getting-a-switch-copy)) |
 
 Nothing from the game is downloaded or included: the setup builds the game on your computer
@@ -118,6 +118,8 @@ resize in a layout editor.
 **Seasons and events, offline**
 - Any season's Season Journey and seasonal heroes, with that season's theme (switchable while
   you play).
+- Seasons that rotate by themselves every 15, 30, 60 or 90 days, on one calendar for
+  everyone, so friends' seasonal heroes stay in step online.
 - Challenge Rifts, from challenge files you saved yourself.
 - Events the servers used to run: the Darkening of Tristram, the cow level, double blood
   shards and rift keystones.

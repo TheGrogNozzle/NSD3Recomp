@@ -110,9 +110,10 @@ def locale_archives(folders, locale):
 
 
 def game_locale(folders):
-    """The language the game runs in with this copy: enUS, or enGB for a European copy (CUSA00433)
-    that has no enUS archives (as tools/ps4/ps4pack.py game_locale)."""
-    for locale in ("enUS", "enGB"):
+    """The language the game runs in with this copy: enUS, else enGB (a European CUSA00433 copy has
+    no enUS archives), else ptBR (a Brazilian CUSA00243 copy with no English ones), as
+    tools/ps4/ps4pack.py game_locale."""
+    for locale in ("enUS", "enGB", "ptBR"):
         if locale_archives(folders, locale):
             return locale
     return "enUS"
@@ -168,7 +169,7 @@ def main():
     parser.add_argument("--allow-missing-coretoc", action="store_true",
                         help="stage available metadata and a names-only archive catalog for preview")
     parser.add_argument("--locale", help="locale archive names to include in preview catalog (default enUS, "
-                        "or enGB for a European copy with no enUS)")
+                        "else enGB for a European copy, else ptBR for a Brazilian one with no English)")
     args = parser.parse_args()
     try:
         count = stage(args.ps4, args.out, args.allow_missing_coretoc, args.locale)

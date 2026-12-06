@@ -22,7 +22,7 @@ and is never changed.
 ## What you need
 
 - **Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition (CUSA00242**, or the
-  European **CUSA00433**, not tested yet), dumped from your own console, as two folders:
+  Brazilian **CUSA00243** or European **CUSA00433**, not tested yet), dumped from your own console, as two folders:
   - the game folder, the one with `eboot.bin` and a `CPKs` folder in it;
   - its update to game version 2.7.7 (PS4 update 1.47 for CUSA00242), also a folder.
 
@@ -105,6 +105,30 @@ The window remembers your folders, so setting up again (after a new release, say
 If the setup stops, the window shows its last lines, and **Open log** opens everything it
 printed: `recompdata\logs\setup.log` (the run before is kept as `setup-1.log`). Attach that file to
 a bug report.
+
+The window works with a controller too (Xbox controllers and pads that act as one; other
+controllers, PlayStation and Switch Pro included, through Windows' own joystick support):
+
+| Button | Does |
+| --- | --- |
+| D-pad or left stick | moves to the next or previous control (in a file picker or a message: the arrow keys) |
+| A (Cross) | presses the button or picks the choice; on a folder box, opens its **Browse...** (in a file picker or a message: Enter) |
+| B (Circle) | Escape: closes a file picker or message, or the window |
+| Start (Options, +) | the window's main button: **Set up**, **Stop** or **Play** |
+| LB / RB | the previous or next control, to reach a file picker's buttons |
+| Y (Triangle) | in a file picker: the folder above |
+
+### Adding it to Steam
+
+Once the game is built, the setup window has an **Add to Steam** button (open the window again
+with `NSD3Recomp.exe --setup`), or run `NSD3Recomp.exe --steam-shortcut`. Close Steam first
+(its tray icon > **Exit**): Steam rewrites its list of non-Steam games when it exits. It adds
+**Diablo III (NSD3Recomp)**, starting `NSD3Recomp.exe`, with library artwork made on your PC
+from your PS4 copy's own pictures (a Switch copy has none, so it gets a plain background). Start
+Steam again and it's in your library. Your own pictures can be used instead:
+`NSD3Recomp.exe --steam-shortcut --portrait=<image> --wide=<image> --hero=<image> --logo=<image>
+--icon=<image>` (600x900, 920x430 and 1920x620 for the first three; any you leave out are made as
+above). `--launch-options="--set fps_cap=120"` gives the game options each time Steam starts it.
 
 ### With RecompLauncher
 

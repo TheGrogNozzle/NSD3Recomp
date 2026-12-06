@@ -7,19 +7,19 @@
     {
       "id": "game",
       "role": "game",
-      "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433) or its .zar, or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
-      "help": "PS4: pick the CUSA00242 (or CUSA00433) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place); setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
+      "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the Brazilian CUSA00243 or European CUSA00433) or its .zar, or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
+      "help": "PS4: pick the CUSA00242 (or CUSA00243, CUSA00433) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place); setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
       "formats": [{ "type": "file", "extensions": ["nup", "zar"] }, { "type": "folder" }],
-      "check": { "ids": ["CUSA00242", "CUSA00433", "01001B300B9BE000"] }
+      "check": { "ids": ["CUSA00242", "CUSA00243", "CUSA00433", "01001B300B9BE000"] }
     },
     {
       "id": "update",
       "role": "update",
       "label": "PS4 update to game version 2.7.7",
-      "help": "Choose the update's folder or .zar (it holds Update/CPKs) if you keep it elsewhere. Leave this empty if the update is merged into the game folder or .zar, or sits beside the game as a -patch or -UPDATE folder or .zar (CUSA00242-patch, CUSA00433-patch).",
+      "help": "Choose the update's folder or .zar (it holds Update/CPKs) if you keep it elsewhere. Leave this empty if the update is merged into the game folder or .zar, or sits beside the game as a -patch or -UPDATE folder or .zar (CUSA00242-patch, CUSA00243-patch, CUSA00433-patch).",
       "optional": true,
       "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["zar"] }],
-      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00433"] }
+      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00243", "CUSA00433"] }
     }
   ],
   "start": {
@@ -178,6 +178,78 @@
         { "label": "Guests", "set": { "coop_saves": "guest" } }
       ],
       "defaults": { "coop_saves": "own" }
+    },
+    {
+      "id": "voices_deDE", "label": "German voices", "group": "Voices", "help": "PS4 copies: converts the German voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_deDE": "0" } },
+        { "label": "On", "set": { "voices_deDE": "1" } }
+      ],
+      "defaults": { "voices_deDE": "0" }
+    },
+    {
+      "id": "voices_esES", "label": "Spanish (Spain) voices", "group": "Voices", "help": "PS4 copies: converts the Spanish (Spain) voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_esES": "0" } },
+        { "label": "On", "set": { "voices_esES": "1" } }
+      ],
+      "defaults": { "voices_esES": "0" }
+    },
+    {
+      "id": "voices_esMX", "label": "Spanish (Latin America) voices", "group": "Voices", "help": "PS4 copies: converts the Spanish (Latin America) voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_esMX": "0" } },
+        { "label": "On", "set": { "voices_esMX": "1" } }
+      ],
+      "defaults": { "voices_esMX": "0" }
+    },
+    {
+      "id": "voices_frFR", "label": "French voices", "group": "Voices", "help": "PS4 copies: converts the French voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_frFR": "0" } },
+        { "label": "On", "set": { "voices_frFR": "1" } }
+      ],
+      "defaults": { "voices_frFR": "0" }
+    },
+    {
+      "id": "voices_itIT", "label": "Italian voices", "group": "Voices", "help": "PS4 copies: converts the Italian voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_itIT": "0" } },
+        { "label": "On", "set": { "voices_itIT": "1" } }
+      ],
+      "defaults": { "voices_itIT": "0" }
+    },
+    {
+      "id": "voices_plPL", "label": "Polish voices", "group": "Voices", "help": "PS4 copies: converts the Polish voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_plPL": "0" } },
+        { "label": "On", "set": { "voices_plPL": "1" } }
+      ],
+      "defaults": { "voices_plPL": "0" }
+    },
+    {
+      "id": "voices_ptBR", "label": "Portuguese (Brazil) voices", "group": "Voices", "help": "PS4 copies: converts the Portuguese (Brazil) voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_ptBR": "0" } },
+        { "label": "On", "set": { "voices_ptBR": "1" } }
+      ],
+      "defaults": { "voices_ptBR": "0" }
+    },
+    {
+      "id": "voices_ruRU", "label": "Russian voices", "group": "Voices", "help": "PS4 copies: converts the Russian voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_ruRU": "0" } },
+        { "label": "On", "set": { "voices_ruRU": "1" } }
+      ],
+      "defaults": { "voices_ruRU": "0" }
+    },
+    {
+      "id": "discord", "label": "Discord presence", "group": "Other", "help": "Shows your hero and whether you play solo or in a party on your Discord profile, while Discord runs on this computer.",
+      "choices": [
+        { "label": "On", "set": { "discord": "1" } },
+        { "label": "Off", "set": { "discord": "0" } }
+      ],
+      "defaults": { "discord": "1" }
     }
   ],
   "saves": ["{data}/saves"],

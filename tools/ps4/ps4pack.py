@@ -250,11 +250,11 @@ def is_base_game(folder, sfo):
     return all(has_cpk_header(os.path.join(folder, 'CPKs', name + '.cpk')) for name in names)
 
 
-# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433,
-# and CUSA00434 with Polish and Russian) Reaper of Souls - Ultimate Evil Edition. An update for
-# one of them is taken with another's game (release.py copy_folders): the archives are the same
-# game's, only their languages differ.
-TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European', 'CUSA00434': 'European'}
+# The PS4 releases the game is built from: the American (CUSA00242), Brazilian (CUSA00243) and
+# European (CUSA00433, and CUSA00434 with Polish and Russian) Reaper of Souls - Ultimate Evil
+# Edition. An update for one of them is taken with another's game (release.py copy_folders): the
+# archives are the same game's, only their languages differ.
+TITLES = {'CUSA00242': 'American', 'CUSA00243': 'Brazilian', 'CUSA00433': 'European', 'CUSA00434': 'European'}
 
 # The update's last patch archive: an update folder holding it is at game version 2.7.7,
 # whatever its APP_VER (update 1.47 for CUSA00242).
@@ -303,10 +303,11 @@ def languages(folders):
 
 
 # The languages the game can run in, best first: American English (CUSA00242's), then British
-# English (the European CUSA00433's, which has no enUS archives). The game reads the archives of
-# the one it runs in (enGB_Common.cpk ...); src/nn/oe/oe.cpp picks the same one from the game
-# folder as the game starts.
-GAME_LOCALES = ('enUS', 'enGB')
+# English (the European CUSA00433's, which has no enUS archives), then Brazilian Portuguese (for a
+# Brazilian CUSA00243 copy with no English archives). The game reads the archives of the one it
+# runs in (enGB_Common.cpk ...); src/nn/oe/oe.cpp picks the same one from the game folder as the
+# game starts.
+GAME_LOCALES = ('enUS', 'enGB', 'ptBR')
 
 
 def game_locale(folders):
@@ -319,6 +320,13 @@ def font_locales(folders):
     """The languages to write fonts and string lists for: the copy's own (enUS, esMX and frFR for
     CUSA00242; deDE, enGB, esES, frFR and itIT for CUSA00433), FONT_LOCALES when none are found."""
     return languages(folders) or list(FONT_LOCALES)
+
+
+# The languages whose voices setup can convert besides the one the game runs in, as the
+# setup window, RecompLauncher's settings (voices_<code> = 1 in mods.txt) and --voices name them.
+VOICE_NAMES = {'deDE': 'German', 'esES': 'Spanish (Spain)', 'esMX': 'Spanish (Latin America)', 'frFR': 'French',
+               'itIT': 'Italian', 'plPL': 'Polish', 'ptBR': 'Portuguese (Brazil)', 'ruRU': 'Russian',
+               'enGB': 'English (UK)', 'enUS': 'English (US)'}
 
 
 def patched_languages(folders):
@@ -1395,49 +1403,109 @@ def convert_banks(files, ffmpeg):
     return out
 
 
-def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
-    import concurrent.futures
+def voice_list(voices, ps4):
+    """--voices (a comma list of language codes, or all) as the copy's languages it names."""
+    langs = font_locales(ps4)
+    if (voices or '').strip().lower() == 'all':
+        return langs
+    wanted = {v.strip() for v in (voices or '').split(',') if v.strip()}
+    for v in sorted(wanted - set(langs)):
+        print('sound banks: your copy has no %s (%s) voices' % (VOICE_NAMES.get(v, v), v))
+    return [l for l in langs if l in wanted]
+
+
+def localized(path, lang):
+    """'SoundBank/Foo/0000.fsb' -> 'SoundBank/<lang>/Foo/0000.fsb', where the Loose Files mod
+    looks first for the game's language (src/mods/loose_files.cpp); unchanged with no lang."""
+    if not lang:
+        return path
+    group, rest = path.split('/', 1)
+    return '%s/%s/%s' % (group, lang, rest)
+
+
+def bank_sets(arc, ps4, romfs, locale, voices=()):
+    """[(language or None, {lower name: (archive, name)}, bank folders)]: the sound banks the
+    game reads in `locale`, written where every language finds them; then, with --no-switch,
+    for each language in `voices` the copy has, the banks its own archives change (its
+    voices), complete, written under SoundBank/<language>/. The game reads the language chosen
+    as Audio Language in its options; a language whose voices are not converted keeps
+    `locale`'s (issue 18). Each costs about 10 GB."""
     nx, ps = sno_files(arc, ps4, romfs, locale)
-    banks = {}
-    for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.fsb')):
-        banks.setdefault(k.rsplit('\\', 1)[0], []).append(k)
+    sets = [(None, ps, None)]
+    if NO_SWITCH:
+        shared = game_files(arc, ps4, 'soundbank\\', ARCHIVES.__contains__)
+        for lang in font_locales(ps4):
+            if lang == locale or lang not in voices:
+                continue
+            names = set(ARCHIVES) | {lang + '_' + a for a in ARCHIVES}
+            mine = game_files(arc, ps4, 'soundbank\\', names.__contains__, lang)
+            changed = {k.rsplit('\\', 1)[0] if k.endswith('.fsb') else k[:-4]
+                       for k, v in mine.items() if shared.get(k) != v and k.endswith(('.fsb', '.sbk'))}
+            if changed:
+                sets.append((lang, mine, changed))
+    return nx, sets
+
+
+def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale, voices=()):
+    import concurrent.futures
+    nx, sets = bank_sets(arc, ps4, romfs, locale, voices)
+    # (language, key, its files) for each bank file to convert, every language's in one go so
+    # the progress lines count them all.
+    todo, banks = [], {}
+    for lang, ps, folders in sets:
+        for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.fsb')):
+            folder = k.rsplit('\\', 1)[0]
+            if folders is None or folder in folders:
+                banks.setdefault((lang, folder), []).append(k)
+                todo.append((lang, k, ps))
+    if len(sets) > 1:
+        print('sound banks: voices for %s too (%d bank files in all)' % (
+            ', '.join(lang for lang, _, _ in sets[1:]), len(todo)), flush=True)
     done = failed = 0
     sizes = {}
 
     # The archives are read here (their reads seek a shared file); ffmpeg runs in the pool,
     # each job a group of banks for one ffmpeg, a batch of jobs at a time so the decoded
     # banks do not pile up in memory.
-    todo = [k for ks in banks.values() for k in ks]
     tick = counter('sound banks', len(todo))
     group, workers = 48, max(1, (os.cpu_count() or 4) - 1)
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         for at in range(0, len(todo), 2 * workers * group):
-            batch = [(k, arc.read(*ps[k])) for k in todo[at:at + 2 * workers * group]]
+            batch = [((lang, k), arc.read(*ps[k])) for lang, k, ps in todo[at:at + 2 * workers * group]]
             jobs = [batch[i:i + group] for i in range(0, len(batch), group)]
-            for k, d, e in (r for rs in pool.map(lambda j: convert_banks(j, ffmpeg), jobs) for r in rs):
+            for (lang, k), d, e in (r for rs in pool.map(lambda j: convert_banks(j, ffmpeg), jobs) for r in rs):
+                src = next(ps for l, ps, _ in sets if l == lang)[k]
                 if d is None:
                     failed += 1
-                    log.write('%s left out: %s\n' % (ps[k][1], e))
+                    log.write('%s%s left out: %s\n' % (lang + ' ' if lang else '', src[1], e))
                     continue
-                if write(ps[k][1].replace('\\', '/'), d):
+                if write(localized(src[1].replace('\\', '/'), lang), d):
                     done += 1
-                    sizes[k] = len(d)
+                    sizes[(lang, k)] = len(d)
             tick(at + len(batch))
     # Each bank's definition, with the sizes of the files written. Every bank's: those whose
     # samples are Ogg files (music, ambience; played as they are) or that have none need only
     # the Switch's header.
     defs = 0
-    for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.sbk')):
-        ks = banks.get(k[:-4], [])
-        d = bytearray(switch_header(arc, nx, k, 'soundbank\\', ps) + arc.read(*ps[k])[B:])
-        at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
-        for f in ks:
-            i = int(os.path.splitext(f.rsplit('\\', 1)[1])[0])
-            if f in sizes and i < size // SBK_SAMPLE:
-                struct.pack_into('<I', d, B + at + i * SBK_SAMPLE + 0x0c, sizes[f])
-        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), bytes(d)):
-            defs += 1
+    for lang, ps, folders in sets:
+        for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.sbk')):
+            if folders is not None and k[:-4] not in folders:
+                continue
+            ks = banks.get((lang, k[:-4]), [])
+            d = bytearray(switch_header(arc, nx, k, 'soundbank\\', ps) + arc.read(*ps[k])[B:])
+            at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
+            for f in ks:
+                i = int(os.path.splitext(f.rsplit('\\', 1)[1])[0])
+                if (lang, f) in sizes and i < size // SBK_SAMPLE:
+                    struct.pack_into('<I', d, B + at + i * SBK_SAMPLE + 0x0c, sizes[(lang, f)])
+            if write(localized(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), lang), bytes(d)):
+                defs += 1
     print('sound banks: %d files written, %d left out; %d bank definitions' % (done, failed, defs))
+    if NO_SWITCH:
+        # Which languages' voices the pack has: tools/mods.py finish_ps4 converts the sound banks
+        # again for a pack made before each language had its own.
+        write('voices.txt', ('# Written by tools/ps4/ps4pack.py: the languages whose voices the pack has\n%s\n'
+                             % '\n'.join([locale] + [lang for lang, _, _ in sets[1:]])).encode())
 
 
 # --- string lists -----------------------------------------------------------------------
@@ -1859,8 +1927,11 @@ def main():
     ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
                     help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
     ap.add_argument('--locale', help='the language of the cutscenes and the voices in --soundbanks and --all-textures '
-                         '(enUS, enGB, esMX, frFR ...; default the one the game runs in: enUS, or enGB for a '
-                         'European copy with no enUS)')
+                         '(enUS, enGB, esMX, frFR, ptBR ...; default the one the game runs in: enUS, else enGB '
+                         '(a European copy), else ptBR (a Brazilian copy with no English))')
+    ap.add_argument('--voices', default='',
+                    help='with --soundbanks and --no-switch: the other languages whose voices to convert, as a comma '
+                         'list (frFR,itIT) or all; each takes about 10 GB (default: only --locale\'s)')
     ap.add_argument('--no-switch', action='store_true',
                     help='read nothing of the Switch\'s (no --game): the PS4\'s headers are kept, which the Loose Files '
                          'mod fixes as the game reads them; implies --authored; not with --textures, --data, --video or --sound')
@@ -1977,7 +2048,9 @@ def main():
 
 def build_parts(a, arc, ps4, romfs, out, write, part):
     """The parts asked for, in order; `part` names the one being written."""
-    with open(os.path.join(out, 'ps4pack_log.txt'), 'w') as log:
+    # Appended to: a later run of one part (setup converting the voices again) keeps the first's.
+    with open(os.path.join(out, 'ps4pack_log.txt'), 'a') as log:
+        log.write('# ps4pack.py %s\n' % time.strftime('%Y-%m-%d %H:%M:%S'))
         if a.all_textures:
             part[0] = 'textures'
             build_all_textures(arc, ps4, romfs, out, write, log, a.locale)
@@ -2015,7 +2088,8 @@ def build_parts(a, arc, ps4, romfs, out, write, part):
             build_shaders(arc, ps4, romfs, out, write, log, os.path.abspath(a.shaders), a.authored)
         if a.soundbanks:
             part[0] = 'soundbanks'
-            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg', a.locale)
+            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg', a.locale,
+                             voice_list(a.voices, ps4))
         if a.video or a.sound:
             part[0] = 'cutscenes'
             build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
