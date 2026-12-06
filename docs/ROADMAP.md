@@ -6,7 +6,32 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.14
+## Latest release: v0.4.15
+
+Released on 2026-12-06. New since v0.4.14:
+
+- **Hide the target health bar or the whole HUD**
+  ([#64](https://github.com/loremipsum1077/NSD3Recomp/pull/64), for
+  [#60](https://github.com/loremipsum1077/NSD3Recomp/issues/60)). Two new switches on
+  Options > Mods: Gameplay, both off by default. **No target health bar** hides the bar at the
+  top of the screen with the targeted monster's name and health, bosses' too. **No HUD** hides
+  the health globe, skills, potion, party frames, minimap and quest tracker while you play;
+  menus, the inventory and the pause menu still show.
+- **Display settings on the game's Video page**
+  ([#63](https://github.com/loremipsum1077/NSD3Recomp/pull/63), for
+  [#53](https://github.com/loremipsum1077/NSD3Recomp/issues/53)). Render size, frame cap,
+  vsync, the frame counter, texture, shadow and reflection detail and the button prompts are now
+  at the end of Options > Video, and LAN play at the end of Options > Multiplayer. Mods: Picture
+  is now Mods: Looks. Every row explains itself in the box below the list, and rows your
+  renderer can't draw are left out.
+- **PlayStation and Xbox buttons the right way round from the start**
+  ([#62](https://github.com/loremipsum1077/NSD3Recomp/pull/62), for
+  [#61](https://github.com/loremipsum1077/NSD3Recomp/issues/61)). On Windows a controller can
+  show up a moment after the game starts. With the button prompts on Auto, the game then
+  fell back to the Switch layout, so confirm and back were swapped until a layout was chosen
+  by hand. It now waits up to a second for the controller.
+
+## v0.4.14
 
 Released on 2026-12-05. New since v0.4.13:
 
@@ -213,7 +238,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.14 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.15 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
