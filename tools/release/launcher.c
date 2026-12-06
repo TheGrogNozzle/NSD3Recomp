@@ -586,7 +586,7 @@ static const wchar_t * const kVoiceNames[] = {L"German", L"English (UK)", L"Engl
                                               L"Spanish (Latin Am.)", L"French", L"Italian", L"Polish",
                                               L"Portuguese (Brazil)", L"Russian"};
 #define VOICES (int)(sizeof kVoiceCodes / sizeof kVoiceCodes[0])
-#define VOICE_BOX_FIRST 3   /* the window offers the other languages: German onwards, English left out */
+#define VOICE_BOX(i) (kVoiceCodes[i][0] != L'e' || kVoiceCodes[i][1] != L'n')   /* the window offers the others, not English */
 
 // Whether mods.txt sets voices_<code> to 1 (its last line for it wins, as the game reads it).
 static int VoiceChosen(const char * mods, const wchar_t * code)
@@ -1183,7 +1183,7 @@ static void ShowKind(void)
     ShowWindow(Item(IDC_UPDATE_BROWSE), sw ? SW_HIDE : SW_SHOW);
     ShowWindow(Item(IDC_UPDATE_ZAR), sw ? SW_HIDE : SW_SHOW);
     ShowWindow(Item(IDC_VOICES_LABEL), sw ? SW_HIDE : SW_SHOW);
-    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    for (int i = 0; i < VOICES; i++)
     {
         ShowWindow(Item(IDC_VOICE + i), sw ? SW_HIDE : SW_SHOW);
     }
@@ -1193,7 +1193,7 @@ static void ShowKind(void)
 static void TickedVoices(void)
 {
     g_voices[0] = 0;
-    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    for (int i = 0; i < VOICES; i++)
     {
         if (SendMessageW(Item(IDC_VOICE + i), BM_GETCHECK, 0, 0) == BST_CHECKED)
         {
@@ -1374,7 +1374,7 @@ static void Enable(int on)
     {
         EnableWindow(Item(ids[i]), on);
     }
-    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    for (int i = 0; i < VOICES; i++)
     {
         EnableWindow(Item(IDC_VOICE + i), on);
     }
@@ -1483,11 +1483,16 @@ static void Build(void)
          L"Voices to convert besides English, for the game's Audio Language option (about 10 GB and a few "
          L"minutes each; a language your copy lacks is left out):",
          0, 16, VOICE_ROW, WIDTH - 32, 32, IDC_VOICES_LABEL);
-    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    for (int i = 0, at = 0; i < VOICES; i++)
     {
-        int at = i - VOICE_BOX_FIRST, column = at % 4, row = at / 4;
+        if (!VOICE_BOX(i))
+        {
+            continue;
+        }
+        int column = at % 4, row = at / 4;
         Make(L"BUTTON", kVoiceNames[i], BS_AUTOCHECKBOX | WS_TABSTOP | (at == 0 ? WS_GROUP : 0),
              16 + column * ((WIDTH - 32) / 4), VOICE_ROW + 34 + row * 22, (WIDTH - 32) / 4 - 4, 20, IDC_VOICE + i);
+        at++;
     }
     Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP | WS_GROUP, 16,
          228 + BELOW, WIDTH - 32, 120, IDC_STATUS);
@@ -1514,7 +1519,7 @@ static void Build(void)
     SetWindowTextW(Item(IDC_GAME), game);
     SetWindowTextW(Item(IDC_UPDATE), update);
     char * mods = ReadMods();
-    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    for (int i = 0; i < VOICES; i++)
     {
         SendMessageW(Item(IDC_VOICE + i), BM_SETCHECK, mods && VoiceChosen(mods, kVoiceCodes[i]) ? BST_CHECKED
                                                                                                : BST_UNCHECKED, 0);
@@ -1548,10 +1553,10 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
             }
             Check(0);
         }
-        else if (id >= IDC_VOICE + VOICE_BOX_FIRST && id < IDC_VOICE + VOICES && code == BN_CLICKED)
+        else if (id >= IDC_VOICE && id < IDC_VOICE + VOICES && code == BN_CLICKED)
         {
             TickedVoices();
-            Check(0);   // the space they need
+            Check(1);   // the space they need
         }
         else if (id == IDC_GAME_BROWSE || id == IDC_UPDATE_BROWSE)
         {

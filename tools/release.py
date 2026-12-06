@@ -892,8 +892,12 @@ def check(args):
     title = (read_sfo(folders[0]) or {}).get("TITLE_ID", "")
     from ps4pack import has_last_patch
     version = "2.7.7" if has_last_patch(folders) else "2.7.6"
+    # The setup window shows only this line: the voices chosen that the copy lacks go in it too.
+    from ps4pack import VOICE_NAMES, font_locales, game_locale
+    lacks = [VOICE_NAMES[c] for c in chosen_voices(data).split(",")
+             if c and c not in font_locales(folders) and c != game_locale(folders)]
     print(f"ok A PS4 copy{f' ({title})' if title else ''} with the {version} update, in "
-          f"{', '.join(folders)}", flush=True)
+          f"{', '.join(folders)}{'. It has no voices in ' + ', '.join(lacks) if lacks else ''}", flush=True)
 
 
 def prepare(args):
