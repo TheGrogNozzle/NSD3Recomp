@@ -1395,49 +1395,97 @@ def convert_banks(files, ffmpeg):
     return out
 
 
+def localized(path, lang):
+    """'SoundBank/Foo/0000.fsb' -> 'SoundBank/<lang>/Foo/0000.fsb', where the Loose Files mod
+    looks first for the game's language (src/mods/loose_files.cpp); unchanged with no lang."""
+    if not lang:
+        return path
+    group, rest = path.split('/', 1)
+    return '%s/%s/%s' % (group, lang, rest)
+
+
+def bank_sets(arc, ps4, romfs, locale):
+    """[(language or None, {lower name: (archive, name)}, bank folders)]: the sound banks the
+    game reads in `locale`, written where every language finds them; then, with --no-switch,
+    for each other language of the copy, the banks its own archives change (its voices),
+    complete, written under SoundBank/<language>/. The game reads the language chosen as
+    Audio Language in its options, so each one's voices must be converted (issue 18)."""
+    nx, ps = sno_files(arc, ps4, romfs, locale)
+    sets = [(None, ps, None)]
+    if NO_SWITCH:
+        shared = game_files(arc, ps4, 'soundbank\\', ARCHIVES.__contains__)
+        for lang in font_locales(ps4):
+            if lang == locale:
+                continue
+            names = set(ARCHIVES) | {lang + '_' + a for a in ARCHIVES}
+            mine = game_files(arc, ps4, 'soundbank\\', names.__contains__, lang)
+            changed = {k.rsplit('\\', 1)[0] if k.endswith('.fsb') else k[:-4]
+                       for k, v in mine.items() if shared.get(k) != v and k.endswith(('.fsb', '.sbk'))}
+            if changed:
+                sets.append((lang, mine, changed))
+    return nx, sets
+
+
 def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
     import concurrent.futures
-    nx, ps = sno_files(arc, ps4, romfs, locale)
-    banks = {}
-    for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.fsb')):
-        banks.setdefault(k.rsplit('\\', 1)[0], []).append(k)
+    nx, sets = bank_sets(arc, ps4, romfs, locale)
+    # (language, key, its files) for each bank file to convert, every language's in one go so
+    # the progress lines count them all.
+    todo, banks = [], {}
+    for lang, ps, folders in sets:
+        for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.fsb')):
+            folder = k.rsplit('\\', 1)[0]
+            if folders is None or folder in folders:
+                banks.setdefault((lang, folder), []).append(k)
+                todo.append((lang, k, ps))
+    if len(sets) > 1:
+        print('sound banks: voices for %s too (%d bank files in all)' % (
+            ', '.join(lang for lang, _, _ in sets[1:]), len(todo)), flush=True)
     done = failed = 0
     sizes = {}
 
     # The archives are read here (their reads seek a shared file); ffmpeg runs in the pool,
     # each job a group of banks for one ffmpeg, a batch of jobs at a time so the decoded
     # banks do not pile up in memory.
-    todo = [k for ks in banks.values() for k in ks]
     tick = counter('sound banks', len(todo))
     group, workers = 48, max(1, (os.cpu_count() or 4) - 1)
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
         for at in range(0, len(todo), 2 * workers * group):
-            batch = [(k, arc.read(*ps[k])) for k in todo[at:at + 2 * workers * group]]
+            batch = [((lang, k), arc.read(*ps[k])) for lang, k, ps in todo[at:at + 2 * workers * group]]
             jobs = [batch[i:i + group] for i in range(0, len(batch), group)]
-            for k, d, e in (r for rs in pool.map(lambda j: convert_banks(j, ffmpeg), jobs) for r in rs):
+            for (lang, k), d, e in (r for rs in pool.map(lambda j: convert_banks(j, ffmpeg), jobs) for r in rs):
+                src = next(ps for l, ps, _ in sets if l == lang)[k]
                 if d is None:
                     failed += 1
-                    log.write('%s left out: %s\n' % (ps[k][1], e))
+                    log.write('%s%s left out: %s\n' % (lang + ' ' if lang else '', src[1], e))
                     continue
-                if write(ps[k][1].replace('\\', '/'), d):
+                if write(localized(src[1].replace('\\', '/'), lang), d):
                     done += 1
-                    sizes[k] = len(d)
+                    sizes[(lang, k)] = len(d)
             tick(at + len(batch))
     # Each bank's definition, with the sizes of the files written. Every bank's: those whose
     # samples are Ogg files (music, ambience; played as they are) or that have none need only
     # the Switch's header.
     defs = 0
-    for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.sbk')):
-        ks = banks.get(k[:-4], [])
-        d = bytearray(switch_header(arc, nx, k, 'soundbank\\', ps) + arc.read(*ps[k])[B:])
-        at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
-        for f in ks:
-            i = int(os.path.splitext(f.rsplit('\\', 1)[1])[0])
-            if f in sizes and i < size // SBK_SAMPLE:
-                struct.pack_into('<I', d, B + at + i * SBK_SAMPLE + 0x0c, sizes[f])
-        if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), bytes(d)):
-            defs += 1
+    for lang, ps, folders in sets:
+        for k in sorted(k for k in ps if k.startswith('soundbank\\') and k.endswith('.sbk')):
+            if folders is not None and k[:-4] not in folders:
+                continue
+            ks = banks.get((lang, k[:-4]), [])
+            d = bytearray(switch_header(arc, nx, k, 'soundbank\\', ps) + arc.read(*ps[k])[B:])
+            at, size = struct.unpack_from('<II', d, B + SBK_SAMPLES)
+            for f in ks:
+                i = int(os.path.splitext(f.rsplit('\\', 1)[1])[0])
+                if (lang, f) in sizes and i < size // SBK_SAMPLE:
+                    struct.pack_into('<I', d, B + at + i * SBK_SAMPLE + 0x0c, sizes[(lang, f)])
+            if write(localized(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), lang), bytes(d)):
+                defs += 1
     print('sound banks: %d files written, %d left out; %d bank definitions' % (done, failed, defs))
+    if NO_SWITCH:
+        # Which languages' voices the pack has: tools/mods.py finish_ps4 converts the sound banks
+        # again for a pack made before each language had its own.
+        write('voices.txt', ('# Written by tools/ps4/ps4pack.py: the languages whose voices the pack has\n%s\n'
+                             % '\n'.join([locale] + [lang for lang, _, _ in sets[1:]])).encode())
 
 
 # --- string lists -----------------------------------------------------------------------

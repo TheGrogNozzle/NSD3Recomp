@@ -678,6 +678,26 @@ def warm_pack(pack):
     say(f"PS4 files: done in {time.monotonic() - started:.0f} s.")
 
 
+def update_pack(pack, folders, archive):
+    """The parts a pack made by an older release lacks, each made again on its own. True when
+    they all worked."""
+    copy = [sys.executable, ROOT / "tools" / "ps4" / "ps4pack.py", "--no-switch"]
+    for folder in folders:
+        copy += ["--ps4", folder]
+    copy += ["--out", pack]
+    if not (pack / "voices.txt").exists():
+        # Made before each language's voices were converted: it has one language's, so choosing
+        # another Audio Language in the game's options left the voices as they were.
+        say("PS4 files: converting the voices of each of your copy's languages (a few minutes).")
+        if not run(copy + ["--soundbanks"] + (["--archive"] if archive else [])):
+            say("The voices could not be converted: see the messages above.")
+            return False
+    if not (pack / "index.txt").exists():
+        # A pack made before index.txt: name the files the game's list leaves out (quick).
+        run(copy + ["--index"])
+    return True
+
+
 def finish_ps4(values, folders, archive=False):
     """After the first PS4-only build (which has no pack yet): the 2.7.7 data layouts the pack
     needs, written by the game itself; the shader translator; the pack; the translations of its
@@ -716,12 +736,8 @@ def finish_ps4(values, folders, archive=False):
         if not run(command) or not check_pack(pack):
             say("The pack is not complete: see the messages above.")
             return False
-    elif not (pack / "index.txt").exists():
-        # A pack made before index.txt: name the files the game's list leaves out (quick).
-        command = [sys.executable, ROOT / "tools" / "ps4" / "ps4pack.py", "--no-switch"]
-        for folder in folders:
-            command += ["--ps4", folder]
-        run(command + ["--out", pack, "--index"])
+    elif not update_pack(pack, folders, archive):
+        return False
     # Loose files left (a pack made before the archive, or a move that stopped part-way): into
     # the archive, each deleted once it is in, so little more space is needed.
     if archive and any(p.is_dir() for p in pack.iterdir()):
