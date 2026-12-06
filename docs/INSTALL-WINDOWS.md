@@ -356,6 +356,16 @@ Under RecompLauncher, the game was started before its setup finished: press **Se
 RecompLauncher first. Without it, double-clicking `NSD3Recomp.exe` opens the setup window
 instead.
 
+### The game stutters
+
+Turn on Options > Video > **Frame pacing log** (in RecompLauncher:
+**Frame pacing log** under Display), play until the stutter has happened a few times, and quit.
+`recompdata\logs\d3.log` then has a `frames:` line every 10 seconds (frames a second, the median and slowest
+frame), one line for each stutter with what the game was doing in it (making shaders or
+pipelines, reading files), and a summary at the end. Attach the whole log to a bug report and
+say roughly when the stutters happened. The log names no folders or users. Turn it off again
+afterwards; it costs almost nothing, but the log grows by a few lines a minute.
+
 ### Anything else
 
 Report it on the project's [Issues page](https://github.com/loremipsum1077/NSD3Recomp/issues),
