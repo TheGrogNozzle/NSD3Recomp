@@ -266,15 +266,15 @@ def missing_tools(switch=False):
 
 def copy_folders(game, update):
     """The PS4 copy's folders, base game first, the update (with Update/CPKs) last. The game
-    is the CUSA00242 (American) or CUSA00433 (European) folder itself, or a folder holding it
+    is the CUSA00242 (American), CUSA00243 (Brazilian) or CUSA00433 (European) folder itself, or a folder holding it
     and its update. The update is its own folder, or found beside the game (<game>-patch,
     <game>-UPDATE), or already copied into the game folder, and must hold the 2.7.7 patch, or
     the 2.7.6 one (update 1.46), which runs with 2.7.7's few changes left out (ps4pack.py,
     PREVIOUS_PATCH) when no folder of the copy holds a newer one.
     A merged dump can carry the patch's param.sfo if it holds both the base and update archives.
     A separate update's param.sfo must describe a patch (gp) of the same title. Each may be a
-    folder or a .zar. The game reads the English archives (enUS, or enGB in a European copy),
-    so the copy must have them."""
+    folder or a .zar. The game reads the archives of one language (enUS, else enGB in a European
+    copy, else ptBR in a Brazilian one: ps4pack.py GAME_LOCALES), so the copy must have them."""
     from ps4pack import (LAST_PATCH, PREVIOUS_PATCH, TITLES, game_folders, has_last_patch, has_patch, has_update,
                          game_locale, is_base_game, languages, patched_languages, read_sfo)
     import zar
@@ -309,7 +309,8 @@ def copy_folders(game, update):
                               "(update 1.47 for CUSA00242; 1.46, game 2.7.6, works too): choose its dumped "
                               "folder or .zar, or put it beside the game as <game folder>-patch (CUSA00242-patch, "
                               "CUSA00433-patch; a .zar such as CUSA00242-patch.zar or CUSA00242-UPDATE.zar works "
-                              "too).")
+                              "too). The game alone (version 1.00) can't be played here: its data is in an older "
+                              "format than the 2.7.x game this is built from reads.")
     other_region = None
     for f in found[1:]:
         upd = read_sfo(f)
@@ -336,7 +337,8 @@ def copy_folders(game, update):
                                   "update (1.47 for CUSA00242), or the one before it (1.46).")
     langs = languages(found)
     if not game_locale(found):
-        wrong_input("game", "Your copy has no English archives (enUS or enGB), which the game reads. Its languages: "
+        wrong_input("game", "Your copy has no English or Brazilian Portuguese archives (enUS, enGB or ptBR), one of "
+                            "which the game reads. Its languages: "
                             f"{', '.join(langs) or 'none found'}. Please report this, with that list, at "
                             "https://github.com/loremipsum1077/NSD3Recomp/issues/18.")
     title = (base or {}).get("TITLE_ID")
@@ -867,7 +869,7 @@ def check(args):
     switch = switch_copy(game, args.update)
     if switch and args.expect == "ps4":
         wrong_input("game", f"{game} is a Switch copy (it holds exefs and romfs). Choose \"A Switch copy\", or pick "
-                            "your PS4 game folder (CUSA00242 or CUSA00433).")
+                            "your PS4 game folder (CUSA00242, CUSA00243 or CUSA00433).")
     if switch:
         check_switch_program(switch)
         if not built:
@@ -915,7 +917,7 @@ def prepare(args):
     switch = switch_copy(game, args.update)
     if switch and args.expect == "ps4":
         wrong_input("game", f"{args.game} is a Switch copy (it holds exefs and romfs). Pick your PS4 game folder "
-                            "(CUSA00242 or CUSA00433) or its .zar here, and the Switch copy for the Switch game.")
+                            "(CUSA00242, CUSA00243 or CUSA00433) or its .zar here, and the Switch copy for the Switch game.")
     if not switch and args.expect == "switch":
         wrong_input("game", f"{args.game} is not a Switch copy. Pick the folder you extracted your Switch game into "
                             "(exefs and romfs) or its .nup here, and the PS4 copy for the PS4 game.")
@@ -1182,7 +1184,7 @@ def main():
     ap.add_argument("--shaders", action="store_true",
                     help="a Switch build: translate the shaders the game met since the last time (the program "
                          "runs this before each start)")
-    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242 or CUSA00433), or the folder you "
+    ap.add_argument("--game", help="your dumped PS4 game folder (CUSA00242, CUSA00243 or CUSA00433), or the folder you "
                                    "extracted your Switch copy into, with its 2.7.7 update (exefs/ and romfs/), "
                                    "or a .nup holding it")
     ap.add_argument("--update", help="your dumped PS4 update folder, when it is not inside --game")

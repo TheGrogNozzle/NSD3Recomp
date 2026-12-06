@@ -222,6 +222,13 @@ extern "C" bool d3_game_has_file(const char * relative)
     return stat(full.c_str(), &st) == 0;
 }
 
+// Whether the copy has a language's archives (ptBR -> romfs/CPKs/ptBR_Common.cpk), for the
+// game's text language (cmake/DecompSources.cmake, SNOFilesInitialize).
+bool D3LocaleInstalled(const char * code)
+{
+    return code && d3_game_has_file((std::string("romfs/CPKs/") + code + "_Common.cpk").c_str());
+}
+
 // Mods mount extra host folders under names of their own (src/mods/loose_files.cpp: "d3loose").
 extern "C" void d3_fs_mount(const char * name, const char * folder)
 {

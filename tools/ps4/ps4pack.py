@@ -250,11 +250,11 @@ def is_base_game(folder, sfo):
     return all(has_cpk_header(os.path.join(folder, 'CPKs', name + '.cpk')) for name in names)
 
 
-# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433,
-# and CUSA00434 with Polish and Russian) Reaper of Souls - Ultimate Evil Edition. An update for
-# one of them is taken with another's game (release.py copy_folders): the archives are the same
-# game's, only their languages differ.
-TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European', 'CUSA00434': 'European'}
+# The PS4 releases the game is built from: the American (CUSA00242), Brazilian (CUSA00243) and
+# European (CUSA00433, and CUSA00434 with Polish and Russian) Reaper of Souls - Ultimate Evil
+# Edition. An update for one of them is taken with another's game (release.py copy_folders): the
+# archives are the same game's, only their languages differ.
+TITLES = {'CUSA00242': 'American', 'CUSA00243': 'Brazilian', 'CUSA00433': 'European', 'CUSA00434': 'European'}
 
 # The update's last patch archive: an update folder holding it is at game version 2.7.7,
 # whatever its APP_VER (update 1.47 for CUSA00242).
@@ -303,10 +303,11 @@ def languages(folders):
 
 
 # The languages the game can run in, best first: American English (CUSA00242's), then British
-# English (the European CUSA00433's, which has no enUS archives). The game reads the archives of
-# the one it runs in (enGB_Common.cpk ...); src/nn/oe/oe.cpp picks the same one from the game
-# folder as the game starts.
-GAME_LOCALES = ('enUS', 'enGB')
+# English (the European CUSA00433's, which has no enUS archives), then Brazilian Portuguese (for a
+# Brazilian CUSA00243 copy with no English archives). The game reads the archives of the one it
+# runs in (enGB_Common.cpk ...); src/nn/oe/oe.cpp picks the same one from the game folder as the
+# game starts.
+GAME_LOCALES = ('enUS', 'enGB', 'ptBR')
 
 
 def game_locale(folders):
@@ -1926,8 +1927,8 @@ def main():
     ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
                     help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
     ap.add_argument('--locale', help='the language of the cutscenes and the voices in --soundbanks and --all-textures '
-                         '(enUS, enGB, esMX, frFR ...; default the one the game runs in: enUS, or enGB for a '
-                         'European copy with no enUS)')
+                         '(enUS, enGB, esMX, frFR, ptBR ...; default the one the game runs in: enUS, else enGB '
+                         '(a European copy), else ptBR (a Brazilian copy with no English))')
     ap.add_argument('--voices', default='',
                     help='with --soundbanks and --no-switch: the other languages whose voices to convert, as a comma '
                          'list (frFR,itIT) or all; each takes about 10 GB (default: only --locale\'s)')
