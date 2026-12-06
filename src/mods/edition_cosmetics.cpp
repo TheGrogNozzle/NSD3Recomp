@@ -21,12 +21,29 @@
 #include "X/Common/SNO/SNOTOC.h"
 #include "X/Server/SCosmeticItems.h"
 
+BOOL SItemCrafting_TryUnlockTransmog(GBID gbidTransmog, Player & tPlayer, BOOL bMustBeInInventory, BOOL bSendFullUpdate);  // X/Server/Crafting/SItemCrafting.cpp
+void SItemCrafting_SendPlayerTransmogInfo(const Player & tPlayer, const BOOL bInitialInfo);  // X/Server/Crafting/SItemCrafting.cpp
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 // Items, by their item table name, that no reward in this port gives.
 static const char * const kEditionCosmetics[] = {
+    "P7_Cosmetic_Wings_Promo",          // Switch: Echoes of the Mask wings
+    "Cosmetic_Pet_Chicken",             // Switch: the Cucco pet
+    "Cosmetic_PortraitFrame_Triforce",  // Switch: the Triforce portrait frame
+    nullptr,
+};
+
+// Transmog appearances, by item name: the Switch's Ganondorf armour.
+static const char * const kEditionTransmogs[] = {
+    "p7_Helm_promo_01",
+    "p7_shoulderPads_promo_01",
+    "p7_chestArmor_promo_01",
+    "p7_Gloves_promo_01",
+    "p7_pants_promo_01",
+    "p7_boots_promo_01",
     nullptr,
 };
 
@@ -117,6 +134,21 @@ void D3ModEditionCosmeticsOnJoin(Player & tPlayer)
             ? SCosmeticItems_LearnPet(tPlayer.idPlayerACD, gbid, false)
             : SCosmeticItems_LearnCosmeticItem(tPlayer.idPlayerACD, gbid, eType, false);
         fprintf(stderr, "edition cosmetics: %s %s\n", *pszName, bLearned ? "learned" : "skipped");
+    }
+    int32 nTransmogs = 0;
+    for (const char * const * pszName = kEditionTransmogs; *pszName; ++pszName)
+    {
+        const GBID gbid = StringToGBID(*pszName);
+        if (gbid != GBID_NONE && gbid != INVALID_GBID && GBIDExists(gbid, GB_ITEMS) &&
+            SItemCrafting_TryUnlockTransmog(gbid, tPlayer, FALSE, FALSE))
+        {
+            ++nTransmogs;
+        }
+    }
+    if (nTransmogs > 0)
+    {
+        SItemCrafting_SendPlayerTransmogInfo(tPlayer, FALSE);
+        fprintf(stderr, "edition cosmetics: %d transmog appearances unlocked\n", nTransmogs);
     }
 }
 
