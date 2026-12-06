@@ -368,6 +368,7 @@ class PS4FoldersTest(unittest.TestCase):
         found, out = self.run_copy(self.folder("CUSA00242", "gd"))
         self.assertIsNone(found)
         self.assertIn("wrong-input update Your copy has no update", out)
+        self.assertIn("The game alone (version 1.00) can't be played here", out)
 
     def test_patch_without_update_folder_ignored(self):
         game = self.folder("CUSA00242", "gd")

@@ -309,7 +309,8 @@ def copy_folders(game, update):
                               "(update 1.47 for CUSA00242; 1.46, game 2.7.6, works too): choose its dumped "
                               "folder or .zar, or put it beside the game as <game folder>-patch (CUSA00242-patch, "
                               "CUSA00433-patch; a .zar such as CUSA00242-patch.zar or CUSA00242-UPDATE.zar works "
-                              "too).")
+                              "too). The game alone (version 1.00) can't be played here: its data is in an older "
+                              "format than the 2.7.x game this is built from reads.")
     other_region = None
     for f in found[1:]:
         upd = read_sfo(f)
