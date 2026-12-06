@@ -110,7 +110,7 @@ the game's own traffic is encrypted, but finding and joining games is not. If a 
 
     D3_LDN_PEERS=192.168.1.20 ./NSD3Recomp.sh
 
-To turn it off, set the LAN co-op row on the Mods menu's Picture page to off; it takes
+To turn it off, set the LAN play row at the end of Options > Multiplayer to off; it takes
 effect at the next start, and Local Communication then reports that it is unavailable. The details are in
 docs/LAN-COOP.md at https://github.com/loremipsum1077/NSD3Recomp.
 

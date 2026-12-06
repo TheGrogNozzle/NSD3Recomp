@@ -14,7 +14,7 @@ See [What has been checked](#what-has-been-checked) for how far it has been test
 
 ### Turning it off
 
-The **LAN co-op** row on the Mods menu's Picture page turns it off (or on again); it takes
+The **LAN play** row at the end of Options > Multiplayer turns it off (or on again); it takes
 effect at the next start. A build configured with `-DD3_MOD_LAN=` (or `0`) starts with it
 off. Off, Local Communication reports that local wireless is unavailable, as the game did
 before, and nothing listens on the network.

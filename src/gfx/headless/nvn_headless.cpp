@@ -21,6 +21,7 @@ extern "C" unsigned d3_frames_presented(void) { return 0; }
 extern "C" int d3_image_stitch(const char *, const char * const *, int, int, int, int, float) { return 0; }
 extern "C" void d3_scene_filters(const void *) {}
 extern "C" void d3_set_upscale(int) {}
+extern "C" int d3_renderer_filters(void) { return 0; }  // no filter pass: the Options menu hides the looks
 extern "C" void d3_loading_frame(double) {}    // no window to show it in
 extern "C" void d3_present_size(int * width, int * height)
 {

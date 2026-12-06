@@ -2,11 +2,14 @@
 // patched copy of X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp, so it sees
 // the file's own classes. cmake/DecompSources.cmake adds the hooks that call it.
 //
-// The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets four
-// more entries, "Mods: Gameplay", "Mods: Picture" and "Mods: World and events", with the same
-// rows as the Mods menu's pages of those names (src/mods/mod_rows.h), and "Mods: Classes",
-// which lists the classes that have mods of their own; choosing one (Crusader) opens its page,
-// and B goes back to the classes. Each opens a list drawn
+// The game's own Video and Multiplayer pages get the PC's settings at their end (issue #53):
+// render size, frame cap, vsync, texture and shadow detail and so on on Video, LAN play on
+// Multiplayer (src/mods/mod_rows.h), then "Restart now".
+//
+// The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets more
+// entries: "Mods: Gameplay", "Mods: Looks" and "Mods: World and events" (src/mods/mod_rows.h),
+// "Mods: Classes", which lists the classes that have mods of their own; choosing one
+// (Crusader) opens its page, and B goes back to the classes; and "Mods: Controls". Each opens a list drawn
 // by the game's own Options code: an on/off setting is a checkbox, a setting with several
 // values a selector that left and right step through, as the game's volume rows do. A change
 // is saved to mods.txt and takes effect at once; a setting that needs the next start says
@@ -51,21 +54,26 @@ enum { MOD_TAB = 100, MOD_MENU = 100, MOD_ROW = 1000, RESTART_ROW = 99 };
 struct ModPage
 {
     const char * szTitle;
-    const char * const (*arRows)[2];
+    const char * const (*arRows)[3];
     int32 nRows;
-    int32 nParent;  // the page listing this one, or -1 for an entry of the first list
+    int32 nParent;  // the page listing this one, -1 for an entry of the first list, or
+                    // PARENT_GAME for rows added to one of the game's own pages
+    int32 nGameMenu;  // with PARENT_GAME: the game's page (Menus: VIDEO, MULTIPLAYER)
 };
 
-enum { PAGE_CLASSES = 3, PAGE_CONTROLS = 5 };
+enum { PAGE_LOOKS = 1, PAGE_CLASSES = 3, PAGE_CONTROLS = 5, PARENT_GAME = -2 };
 
-#define D3_MOD_PAGE(Title, Rows, Parent) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent}
+// A page's number is part of its rows' option ids: add new pages at the end.
+#define D3_MOD_PAGE(Title, Rows, Parent, Menu) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent, Menu}
 const ModPage sgarModPages[] = {
-    D3_MOD_PAGE("Mods: Gameplay", kD3ModGameplayRows, -1),
-    D3_MOD_PAGE("Mods: Picture", kD3ModPictureRows, -1),
-    D3_MOD_PAGE("Mods: World and events", kD3ModWorldRows, -1),
-    {"Mods: Classes", NULL, 0, -1},  // PAGE_CLASSES: the pages below
-    D3_MOD_PAGE("Crusader", kD3ModCrusaderRows, PAGE_CLASSES),
-    {"Mods: Controls", NULL, 0, -1},  // PAGE_CONTROLS: its rows are the sControls* below
+    D3_MOD_PAGE("Mods: Gameplay", kD3ModGameplayRows, -1, -1),
+    D3_MOD_PAGE("Mods: Looks", kD3ModLooksRows, -1, -1),  // PAGE_LOOKS
+    D3_MOD_PAGE("Mods: World and events", kD3ModWorldRows, -1, -1),
+    {"Mods: Classes", NULL, 0, -1, -1},  // PAGE_CLASSES: the pages below
+    D3_MOD_PAGE("Crusader", kD3ModCrusaderRows, PAGE_CLASSES, -1),
+    {"Mods: Controls", NULL, 0, -1, -1},  // PAGE_CONTROLS: its rows are the sControls* below
+    D3_MOD_PAGE("Video", kD3ModVideoRows, PARENT_GAME, VIDEO),
+    D3_MOD_PAGE("Multiplayer", kD3ModMultiplayerRows, PARENT_GAME, MULTIPLAYER),
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
@@ -146,7 +154,7 @@ void sControlsDescription(int32 nRow, CRefString & sText)
 }
 
 // The row an option id stands for, or false when it is not one of ours.
-bool sModRow(int32 nOptionID, D3ModRow & tRow, const char ** pszLabel = NULL)
+bool sModRow(int32 nOptionID, D3ModRow & tRow, const char ** pszLabel = NULL, const char ** pszHelp = NULL)
 {
     const int32 n = nOptionID - MOD_ROW;
     if (n < 0 || n / 100 >= cnModPages || n % 100 >= sgarModPages[n / 100].nRows)
@@ -157,6 +165,10 @@ bool sModRow(int32 nOptionID, D3ModRow & tRow, const char ** pszLabel = NULL)
     if (pszLabel)
     {
         *pszLabel = arRow[0];
+    }
+    if (pszHelp)
+    {
+        *pszHelp = arRow[2];
     }
     return sParseRow(arRow[1], tRow);
 }
@@ -201,22 +213,33 @@ void sLabel(const D3ModRow & tRow, const char * szLabel, CRefString & sText)
     sText.Format("%s%s", szLabel, sWaiting(tRow) ? " *" : "");
 }
 
-// The row's description, shown below the list while the row is chosen.
-void sDescription(const D3ModRow & tRow, CRefString & sText)
+// The row's description, shown below the list while the row is chosen: what it does, then
+// when it takes effect.
+void sDescription(const D3ModRow & tRow, const char * szHelp, CRefString & sText)
 {
-    char szText[256] = "";
+    char szText[512] = "";
+    const char * szSpace = szHelp && *szHelp ? " " : "";
+    if (!szHelp)
+    {
+        szHelp = "";
+    }
     if (sConfirming(tRow))
     {
         snprintf(szText, sizeof szText, "Press again to turn it off. Heroes holding its items will not load without it.");
     }
     else if (tRow.bSaved)
     {
-        snprintf(szText, sizeof szText, "Its items are saved with your heroes. %s",
+        snprintf(szText, sizeof szText, "%s%sIts items are saved with your heroes. %s", szHelp, szSpace,
                  sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
     }
     else if (tRow.bRestart)
     {
-        snprintf(szText, sizeof szText, "%s", sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
+        snprintf(szText, sizeof szText, "%s%s%s", szHelp, szSpace,
+                 sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
+    }
+    else
+    {
+        snprintf(szText, sizeof szText, "%s", szHelp);
     }
     if (strcmp(tRow.szName, "render_size") == 0 && d3_present_size)
     {
@@ -230,6 +253,9 @@ void sDescription(const D3ModRow & tRow, CRefString & sText)
     }
     sText = szText;
 }
+
+void sAddRows(SelectionArray & tList, int32 nPage);
+void sAddRestart(SelectionArray & tList, int32 nPage);
 
 void sFillList(int32 nPage)
 {
@@ -261,12 +287,19 @@ void sFillList(int32 nPage)
         }
         return;
     }
+    sAddRows(tList, nPage);
+    sAddRestart(tList, nPage);
+}
+
+// A page's rows, after what the list already has. Rows this renderer can't do are left out.
+void sAddRows(SelectionArray & tList, int32 nPage)
+{
     for (int32 i = 0; i < sgarModPages[nPage].nRows; i++)
     {
         const OptionID eID = (OptionID)(MOD_ROW + nPage * 100 + i);
         D3ModRow tRow;
         const char * szLabel = "";
-        if (!sModRow(eID, tRow, &szLabel))
+        if (!sRowShown(sgarModPages[nPage].arRows[i][1]) || !sModRow(eID, tRow, &szLabel))
         {
             continue;
         }
@@ -276,6 +309,10 @@ void sFillList(int32 nPage)
         tSelection.m_bChecked = !sIsSet(tRow) && sRowOn(tRow, false);
         tList.push_back(tSelection);
     }
+}
+
+void sAddRestart(SelectionArray & tList, int32 nPage)
+{
     Selection tRestart;
     tRestart.Initialize(TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + RESTART_ROW));
 #if defined(D3_IOS) || defined(__ANDROID__)
@@ -353,12 +390,26 @@ void sShowList(ConsoleOptionsListDataSource & tListData, int32 nIndex, bool bOpe
 
 }  // namespace
 
+// RefreshSelections: the rows for one of the game's own pages (VIDEO, MULTIPLAYER), after
+// its own, and "Restart now".
+void D3ModOptionsAddRows(SelectionArray & tList, int32 nMenu)
+{
+    for (int32 i = 0; i < cnModPages; i++)
+    {
+        if (sgarModPages[i].nParent == PARENT_GAME && sgarModPages[i].nGameMenu == nMenu)
+        {
+            sAddRows(tList, i);
+            sAddRestart(tList, i);
+        }
+    }
+}
+
 // RefreshSelections: the pages' entries, after the game's own.
 void D3ModOptionsAddTabs(SelectionArray & tTabs)
 {
     for (int32 i = 0; i < cnModPages; i++)
     {
-        if (sgarModPages[i].nParent >= 0)
+        if (sgarModPages[i].nParent != -1)
         {
             continue;
         }
@@ -373,7 +424,7 @@ void D3ModOptionsAddTabs(SelectionArray & tTabs)
 void D3ModOptionsOpenTab(ConsoleOptionsListDataSource & tListData, OptionID eID)
 {
     const int32 nPage = (int32)eID - MOD_TAB;
-    if (nPage < 0 || nPage >= cnModPages || sgarModPages[nPage].nParent >= 0)
+    if (nPage < 0 || nPage >= cnModPages || sgarModPages[nPage].nParent != -1)
     {
         return;
     }
@@ -585,10 +636,11 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
         return sText;
     }
     D3ModRow tRow;
-    if (sModRow(tSelection.m_eOptionID, tRow))
+    const char * szHelp = NULL;
+    if (sModRow(tSelection.m_eOptionID, tRow, NULL, &szHelp))
     {
         CRefString sText;
-        sDescription(tRow, sText);
+        sDescription(tRow, szHelp, sText);
         return sText;
     }
     if (sIsRestart(tSelection.m_eOptionID))
@@ -614,9 +666,13 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
             sText.Format("The %s's own mods.", tPage.szTitle);
             return sText;
         }
+        const bool bLooks = (int32)tSelection.m_eOptionID == MOD_TAB + PAGE_LOOKS;
         sText = d3_mods_reverted() == 1 ? "The game didn't start with your last changes, so they were undone. They're kept in mods-failed.txt."
               : d3_mods_reverted() == 2 ? "The game didn't start with your settings, so the defaults are used. Yours are in mods-failed.txt."
-                                        : "The mods' settings, kept in mods.txt in your save folder.";
+              : !bLooks                 ? "The mods' settings, kept in mods.txt in your save folder."
+              : d3_renderer_filters && d3_renderer_filters()
+                  ? "Colour looks and effects over the 3D picture, changed while you play. The HUD, menus and text are left alone."
+                  : "The Darkening of Tristram look. The other looks and effects need the Mac's Metal renderer.";
         return sText;
     }
     return StringListFetch(tSelection.m_sToolTip);

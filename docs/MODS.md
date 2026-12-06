@@ -1,7 +1,9 @@
 # Mods
 
 Every mod is off until you switch it on, in the game: **Options > Mods: Gameplay**,
-**Mods: Picture**, **Mods: World and events** and **Mods: Classes**. Cheats, quests and season themes are on the
+**Mods: Looks**, **Mods: World and events** and **Mods: Classes**. The PC's display settings
+(render size, frame cap, vsync, texture and shadow detail and the like) are on the game's own
+**Options > Video** page, after its brightness and subtitles, and LAN play is on **Multiplayer**. Cheats, quests and season themes are on the
 pause menu's **Mods** entry (or `F8`, or both sticks pressed in). Most changes take effect at
 once; the few read only at start-up say so, and **Restart now** at the end of each page
 applies them.
@@ -51,18 +53,23 @@ has every mod's patch; each patched line asks the mod's setting whether to act
 All are off by default.
 
 **The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
-lists **Mods: Gameplay**, **Mods: Picture**, **Mods: World and events**, **Mods: Classes**
+lists **Mods: Gameplay**, **Mods: Looks**, **Mods: World and events**, **Mods: Classes**
 and **Mods: Controls** after Controller.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
+Every row explains itself in the box below the list while it is chosen (issue #53).
 The pages:
 
 - **Gameplay**: run speed, experience, one-hit kills, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
   Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
-- **Picture**: the frame counter, frame cap, vsync, the filters, render size, anisotropic
-  filtering, sharper textures and shadows, reflections, the controller's button pictures
-  and LAN play.
+- **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
+  counter, anisotropic filtering, sharper textures and shadows, reflections, the controller's
+  button prompts, and on the Mac's Metal renderer Sharpen and MetalFX upscaling.
+- **Multiplayer** (the game's own page, after its rows): LAN play.
+- **Looks**: the picture filters (colour looks, vignette, film grain and the rest), which the
+  Mac's Metal renderer draws, and the Darkening of Tristram look, which every renderer has.
+  Rows a renderer can't draw are left out, so on Windows and Linux only the last is there.
 - **World and events**: the season, the events and the world boss.
 - **Classes**: the classes with mods of their own. Choose one to open its page, and **B** to
   go back to the classes. **Crusader**: the Whimsyshire Steed Charge.
@@ -142,7 +149,7 @@ the stash. Choose mods in the game.
   on water. Ambient occlusion is not offered: the game can be made to draw it, but
   the Switch's material shaders never read it. The game's clutter and physics detail
   are already at their highest. Turn it off with `-DD3_MOD_GRAPHICS=`.
-- Picture filters, switched while the game runs from the Mods menu's Picture page (the
+- Picture filters, switched while the game runs from Options > Mods: Looks (the
   `filter_*` settings; see `src/mods/filters.cpp`). Colour looks
   (vivid, gritty, noir, sepia, warm, cold, bleach bypass), vignette, film grain, colour
   fringing, scanlines, pixel art, tilt-shift, and three that read the depth buffer:
@@ -370,7 +377,7 @@ the stash. Choose mods in the game.
   do not reach the host, `D3_LDN_PEERS=<address>` names it. For trusted networks only: the
   game's traffic is encrypted, finding and joining games is not. How to play, the settings,
   how it works and how its messages are checked are in [docs/LAN-COOP.md](LAN-COOP.md).
-  `src/nn/ldn/ldn.cpp`, tested by `tools/test_ldn.cpp`; the Picture page's LAN co-op row
+  `src/nn/ldn/ldn.cpp`, tested by `tools/test_ldn.cpp`; the LAN play row on Options > Multiplayer
   turns it off at the next start, as does `-DD3_MOD_LAN=` (or `0`) when configuring, and
   Local Communication then reports that it is unavailable.
 - `-DD3_MOD_EXCLUSIVES=1`: the two Reaper of Souls extras that were PlayStation's alone,
