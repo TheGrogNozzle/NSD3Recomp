@@ -1063,6 +1063,24 @@ d3_patch_source_lines("X/Common/Game.cpp" [=[    BOOL bNotInstalled = blz::find(
         return false;
     }
 ]=])
+# A save whose spoken language this copy doesn't have, with no American English to fall back
+# on, started the game in the first language installed: a Brazilian PS4 copy with esMX and ptBR
+# and no English (CUSA00243) ran in Spanish with a save made on an American copy. The language
+# the game was started in (src/nn/oe/oe.cpp GetDesiredLanguage: ptBR for that copy) comes first,
+# when installed.
+d3_patch_source_lines("X/Common/Game.cpp" [=[            else
+            {
+                eXLocale = DetectFirstInstalledLocale();
+            }
+]=] [=[            else if (blz::find(tDetectedLocales.begin(), tDetectedLocales.end(), Console::Utilities::GetSystemLanguage()) != tDetectedLocales.end())
+            {
+                eXLocale = Console::Utilities::GetSystemLanguage();
+            }
+            else
+            {
+                eXLocale = DetectFirstInstalledLocale();
+            }
+]=])
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
 # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
