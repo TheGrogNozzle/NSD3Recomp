@@ -279,6 +279,13 @@ still mention Switch buttons.
   menu first). Closing the window also saves and quits.
 - **Mods**: the Options menu's **Mods** pages; cheats and season themes are on the pause
   menu's **Mods** entry (or `F8`, or both sticks pressed in).
+- **Voices in other languages** (PS4 copy): setup converts your copy's English voices. To hear
+  another language your copy has when you pick it as **Audio Language** in the game's options
+  (Italian, French, German...), tick it under the setup window's voices, or turn its
+  **Voices** setting on in RecompLauncher, then set up again. Each language takes about 10 GB
+  and a few minutes. Elsewhere: `--voices=itIT,frFR` with `--prepare`, or
+  `voices_itIT = 1` in `saves/mods.txt`. A language left out keeps the English voices; its
+  text and cutscenes still change.
 
 ## Controls
 

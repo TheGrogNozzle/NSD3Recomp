@@ -326,6 +326,7 @@ enum
 {
     IDC_PS4 = 100, IDC_SWITCH, IDC_GAME_LABEL, IDC_GAME, IDC_GAME_BROWSE, IDC_GAME_NUP, IDC_UPDATE_LABEL,
     IDC_UPDATE, IDC_UPDATE_BROWSE, IDC_STATUS, IDC_STEP, IDC_BAR, IDC_LOG, IDC_GO, IDC_CLOSE, IDC_UPDATE_ZAR,
+    IDC_VOICES_LABEL, IDC_VOICE, /* IDC_VOICE + i: kVoices[i]'s box */
 };
 // What a file button picks (Browse): a folder, a Switch .nup, or a PS4 game or update kept as a
 // .zar (as shadPS4 runs it; the game reads its archives in place, tools/ps4/zar.py).
@@ -346,6 +347,7 @@ static volatile LONG g_stopped;
 static wchar_t g_checked[2][LONG_PATH]; // the game and update the last check was for
 static wchar_t g_log[LONG_PATH];
 static wchar_t g_expect[8];             // L"ps4" or L"switch": the kind the player chose
+static wchar_t g_voices[128];           // the voice boxes ticked, as --voices= takes them ("frFR,itIT")
 static wchar_t g_checkedKind[8];        // and the kind the last check was for
 
 static int S(int v)
@@ -575,6 +577,90 @@ static int BuiltFolders(wchar_t * game, wchar_t * update)
     return game[0] != 0;
 }
 
+// The languages whose voices setup can convert besides the game's English (tools/ps4/ps4pack.py
+// VOICE_NAMES), in the order tools/release.py sorts their codes. Each takes about 10 GB. The
+// choice is kept in mods.txt as voices_<code> = 1, where RecompLauncher's settings show it too.
+static const wchar_t * const kVoiceCodes[] = {L"deDE", L"enGB", L"enUS", L"esES", L"esMX",
+                                              L"frFR", L"itIT", L"plPL", L"ptBR", L"ruRU"};
+static const wchar_t * const kVoiceNames[] = {L"German", L"English (UK)", L"English (US)", L"Spanish (Spain)",
+                                              L"Spanish (Latin Am.)", L"French", L"Italian", L"Polish",
+                                              L"Portuguese (Brazil)", L"Russian"};
+#define VOICES (int)(sizeof kVoiceCodes / sizeof kVoiceCodes[0])
+#define VOICE_BOX_FIRST 3   /* the window offers the other languages: German onwards, English left out */
+
+// Whether mods.txt sets voices_<code> to 1 (its last line for it wins, as the game reads it).
+static int VoiceChosen(const char * mods, const wchar_t * code)
+{
+    char name[32];
+    _snprintf(name, sizeof name, "voices_%ls", code);
+    size_t n = strlen(name);
+    int on = 0;
+    for (const char * line = mods; line && *line;)
+    {
+        line += strspn(line, " \t\r\n");
+        if (strncmp(line, name, n) == 0 && strchr(" \t=", line[n]))
+        {
+            const char * v = line + n;
+            v += strspn(v, " \t=");
+            on = *v == '1';
+        }
+        line = strchr(line, '\n');
+    }
+    return on;
+}
+
+// mods.txt: D3_MODS_FILE, else <data>\saves\mods.txt. NULL when there is none.
+static char * ReadMods(void)
+{
+    wchar_t path[LONG_PATH];
+    if (!GetEnvironmentVariableW(L"D3_MODS_FILE", path, LONG_PATH))
+    {
+        _snwprintf(path, LONG_PATH, L"%ls\\saves\\mods.txt", g_data);
+    }
+    return ReadSmall(path);
+}
+
+// The voices chosen in mods.txt as tools/release.py's chosen_voices writes them to built.txt
+// ("deDE,itIT"; empty for none).
+static void ChosenVoices(wchar_t * out, size_t size)
+{
+    char * mods = ReadMods();
+    out[0] = 0;
+    for (int i = 0; i < VOICES; i++)
+    {
+        if (mods && VoiceChosen(mods, kVoiceCodes[i]) && wcslen(out) + 6 < size)
+        {
+            if (out[0])
+            {
+                wcscat(out, L",");
+            }
+            wcscat(out, kVoiceCodes[i]);
+        }
+    }
+    free(mods);
+}
+
+// Whether other voices were chosen (in RecompLauncher's settings, or mods.txt) than the game
+// was set up with: built.txt's "chosen".
+static int VoicesChanged(void)
+{
+    wchar_t path[LONG_PATH], built[256] = L"", now[256];
+    _snwprintf(path, LONG_PATH, L"%ls\\built.txt", g_data);
+    char * stamp = ReadSmall(path);
+    if (!stamp)
+    {
+        return 0;
+    }
+    const char * at = JsonValue(stamp, "chosen", 0);
+    if (at)
+    {
+        JsonDecode(at, built, 256);
+    }
+    free(stamp);
+    ChosenVoices(now, 256);
+    return wcscmp(built, now) != 0;
+}
+
 // The first line of a release text (its version), and the rest on one line, for the log.
 static void OneLine(const wchar_t * text, wchar_t * out, size_t size)
 {
@@ -751,6 +837,11 @@ static DWORD RunRelease(const wchar_t * what, const wchar_t * game, const wchar_
     }
     _snwprintf(arg, LONG_PATH + 16, L"--data=%ls", g_data);
     AppendArg(line, 32768, arg);
+    if (wcscmp(g_expect, L"ps4") == 0 && g_win)
+    {
+        _snwprintf(arg, LONG_PATH + 16, L"--voices=%ls", g_voices);
+        AppendArg(line, 32768, arg);
+    }
     if (wcscmp(what, L"--check") == 0 && *g_expect)
     {
         _snwprintf(arg, LONG_PATH + 16, L"--expect=%ls", g_expect);
@@ -1091,6 +1182,28 @@ static void ShowKind(void)
     ShowWindow(Item(IDC_UPDATE), sw ? SW_HIDE : SW_SHOW);
     ShowWindow(Item(IDC_UPDATE_BROWSE), sw ? SW_HIDE : SW_SHOW);
     ShowWindow(Item(IDC_UPDATE_ZAR), sw ? SW_HIDE : SW_SHOW);
+    ShowWindow(Item(IDC_VOICES_LABEL), sw ? SW_HIDE : SW_SHOW);
+    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    {
+        ShowWindow(Item(IDC_VOICE + i), sw ? SW_HIDE : SW_SHOW);
+    }
+}
+
+// The voice boxes ticked, into g_voices (--voices=, tools/release.py choose_voices).
+static void TickedVoices(void)
+{
+    g_voices[0] = 0;
+    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    {
+        if (SendMessageW(Item(IDC_VOICE + i), BM_GETCHECK, 0, 0) == BST_CHECKED)
+        {
+            if (g_voices[0])
+            {
+                wcscat(g_voices, L",");
+            }
+            wcscat(g_voices, kVoiceCodes[i]);
+        }
+    }
 }
 
 static void Folders(wchar_t * game, wchar_t * update)
@@ -1261,6 +1374,10 @@ static void Enable(int on)
     {
         EnableWindow(Item(ids[i]), on);
     }
+    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    {
+        EnableWindow(Item(IDC_VOICE + i), on);
+    }
 }
 
 static void Start(void)
@@ -1279,6 +1396,7 @@ static void Start(void)
         return;
     }
     SaveFolders(IsSwitch() ? L"switch" : L"ps4", job->game, job->update);
+    TickedVoices();
     InterlockedIncrement(&g_checks);   // a check still running is not shown
     if (g_job)
     {
@@ -1338,7 +1456,9 @@ static void Make(const wchar_t * cls, const wchar_t * text, DWORD style, int x, 
 }
 
 #define WIDTH 620
-#define HEIGHT 452
+#define HEIGHT 528
+#define VOICE_ROW 226   /* the voice languages' label; their boxes in two rows below it */
+#define BELOW 76        /* how far the status box and what follows sit below where they were */
 
 static void Build(void)
 {
@@ -1359,10 +1479,20 @@ static void Build(void)
     Make(L"EDIT", L"", ES_AUTOHSCROLL | WS_TABSTOP, 16, 190, WIDTH - 32 - 196, 24, IDC_UPDATE);
     Make(L"BUTTON", L"Browse...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 188, 189, 90, 26, IDC_UPDATE_BROWSE);
     Make(L"BUTTON", L"A .zar...", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 90, 189, 90, 26, IDC_UPDATE_ZAR);
-    Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP, 16, 228, WIDTH - 32,
-         120, IDC_STATUS);
-    Make(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 16, 356, WIDTH - 32, 20, IDC_STEP);
-    Make(PROGRESS_CLASSW, L"", 0, 16, 378, WIDTH - 32, 18, IDC_BAR);
+    Make(L"STATIC",
+         L"Voices to convert besides English, for the game's Audio Language option (about 10 GB and a few "
+         L"minutes each; a language your copy lacks is left out):",
+         0, 16, VOICE_ROW, WIDTH - 32, 32, IDC_VOICES_LABEL);
+    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    {
+        int at = i - VOICE_BOX_FIRST, column = at % 4, row = at / 4;
+        Make(L"BUTTON", kVoiceNames[i], BS_AUTOCHECKBOX | WS_TABSTOP | (at == 0 ? WS_GROUP : 0),
+             16 + column * ((WIDTH - 32) / 4), VOICE_ROW + 34 + row * 22, (WIDTH - 32) / 4 - 4, 20, IDC_VOICE + i);
+    }
+    Make(L"EDIT", L"", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_TABSTOP | WS_GROUP, 16,
+         228 + BELOW, WIDTH - 32, 120, IDC_STATUS);
+    Make(L"STATIC", L"", SS_LEFTNOWORDWRAP | SS_ENDELLIPSIS, 16, 356 + BELOW, WIDTH - 32, 20, IDC_STEP);
+    Make(PROGRESS_CLASSW, L"", 0, 16, 378 + BELOW, WIDTH - 32, 18, IDC_BAR);
     Make(L"BUTTON", L"Open log", BS_PUSHBUTTON | WS_TABSTOP, 16, HEIGHT - 42, 100, 28, IDC_LOG);
     Make(L"BUTTON", L"Set up", BS_DEFPUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 208, HEIGHT - 42, 100, 28, IDC_GO);
     Make(L"BUTTON", L"Close", BS_PUSHBUTTON | WS_TABSTOP, WIDTH - 16 - 100, HEIGHT - 42, 100, 28, IDC_CLOSE);
@@ -1383,6 +1513,14 @@ static void Build(void)
     SendMessageW(Item(sw ? IDC_SWITCH : IDC_PS4), BM_SETCHECK, BST_CHECKED, 0);
     SetWindowTextW(Item(IDC_GAME), game);
     SetWindowTextW(Item(IDC_UPDATE), update);
+    char * mods = ReadMods();
+    for (int i = VOICE_BOX_FIRST; i < VOICES; i++)
+    {
+        SendMessageW(Item(IDC_VOICE + i), BM_SETCHECK, mods && VoiceChosen(mods, kVoiceCodes[i]) ? BST_CHECKED
+                                                                                               : BST_UNCHECKED, 0);
+    }
+    free(mods);
+    TickedVoices();
     ShowKind();
     Check(1);
 }
@@ -1409,6 +1547,11 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
                 GuessKind(game);
             }
             Check(0);
+        }
+        else if (id >= IDC_VOICE + VOICE_BOX_FIRST && id < IDC_VOICE + VOICES && code == BN_CLICKED)
+        {
+            TickedVoices();
+            Check(0);   // the space they need
         }
         else if (id == IDC_GAME_BROWSE || id == IDC_UPDATE_BROWSE)
         {
@@ -1709,6 +1852,18 @@ static int Play(int argc, wchar_t ** argv)
                    release ? release : L"a new release", g_data, was);
         free(release);
         Message(text);
+        if (!SetupReady() || !SetupWindow())
+        {
+            return 1;
+        }
+        by = BuiltBy(built, 1024);
+    }
+    else if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES && by == BUILT_BY_THIS && !launcher && VoicesChanged())
+    {
+        // Other voice languages chosen (RecompLauncher's settings, or mods.txt) than the game was
+        // set up with: the setup window converts them (or takes them out).
+        Message(L"You chose other voice languages than the game was set up with. The setup window opens next, with "
+                L"them ticked: press Set up to convert them (about 10 GB and a few minutes each), or untick them.");
         if (!SetupReady() || !SetupWindow())
         {
             return 1;

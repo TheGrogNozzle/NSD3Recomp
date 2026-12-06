@@ -170,6 +170,70 @@
         { "label": "Guests", "set": { "coop_saves": "guest" } }
       ],
       "defaults": { "coop_saves": "own" }
+    },
+    {
+      "id": "voices_deDE", "label": "German voices", "group": "Voices", "help": "PS4 copies: converts the German voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_deDE": "0" } },
+        { "label": "On", "set": { "voices_deDE": "1" } }
+      ],
+      "defaults": { "voices_deDE": "0" }
+    },
+    {
+      "id": "voices_esES", "label": "Spanish (Spain) voices", "group": "Voices", "help": "PS4 copies: converts the Spanish (Spain) voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_esES": "0" } },
+        { "label": "On", "set": { "voices_esES": "1" } }
+      ],
+      "defaults": { "voices_esES": "0" }
+    },
+    {
+      "id": "voices_esMX", "label": "Spanish (Latin America) voices", "group": "Voices", "help": "PS4 copies: converts the Spanish (Latin America) voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_esMX": "0" } },
+        { "label": "On", "set": { "voices_esMX": "1" } }
+      ],
+      "defaults": { "voices_esMX": "0" }
+    },
+    {
+      "id": "voices_frFR", "label": "French voices", "group": "Voices", "help": "PS4 copies: converts the French voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_frFR": "0" } },
+        { "label": "On", "set": { "voices_frFR": "1" } }
+      ],
+      "defaults": { "voices_frFR": "0" }
+    },
+    {
+      "id": "voices_itIT", "label": "Italian voices", "group": "Voices", "help": "PS4 copies: converts the Italian voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_itIT": "0" } },
+        { "label": "On", "set": { "voices_itIT": "1" } }
+      ],
+      "defaults": { "voices_itIT": "0" }
+    },
+    {
+      "id": "voices_plPL", "label": "Polish voices", "group": "Voices", "help": "PS4 copies: converts the Polish voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_plPL": "0" } },
+        { "label": "On", "set": { "voices_plPL": "1" } }
+      ],
+      "defaults": { "voices_plPL": "0" }
+    },
+    {
+      "id": "voices_ptBR", "label": "Portuguese (Brazil) voices", "group": "Voices", "help": "PS4 copies: converts the Portuguese (Brazil) voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_ptBR": "0" } },
+        { "label": "On", "set": { "voices_ptBR": "1" } }
+      ],
+      "defaults": { "voices_ptBR": "0" }
+    },
+    {
+      "id": "voices_ruRU", "label": "Russian voices", "group": "Voices", "help": "PS4 copies: converts the Russian voices when the game is set up, for the game's Audio Language option (about 10 GB and a few minutes). Takes effect when the game is set up again; a copy without them is left as it is. English is always converted.",
+      "choices": [
+        { "label": "Off", "set": { "voices_ruRU": "0" } },
+        { "label": "On", "set": { "voices_ruRU": "1" } }
+      ],
+      "defaults": { "voices_ruRU": "0" }
     }
   ],
   "saves": ["{data}/saves"],

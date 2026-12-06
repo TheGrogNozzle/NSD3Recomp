@@ -321,6 +321,13 @@ def font_locales(folders):
     return languages(folders) or list(FONT_LOCALES)
 
 
+# The languages whose voices setup can convert besides the one the game runs in, as the
+# setup window, RecompLauncher's settings (voices_<code> = 1 in mods.txt) and --voices name them.
+VOICE_NAMES = {'deDE': 'German', 'esES': 'Spanish (Spain)', 'esMX': 'Spanish (Latin America)', 'frFR': 'French',
+               'itIT': 'Italian', 'plPL': 'Polish', 'ptBR': 'Portuguese (Brazil)', 'ruRU': 'Russian',
+               'enGB': 'English (UK)', 'enUS': 'English (US)'}
+
+
 def patched_languages(folders):
     """The languages the folders' Update/CPKs has patches for (enUS_Patch2_7_6.cpk -> enUS)."""
     found = set()
@@ -1395,6 +1402,17 @@ def convert_banks(files, ffmpeg):
     return out
 
 
+def voice_list(voices, ps4):
+    """--voices (a comma list of language codes, or all) as the copy's languages it names."""
+    langs = font_locales(ps4)
+    if (voices or '').strip().lower() == 'all':
+        return langs
+    wanted = {v.strip() for v in (voices or '').split(',') if v.strip()}
+    for v in sorted(wanted - set(langs)):
+        print('sound banks: your copy has no %s (%s) voices' % (VOICE_NAMES.get(v, v), v))
+    return [l for l in langs if l in wanted]
+
+
 def localized(path, lang):
     """'SoundBank/Foo/0000.fsb' -> 'SoundBank/<lang>/Foo/0000.fsb', where the Loose Files mod
     looks first for the game's language (src/mods/loose_files.cpp); unchanged with no lang."""
@@ -1404,18 +1422,19 @@ def localized(path, lang):
     return '%s/%s/%s' % (group, lang, rest)
 
 
-def bank_sets(arc, ps4, romfs, locale):
+def bank_sets(arc, ps4, romfs, locale, voices=()):
     """[(language or None, {lower name: (archive, name)}, bank folders)]: the sound banks the
     game reads in `locale`, written where every language finds them; then, with --no-switch,
-    for each other language of the copy, the banks its own archives change (its voices),
-    complete, written under SoundBank/<language>/. The game reads the language chosen as
-    Audio Language in its options, so each one's voices must be converted (issue 18)."""
+    for each language in `voices` the copy has, the banks its own archives change (its
+    voices), complete, written under SoundBank/<language>/. The game reads the language chosen
+    as Audio Language in its options; a language whose voices are not converted keeps
+    `locale`'s (issue 18). Each costs about 10 GB."""
     nx, ps = sno_files(arc, ps4, romfs, locale)
     sets = [(None, ps, None)]
     if NO_SWITCH:
         shared = game_files(arc, ps4, 'soundbank\\', ARCHIVES.__contains__)
         for lang in font_locales(ps4):
-            if lang == locale:
+            if lang == locale or lang not in voices:
                 continue
             names = set(ARCHIVES) | {lang + '_' + a for a in ARCHIVES}
             mine = game_files(arc, ps4, 'soundbank\\', names.__contains__, lang)
@@ -1426,9 +1445,9 @@ def bank_sets(arc, ps4, romfs, locale):
     return nx, sets
 
 
-def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale):
+def build_soundbanks(arc, ps4, romfs, out, write, log, ffmpeg, locale, voices=()):
     import concurrent.futures
-    nx, sets = bank_sets(arc, ps4, romfs, locale)
+    nx, sets = bank_sets(arc, ps4, romfs, locale, voices)
     # (language, key, its files) for each bank file to convert, every language's in one go so
     # the progress lines count them all.
     todo, banks = [], {}
@@ -1909,6 +1928,9 @@ def main():
     ap.add_argument('--locale', help='the language of the cutscenes and the voices in --soundbanks and --all-textures '
                          '(enUS, enGB, esMX, frFR ...; default the one the game runs in: enUS, or enGB for a '
                          'European copy with no enUS)')
+    ap.add_argument('--voices', default='',
+                    help='with --soundbanks and --no-switch: the other languages whose voices to convert, as a comma '
+                         'list (frFR,itIT) or all; each takes about 10 GB (default: only --locale\'s)')
     ap.add_argument('--no-switch', action='store_true',
                     help='read nothing of the Switch\'s (no --game): the PS4\'s headers are kept, which the Loose Files '
                          'mod fixes as the game reads them; implies --authored; not with --textures, --data, --video or --sound')
@@ -2065,7 +2087,8 @@ def build_parts(a, arc, ps4, romfs, out, write, part):
             build_shaders(arc, ps4, romfs, out, write, log, os.path.abspath(a.shaders), a.authored)
         if a.soundbanks:
             part[0] = 'soundbanks'
-            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg', a.locale)
+            build_soundbanks(arc, ps4, romfs, out, write, log, shutil.which('ffmpeg') or 'ffmpeg', a.locale,
+                             voice_list(a.voices, ps4))
         if a.video or a.sound:
             part[0] = 'cutscenes'
             build_cutscenes(arc, ps4, romfs, out, write, log, a.locale, a.video, a.sound)
