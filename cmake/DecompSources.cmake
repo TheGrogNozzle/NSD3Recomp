@@ -754,6 +754,12 @@ d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
                 if (nD3ModScreen == 1)
                     Console::Screens::EnableScreen(Console::Screens::MAIL_SCREEN_SET, 1, TRUE);
                 Console::Screens::OpenToScreen(Console::Screens::MAIL_SCREEN_SET, nD3ModScreen, ptHeader->nControllerIndex, FALSE);")
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    "    UIMail::Console::OpenForController( nControllerOpening );"
+    "    extern int gnD3ModMailboxScreen;
+    if (gnD3ModMailboxScreen == 0)
+        UIMail::Console::OpenForController( nControllerOpening );
+    gnD3ModMailboxScreen = 0;")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/season_cache.cpp")
 # Starting a seasonal game warns that players not signed in online miss the leaderboards;
 # offline there are none, so the check is skipped.
