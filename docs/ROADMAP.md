@@ -6,7 +6,21 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.20
+## Latest release: v0.4.21
+
+Released on 2026-12-06. New since v0.4.20:
+
+- **Two games in RecompLauncher**
+  ([#98](https://github.com/loremipsum1077/NSD3Recomp/pull/98)). RecompLauncher now lists
+  **Diablo III: Eternal Collection (Switch copy)** and **Diablo III: Reaper of Souls – Ultimate
+  Evil Edition (PS4 copy)** as two games, installed and updated together. Open the one for your
+  copy: its setup asks only for that copy. With both copies, set up both; each keeps its own
+  build and saves, since the PS4 and Switch saves differ. The settings and Mods choices are
+  shared. Your next setup moves a game you already set up, with its saves, into its copy's
+  folder, so nothing is built again. If that folder already holds older saves, setup stops,
+  moves nothing, and tells you which folder to rename. Without RecompLauncher nothing changes.
+
+## v0.4.20
 
 Released on 2026-12-06. New since v0.4.19:
 
