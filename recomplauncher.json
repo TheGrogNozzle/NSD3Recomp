@@ -5,20 +5,12 @@
   "repo": "loremipsum1077/NSD3Recomp",
   "inputs": [
     {
-      "id": "switch",
+      "id": "game",
       "role": "game",
-      "label": "Your Switch copy of Diablo III: Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
-      "help": "The update must be in the .nup or already applied in the folder. Setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
-      "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }],
-      "check": { "ids": ["01001B300B9BE000"] }
-    },
-    {
-      "id": "ps4",
-      "role": "game",
-      "label": "Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition: your dumped game folder (CUSA00242, or the European CUSA00433), or its .zar.",
-      "help": "Pick the CUSA00242 (or CUSA00433) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place). Setup needs about 40 GB. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
-      "formats": [{ "type": "file", "extensions": ["zar"] }, { "type": "folder" }],
-      "check": { "ids": ["CUSA00242", "CUSA00433"] }
+      "label": "Your copy of Diablo III: your dumped PS4 game folder of Reaper of Souls – Ultimate Evil Edition (CUSA00242, or the European CUSA00433) or its .zar, or your Switch copy of Eternal Collection with its 2.7.7 update: a .nup, or the folder you extracted it into (exefs and romfs).",
+      "help": "PS4: pick the CUSA00242 (or CUSA00433) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place); setup needs about 40 GB. Switch: the update must be in the .nup or already applied in the folder; setup needs about 2 GB, or 18 GB for a .nup, which is unpacked. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
+      "formats": [{ "type": "file", "extensions": ["nup", "zar"] }, { "type": "folder" }],
+      "check": { "ids": ["CUSA00242", "CUSA00433", "01001B300B9BE000"] }
     },
     {
       "id": "update",
@@ -32,22 +24,15 @@
   ],
   "start": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp-linux-x64.AppImage", "NSD3Recomp.sh"],
-    "args": [],
-    "env": { "D3_MODS_FILE": "{data}/mods.txt" }
+    "args": ["--data={data}", "--game={input:game}", "--update={input:update}"]
   },
   "prepare": {
     "program": ["NSD3Recomp.exe", "NSD3Recomp-linux-x64.AppImage", "NSD3Recomp.sh"],
-    "args": ["--prepare", "--switch={input:switch}", "--ps4={input:ps4}", "--update={input:update}", "--data={data}"],
+    "args": ["--prepare", "--game={input:game}", "--update={input:update}", "--data={data}"],
     "label": "Building the game from your copy",
-    "done": ["{data}/games.txt"]
+    "done": ["{data}/built.txt"]
   },
-  "games": [
-    { "id": "switch", "name": "Diablo III: Eternal Collection (Switch copy)", "inputs": ["switch"],
-      "args": ["--data={data}/switch", "--game={input:switch}"], "saves": ["{data}/switch/saves"] },
-    { "id": "ps4", "name": "Diablo III: Reaper of Souls – Ultimate Evil Edition (PS4 copy)", "inputs": ["ps4", "update"],
-      "args": ["--data={data}/ps4", "--game={input:ps4}", "--update={input:update}"], "saves": ["{data}/ps4/saves"] }
-  ],
-  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/mods.txt" }] }],
+  "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/saves/mods.txt" }] }],
   "settings": [
     {
       "id": "render_size", "label": "Render size", "group": "Display", "help": "The size the game draws at; the window scales it to fit. Takes effect at the next start.",
@@ -137,10 +122,10 @@
       "defaults": { "stick_sens": "1" }
     }
   ],
-  "saves": ["{data}/switch/saves", "{data}/ps4/saves"],
+  "saves": ["{data}/saves"],
   "folders": {
-    "saves": [{ "path": "{data}/switch/saves", "if": "{data}/switch/built.txt" }, { "path": "{data}/ps4/saves" }],
-    "logs": [{ "path": "{data}/switch/logs", "if": "{data}/switch/built.txt" }, { "path": "{data}/ps4/logs" }]
+    "saves": [{ "path": "{data}/saves" }],
+    "logs": [{ "path": "{data}/logs" }]
   },
   "system": {
     "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
