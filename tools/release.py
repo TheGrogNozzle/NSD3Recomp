@@ -924,7 +924,7 @@ def server_save(data):
     target = data / SERVER_SAVE
     if target.is_dir() and (target / PROFILE).is_dir() and has_hero(target):
         return
-    source = saves_folder(data)
+    source = data / "saves"
     if not source.is_dir() or not (source / PROFILE).is_dir() or not has_hero(source):
         raise Stop("The server copies your saves, and they have no hero yet: play the game once and make a hero "
                    "(of the kind your friends play, seasonal or not), then start Host Server again.")
@@ -969,40 +969,35 @@ def prepare_server(data):
 # recomplauncher.json lists two games, each with its own copy (inputs `switch` and `ps4`). The
 # setup step gets whichever copies the player has picked (--switch=, --ps4=, and --update= for the
 # PS4's) and builds each into a folder of its own, <data>/switch and <data>/ps4, by running
-# itself once per copy. Each game starts with --data=<data>/<kind>. The saves stay in <data>/saves,
-# shared by both (one hero list, and one mods.txt, which the launcher's settings write), as the
-# game program and its saves are the same for both copies.
+# itself once per copy. Each game starts with --data=<data>/<kind>, its saves in <data>/<kind>/saves:
+# the two builds' saves differ (a PS4 build's is marked "desktop v1" and refuses a Switch one, and
+# the Switch build deletes a PS4 build's heroes). Both read one mods.txt, <data>/mods.txt
+# (D3_MODS_FILE), which the launcher's settings page writes.
 
 GAMES = {"switch": "Switch", "ps4": "PS4"}
 GAMES_DONE = "games.txt"       # in the data folder: the copies built, one kind a line
-# What one copy's setup made in the data folder before the games list (all but saves/).
-OLD_LAYOUT = ["decomp", "work", "pack", "build", "build-server", "server-save", "cache", "logs",
+# What one copy's setup made in the data folder before the games list.
+OLD_LAYOUT = ["decomp", "work", "pack", "build", "build-server", "server-save", "cache", "logs", "saves",
               "switch-copy", "setup-folders.txt", "built.txt", "built-server.txt"]
-
-
-def saves_folder(data):
-    """The saves: <data>/saves, or the shared one above a games-list copy's folder."""
-    data = pathlib.Path(data)
-    if not (data / "saves").is_dir() and data.name in GAMES and (data.parent / GAMES_DONE).exists():
-        return data.parent / "saves"
-    return data / "saves"
 
 
 def move_old_layout(data):
     """A data folder set up before the games list held one copy's files at its top: they move
-    into that copy's folder (a rename on the same drive, so the converted files are kept), and
-    the saves stay where they are."""
+    into that copy's folder (a rename on the same drive, so the converted files are kept), saves
+    too. Its mods.txt is copied to the shared one, <data>/mods.txt, when there is none yet."""
     if not any((data / name).exists() for name in ("built.txt", "build", "pack", NUP_FOLDER)):
         return
     kind = "switch" if (data / "build" / SWITCH_MARK).exists() or (data / NUP_FOLDER).exists() else "ps4"
     target = data / kind
     if target.exists():
         return
-    say(f"Moving the {GAMES[kind]} game set up before into {target}; your saves stay in {data / 'saves'}.")
+    say(f"Moving the {GAMES[kind]} game set up before, with its saves, into {target}.")
     target.mkdir()
     for name in OLD_LAYOUT:
         if (data / name).exists():
             os.replace(data / name, target / name)
+    if (target / "saves" / "mods.txt").is_file() and not (data / "mods.txt").exists():
+        shutil.copy2(target / "saves" / "mods.txt", data / "mods.txt")
 
 
 def prepare_games(args):

@@ -261,10 +261,11 @@ together:
   beside it as `CUSA00242-patch` or `CUSA00242-UPDATE`; otherwise pick its update folder.
 
 Pick the one for your copy, press **Set Up**, then **Play**. With both copies, set up both: each
-is built into a folder of its own (`switch` and `ps4` in the launcher's data folder), and the
-two share one save folder, so your heroes and the launcher's settings are the same in both. A
-game set up before this layout is moved into its copy's folder by the next setup, and your
-saves stay where they are. The launcher keeps your saves when it updates to a new release.
+is built into a folder of its own (`switch` and `ps4` in the launcher's data folder) with its
+own saves: the PS4 and Switch builds' saves differ, so heroes are not shared. The launcher's
+settings and the Mods pages' choices are one file, `mods.txt` in the data folder, used by both.
+A game set up before this layout is moved, with its saves, into its copy's folder by the next
+setup. The launcher keeps your saves when it updates to a new release.
 
 ## Playing
 
