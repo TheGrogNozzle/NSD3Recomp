@@ -90,9 +90,10 @@ bool sIsRestart(int32 nOptionID)
     return n >= 0 && n / 100 < cnModPages && n % 100 == RESTART_ROW;
 }
 
+// Pressed once and still chosen: the next press restarts (moving to another row clears it).
 bool sRestartConfirming()
 {
-    return sgtRestart && time(NULL) - sgtRestart < 5;
+    return sgtRestart != 0;
 }
 
 // "Mods: Controls": row 0 chooses the player whose layout the page shows, row 1 the layout,
@@ -229,13 +230,12 @@ void sDescription(const D3ModRow & tRow, const char * szHelp, CRefString & sText
     }
     else if (tRow.bSaved)
     {
-        snprintf(szText, sizeof szText, "%s%sIts items are saved with your heroes. %s", szHelp, szSpace,
-                 sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
+        snprintf(szText, sizeof szText, "%s%sSaved with heroes. %s", szHelp, szSpace,
+                 sWaiting(tRow) ? "* Restart to apply." : "Needs a restart.");
     }
     else if (tRow.bRestart)
     {
-        snprintf(szText, sizeof szText, "%s%s%s", szHelp, szSpace,
-                 sWaiting(tRow) ? "* The change takes effect at the next start." : "Takes effect at the next start.");
+        snprintf(szText, sizeof szText, "%s%s%s", szHelp, szSpace, sWaiting(tRow) ? "* Restart to apply." : "Needs a restart.");
     }
     else
     {
@@ -248,7 +248,7 @@ void sDescription(const D3ModRow & tRow, const char * szHelp, CRefString & sText
         if (nWidth > 0 && nHeight > 0)
         {
             const size_t n = strlen(szText);
-            snprintf(szText + n, sizeof szText - n, " Drawing at %dx%d now.", nWidth, nHeight);
+            snprintf(szText + n, sizeof szText - n, " Now %dx%d.", nWidth, nHeight);
         }
     }
     sText = szText;
@@ -598,7 +598,7 @@ void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
 }
 
 // OnAccept: A on a class in "Mods: Classes", which opens its page, or on "Restart now". The
-// first press of "Restart now" asks for a second within 5 s.
+// first press of "Restart now" asks for a second, which must come before another row is chosen.
 void D3ModOptionsAccept(Selection & tSelection)
 {
     const int32 nPage = (int32)tSelection.m_eOptionID - MOD_TAB;
@@ -628,6 +628,10 @@ void D3ModOptionsAccept(Selection & tSelection)
 // string list labels.
 CRefString D3ModOptionsTooltip(const Selection & tSelection)
 {
+    if (!sIsRestart(tSelection.m_eOptionID))
+    {
+        sgtRestart = 0;  // another row chosen: "Restart now" asks again
+    }
     const int32 nControls = sControlsRow(tSelection.m_eOptionID);
     if (nControls >= 0)
     {

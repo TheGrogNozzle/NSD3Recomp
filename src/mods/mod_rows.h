@@ -88,9 +88,21 @@ static inline bool sSetValue(const char * szArg, int nIndex, char * szValue, cha
 }
 
 // Which of a set row's values the setting has (unset, "-" and "0" count as the same), or 0.
+// An unset setting whose row offers "-1" has that: -1 is how a row names the game's own
+// value (fps_cap's 60).
 static inline int sSetIndex(const D3ModRow & tRow, const char * szCurrent)
 {
     char szValue[64], szLabel[64];
+    if (!*szCurrent)
+    {
+        for (int i = 0; sSetValue(tRow.szArg, i, szValue, szLabel, sizeof szValue); i++)
+        {
+            if (strcmp(szValue, "-1") == 0)
+            {
+                return i;
+            }
+        }
+    }
     for (int i = 0; sSetValue(tRow.szArg, i, szValue, szLabel, sizeof szValue); i++)
     {
         const bool bEmpty = !*szCurrent || strcmp(szCurrent, "-") == 0 || strcmp(szCurrent, "0") == 0;
@@ -116,39 +128,39 @@ static inline bool sRowOn(const D3ModRow & tRow, bool bStart)
 // brightness and subtitles, as a PC version's display settings would be.
 static const char * const kD3ModVideoRows[][3] = {
     {"Render size", "set* render_size 1600x900|1920x1080|2560x1440|3840x2160",
-     "The size the game draws its picture at; the window scales it to fit. Larger is sharper and slower. 1600x900 is the console's."},
+     "Drawing size; the window scales it. Bigger is sharper, slower."},
     {"Frame cap", "set fps_cap -1=60 (console)|30|120|0=none",
-     "The most frames a second the game draws. None leaves only the game's own limit of 150. The game plays at the same speed at any rate."},
+     "Most frames a second. None leaves the game's own limit of 150. Game speed stays the same."},
     {"Vsync", "on vsync",
-     "Shows each frame in step with the display so the picture doesn't tear. The display's refresh rate then limits the frame rate too."},
+     "Shows each frame in step with the display so the picture doesn't tear."},
     {"Frame counter", "on fps",
-     "Shows the frames a second and the time each frame takes in the window's top-left corner."},
+     "Shows frames a second and frame time in the top-left corner."},
     {"Anisotropic filtering", "item* graphics Anisotropic",
-     "16x texture filtering: slanted surfaces such as the ground stay sharp into the distance."},
+     "Keeps slanted surfaces such as the ground sharp into the distance."},
     {"Sharper textures", "item* graphics TextureDetail",
-     "Uses a more detailed level of each texture, so the ground and walls blur less at large render sizes."},
+     "Uses more detailed textures, so ground and walls blur less."},
     {"Sharper shadows", "item* graphics Shadows",
-     "Draws shadows at twice the console's detail (2048 instead of 1024). Uses a little more graphics memory."},
+     "Shadows at twice the console's detail. Uses a little more memory."},
     {"Reflections", "item* graphics Reflections",
-     "Turns on the game's reflection setting, which the console versions leave off."},
+     "Turns on the game's reflections, which consoles leave off."},
     {"Sharpen", "item graphics Sharpen",
-     "A light sharpening pass over the finished picture, without halos round edges. Menus and text are left alone."},
+     "A light sharpening pass over the picture. Menus and text are left alone."},
     {"MetalFX upscaling", "on filter_upscale",
-     "Scales the picture up to the window with Apple's MetalFX when the window is larger than the render size."},
-    {"Button prompts", "set* controller_icons Switch|Auto|Xbox|PlayStation",
-     "Which controller's buttons the game shows, and which button confirms. Auto follows the first controller attached at start."},
+     "Scales the picture up to the window with Apple's MetalFX."},
+    {"Button prompts", "set* controller_icons Auto|Switch|Xbox|PlayStation",
+     "Which controller's buttons are shown. Auto follows your controller."},
 };
 
 // Multiplayer: rows added to the end of the game's own Options > Multiplayer page.
 static const char * const kD3ModMultiplayerRows[][3] = {
     {"LAN play", "on* lan",
-     "Lets copies of the game on one network or VPN find and join each other: Network Settings > Local Communication. Trusted networks only."},
+     "Play with copies on your network or VPN: Network Settings > Local Communication."},
 };
 
 // Looks: the Options menu's "Mods: Looks", effects drawn over the finished 3D picture.
 static const char * const kD3ModLooksRows[][3] = {
     {"Look", "set filter_look none|vivid|gritty|noir|sepia|warm|cold|bleach",
-     "A colour grade over the 3D picture. The HUD, menus and text keep their colours."},
+     "A colour grade over the 3D picture. The HUD and menus keep their colours."},
     {"Look strength", "set filter_strength 1|0.75|0.5|0.25",
      "How much of the look is mixed in: 1 is all of it."},
     {"Vignette", "set filter_vignette 0=off|0.5|1",
@@ -170,14 +182,14 @@ static const char * const kD3ModLooksRows[][3] = {
     {"Outlines", "set filter_outline 0=off|0.5|1",
      "Dark lines round shapes, for a cel-shaded look."},
     {"Darkening of Tristram look", "on filter_retro",
-     "Every area in the Diablo 1 look of the 2017 anniversary dungeon: low resolution, dithering, fewer animation frames."},
+     "Every area in the anniversary dungeon's Diablo 1 look."},
 };
 
 // The classes' own mods: the Options menu's "Mods: Classes" lists the classes that have some,
 // and each opens a page of its rows.
 static const char * const kD3ModCrusaderRows[][3] = {
     {"Whimsyshire Steed Charge", "on* whimsy_steed",
-     "Steed Charge's spirit horse and its rider in Whimsyshire's pastel rainbow instead of the skill's blue."},
+     "Steed Charge's horse in Whimsyshire's rainbow."},
 };
 
 // Gameplay.
@@ -185,19 +197,19 @@ static const char * const kD3ModGameplayRows[][3] = {
     {"Run speed", "set run_speed 1|1.5|2|3",
      "Heroes walk and run at this multiple of the game's speed."},
     {"Experience", "set xp_multiplier 1=normal|2=x2|5=x5|10=x10|100=x100",
-     "Multiplies all experience from kills, quests, bounties and rifts, so levels and paragon levels come faster."},
+     "Multiplies all experience, so levels and paragon levels come faster."},
     {"One-hit kills", "on one_hit_kill",
-     "Any hit from a hero, pet or follower kills a monster. Bosses still change phase in order; other players in PvP are hurt as usual."},
+     "Any hit from your side kills a monster. Bosses still change phase in order."},
     {"Camera distance", "set camera_distance 1|1.25|1.5|2",
-     "Moves the camera this many times further from the hero, to see more of the area."},
+     "Moves the camera further from the hero, to see more."},
     {"Chase camera on F4", "on chase_camera",
      "F4 switches to a camera behind and above the hero, and back."},
     {"Mouse", "on mouse",
-     "A mouse alongside the controller: pointing picks menu entries, the left button walks, the right button uses the primary skill."},
+     "The pointer picks menu entries; left button walks, right button uses the primary skill."},
     {"Stick dead zone", "set stick_dead 0=off|0.05=5%|0.1=10%|0.15=15%|0.2=20%|0.3=30%",
-     "How far a stick must move before it counts, as a share of full tilt. Raise it if your hero drifts. Off leaves it to the controller."},
+     "How far a stick must move before it counts. Raise it if your hero drifts."},
     {"Stick sensitivity", "set stick_sens 1=normal|1.25|1.5|2|0.75|0.5",
-     "Multiplies the sticks' tilt: above 1 reaches full speed sooner, below 1 later."},
+     "Above 1 the sticks reach full speed sooner, below 1 later."},
     {"Instant Town Portal", "item qol InstantPortal",
      "Town Portal opens at once, without its 3-second channel."},
     {"Instant identify", "item qol InstantIdentify",
@@ -205,7 +217,7 @@ static const char * const kD3ModGameplayRows[][3] = {
     {"Instant crafting", "item qol InstantCraft",
      "The blacksmith, the Mystic and Kanai's Cube skip their waits."},
     {"Free Kanai's Cube recipes", "item qol FreeCube",
-     "Cube recipes keep their materials and gold. You still need them to start a recipe."},
+     "Cube recipes keep their materials and gold."},
     {"Gem upgrades always succeed", "item qol GemUpgrade",
      "Legendary gem upgrades at Urshi never fail."},
     {"Gem upgrades go to rank 150", "item qol GemMax",
@@ -213,49 +225,49 @@ static const char * const kD3ModGameplayRows[][3] = {
     {"Any gem in any socket", "item qol AnySocket",
      "Any gem fits any socket, legendary gems included."},
     {"Any armour slot", "item qol AnySlot",
-     "Armour and jewellery go in any armour or jewellery slot. Heroes saved this way need it left on."},
+     "Armour and jewellery fit any armour or jewellery slot."},
     {"Two of a unique item", "item qol NoUniqueEquip",
-     "Wear two of a legendary that is normally unique-equipped, such as a ring."},
+     "Wear two of a unique-equipped legendary, such as a ring."},
     {"Pick up legendaries", "item qol AutoPickup",
      "Walking over a legendary or set item picks it up, like gold."},
     {"No achievement banners", "item qol NoAchievementPopups",
-     "Hides the banner shown for each achievement. Achievements and their rewards are still earned."},
+     "Hides achievement banners. Achievements are still earned."},
     {"No autosave notice", "item qol NoAutosaveNotice",
      "Skips the start-up screen about autosaving."},
     {"Ancient items", "set ancients -=the game's|NoPrimals=no primals|None=none|Ancient=all ancient|Primal=all primal",
-     "How level 70 legendary and set items roll ancient, for drops, Kadala, crafting and the Cube."},
+     "How level 70 legendary and set items roll ancient."},
     {"World drops roll at level", "set item_level 0=the area's|60|65|70",
-     "World drops roll as if the area were this level. Kadala, crafting and the Cube keep their own."},
+     "World drops roll as if the area were this level."},
     {"Torment items on any difficulty", "item loot NoTormentGate",
      "Items marked Torment-only drop on every difficulty."},
     {"No drop restrictions", "item loot NoRestrictions",
-     "Items kept for later acts, rifts, hardcore or a season drop anywhere."},
+     "Items kept for later acts, rifts, hardcore or seasons drop anywhere."},
     {"Kadala sells legendaries", "item loot KadalaLegendaries",
      "Every Kadala purchase is a legendary or set item."},
     {"Challenge rifts", "set challenge -=off|rotate",
-     "Challenge Rifts offline, from challenge files you saved yourself in the rift_data folder. Rotate takes turns between them."},
+     "Challenge Rifts offline, from files you saved in rift_data. Rotate takes turns."},
     {"PlayStation exclusives", "on exclusives",
-     "The Last of Us rift monsters and the Guise of the Colossi transmog, which were PlayStation's alone."},
+     "The Last of Us rift monsters and the Guise of the Colossi transmog."},
     {"Console bonus items", "on bonus_items",
-     "The pre-order, promo and collector's rewards the console versions gave, and 3 more hero slots."},
+     "The consoles' pre-order, promo and collector's rewards, and 3 more hero slots."},
     {"PvP matches and Griffyth", "on pvp",
-     "1.0's PvP arena announcer and rewards, and Griffyth the Warmaster, its merchant, at the New Tristram inn."},
+     "1.0's PvP announcer and rewards, and Griffyth, its merchant, in New Tristram."},
     {"Deckard Cain's gems", "on*! vendor",
-     "Deckard Cain stands in New Tristram again and sells custom legendary gems."},
+     "Cain sells custom legendary gems."},
     {"Kanai's Cube corruption", "on*! corrupt",
-     "A Cube recipe that gives a legendary item a hidden boss skill."},
+     "Cube recipe: a legendary gains a boss skill."},
     {"Developer keys F5 to F7 and F9", "on dev_tools",
-     "Views Blizzard's developers used: F5 a front camera for screenshots, F6 target names, F7 stick position, F9 a free camera."},
+     "F5 front camera, F6 target names, F7 stick, F9 free camera."},
 };
 
 // World and events.
 static const char * const kD3ModWorldRows[][3] = {
     {"Season", "set* season 0=off|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37",
-     "Makes this season active offline: the Season Journey and seasonal heroes. Changing it turns seasonal heroes into normal ones."},
+     "This season offline: Season Journey and seasonal heroes."},
     {"World boss", "item events WorldBoss",
-     "Now and then a rift guardian waits somewhere in your area; the game announces it and marks the spot on the minimap."},
+     "Now and then a rift guardian waits nearby, marked on the minimap."},
     {"World boss every", "set world_boss_minutes 10=10 minutes|15=15 minutes|30=30 minutes|5=5 minutes",
-     "How often a world boss comes, while you are out of town and not in a rift."},
+     "How often a world boss comes, out of town and rifts."},
     {"Double blood shards", "item events DoubleBloodShards",
      "Twice the blood shards, as the servers' event gave."},
     {"Double rift keystones", "item events DoubleRiftKeystones",
@@ -263,7 +275,7 @@ static const char * const kD3ModWorldRows[][3] = {
     {"Secret areas", "item events SecretAreas",
      "Opens Development Hell and the Quality Well in adventure mode."},
     {"Anniversary event", "item* events Anniversary",
-     "Opens the Darkening of Tristram all year, with the anniversary buff."},
+     "Opens the Darkening of Tristram all year."},
     {"Cow level", "item* events CowLevel",
      "The game's not-a-cow-level easter egg."},
 };
