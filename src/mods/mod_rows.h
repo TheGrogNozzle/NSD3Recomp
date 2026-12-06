@@ -276,6 +276,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Challenge Rifts offline, from files you saved in rift_data. Rotate takes turns."},
     {"PlayStation exclusives", "on exclusives",
      "The Last of Us rift monsters and the Guise of the Colossi transmog."},
+    {"Other editions' cosmetics", "on edition_cosmetics",
+     "The Switch's wings, Cucco pet, Triforce frame and Ganondorf transmog."},
     {"Console bonus items", "on bonus_items",
      "The consoles' pre-order, promo and collector's rewards, and 3 more hero slots."},
     {"PvP matches and Griffyth", "on pvp",

@@ -61,7 +61,7 @@ The pages:
 
 - **Gameplay**: run speed, experience, one-hit kills, unlimited resource, Switch cheat codes, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
-  Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
+  Challenge Rifts, the PlayStation exclusives, the other editions' cosmetics, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
 - **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
   counter, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
@@ -458,6 +458,14 @@ the stash. Choose mods in the game.
   `X1_PromoTransmogPlan_03` (Shadow of the Colossus's six pieces) is in the item table but
   no Switch reward gives it; the mod unlocks its appearances when a hero joins a game.
   `src/mods/exclusives.cpp`; turn it off with `-DD3_MOD_EXCLUSIVES=`.
+- `-DD3_MOD_EDITION_COSMETICS=1`: the cosmetics the Switch edition kept for itself, for
+  every copy: the Echoes of the Mask wings (`P7_Cosmetic_Wings_Promo`), the Cucco pet
+  (`Cosmetic_Pet_Chicken`), the Triforce portrait frame (`Cosmetic_PortraitFrame_Triforce`)
+  and the six Ganondorf pieces for transmog (`p7_*_promo_01`). When a hero joins a game they
+  are learned for the account, as using their items would; anything the data lacks is
+  skipped. Turning it off keeps them. `D3_DUMP_COSMETICS=1` logs every cosmetic item in
+  the data and the treasure classes that give it. `src/mods/edition_cosmetics.cpp`; turn it
+  off with `-DD3_MOD_EDITION_COSMETICS=`.
 - `-DD3_MOD_BONUS_ITEMS=1`: the console rewards the port cannot check a licence for. The
   game pairs each console licence with a treasure class (`ConsoleLicenses.cpp`) and gives it
   once per hero when the hero joins a game. The port has no add-on content or PlayStation
