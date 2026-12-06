@@ -186,12 +186,10 @@ settings::LanguageCode GetDesiredLanguage()
         }
         if (d3_game_has_file("romfs/CPKs/enGB_Common.cpk"))
         {
-            fprintf(stderr, "language: en-GB (the copy has no enUS archives)\n");
             return settings::Language_BritishEnglish;
         }
         if (d3_game_has_file("romfs/CPKs/ptBR_Common.cpk"))
         {
-            fprintf(stderr, "language: pt (ptBR; the copy has no English archives)\n");
             return settings::Language_Portuguese;
         }
         return settings::Language_AmericanEnglish;
@@ -204,6 +202,19 @@ settings::LanguageCode GetDesiredLanguage()
             return settings::LanguageCode::Make(static_cast<settings::Language>(i));
         }
     }
+    // Said once, and only when D3_LANGUAGE didn't choose another.
+    static const bool said = [] {
+        if (fallback == settings::Language_BritishEnglish)
+        {
+            fprintf(stderr, "language: en-GB (the copy has no enUS archives)\n");
+        }
+        else if (fallback == settings::Language_Portuguese)
+        {
+            fprintf(stderr, "language: pt (ptBR; the copy has no English archives)\n");
+        }
+        return true;
+    }();
+    (void)said;
     return settings::LanguageCode::Make(fallback);
 }
 

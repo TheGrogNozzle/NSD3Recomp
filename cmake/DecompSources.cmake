@@ -1081,6 +1081,16 @@ d3_patch_source_lines("X/Common/Game.cpp" [=[            else
                 eXLocale = DetectFirstInstalledLocale();
             }
 ]=])
+# The text language (numbers, grammar, the films' subtitle folder) comes from the save too, and
+# was kept when the copy has no files for it: a save made with an American copy kept enUS on a
+# Brazilian copy with no English (decimal point, not comma). Then the language the game's
+# files are read in is used instead.
+d3_patch_source_lines("X/Common/SNO/SNOFiles.cpp" [=[        if (!fFound)
+            eDesiredLocale = eDefaultLocale;
+]=] [=[        if (!fFound)
+            eDesiredLocale = eDefaultLocale;
+        { bool D3LocaleInstalled(const char *); if (eDesiredLocale != eXLocale && !D3LocaleInstalled(XLocaleToString(eDesiredLocale))) eDesiredLocale = eXLocale; }
+]=])
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
 # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
