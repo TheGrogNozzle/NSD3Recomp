@@ -2588,7 +2588,7 @@ const char * kFilterSource =
     // Ambient occlusion: the share of a hemisphere around each point (its normal from the
     // neighbouring depths) that nearby surfaces cover, from 12 samples on a spiral.
     "fragment float ao_fragment(V v [[stage_in]], depth2d<float> dt [[texture(1)]], constant P & p [[buffer(0)]]) {\n"
-    "    float2 uv = v.uv;\n"
+    "    float2 uv = (floor(v.uv * p.size.zw) + 0.5) / p.size.zw;\n"     // on a depth texel's centre (see ao.frag)
     "    float d = depthat(dt, p, uv);\n"
     "    if (d >= 0.99999) return 1.0;\n"
     "    float3 c = viewpos(p, uv, d);\n"

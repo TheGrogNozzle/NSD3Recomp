@@ -8,6 +8,10 @@ layout(location = 0) out float result;
 void main()
 {
     vec2 uv = gl_FragCoord.xy / floor((p.size.xy + 1.0) * 0.5);     // this image is half the picture's size
+    // On a depth texel's centre: a half-size pixel's centre falls on a texel edge, where the
+    // neighbours one texel up or down could read the same texel as the centre and give a
+    // flat normal on sloping ground (stripes across the floor at 1080p).
+    uv = (floor(uv * p.size.zw) + 0.5) / p.size.zw;
     float d = depthat(uv);
     if (d >= 0.99999) { result = 1.0; return; }
     vec3 c = viewpos(uv, d);

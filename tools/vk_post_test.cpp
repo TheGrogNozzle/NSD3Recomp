@@ -227,9 +227,13 @@ int main(int argc, char ** argv)
 
     // A small picture with hard edges, thin lines and a gradient, as a game frame has; and a
     // depth buffer of a floor seen from above at a slant with boxes standing on it.
-    const int sw = 480, sh = 270;
+    const int sw = 1920, sh = 1080;
     const float n_ = 1.0f, f_ = 1000.0f;
-    const float p11 = 1.2f, p22 = 1.2f * 16.0f / 9.0f, p33 = f_ / (f_ - n_), p43 = -n_ * f_ / (f_ - n_);
+    // As the game's camera reports it (filters: projection ... in d3.log): _33 and _43 of
+    // -1.00025 with _34 -1, which filters.cpp passes on as _33 1.00025 and _43 -1.00025.
+    const float p11 = 2.09928f, p22 = 3.73205f, p33 = 1.00025f, p43 = -1.00025f;
+    (void)n_;
+    (void)f_;
     Buf pixels = MakeBuf((size_t)sw * sh * 4);
     Buf depths = MakeBuf((size_t)sw * sh * 4);
     for (int y = 0; y < sh; y++)
@@ -250,7 +254,8 @@ int main(int argc, char ** argv)
                     dist = 30.0f / (0.35f + (1.0f - by) * 0.9f) - 4.0f;
                 }
             }
-            float d = p33 + p43 / dist;
+            // Kept to 24 bits, as the game's depth buffer is on most GPUs.
+            float d = floorf((p33 + p43 / dist) * 16777215.0f + 0.5f) / 16777215.0f;
             memcpy(depths.mapped + (y * sw + x) * 4, &d, 4);
             float check = ((int)(u * 24) + (int)(v * 14)) % 2 ? 0.55f : 0.4f;
             float r = box ? 0.75f : check * 0.9f, g = box ? 0.45f : check * 0.8f, bl = box ? 0.3f : check * 0.6f;
@@ -283,8 +288,8 @@ int main(int argc, char ** argv)
     upload();
     Save(src, VK_IMAGE_LAYOUT_GENERAL, out + "/0-source.ppm");
 
-    // The window: three times the picture's size, the picture letterboxed into it.
-    const int tw = 1440, th = 900, x = 0, y = 45, w = 1440, h = 810;
+    // The window: bigger than the picture, the picture letterboxed into it.
+    const int tw = 2560, th = 1600, x = 0, y = 80, w = 2560, h = 1440;
     Img target = MakeImg(VK_FORMAT_B8G8R8A8_UNORM, tw, th, colorUse, VK_IMAGE_ASPECT_COLOR_BIT);
     d3post::Source source = {src.image, src.view, src.format, sw, sh};
     struct Case { const char * name; int mode; bool fsr; float sharpen; };
