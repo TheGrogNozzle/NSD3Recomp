@@ -298,14 +298,14 @@ void sKeysDescription(int32 nRow, CRefString & sText)
     }
     if (nRow >= KEYS_MOUSE && nRow < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
     {
-        const char * szOff = d3_mod_on("mouse") ? "" : " Turn on Use the mouse first.";
+        const char * szOff = d3_mod_on("mouse") ? "" : "Turn on Use the mouse first. ";
         if (nRow == KEYS_MOUSE)
         {
-            sText.Format("What holding it does in a game: walk toward the pointer, nothing, or hold a controller button. A left click on a menu still clicks it.%s", szOff);
+            sText.Format("%sWhat holding it does in a game: walk, nothing, or a controller button. A click on a menu still clicks it.", szOff);
         }
         else
         {
-            sText.Format("What holding it does in a game, with the pointer over the world: walk toward the pointer, nothing, or hold a controller button.%s", szOff);
+            sText.Format("%sWhat holding it does in a game: walk to the pointer, nothing, or a controller button.", szOff);
         }
         return;
     }
@@ -317,7 +317,9 @@ void sKeysDescription(int32 nRow, CRefString & sText)
     }
     if (d3_keys_choosing() == nRow)
     {
-        sText = "Press the key for it now. Escape cancels (on the B button's row it is chosen); F1 to F12 stay hotkeys.";
+        CRefString sBack;
+        sKeysPadName(1, sBack);
+        sText.Format("Press the key for it now. Escape cancels (on the %s row it is chosen); F1 to F12 stay hotkeys.", sBack.str());
         return;
     }
     static const char * const kSticks[8] = {
@@ -325,7 +327,7 @@ void sKeysDescription(int32 nRow, CRefString & sText)
         "Walks the hero, as the left stick does.", "Walks the hero, as the left stick does.",
         "Pushes the right stick: the hero rolls that way.", "Pushes the right stick: the hero rolls that way.",
         "Pushes the right stick: the hero rolls that way.", "Pushes the right stick: the hero rolls that way."};
-    const char * szTail = "Press accept here, then the new key. A key another row had moves there in exchange.";
+    const char * szTail = "Press accept here, then the new key. If another row has that key, the two swap.";
     const int32 nPad = sgarKeysPad[nRow];
     if (nPad < 0)
     {
