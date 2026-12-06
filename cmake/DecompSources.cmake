@@ -1091,6 +1091,14 @@ d3_patch_source_lines("X/Common/SNO/SNOFiles.cpp" [=[        if (!fFound)
             eDesiredLocale = eDefaultLocale;
         { bool D3LocaleInstalled(const char *); if (eDesiredLocale != eXLocale && !D3LocaleInstalled(XLocaleToString(eDesiredLocale))) eDesiredLocale = eXLocale; }
 ]=])
+# After "Press any button" (and from Options), the save's text language is applied again: the
+# same check, so a language the copy has no archives for gives way to the one its files are read in.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[        const GameplayPrefs & tGameplayPrefs = Prefs::GetGameplayPrefs(); // line 1038
+        m_eTextLocaleOverride = tGameplayPrefs.GetSelectedTextLocale();
+]=] [=[        const GameplayPrefs & tGameplayPrefs = Prefs::GetGameplayPrefs(); // line 1038
+        m_eTextLocaleOverride = tGameplayPrefs.GetSelectedTextLocale();
+        { bool D3LocaleInstalled(const char *); if (m_eTextLocaleOverride != UnicodeText::GetCurrentLocale() && !D3LocaleInstalled(XLocaleToString(m_eTextLocaleOverride))) m_eTextLocaleOverride = UnicodeText::GetCurrentLocale(); }
+]=])
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
 # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
