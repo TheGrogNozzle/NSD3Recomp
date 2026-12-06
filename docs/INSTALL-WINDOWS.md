@@ -112,7 +112,9 @@ RecompLauncher installs and starts recompiled games. If you use it:
 
 1. Install NSD3Recomp from RecompLauncher. It shows as two games: pick **Diablo III: Reaper of
    Souls – Ultimate Evil Edition (PS4 copy)**.
-2. It asks for two folders: pick your PS4 game folder, then its update folder.
+2. Pick your PS4 game folder. Choose its update folder too if it is stored separately somewhere
+   else. Leave the update input empty if the update is merged into the game or sits beside it as
+   a `-patch` or `-UPDATE` folder.
 3. Press **Set Up**, and wait for it to finish.
 4. Press **Play**.
 

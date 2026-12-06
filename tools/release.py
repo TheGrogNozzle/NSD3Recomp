@@ -269,34 +269,42 @@ def copy_folders(game, update):
     is the CUSA00242 (American) or CUSA00433 (European) folder itself, or a folder holding it
     and its update. The update is its own folder, or found beside the game (<game>-patch,
     <game>-UPDATE), or already copied into the game folder, and must hold the 2.7.7 patch.
-    Where sce_sys/param.sfo can be read, it must say a game (CATEGORY gd) for the game and
-    an update of the same title (gp) for the update. The game reads the English (enUS)
-    archives, so the copy must have them."""
-    from ps4pack import LAST_PATCH, TITLES, game_folders, has_last_patch, has_update, languages, read_sfo
+    A merged dump can carry the patch's param.sfo if it holds both the base and update archives.
+    A separate update's param.sfo must describe a patch (gp) of the same title. Each may be a
+    folder or a .zar. The game reads the English (enUS) archives, so the copy must have them."""
+    from ps4pack import LAST_PATCH, TITLES, game_folders, has_last_patch, has_update, is_base_game, languages, read_sfo
     import zar
     ids = " or ".join(TITLES)
     if not game or not zar.isdir(game):
         wrong_input("game", f"Choose your PS4 game folder ({ids}), the one holding eboot.bin and CPKs, or its .zar.")
     if (zar.is_zar(game) or zar.is_zar(update or "")) and not zar.has_zstd():
         wrong_input("game", "Reading a .zar needs Python 3.14 or the zstandard package; the release brings it.")
-    sfo = read_sfo(game)
-    if sfo and str(sfo.get("CATEGORY", "")).startswith("gp"):
-        wrong_input("game", f"{game} is the update (version {sfo.get('APP_VER', '?')}), not the game. Choose the "
-                            f"game folder ({ids}) as the game, and the update as its update.")
     if update:
-        if not zar.isdir(update) or not zar.isdir(os.path.join(update, "CPKs")):
-            wrong_input("update", f"No CPKs folder in {update}. Choose the dumped update folder itself, or its .zar.")
-    found = game_folders([game] + ([update] if update else []))
+        if not zar.isdir(os.path.join(update, "CPKs")) or not has_update(update):
+            if zar.isdir(os.path.join(update, "CPKs")) and is_base_game(update, read_sfo(update)):
+                wrong_input("update", f"{update} is the game, not its update. Choose the game folder ({ids}) as the "
+                                      "game, and the update as its update.")
+            wrong_input("update", f"Choose the dumped update folder (or its .zar) holding CPKs and Update/CPKs: {update}.")
+    found = game_folders([game], find_neighbor=not update)
     if not found:
         wrong_input("game", f"No CPKs folder in {game}. Choose the dumped game folder ({ids}) itself.")
-    if update:
+    base_folder = found[0]
+    base = read_sfo(base_folder)
+    if not is_base_game(base_folder, base):
+        if base and str(base.get("CATEGORY", "")).startswith("gp"):
+            wrong_input("game", f"{game} is the update (version {base.get('APP_VER', '?')}), not the game: it has "
+                                f"no complete set of base game archives. Choose the game folder ({ids}) as the "
+                                "game, and the update as its update.")
+        wrong_input("game", f"{game} does not contain a complete set of base game archives. Choose the "
+                            f"game folder ({ids}) as the game, and the update as its update.")
+    if update and os.path.abspath(update) != os.path.abspath(base_folder):
         found = [f for f in found if os.path.abspath(f) != os.path.abspath(update)] + [update]
-    if not any(has_update(f) for f in found):
+    update_folders = [f for f in found if has_update(f)]
+    if not update_folders:
         wrong_input("update", "Your copy has no update. The game needs the PS4 update to game version 2.7.7 "
                               "(update 1.47 for CUSA00242): choose its dumped folder or .zar, or put it beside "
                               "the game as <game folder>-patch (CUSA00242-patch, CUSA00433-patch; a .zar such as "
                               "CUSA00242-patch.zar or CUSA00242-UPDATE.zar works too).")
-    base = read_sfo(found[0])
     for f in found[1:]:
         upd = read_sfo(f)
         if not upd or not has_update(f):
@@ -306,10 +314,10 @@ def copy_folders(game, update):
                                   "CPKs and Update).")
         if base and upd.get("TITLE_ID") and base.get("TITLE_ID") and upd["TITLE_ID"] != base["TITLE_ID"]:
             wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is {base['TITLE_ID']}.")
-    if not has_last_patch(found):
-        version = next((s.get("APP_VER") for s in map(read_sfo, reversed(found)) if s and s.get("APP_VER")), None)
-        wrong_input("update", f"Your update{f' (version {version})' if version else ''} is older than game "
-                              f"version 2.7.7: its Update/CPKs has no {LAST_PATCH}. The game needs the last "
+    if not has_last_patch(update_folders[-1:]):
+        version = (read_sfo(update_folders[-1]) or {}).get("APP_VER")
+        wrong_input("update", f"Your update{f' (version {version})' if version else ''} needs a readable "
+                              f"{LAST_PATCH} in Update/CPKs. The game needs the last "
                               "update (1.47 for CUSA00242).")
     langs = languages(found)
     if "enUS" not in langs:
