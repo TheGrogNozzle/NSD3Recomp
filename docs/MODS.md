@@ -128,6 +128,13 @@ are those build values: what a new save starts with, so a build can ship with mo
 on. The game reads `mods.txt` again within a second of it changing, so it can also be
 edited by hand while the game runs.
 
+A setting can also be given for one run on the command line, over `mods.txt`'s value and
+never saved: `--set name=value`, as many times as needed, for example
+`NSD3Recomp.exe --set fps_cap=120 --set render_size=2560x1440` (or `./NSD3Recomp.sh ...` on
+Linux and macOS). In a Steam shortcut, put them in the launch options. The names are
+`mods.txt`'s. Choosing the same setting in the game's menus replaces the command line's value
+(and saves it, as usual).
+
 **The Mods page is deprecated.** [`Diablo III.command`](BUILDING.md#the-easy-way) builds and starts the
 game now. `Mods.command` (`python3 tools/mods.py`) still works, and its PS4 pack and 1.0
 arena tools are still there, but its mod switches only

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <string>
 #include "startup.h"
 #ifdef D3_DEDICATED_PROBE
 #include "dedicated_probe.h"
@@ -34,6 +35,43 @@ extern "C" int d3_ios_prepare(void);       // src/host/ios.mm
 #endif
 
 namespace fs = std::filesystem;
+
+#ifdef D3_WITH_GAME
+extern "C" void d3_mod_override(const char * name, const char * value);  // src/host/mod_settings.cpp
+
+// --set name=value (or --set=name=value), any number of times: a mods.txt setting for this
+// run only, over the file's and never saved, as in
+//   NSD3Recomp.exe --set fps_cap=120 --set render_size=2560x1440
+// The names are mods.txt's (docs/MODS.md). Taken out of the arguments the game sees.
+static int take_settings(int argc, char ** argv)
+{
+    int out = argc > 0 ? 1 : 0;
+    for (int i = 1; i < argc; i++)
+    {
+        const char * setting = nullptr;
+        if (std::strcmp(argv[i], "--set") == 0 && i + 1 < argc)
+            setting = argv[++i];
+        else if (std::strncmp(argv[i], "--set=", 6) == 0)
+            setting = argv[i] + 6;
+        if (!setting)
+        {
+            argv[out++] = argv[i];
+            continue;
+        }
+        const char * equals = std::strchr(setting, '=');
+        if (!equals || equals == setting)
+        {
+            std::fprintf(stderr, "--set %s: expected name=value; ignored\n", setting);
+            continue;
+        }
+        const std::string name(setting, equals);
+        d3_mod_override(name.c_str(), equals + 1);
+    }
+    if (out < argc)
+        argv[out] = nullptr;
+    return out;
+}
+#endif
 
 #ifdef D3_WITH_GAME
 extern "C" void nninitStartup();    // the game's early setup (MainNX64.cpp)
@@ -213,6 +251,9 @@ int main(int argc, char ** argv)
     // Which source this program was built from (CMakeLists.txt: a release's release.txt, else
     // the checkouts' commits), so a log shows what ran (issue #32).
     std::fprintf(stderr, "version: %s\n", D3_RECOMP_VERSION);
+#endif
+#ifdef D3_WITH_GAME
+    argc = take_settings(argc, argv);
 #endif
 #ifdef D3_DEDICATED_PROBE
     if (!d3_probe_prepare(argc, argv))
