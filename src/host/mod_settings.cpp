@@ -397,8 +397,10 @@ bool RotateSeason()
     const long today = static_cast<long>(time(nullptr) / 86400);
     D3SeasonRotation::State now{atoi(ChosenOrDefault("season")), -1};
     int recordedSeason = 0;
-    long recordedDay = -1;
-    if (sscanf(ChosenOrDefault("season_started"), "%d:%ld", &recordedSeason, &recordedDay) == 2 &&
+    // Days as int in the formats: Windows builds make long 64 bits (tools/lp64_launcher.py)
+    // while its C library's %ld is 32, so a %ld would read or print half of one.
+    int recordedDay = -1;
+    if (sscanf(ChosenOrDefault("season_started"), "%d:%d", &recordedSeason, &recordedDay) == 2 &&
         recordedSeason == now.nSeason)
     {
         now.nStarted = recordedDay;
@@ -407,7 +409,7 @@ bool RotateSeason()
     g_rotationSeason = next.nSeason;
     g_rotationEnds = next.nStarted + days;
     char started[48];
-    snprintf(started, sizeof started, "%d:%ld", next.nSeason, next.nStarted);
+    snprintf(started, sizeof started, "%d:%d", next.nSeason, static_cast<int>(next.nStarted));
     const bool changed = next.nSeason != now.nSeason || strcmp(ChosenOrDefault("season_started"), started) != 0;
     if (next.nSeason != now.nSeason)
     {
@@ -415,7 +417,7 @@ bool RotateSeason()
         SetChosen("season", std::to_string(next.nSeason).c_str());
     }
     SetChosen("season_started", started);
-    fprintf(stderr, "mods: season %d, %ld day(s) left in it\n", next.nSeason, g_rotationEnds - today);
+    fprintf(stderr, "mods: season %d, %d day(s) left in it\n", next.nSeason, static_cast<int>(g_rotationEnds - today));
     return changed;
 }
 

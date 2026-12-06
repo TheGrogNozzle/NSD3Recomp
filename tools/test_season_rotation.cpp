@@ -149,7 +149,7 @@ int main()
         char szWant[128];
         snprintf(szWant, sizeof szWant, "season = %d\n", t.nSeason);
         CHECK(sRead("mods.txt").find(szWant) != std::string::npos);
-        snprintf(szWant, sizeof szWant, "season_started = %d:%ld\n", t.nSeason, t.nStarted);
+        snprintf(szWant, sizeof szWant, "season_started = %d:%d\n", t.nSeason, (int)t.nStarted);
         CHECK(sRead("mods.txt").find(szWant) != std::string::npos);
     }
 
@@ -157,7 +157,7 @@ int main()
     {
         const State t = Calendar(30, sToday());
         char szMods[160];
-        snprintf(szMods, sizeof szMods, "season = %d\nseason_rotate = 30\nseason_started = %d:%ld\n", t.nSeason + 5, t.nSeason + 5, sToday() - 31);
+        snprintf(szMods, sizeof szMods, "season = %d\nseason_rotate = 30\nseason_started = %d:%d\n", t.nSeason + 5, t.nSeason + 5, (int)(sToday() - 31));
         sWrite("mods.txt", szMods);
         static int s_nWant;
         s_nWant = t.nSeason + 6;
