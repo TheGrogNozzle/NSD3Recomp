@@ -23,7 +23,8 @@
 #   ./NSD3Recomp.sh [--data=<folder>] [arguments for the game]
 #       plays: starts <data>/build/d3 with its folders set from <data> and its output in
 #       <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log). When the game is not
-#       built yet, or was built by another release, it runs --setup first.
+#       built yet, or was built by another release, it runs --setup first. After a crash it
+#       offers a filled-in GitHub bug report (tools/crash_report.py).
 #
 # <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata beside
 # this file. A D3_ setting already in the environment wins over the folder's.
@@ -292,7 +293,15 @@ ${hint:-}" || true
     fi
     cd "$data" || return 1
     in_terminal && echo "Playing. The game's output is in $data/logs/d3.log."
-    exec "$exe" "$@" >>"$data/logs/d3.log" 2>&1
+    "$exe" "$@" >>"$data/logs/d3.log" 2>&1
+    code=$?
+    # Not a clean end: tools/crash_report.py notes a silent one in the log and, after a crash,
+    # asks whether to open a filled-in GitHub bug report. Nothing is sent from here.
+    if [ "$code" != 0 ] && [ -x "$python" ]; then
+        "$python" "$here/src/recomp/tools/crash_report.py" --log="$data/logs/d3.log" --code="$code" \
+            --data="$data" --ask || true
+    fi
+    return "$code"
 }
 
 # --- hosting an online server (docs/HOSTING.md) --------------------------------------------

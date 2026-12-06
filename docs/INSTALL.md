@@ -399,6 +399,14 @@ SDL2: `sudo apt install libsdl2-2.0-0` (Ubuntu, Debian), `sudo dnf install SDL2`
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
 (and `setup.log` for a setup problem). Never attach game files.
 
+**After a crash** the release asks whether to report it. Choose yes, and your browser opens
+the bug report form with the version, your system, your kind of copy and the end of
+`d3.log` already filled in (your home folder is shortened to `~`), and the `logs` folder
+opens so you can drag in the whole log. Nothing is sent until you read the report and press
+**Create** on GitHub. If the game closes with no message at all, the last line of `d3.log`
+(`exit: the game ended with code ...`) says how it ended. To stop the question, set
+`NSD3RECOMP_NO_CRASH_REPORT=1`.
+
 ## What has been tested
 
 - **RecompLauncher**: installing, setting up and playing v0.4.3, from a PS4 copy and from a
