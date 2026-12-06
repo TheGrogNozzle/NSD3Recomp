@@ -64,12 +64,13 @@ The pages:
   Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
 - **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
-  counter, anisotropic filtering, sharper textures and shadows, reflections, the controller's
-  button prompts, and on the Mac's Metal renderer Sharpen and MetalFX upscaling.
+  counter, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
+  ambient occlusion, the controller's button prompts; on the Mac's Metal renderer Sharpen and
+  MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 upscaling, RCAS sharpening and MSAA.
 - **Multiplayer** (the game's own page, after its rows): LAN play.
 - **Looks**: the picture filters (colour looks, vignette, film grain and the rest), which the
-  Mac's Metal renderer draws, and the Darkening of Tristram look, which every renderer has.
-  Rows a renderer can't draw are left out, so on Windows and Linux only the last is there.
+  Metal and Vulkan renderers draw, and the Darkening of Tristram look, which every renderer
+  has. Rows a renderer can't draw are left out.
 - **World and events**: the season, the events and the world boss.
 - **Classes**: the classes with mods of their own. Choose one to open its page, and **B** to
   go back to the classes. **Crusader**: the Whimsyshire Steed Charge.
@@ -157,8 +158,10 @@ the stash. Choose mods in the game.
   `filter_*` settings; see `src/mods/filters.cpp`). Colour looks
   (vivid, gritty, noir, sepia, warm, cold, bleach bypass), vignette, film grain, colour
   fringing, scanlines, pixel art, tilt-shift, and three that read the depth buffer:
-  ambient occlusion (worked out by the Metal renderer itself, since the game's own SSAO
-  never reaches the Switch's materials), distance fog and outlines. They are drawn once
+  ambient occlusion (worked out by the renderer itself, since the game's own SSAO never
+  reaches the Switch's materials; its row is on the Video page), distance fog and outlines.
+  The Vulkan renderer draws them with the same shaders as the Metal one
+  (`src/gfx/vulkan/post/`). They are drawn once
   the 3D picture is finished and before the HUD, so menus and text are left alone.
   `retro` puts every area in the Darkening of Tristram's Diablo 1 look (the 2017
   anniversary event's filter: every area is given that dungeon's weather, whose colour
@@ -166,6 +169,23 @@ the stash. Choose mods in the game.
   `upscale` scales the picture to the window with Apple's MetalFX spatial upscaler when
   the window is larger. Starting the game with `D3_FILTERS=<file>` reads another file;
   `D3_FILTER_DEBUG=ao` or `depth` shows the ambient occlusion or the distances alone.
+- Upscaling and anti-aliasing on Windows and Linux (the Vulkan renderer,
+  `src/gfx/vulkan/vk_post.cpp`), from Options > Video while the game runs:
+  - `fsr` (FSR 1 upscaling): AMD FidelityFX Super Resolution 1 (EASU, MIT licence) scales
+    the picture up to the window when the window is bigger than the render size, keeping
+    edges sharper than the plain stretch. A 1920x1080 render size on a 4K screen is the
+    case it's for.
+  - `sharpen` (Sharpening, 0 to 1): AMD's RCAS sharpening over the whole picture as it's
+    shown, after FSR 1 or on its own.
+  - `msaa` (1, 2 or 4): multisample anti-aliasing for the 3D scene. The renderer draws the
+    scene's passes into multisampled images and resolves them into the game's own as each
+    pass ends, so the game's later effects see the smoothed picture; see the notes in
+    `src/gfx/vulkan/nvn_vulkan.cpp`. 4x costs the most GPU time and memory.
+  - `fxaa` (on by default, every renderer): the game's own FXAA pass. Turning it off gives
+    a sharper picture, which suits MSAA or a big render size.
+  `tools/vk_post_test.cpp` tries the FSR, RCAS and filter passes without the game, on Linux
+  or WSL with any Vulkan 1.3 driver (Mesa's software one included). After changing a shader in
+  `src/gfx/vulkan/post/`, run `python tools/post_shaders.py` to remake `post_spirv.inc`.
 - `-DD3_MOD_CHASE_CAMERA=1`: F4 switches to a chase camera behind and above the hero (a
   third-person view) and back; `D3_CHASE_CAMERA=1` starts with it on. It swings round
   behind the hero while they walk; the left stick already works through the screen, so up

@@ -2588,7 +2588,7 @@ const char * kFilterSource =
     // Ambient occlusion: the share of a hemisphere around each point (its normal from the
     // neighbouring depths) that nearby surfaces cover, from 12 samples on a spiral.
     "fragment float ao_fragment(V v [[stage_in]], depth2d<float> dt [[texture(1)]], constant P & p [[buffer(0)]]) {\n"
-    "    float2 uv = v.uv;\n"
+    "    float2 uv = (floor(v.uv * p.size.zw) + 0.5) / p.size.zw;\n"     // on a depth texel's centre (see ao.frag)
     "    float d = depthat(dt, p, uv);\n"
     "    if (d >= 0.99999) return 1.0;\n"
     "    float3 c = viewpos(p, uv, d);\n"
@@ -3506,7 +3506,7 @@ extern "C" void d3_set_upscale(int on)
 }
 
 // The picture filters, Sharpen and MetalFX are this renderer's: the Options menu shows them.
-extern "C" int d3_renderer_filters(void) { return 1; }
+extern "C" int d3_renderer_filters(void) { return 1 | 2; }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
 
 extern "C" void d3_present_size(int * width, int * height)
 {

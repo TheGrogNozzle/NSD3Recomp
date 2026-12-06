@@ -106,8 +106,9 @@ resize in a layout editor.
 - Sharper textures (anisotropic filtering, texture detail) and sharper shadows.
 - A frame-rate counter.
 - Live filters while you play: colour looks, vignette, film grain, scanlines, pixel art,
-  tilt-shift, and Diablo 1's retro look anywhere. On a Mac also ambient occlusion, distance
-  fog, outlines and MetalFX upscaling.
+  tilt-shift, ambient occlusion, distance fog, outlines, and Diablo 1's retro look anywhere.
+- Upscaling and anti-aliasing: MetalFX on a Mac; FSR 1, RCAS sharpening and MSAA 2x/4x on
+  Windows and Linux; the game's FXAA can be turned off.
 
 **Camera**
 - Pulled back further from the hero.

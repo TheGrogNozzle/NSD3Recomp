@@ -676,7 +676,7 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
               : !bLooks                 ? "The mods' settings, kept in mods.txt in your save folder."
               : d3_renderer_filters && d3_renderer_filters()
                   ? "Colour looks and effects over the 3D picture, changed while you play. The HUD, menus and text are left alone."
-                  : "The Darkening of Tristram look. The other looks and effects need the Mac's Metal renderer.";
+                  : "The Darkening of Tristram look. The other looks and effects need the Metal or Vulkan renderer.";
         return sText;
     }
     return StringListFetch(tSelection.m_sToolTip);
