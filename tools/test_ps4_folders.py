@@ -190,6 +190,14 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertIsNone(found)
         self.assertIn("wrong-input game", out)
         self.assertIn("base game archives", out)
+        self.assertIn("is the update (version 01.47)", out)
+
+    def test_game_and_update_swapped(self):
+        game = self.folder("CUSA00242", "gd")
+        upd = self.folder("CUSA00242-patch", "gp", "01.47", update=True)
+        found, out = self.run_copy(upd, game)
+        self.assertIsNone(found)
+        self.assertIn("is the game, not its update", out)
 
     def test_update_without_metadata_picked_as_game(self):
         update = self.folder("CUSA00242-patch", update=True)

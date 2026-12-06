@@ -274,6 +274,9 @@ def copy_folders(game, update):
         wrong_input("game", "Reading a .zar needs Python 3.14 or the zstandard package; the release brings it.")
     if update:
         if not zar.isdir(os.path.join(update, "CPKs")) or not has_update(update):
+            if zar.isdir(os.path.join(update, "CPKs")) and is_base_game(update, read_sfo(update)):
+                wrong_input("update", f"{update} is the game, not its update. Choose the game folder ({ids}) as the "
+                                      "game, and the update as its update.")
             wrong_input("update", f"Choose the dumped update folder (or its .zar) holding CPKs and Update/CPKs: {update}.")
     found = game_folders([game], find_neighbor=not update)
     if not found:
@@ -281,6 +284,10 @@ def copy_folders(game, update):
     base_folder = found[0]
     base = read_sfo(base_folder)
     if not is_base_game(base_folder, base):
+        if base and str(base.get("CATEGORY", "")).startswith("gp"):
+            wrong_input("game", f"{game} is the update (version {base.get('APP_VER', '?')}), not the game: it has "
+                                f"no complete set of base game archives. Choose the game folder ({ids}) as the "
+                                "game, and the update as its update.")
         wrong_input("game", f"{game} does not contain a complete set of base game archives. Choose the "
                             f"game folder ({ids}) as the game, and the update as its update.")
     if update and os.path.abspath(update) != os.path.abspath(base_folder):
