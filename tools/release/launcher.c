@@ -1387,6 +1387,298 @@ static void Build(void)
     Check(1);
 }
 
+// --- controllers ------------------------------------------------------------------------------
+//
+// The setup window, and the messages and file pickers it opens, work with a controller too, so
+// a player on the couch (or in Steam's Big Picture) needs no keyboard or mouse. Polled on a
+// timer; the buttons become the keys those windows already know:
+//   D-pad or left stick   up/left: the control before (Shift+Tab), down/right: the next one (Tab);
+//                         in a message or file picker: the arrow keys
+//   A (Cross)             press the button, pick the choice; on a folder's text box, its Browse...
+//                         In a message or file picker: Enter
+//   B (Circle)            Escape: closes a message or picker, or asks to close the window
+//   Start (Options, +)    Enter: the window's main button (Set up, Stop, Play)
+//   LB / RB               Shift+Tab / Tab, to reach a picker's buttons
+//   Y (Triangle)          in a file picker: the folder above (Alt+Up)
+// XInput controllers (Xbox and the many pads that act as one) are read through xinput1_4.dll or
+// xinput9_1_0.dll; when none is connected, other controllers through winmm's joystick API, with
+// the PlayStation's and Switch's button orders. Both DLLs are loaded when the window opens, so a
+// PC without them just has no controller support.
+
+#define PAD_TIMER 1
+#define PAD_UP 0x0001
+#define PAD_DOWN 0x0002
+#define PAD_LEFT 0x0004
+#define PAD_RIGHT 0x0008
+#define PAD_START 0x0010
+#define PAD_BACK 0x0020
+#define PAD_LB 0x0100
+#define PAD_RB 0x0200
+#define PAD_A 0x1000
+#define PAD_B 0x2000
+#define PAD_X 0x4000
+#define PAD_Y 0x8000
+
+typedef struct
+{
+    DWORD packet;
+    WORD buttons;
+    BYTE leftTrigger, rightTrigger;
+    SHORT lx, ly, rx, ry;
+} PadXState;
+typedef DWORD(WINAPI * XInputGetStateFn)(DWORD, PadXState *);
+
+typedef struct
+{
+    DWORD size, flags, x, y, z, r, u, v, buttons, buttonNumber, pov, reserved1, reserved2;
+} PadJoyInfo;   // JOYINFOEX
+typedef UINT(WINAPI * JoyGetNumDevsFn)(void);
+typedef UINT(WINAPI * JoyGetPosExFn)(UINT, PadJoyInfo *);
+typedef UINT(WINAPI * JoyGetDevCapsFn)(UINT_PTR, void *, UINT);
+
+static XInputGetStateFn g_xinput;
+static JoyGetNumDevsFn g_joyCount;
+static JoyGetPosExFn g_joyPos;
+static JoyGetDevCapsFn g_joyCaps;
+static WORD g_padHeld;          // the buttons down at the last poll
+static DWORD g_padRepeatAt;     // when a held direction moves again
+static int g_padJoyVendor[16];  // each winmm joystick's maker (0: not looked at yet, -1: unknown)
+
+static void PadLoad(void)
+{
+    HMODULE x = LoadLibraryW(L"xinput1_4.dll");
+    if (!x)
+    {
+        x = LoadLibraryW(L"xinput9_1_0.dll");
+    }
+    if (x)
+    {
+        g_xinput = (XInputGetStateFn)(void (*)(void))GetProcAddress(x, "XInputGetState");
+    }
+    HMODULE w = LoadLibraryW(L"winmm.dll");
+    if (w)
+    {
+        g_joyCount = (JoyGetNumDevsFn)(void (*)(void))GetProcAddress(w, "joyGetNumDevs");
+        g_joyPos = (JoyGetPosExFn)(void (*)(void))GetProcAddress(w, "joyGetPosEx");
+        g_joyCaps = (JoyGetDevCapsFn)(void (*)(void))GetProcAddress(w, "joyGetDevCapsW");
+    }
+}
+
+static WORD PadStick(int x, int y, int dead)
+{
+    WORD b = 0;
+    if (x < -dead) b |= PAD_LEFT;
+    if (x > dead) b |= PAD_RIGHT;
+    if (y < -dead) b |= PAD_DOWN;
+    if (y > dead) b |= PAD_UP;
+    return b;
+}
+
+// Every connected controller's buttons together, in XInput's bits.
+static WORD PadRead(void)
+{
+    WORD all = 0;
+    int xinput = 0;
+    for (DWORD i = 0; g_xinput && i < 4; i++)
+    {
+        PadXState s;
+        if (g_xinput(i, &s) == ERROR_SUCCESS)
+        {
+            xinput = 1;
+            all |= s.buttons | PadStick(s.lx, s.ly, 16000);
+        }
+    }
+    // An XInput controller shows up in winmm too: read winmm only when there is none.
+    if (xinput || !g_joyCount || !g_joyPos)
+    {
+        return all;
+    }
+    UINT count = g_joyCount();
+    for (UINT i = 0; i < count && i < 16; i++)
+    {
+        PadJoyInfo j;
+        ZeroMemory(&j, sizeof j);
+        j.size = sizeof j;
+        j.flags = 0xFF;   // JOY_RETURNALL
+        if (g_joyPos(i, &j) != 0)
+        {
+            g_padJoyVendor[i] = 0;
+            continue;
+        }
+        if (!g_padJoyVendor[i])
+        {
+            BYTE caps[1024];   // JOYCAPSW, of which only the maker (wMid, first) is read
+            g_padJoyVendor[i] = g_joyCaps && g_joyCaps(i, caps, 728) == 0 ? *(WORD *)caps : -1;
+        }
+        DWORD b = j.buttons;
+        WORD pad = PadStick((int)j.x - 32767, 32767 - (int)j.y, 16000);
+        if (j.pov != 0xFFFF && j.pov <= 36000)
+        {
+            DWORD p = j.pov;
+            if (p >= 31500 || p <= 4500) pad |= PAD_UP;
+            if (p >= 4500 && p <= 13500) pad |= PAD_RIGHT;
+            if (p >= 13500 && p <= 22500) pad |= PAD_DOWN;
+            if (p >= 22500 && p <= 31500) pad |= PAD_LEFT;
+        }
+        if (g_padJoyVendor[i] == 0x054C)
+        {
+            // PlayStation: Square, Cross, Circle, Triangle, L1, R1, L2, R2, Share, Options.
+            if (b & 0x002) pad |= PAD_A;
+            if (b & 0x004) pad |= PAD_B;
+            if (b & 0x001) pad |= PAD_X;
+            if (b & 0x008) pad |= PAD_Y;
+            if (b & 0x100) pad |= PAD_BACK;
+            if (b & 0x200) pad |= PAD_START;
+        }
+        else if (g_padJoyVendor[i] == 0x057E)
+        {
+            // Nintendo: B, A, Y, X, L, R, ZL, ZR, Minus, Plus. A (on the right) picks.
+            if (b & 0x002) pad |= PAD_A;
+            if (b & 0x001) pad |= PAD_B;
+            if (b & 0x008) pad |= PAD_X;
+            if (b & 0x004) pad |= PAD_Y;
+            if (b & 0x100) pad |= PAD_BACK;
+            if (b & 0x200) pad |= PAD_START;
+        }
+        else
+        {
+            // Most others: A, B, X, Y, LB, RB, Back, Start.
+            if (b & 0x001) pad |= PAD_A;
+            if (b & 0x002) pad |= PAD_B;
+            if (b & 0x004) pad |= PAD_X;
+            if (b & 0x008) pad |= PAD_Y;
+            if (b & 0x040) pad |= PAD_BACK;
+            if (b & 0x080) pad |= PAD_START;
+        }
+        if (b & 0x010) pad |= PAD_LB;
+        if (b & 0x020) pad |= PAD_RB;
+        all |= pad;
+    }
+    return all;
+}
+
+static void PadKeys(const WORD * keys, int count)
+{
+    INPUT in[8];
+    int n = 0;
+    for (int i = 0; i < count && n < 8; i++)
+    {
+        ZeroMemory(&in[n], sizeof in[n]);
+        in[n].type = INPUT_KEYBOARD;
+        in[n].ki.wVk = keys[i];
+        n++;
+    }
+    for (int i = count - 1; i >= 0 && n < 8; i--)
+    {
+        ZeroMemory(&in[n], sizeof in[n]);
+        in[n].type = INPUT_KEYBOARD;
+        in[n].ki.wVk = keys[i];
+        in[n].ki.dwFlags = KEYEVENTF_KEYUP;
+        n++;
+    }
+    SendInput(n, in, sizeof in[0]);
+}
+
+static void PadKey(WORD key)
+{
+    PadKeys(&key, 1);
+}
+
+static void PadPoll(void)
+{
+    // Only while one of this program's windows is in front: the setup window, a message it
+    // shows, or a file picker. Not while the player is in another program.
+    HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!front || (GetWindowThreadProcessId(front, &pid), pid != GetCurrentProcessId()))
+    {
+        g_padHeld = PadRead();   // buttons already down when coming back do nothing
+        return;
+    }
+    WORD now = PadRead(), pressed = now & ~g_padHeld;
+    WORD dirs = now & (PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT);
+    DWORD tick = GetTickCount();
+    if (dirs && !(pressed & dirs) && (LONG)(tick - g_padRepeatAt) >= 0)
+    {
+        pressed |= dirs;   // held: again every so often
+        g_padRepeatAt = tick + 120;
+    }
+    else if (pressed & dirs)
+    {
+        g_padRepeatAt = tick + 400;
+    }
+    g_padHeld = now;
+    if (!pressed)
+    {
+        return;
+    }
+    int mine = front == g_win;
+    static const WORD backTab[] = {VK_SHIFT, VK_TAB}, parent[] = {VK_MENU, VK_UP};
+    if (pressed & (PAD_UP | PAD_LEFT))
+    {
+        if (mine)
+        {
+            PadKeys(backTab, 2);
+        }
+        else
+        {
+            PadKey(pressed & PAD_UP ? VK_UP : VK_LEFT);
+        }
+    }
+    if (pressed & (PAD_DOWN | PAD_RIGHT))
+    {
+        PadKey(!mine ? (pressed & PAD_DOWN ? VK_DOWN : VK_RIGHT) : VK_TAB);
+    }
+    if (pressed & PAD_LB)
+    {
+        PadKeys(backTab, 2);
+    }
+    if (pressed & PAD_RB)
+    {
+        PadKey(VK_TAB);
+    }
+    if (pressed & PAD_A)
+    {
+        if (!mine)
+        {
+            PadKey(VK_RETURN);
+        }
+        else
+        {
+            int id = GetDlgCtrlID(GetFocus());
+            if (id == IDC_GAME || id == IDC_UPDATE)
+            {
+                // A text box: its Browse... (typing a path needs a keyboard anyway).
+                PostMessageW(g_win, WM_COMMAND, MAKEWPARAM(id == IDC_GAME ? IDC_GAME_BROWSE : IDC_UPDATE_BROWSE,
+                                                           BN_CLICKED), 0);
+            }
+            else if (id != IDC_STATUS)
+            {
+                PadKey(VK_SPACE);   // presses the focused button or picks the choice
+            }
+        }
+    }
+    if (pressed & PAD_B)
+    {
+        PadKey(VK_ESCAPE);
+    }
+    if (pressed & PAD_START)
+    {
+        if (mine)
+        {
+            PostMessageW(g_win, WM_COMMAND, MAKEWPARAM(IDC_GO, BN_CLICKED), 0);
+        }
+        else
+        {
+            PadKey(VK_RETURN);
+        }
+    }
+    if ((pressed & PAD_Y) && !mine)
+    {
+        PadKeys(parent, 2);
+    }
+}
+
 static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg)
@@ -1520,6 +1812,12 @@ static LRESULT CALLBACK SetupProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         free(r);
         return 0;
     }
+    case WM_TIMER:
+        if (wParam == PAD_TIMER)
+        {
+            PadPoll();
+        }
+        return 0;
     case WM_CLOSE:
         if (g_state == RUNNING && !AskStop())
         {
@@ -1601,6 +1899,8 @@ static int SetupWindow(void)
         return 0;
     }
     Build();
+    PadLoad();
+    SetTimer(g_win, PAD_TIMER, 33, NULL);
     ShowWindow(g_win, SW_SHOWNORMAL);
     SetForegroundWindow(g_win);
     MSG msg;

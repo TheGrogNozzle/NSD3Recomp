@@ -106,6 +106,18 @@ If the setup stops, the window shows its last lines, and **Open log** opens ever
 printed: `recompdata\logs\setup.log` (the run before is kept as `setup-1.log`). Attach that file to
 a bug report.
 
+The window works with a controller too (Xbox controllers and pads that act as one; other
+controllers, PlayStation and Switch Pro included, through Windows' own joystick support):
+
+| Button | Does |
+| --- | --- |
+| D-pad or left stick | moves to the next or previous control (in a file picker or a message: the arrow keys) |
+| A (Cross) | presses the button or picks the choice; on a folder box, opens its **Browse...** (in a file picker or a message: Enter) |
+| B (Circle) | Escape: closes a file picker or message, or the window |
+| Start (Options, +) | the window's main button: **Set up**, **Stop** or **Play** |
+| LB / RB | the previous or next control, to reach a file picker's buttons |
+| Y (Triangle) | in a file picker: the folder above |
+
 ### With RecompLauncher
 
 RecompLauncher installs and starts recompiled games. If you use it:
