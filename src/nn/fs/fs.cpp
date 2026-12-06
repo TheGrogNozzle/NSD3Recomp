@@ -209,6 +209,19 @@ extern "C" const char * d3_save_dir(void)
     return root;
 }
 
+// Whether the game folder has a file (romfs/CPKs/enUS_Common.cpk): on disk, or listed in
+// ps4game-files.txt. Asked before the game mounts anything (src/nn/oe/oe.cpp, its language).
+extern "C" bool d3_game_has_file(const char * relative)
+{
+    std::string full = GameRoot() + "/" + relative;
+    if (Listed().count(Slashes(full)))
+    {
+        return true;
+    }
+    struct stat st;
+    return stat(full.c_str(), &st) == 0;
+}
+
 // Mods mount extra host folders under names of their own (src/mods/loose_files.cpp: "d3loose").
 extern "C" void d3_fs_mount(const char * name, const char * folder)
 {

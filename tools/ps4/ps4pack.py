@@ -302,6 +302,25 @@ def languages(folders):
     return sorted(found)
 
 
+# The languages the game can run in, best first: American English (CUSA00242's), then British
+# English (the European CUSA00433's, which has no enUS archives). The game reads the archives of
+# the one it runs in (enGB_Common.cpk ...); src/nn/oe/oe.cpp picks the same one from the game
+# folder as the game starts.
+GAME_LOCALES = ('enUS', 'enGB')
+
+
+def game_locale(folders):
+    """The language the game runs in with this copy (GAME_LOCALES), or None when it has neither."""
+    langs = languages(folders)
+    return next((l for l in GAME_LOCALES if l in langs), None)
+
+
+def font_locales(folders):
+    """The languages to write fonts and string lists for: the copy's own (enUS, esMX and frFR for
+    CUSA00242; deDE, enGB, esES, frFR and itIT for CUSA00433), FONT_LOCALES when none are found."""
+    return languages(folders) or list(FONT_LOCALES)
+
+
 def patched_languages(folders):
     """The languages the folders' Update/CPKs has patches for (enUS_Patch2_7_6.cpk -> enUS)."""
     found = set()
@@ -1470,7 +1489,8 @@ def build_strings(arc, ps4, romfs, out, write, log):
     """Each string list in STRING_ALIASES, for each of the PS4's languages, with the game's
     labels added: StringList/<locale>/<sno>.stl."""
     done = 0
-    for locale in FONT_LOCALES:
+    locales = font_locales(ps4)
+    for locale in locales:
         mine = locale.lower() + '_'
         ps = game_files(arc, ps4, 'stringlist\\', lambda a: a in ARCHIVES or a.lower().startswith(mine), locale)
         for name, aliases in sorted(STRING_ALIASES.items()):
@@ -1486,7 +1506,7 @@ def build_strings(arc, ps4, romfs, out, write, log):
             if added and write('StringList/%s/%d.stl' % (locale, struct.unpack_from('<i', d, B)[0]),
                                stl_build(d[:B], d[B:], entries + added)):
                 done += 1
-    print('strings: %d string lists written (%s)' % (done, ', '.join(FONT_LOCALES)))
+    print('strings: %d string lists written (%s)' % (done, ', '.join(locales)))
 
 
 # --- fonts ------------------------------------------------------------------------------
@@ -1622,7 +1642,8 @@ def build_fonts(arc, ps4, romfs, out, write, log):
     loose folder's copy for one language; the game's localized fonts share one number)."""
     nx = {} if NO_SWITCH else game_files(arc, [romfs], 'font\\', ARCHIVES.__contains__)
     done = skipped = 0
-    for locale in FONT_LOCALES:
+    locales = font_locales(ps4)
+    for locale in locales:
         mine = locale.lower() + '_'
         ps = game_files(arc, ps4, 'font\\', lambda a: a in ARCHIVES or a.lower().startswith(mine), locale)
         for k in sorted(ps):
@@ -1642,7 +1663,7 @@ def build_fonts(arc, ps4, romfs, out, write, log):
             folder = src[1].split('\\')[0]
             if write('%s/%s/%d.fnt' % (folder, locale, struct.unpack_from('<i', n, B)[0]), d):
                 done += 1
-    print('fonts: %d written (%s), %d left out' % (done, ', '.join(FONT_LOCALES), skipped))
+    print('fonts: %d written (%s), %d left out' % (done, ', '.join(locales), skipped))
 
 
 # --- cutscenes --------------------------------------------------------------------------
@@ -1837,7 +1858,9 @@ def main():
                          'Switch files (tools/ps4/ps4game.py)')
     ap.add_argument('--types', default=os.path.join(REPO, 'build', 'port10', 'types277.json'),
                     help='the 2.7.7 type tables for --particles and --models (default build/port10/types277.json)')
-    ap.add_argument('--locale', default='enUS', help='the language of the cutscenes and the voices in --soundbanks (enUS, esMX or frFR; default enUS)')
+    ap.add_argument('--locale', help='the language of the cutscenes and the voices in --soundbanks and --all-textures '
+                         '(enUS, enGB, esMX, frFR ...; default the one the game runs in: enUS, or enGB for a '
+                         'European copy with no enUS)')
     ap.add_argument('--no-switch', action='store_true',
                     help='read nothing of the Switch\'s (no --game): the PS4\'s headers are kept, which the Loose Files '
                          'mod fixes as the game reads them; implies --authored; not with --textures, --data, --video or --sound')
@@ -1860,6 +1883,8 @@ def main():
     if not ps4:
         ap.error('--ps4 must name a folder holding CPKs/, or one holding such folders (base game and update)')
     print('PS4 folders: %s' % ', '.join(ps4))
+    if not a.locale:
+        a.locale = game_locale(ps4) or 'enUS'
     global NO_SWITCH
     NO_SWITCH = a.no_switch
     if NO_SWITCH:

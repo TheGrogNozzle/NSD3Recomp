@@ -169,20 +169,31 @@ FocusState GetCurrentFocusState()
     return FocusState_InFocus;
 }
 
+extern "C" bool d3_game_has_file(const char * relative);   // src/nn/fs/fs.cpp
+
 // The language the game should use. Set D3_LANGUAGE to one of the Switch's codes
-// (en-US, fr, de, ja ...); American English otherwise.
+// (en-US, fr, de, ja ...); otherwise American English, or British English for a copy with
+// no American English archives: the European PS4 release (CUSA00433) has enGB_*.cpk and
+// no enUS_*.cpk, and the game opens the archives of the language it runs in.
 settings::LanguageCode GetDesiredLanguage()
 {
-    settings::LanguageCode code = settings::LanguageCode::Make(settings::Language_AmericanEnglish);
+    static const settings::Language fallback = [] {
+        if (!d3_game_has_file("romfs/CPKs/enUS_Common.cpk") && d3_game_has_file("romfs/CPKs/enGB_Common.cpk"))
+        {
+            fprintf(stderr, "language: en-GB (the copy has no enUS archives)\n");
+            return settings::Language_BritishEnglish;
+        }
+        return settings::Language_AmericanEnglish;
+    }();
     const char * wanted = getenv("D3_LANGUAGE");
     for (int i = 0; wanted && i < settings::Language_Count; i++)
     {
         if (strcmp(wanted, settings::kCodes[i]) == 0)
         {
-            code = settings::LanguageCode::Make(static_cast<settings::Language>(i));
+            return settings::LanguageCode::Make(static_cast<settings::Language>(i));
         }
     }
-    return code;
+    return settings::LanguageCode::Make(fallback);
 }
 
 // The game asks for system messages once per frame from its main loop, which makes
