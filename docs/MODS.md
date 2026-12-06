@@ -59,7 +59,7 @@ An on/off setting is a checkbox; a setting with several values steps with left a
 Every row explains itself in the box below the list while it is chosen (issue #53).
 The pages:
 
-- **Gameplay**: run speed, experience, one-hit kills, unlimited resource, Switch cheat codes, camera distance, the chase camera, the mouse, the quality-of-life
+- **Gameplay**: run speed, experience, one-hit kills, unlimited resource, hero takes no damage, Switch cheat codes, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
   Challenge Rifts, the PlayStation exclusives, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
@@ -364,6 +364,13 @@ the stash. Choose mods in the game.
   cheat it replaces, it only skips the cost; cooldowns and life costs (the Necromancer's
   blood skills) are the game's. `src/mods/cheats.cpp` (`D3ModUnlimitedResource`), through
   `X/Common/ActorCommonData.cpp`.
+- **Hero takes no damage** (setting `no_damage`, on the Gameplay page): god mode.
+  Monsters still attack, but heroes absorb all of the damage, so their life never drops and
+  the screen never flashes red; life lost any other way (falls, scripted hits) is filled
+  straight back up. It changes at once. In a game with others it applies to every hero in
+  the host's game. The Cheats tab's Game rules row of the same name, a `HERO_NO_DAMAGE on`
+  line in `<save folder>/cheats/rules.txt`, and `D3_HERO_NO_DAMAGE=1` when starting the
+  game turn it on too. `src/mods/cheats.cpp` (`HeroNoDamage`).
 - **Cheat codes** (setting `cheat_codes`, on the Gameplay page, on unless turned off): the
   Switch cheat codes you already have, for the effects this build knows. How to use them:
   [Switch cheat codes](#switch-cheat-codes) below. `src/mods/cheat_codes.cpp`, where a new
