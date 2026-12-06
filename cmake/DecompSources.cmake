@@ -584,11 +584,10 @@ d3_patch_source("X/Client/Camera/Camera.cpp"
 # The menus' backdrops (title, main menu, hero select) are painted scenes made for 16:9:
 # wider, their unfinished edges show. Their camera keeps 16:9's width of view instead,
 # cropping a little above and below, and on a taller screen keeps its height (no taller view),
-# so the hero stays where the menus' UI expects it. Wider than 21:9 (32:9), that crop would
-# cut off the hero's head: the backdrop is drawn 21:9 in the middle, with bars at the sides.
+# so the hero stays where the menus' UI expects it. Wider than about 2.8:1 (32:9), the full
+# crop would cut off the hero's head: the crop stops there, so a little of the backdrop's
+# sides show past 16:9's.
 d3_patch_source("X/Client/Battlenet/Subsystems/FrontendBackgroundCameraManager.cpp"
-    --replace "        float flAspectRatioToUse = CGameGetLetterboxedViewportNDC(rectViewportNDC)$<SEMICOLON>"
-              "        float flAspectRatioToUse = CGameGetLetterboxedViewportNDC(rectViewportNDC)$<SEMICOLON>@D3_PATCH_NEWLINE@        { float D3ModMenuAspect(float, float &)$<SEMICOLON> float flD3Side = 0.0f$<SEMICOLON> flAspectRatioToUse = D3ModMenuAspect(flAspectRatioToUse, flD3Side)$<SEMICOLON> const float flD3Width = rectViewportNDC.right - rectViewportNDC.left$<SEMICOLON> rectViewportNDC.left += flD3Width * flD3Side$<SEMICOLON> rectViewportNDC.right -= flD3Width * flD3Side$<SEMICOLON> }"
     --replace "CameraStateSetPerspective(newState, transform, aFOV, flAspectRatioToUse,"
               "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newState, transform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,"
     --replace "CameraStateSetPerspective(newStateTarget, newTransform, aFOV, flAspectRatioToUse,"

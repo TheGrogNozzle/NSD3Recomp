@@ -78,12 +78,13 @@ float D3ModSceneView(float & aFOV, float flAspectRatio)
 
 // The menus' backdrop camera (X/Client/Battlenet/Subsystems/FrontendBackgroundCameraManager.cpp):
 // on a wider screen, 16:9's width of view (a narrower vertical angle, so the painted scene
-// fills the screen); on a taller one the game's own angle, undoing D3ModTallFOV's change.
+// fills the screen), zoomed in at most 1.6 times so the hero's head stays in at 32:9; on a
+// taller one the game's own angle, undoing D3ModTallFOV's change.
 float D3ModMenuFOV(float aFOV, float flAspectRatio)
 {
     if (flAspectRatio > kWide + 0.01f)
     {
-        return sTallFOV(aFOV, flAspectRatio);
+        return sTallFOV(aFOV, fminf(flAspectRatio, kWide * 1.6f));
     }
     if (D3ModTallFOV(aFOV, flAspectRatio) != aFOV)
     {
@@ -92,16 +93,3 @@ float D3ModMenuFOV(float aFOV, float flAspectRatio)
     return aFOV;
 }
 
-// The menus' backdrop on a screen wider than 21:9: drawn at 21:9 in the middle. Returns the
-// shape to draw at, and in <flSide> the fraction of the width left out on each side.
-float D3ModMenuAspect(float flAspectRatio, float & flSide)
-{
-    const float kUltrawide = 64.0f / 27.0f;
-    flSide = 0.0f;
-    if (flAspectRatio <= kUltrawide + 0.01f)
-    {
-        return flAspectRatio;
-    }
-    flSide = (1.0f - kUltrawide / flAspectRatio) * 0.5f;
-    return kUltrawide;
-}
