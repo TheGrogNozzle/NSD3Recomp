@@ -354,8 +354,10 @@ must be the one to game version 2.7.7 (PS4 update 1.47 for `CUSA00242`): its `Up
 holds `Patch2_7_7.cpk`. The one before it, update 1.46 (game 2.7.6, `Patch2_7_6.cpk`), works
 too: every file 2.7.7 changed keeps 2.7.6's format, so the game runs on it, only without 2.7.7's
 last changes (legendary item and set bonus balance, a few skills, menus and text fixes). Setup
-says which one you have, and stops if the update is older than 1.46. The update must be for the
-same title as the game (a `CUSA00434` update over a `CUSA00242` game is refused).
+says which one you have, and stops if the update is older than 1.46. The update may be another
+region's (`CUSA00242`, `CUSA00433` or `CUSA00434`, say a European update over the American
+game): the game's archives are the same, but the languages the update has no patches for keep
+the base game's text, so some names and descriptions may be missing or old. Setup says which.
 
 Setup accepts the update in three ways: picked as its own folder; beside the game as
 `CUSA00242-patch` (or `CUSA00242-UPDATE`, `CUSA00433-patch`), where it finds it without being

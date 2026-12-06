@@ -291,11 +291,23 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertIn("CUSA00433 (European), languages deDE, enUS, frFR", out)
 
     def test_european_update_for_american_game(self):
+        # Another known region's update is taken, saying which languages it leaves unpatched.
+        game = self.folder("CUSA00242", "gd", langs=("enUS", "frFR"))
+        upd = self.folder("eu-patch", "gp", "01.46", "CUSA00434", update=True, patch="Patch2_7_6.cpk",
+                          langs=("plPL",))
+        (Path(upd) / "Update" / "CPKs" / "frFR_Patch2_7_6.cpk").write_bytes(archive_header())
+        found, out = self.run_copy(game, upd)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("Your update is CUSA00434's (European), not CUSA00242's", out)
+        self.assertIn("(enUS, plPL)", out)
+        self.assertIn("game version 2.7.6", out)
+
+    def test_unknown_title_update(self):
         game = self.folder("CUSA00242", "gd")
-        upd = self.folder("eu-patch", "gp", "01.47", "CUSA00433", update=True)
+        upd = self.folder("other-patch", "gp", "01.47", "CUSA99999", update=True)
         found, out = self.run_copy(game, upd)
         self.assertIsNone(found)
-        self.assertIn("is the update for CUSA00433, but the game is CUSA00242", out)
+        self.assertIn("is the update for CUSA99999, but the game is CUSA00242", out)
 
     def test_no_english_archives(self):
         game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB"))

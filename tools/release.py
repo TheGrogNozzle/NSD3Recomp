@@ -275,7 +275,7 @@ def copy_folders(game, update):
     A separate update's param.sfo must describe a patch (gp) of the same title. Each may be a
     folder or a .zar. The game reads the English (enUS) archives, so the copy must have them."""
     from ps4pack import (LAST_PATCH, PREVIOUS_PATCH, TITLES, game_folders, has_last_patch, has_patch, has_update,
-                         is_base_game, languages, read_sfo)
+                         is_base_game, languages, patched_languages, read_sfo)
     import zar
     ids = " or ".join(TITLES)
     if not game or not zar.isdir(game):
@@ -309,6 +309,7 @@ def copy_folders(game, update):
                               "folder or .zar, or put it beside the game as <game folder>-patch (CUSA00242-patch, "
                               "CUSA00433-patch; a .zar such as CUSA00242-patch.zar or CUSA00242-UPDATE.zar works "
                               "too).")
+    other_region = None
     for f in found[1:]:
         upd = read_sfo(f)
         if not upd or not has_update(f):
@@ -317,7 +318,12 @@ def copy_folders(game, update):
             wrong_input("update", f"{f} is a game, not its update. Choose the update's folder (the one holding "
                                   "CPKs and Update).")
         if base and upd.get("TITLE_ID") and base.get("TITLE_ID") and upd["TITLE_ID"] != base["TITLE_ID"]:
-            wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is {base['TITLE_ID']}.")
+            # Another region's update (an EU one over the American game, say) is the same game's
+            # archives; only the languages it patches differ (said below). An unknown title is not.
+            if upd["TITLE_ID"] not in TITLES or base["TITLE_ID"] not in TITLES:
+                wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is "
+                                      f"{base['TITLE_ID']}.")
+            other_region = upd["TITLE_ID"]
     previous = False
     if not has_last_patch(update_folders[-1:]):
         version = (read_sfo(update_folders[-1]) or {}).get("APP_VER")
@@ -336,6 +342,13 @@ def copy_folders(game, update):
     if title:
         print(f"Your copy: {title} ({TITLES.get(title, 'not a release this was tested with')}), "
               f"languages {', '.join(langs)}", flush=True)
+    if other_region:
+        unpatched = [lang for lang in langs if lang not in patched_languages(update_folders)]
+        print(f"Your update is {other_region}'s ({TITLES[other_region]}), not {title}'s. Its game archives are the "
+              "same; the languages it has no patches for"
+              f"{' (' + ', '.join(unpatched) + ')' if unpatched else ''} keep the base game's text, so some "
+              "names and descriptions may be missing or old. An update for your game's own title has them.",
+              flush=True)
     if previous:
         print("Your update is game version 2.7.6 (update 1.46), the one before 2.7.7. The game runs on it, "
               "without 2.7.7's last changes: legendary item and set bonus balance, some skills, menus and "

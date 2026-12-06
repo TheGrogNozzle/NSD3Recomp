@@ -250,9 +250,11 @@ def is_base_game(folder, sfo):
     return all(has_cpk_header(os.path.join(folder, 'CPKs', name + '.cpk')) for name in names)
 
 
-# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433)
-# Reaper of Souls - Ultimate Evil Edition. Both are updated to game version 2.7.7.
-TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European'}
+# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433,
+# and CUSA00434 with Polish and Russian) Reaper of Souls - Ultimate Evil Edition. An update for
+# one of them is taken with another's game (release.py copy_folders): the archives are the same
+# game's, only their languages differ.
+TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European', 'CUSA00434': 'European'}
 
 # The update's last patch archive: an update folder holding it is at game version 2.7.7,
 # whatever its APP_VER (update 1.47 for CUSA00242).
@@ -297,6 +299,21 @@ def languages(folders):
                 m = re.match(r'([a-z]{2}[A-Z]{2})_.*\.cpk$', n, re.I)
                 if m:
                     found.add(m.group(1)[:2].lower() + m.group(1)[2:].upper())
+    return sorted(found)
+
+
+def patched_languages(folders):
+    """The languages the folders' Update/CPKs has patches for (enUS_Patch2_7_6.cpk -> enUS)."""
+    found = set()
+    for f in folders:
+        try:
+            names = zar.listdir(os.path.join(f, 'Update', 'CPKs'))
+        except OSError:
+            continue
+        for n in names:
+            m = re.match(r'([a-z]{2}[A-Z]{2})_Patch.*\.cpk$', n, re.I)
+            if m:
+                found.add(m.group(1)[:2].lower() + m.group(1)[2:].upper())
     return sorted(found)
 
 
