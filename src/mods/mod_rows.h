@@ -277,7 +277,7 @@ static const char * const kD3ModGameplayRows[][3] = {
     {"PlayStation exclusives", "on exclusives",
      "The Last of Us rift monsters and the Guise of the Colossi transmog."},
     {"Other editions' cosmetics", "on edition_cosmetics",
-     "The Switch's wings, Cucco pet, Triforce frame and Ganondorf transmog."},
+     "Switch wings, Cucco, Triforce frame, Ganondorf transmog; PS3 wings."},
     {"Console bonus items", "on bonus_items",
      "The consoles' pre-order, promo and collector's rewards, and 3 more hero slots."},
     {"PvP matches and Griffyth", "on pvp",

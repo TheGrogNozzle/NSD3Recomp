@@ -458,13 +458,16 @@ the stash. Choose mods in the game.
   `X1_PromoTransmogPlan_03` (Shadow of the Colossus's six pieces) is in the item table but
   no Switch reward gives it; the mod unlocks its appearances when a hero joins a game.
   `src/mods/exclusives.cpp`; turn it off with `-DD3_MOD_EXCLUSIVES=`.
-- `-DD3_MOD_EDITION_COSMETICS=1`: the cosmetics the Switch edition kept for itself, for
-  every copy: the Echoes of the Mask wings (`P7_Cosmetic_Wings_Promo`), the Cucco pet
-  (`Cosmetic_Pet_Chicken`), the Triforce portrait frame (`Cosmetic_PortraitFrame_Triforce`)
-  and the six Ganondorf pieces for transmog (`p7_*_promo_01`). When a hero joins a game they
-  are learned for the account, as using their items would; anything the data lacks is
-  skipped. Turning it off keeps them. `D3_DUMP_COSMETICS=1` logs every cosmetic item in
-  the data and the treasure classes that give it. `src/mods/edition_cosmetics.cpp`; turn it
+- `-DD3_MOD_EDITION_COSMETICS=1`: the cosmetics other console editions kept for themselves.
+  Both the PS4 and the Switch data hold all of them, but each copy's rewards give only its
+  own. The mod unlocks the Switch's Echoes of the Mask wings (`P7_Cosmetic_Wings_Promo`),
+  Cucco pet (`Cosmetic_Pet_Chicken`), Triforce portrait frame
+  (`Cosmetic_PortraitFrame_Triforce`) and six Ganondorf pieces for transmog
+  (`p7_*_promo_01`), and the PlayStation 3's blue pre-order wings (`Cosmetic_Wings_Blue`)
+  and red promo wings (`Cosmetic_Wings_Red`). They are learned for the account when a hero
+  joins a game, as using their items would; anything the data lacks is skipped. Turning it
+  off keeps them. `D3_DUMP_COSMETICS=1` logs every cosmetic item in the data and the
+  treasure classes that give it (by name hash). `src/mods/edition_cosmetics.cpp`; turn it
   off with `-DD3_MOD_EDITION_COSMETICS=`.
 - `-DD3_MOD_BONUS_ITEMS=1`: the console rewards the port cannot check a licence for. The
   game pairs each console licence with a treasure class (`ConsoleLicenses.cpp`) and gives it

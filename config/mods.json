@@ -442,7 +442,7 @@
     "id": "D3_MOD_EDITION_COSMETICS",
     "title": "Other editions' cosmetics",
     "group": "Extras",
-    "description": "Unlocks the cosmetics the Switch edition kept for itself: the Echoes of the Mask wings, the Cucco pet, the Triforce portrait frame and the Ganondorf armour for transmog. They are unlocked for your account when a hero joins a game, as if you had used their items; anything your copy's data lacks is skipped. Turning the mod off keeps what was unlocked.",
+    "description": "Unlocks the cosmetics other console editions kept for themselves: the Switch's Echoes of the Mask wings, Cucco pet, Triforce portrait frame and Ganondorf armour for transmog, and the PlayStation 3's blue pre-order and red promo wings. They are unlocked for your account when a hero joins a game, as if you had used their items; anything your copy's data lacks is skipped. Turning the mod off keeps what was unlocked.",
     "type": "toggle",
     "default": "1",
     "pattern": "^1$"

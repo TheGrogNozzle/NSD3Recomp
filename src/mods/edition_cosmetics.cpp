@@ -26,13 +26,16 @@ void SItemCrafting_SendPlayerTransmogInfo(const Player & tPlayer, const BOOL bIn
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
-// Items, by their item table name, that no reward in this port gives.
+// Cosmetics, by their item table name, that this copy's rewards may not give. Both data sets hold
+// all of them; the Switch's bonus treasure class (Console_SwitchBonusItems) gives the first three,
+// the PlayStation's (Console_PS3PreorderItems, Console_PS3PromoItems) the wings.
 static const char * const kEditionCosmetics[] = {
     "P7_Cosmetic_Wings_Promo",          // Switch: Echoes of the Mask wings
     "Cosmetic_Pet_Chicken",             // Switch: the Cucco pet
     "Cosmetic_PortraitFrame_Triforce",  // Switch: the Triforce portrait frame
+    "Cosmetic_Wings_Blue",              // PlayStation 3 pre-order wings (only PS4 data gives them)
+    "Cosmetic_Wings_Red",               // PlayStation 3 promo wings (no licence row gives them)
     nullptr,
 };
 
@@ -87,24 +90,16 @@ static void sDumpCosmetics()
         {
             continue;
         }
+        // Treasure class names come back as their hashes (FNV-1a 64 of "treasureclass\\" and the
+        // lower-case name).
         const CRefString strTC = SNOToString(snoName, FALSE);
-        const bool bConsole = strstr(strTC.str(), "Console") || strstr(strTC.str(), "Promo");
         for (int32 n = 0; n < pdefTC->nModifierCount; ++n)
         {
-            const LootDropModifier & tMod = pdefTC->ptModifierList[n];
-            const GBID gbid = tMod.tSpecificItem.gbidItem;
+            const GBID gbid = pdefTC->ptModifierList[n].tSpecificItem.gbidItem;
             if (ItemIsCosmeticItem(gbid))
             {
                 fprintf(stderr, "cosmetics: tc %s gives %s\n", strTC.str(), GBIDToString(gbid, GB_ITEMS, FALSE).str());
             }
-            else if (bConsole && tMod.snoSubTreasureClass > 0)
-            {
-                fprintf(stderr, "cosmetics: tc %s sub %s\n", strTC.str(), SNOToString(52, tMod.snoSubTreasureClass, FALSE).str());
-            }
-        }
-        if (bConsole)
-        {
-            fprintf(stderr, "cosmetics: tc %s (%d rows)\n", strTC.str(), pdefTC->nModifierCount);
         }
     }
 }
