@@ -881,6 +881,51 @@ float D3ModOneHitKill(const ActorCommonData & tTarget, ACDID idSource, float flH
     return ptSource && ptSource->IsPlayerTeam() ? 0.0f : flHP;
 }
 
+// Unlimited resource (setting unlimited_resource, on the Gameplay page; issue 69): skills
+// cost heroes no Mana, Fury, Spirit, Hatred, Discipline, Wrath, Arcane Power or Essence.
+// ActorCommonData::SpendResource (X/Common/ActorCommonData.cpp, patched) asks through this
+// and, for a hero, then neither refuses a cost nor takes it, but still heals from it and
+// counts it, so items and passives that work on resource spent still do. The Switch cheat
+// in issue 69 skipped the same subtraction.
+// A Switch cheat code the player supplied can turn it on too (src/mods/cheat_codes.cpp).
+bool D3ModCheatCodeOn(const char * szEffect);
+bool D3ModUnlimitedResource()
+{
+    return d3_mod_on("unlimited_resource") != 0 || D3ModCheatCodeOn("unlimited_resource");
+}
+
+// Once per server update with the setting on: every hero's resources are topped up, so a
+// pool that was low when it was turned on, or that drains by itself (Fury out of a fight),
+// is full and no skill is greyed out for want of it.
+static void UnlimitedResourceTopUp()
+{
+    if (!D3ModUnlimitedResource())
+    {
+        return;
+    }
+    for (Player * ptPlayer = PlayerGetFirstInGame(); ptPlayer; ptPlayer = PlayerGetNextInGame(ptPlayer))
+    {
+        ActorCommonData * ptACD = ACDTryToGet(ptPlayer->idPlayerACD);
+        if (!ptACD)
+        {
+            continue;
+        }
+        const ResourceType aeTypes[2] = {ptACD->GetPrimaryResourceType(), ptACD->GetSecondaryResourceType()};
+        for (int i = 0; i < 2; i++)
+        {
+            if (aeTypes[i] < 0 || (i == 1 && aeTypes[1] == aeTypes[0]))
+            {
+                continue;
+            }
+            const float flMax = ptACD->ResourceAttributeGetFloat(ATTRIBUTE_RESOURCE_MAX_TOTAL, aeTypes[i]);
+            if (flMax > 0.0f && ptACD->ResourceAttributeGetFloat(ATTRIBUTE_RESOURCE_CUR, aeTypes[i]) < flMax)
+            {
+                ptACD->ResourceAttributeSetFloat(ATTRIBUTE_RESOURCE_CUR, flMax, aeTypes[i]);
+            }
+        }
+    }
+}
+
 // Any thread: run a command line at the next server update.
 void D3ModCheatsQueue(const char * szLine)
 {
@@ -888,8 +933,11 @@ void D3ModCheatsQueue(const char * szLine)
     gQueue.push_back(szLine);
 }
 
+void D3ModCheatCodesUpdate();  // src/mods/cheat_codes.cpp
+
 void D3ModCheatsUpdate()
 {
+    D3ModCheatCodesUpdate();
     static bool listed;
     static unsigned updates;
     if (!listed)
@@ -916,6 +964,7 @@ void D3ModCheatsUpdate()
     d3_input_in_game();
     TraceFight();
     HeroNoDamage(*ptACD);
+    UnlimitedResourceTopUp();
     static unsigned s_nGotoUpdates;
     if (gGotoEvery && ++s_nGotoUpdates % gGotoEvery == 0 && !Goto(*ptACD))
     {

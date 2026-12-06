@@ -542,6 +542,15 @@ d3_patch_source("X/Server/Powers/PowerAPI.cpp"
     --replace "                    tACD.SetHitPoints(flHP, TRUE, TRUE)$<SEMICOLON>"
               "                    { float D3ModOneHitKill(const ActorCommonData &, ACDID, float)$<SEMICOLON> flHP = D3ModOneHitKill(tACD, tDamage.idACDSource, flHP)$<SEMICOLON> } tACD.SetHitPoints(flHP, TRUE, TRUE)$<SEMICOLON>")
 
+# Unlimited resource (setting unlimited_resource): skills cost heroes nothing from their
+# resource pools (src/mods/cheats.cpp, D3ModUnlimitedResource; issue 69). The spend is still
+# healed from and counted, so effects on resource spent keep working.
+d3_patch_source("X/Common/ActorCommonData.cpp"
+    --replace "    if (flAmountToSpend > flOldValue)"
+              "    bool D3ModUnlimitedResource(void)$<SEMICOLON> const bool bD3Free = bIsPlayer && D3ModUnlimitedResource()$<SEMICOLON>@D3_PATCH_NEWLINE@    if (!bD3Free && flAmountToSpend > flOldValue)"
+    --replace "    ResourceAttributeSetFloat(ATTRIBUTE_RESOURCE_CUR, flOldValue - flAmountToSpend, eType)$<SEMICOLON>"
+              "    if (!bD3Free) ResourceAttributeSetFloat(ATTRIBUTE_RESOURCE_CUR, flOldValue - flAmountToSpend, eType)$<SEMICOLON>")
+
 # D3_MOD_RENDER_SIZE=2560x1440 draws the game at that size instead of the Switch's docked
 # 1600x900 (setting render_size, at the next start). The window shows whatever size is
 # drawn, scaled to fit. The game gives its screen-sized buffers a fixed budget, sized for
@@ -994,6 +1003,8 @@ d3_patch_source("X/Client/Scene.cpp"
     --replace "        if (nVisibleSubObjectCount >= 2560)"
               "        if (nVisibleSubObjectCount >= 32768)")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheats.cpp")
+# Switch cheat codes the player supplies, matched to the mods above (issue 69).
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/cheat_codes.cpp")
 
 # Developer starts (src/mods/dev.cpp), which the release still has the code for, at the
 # next start: D3_MOD_LOAD_WORLD=<world name> (setting load_world) skips the menus and starts a
