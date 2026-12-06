@@ -170,6 +170,14 @@
         { "label": "Guests", "set": { "coop_saves": "guest" } }
       ],
       "defaults": { "coop_saves": "own" }
+    },
+    {
+      "id": "discord", "label": "Discord presence", "group": "Other", "help": "Shows your hero and whether you play solo or in a party on your Discord profile, while Discord runs on this computer.",
+      "choices": [
+        { "label": "On", "set": { "discord": "1" } },
+        { "label": "Off", "set": { "discord": "0" } }
+      ],
+      "defaults": { "discord": "1" }
     }
   ],
   "saves": ["{data}/saves"],

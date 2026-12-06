@@ -34,6 +34,9 @@ int d3_mod_start_dim(const char * name, int index, int fallback);
 // Chooses a value: saved in mods.txt, and seen by every caller from now on. An empty value
 // goes back to the build's.
 void d3_mod_set(const char * name, const char * value);
+// A value for this run only, over mods.txt's and never saved: the command line's
+// --set name=value (src/host/main.cpp). Choosing the setting in the game drops it.
+void d3_mod_override(const char * name, const char * value);
 // Adds or removes one item of a comma-separated list. A list left empty is saved as "-".
 void d3_mod_set_item(const char * name, const char * item, int on);
 // Counts every change to the settings, so a mod can tell when to look again.
