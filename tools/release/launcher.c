@@ -20,7 +20,8 @@
 //       starts the built game, <data>/build/d3.exe, with its folders (and shader cache) set from <data>, its
 //       output in <data>/logs/d3.log (the three before kept as d3-1.log to d3-3.log; its first
 //       lines name this release and the one that built the game), and
-//       exits with its exit code. --game= and --update= are taken and not passed on, as
+//       exits with its exit code. After a crash, tools/crash_report.py offers a filled-in
+//       GitHub bug report (nothing is sent unless the player creates it there). --game= and --update= are taken and not passed on, as
 //       NSD3Recomp.sh does: RecompLauncher passes them so it knows the game reads the
 //       player's copy in place, and asks for it again if it has moved. Under it, they are
 //       what the game folder's list of the archives' paths is written from (ListCopy).
@@ -1646,6 +1647,34 @@ static int SetupReady(void)
     return 0;
 }
 
+// After a game that did not end cleanly (tools/crash_report.py): its log gets an "exit:" line
+// when it ended without writing a crash report (a fast-fail, a stack overflow), and after a
+// crash the player is asked whether to report it, which opens a filled-in GitHub bug report
+// in their browser. Nothing is sent from here.
+static void CrashReport(const wchar_t * log, DWORD code)
+{
+    static wchar_t python[LONG_PATH], script[LONG_PATH], arg[LONG_PATH + 16], line[32768];
+    _snwprintf(python, LONG_PATH, L"%ls\\toolchain\\python\\python.exe", g_here);
+    _snwprintf(script, LONG_PATH, L"%ls\\src\\recomp\\tools\\crash_report.py", g_here);
+    if (GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES || GetFileAttributesW(script) == INVALID_FILE_ATTRIBUTES)
+    {
+        return;
+    }
+    line[0] = 0;
+    AppendArg(line, 32768, python);
+    AppendArg(line, 32768, script);
+    _snwprintf(arg, LONG_PATH + 16, L"--log=%ls", log);
+    AppendArg(line, 32768, arg);
+    _snwprintf(arg, LONG_PATH + 16, L"--code=%lu", (unsigned long)code);
+    AppendArg(line, 32768, arg);
+    _snwprintf(arg, LONG_PATH + 16, L"--data=%ls", g_data);
+    AppendArg(line, 32768, arg);
+    AppendArg(line, 32768, L"--ask");
+    SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+    SetEnvironmentVariableW(L"PYTHONDONTWRITEBYTECODE", L"1");
+    Run(python, line, g_here, NULL, NULL);
+}
+
 static int Play(int argc, wchar_t ** argv)
 {
     static wchar_t exe[LONG_PATH], logs[LONG_PATH], log[LONG_PATH], older[LONG_PATH], newer[LONG_PATH], line[32768];
@@ -1782,6 +1811,10 @@ static int Play(int argc, wchar_t ** argv)
     {
         Message(L"The game could not be started.");
         return 1;
+    }
+    if (code != 0 && out != INVALID_HANDLE_VALUE)
+    {
+        CrashReport(log, code);
     }
     return (int)code;
 }

@@ -82,6 +82,7 @@ bool g_quit;
 pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 d3_pad_state g_state;
 d3_pad_state g_others[kPlayers];  // players 2-4 (index 1-3), under g_lock
+char g_padKeys[kPlayers][80];     // each player's controller, d3_input_player_key; under g_lock
 int g_hotkeys;  // under g_lock
 // d3_text_capture: typing goes to the game's text field, not the controller. Main thread.
 bool g_typing;
@@ -457,6 +458,53 @@ uint64_t ScriptedButtons()
     return buttons;
 }
 
+// What tells a controller apart from others on later starts: its serial number where SDL
+// reports one (a PlayStation pad's Bluetooth address, for example), else its kind (SDL's GUID:
+// bus, maker and model), which two pads of the same model share.
+void ControllerKey(SDL_GameController * c, char * out, size_t size)
+{
+    out[0] = 0;
+    if (!c)
+    {
+        return;
+    }
+    SDL_Joystick * joystick = SDL_GameControllerGetJoystick(c);
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+    const char * serial = SDL_GameControllerGetSerial(c);
+    if (serial && *serial)
+    {
+        snprintf(out, size, "serial:%s", serial);
+    }
+#endif
+    if (!out[0] && joystick)
+    {
+        char guid[33];
+        SDL_JoystickGetGUIDString(SDL_JoystickGetGUID(joystick), guid, sizeof guid);
+        snprintf(out, size, "model:%s", guid);
+    }
+    // The key is one word in the save folder's profiles.txt.
+    for (char * p = out; *p; p++)
+    {
+        if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')
+        {
+            *p = '_';
+        }
+    }
+}
+
+// Copies each player's controller key for d3_input_player_key.
+void NoteControllerKeys()
+{
+    char keys[kPlayers][sizeof g_padKeys[0]];
+    for (int p = 0; p < kPlayers; p++)
+    {
+        ControllerKey(g_controllers[p], keys[p], sizeof keys[p]);
+    }
+    pthread_mutex_lock(&g_lock);
+    memcpy(g_padKeys, keys, sizeof g_padKeys);
+    pthread_mutex_unlock(&g_lock);
+}
+
 // Gives each free player a controller that is attached and not yet anyone's.
 void OpenControllers()
 {
@@ -483,6 +531,7 @@ void OpenControllers()
             }
         }
     }
+    NoteControllerKeys();
 }
 
 // A controller stick through the Mods settings "Stick dead zone" (stick_dead, a fraction of
@@ -1185,6 +1234,22 @@ void d3_input_read_raw(struct d3_pad_state * out)
     pthread_mutex_lock(&g_lock);
     *out = g_state;
     pthread_mutex_unlock(&g_lock);
+}
+
+int d3_input_player_key(int player, char * out, int size)
+{
+    if (size <= 0)
+    {
+        return 0;
+    }
+    out[0] = 0;
+    pthread_mutex_lock(&g_lock);
+    if (player >= 0 && player < kPlayers)
+    {
+        snprintf(out, size, "%s", g_padKeys[player]);
+    }
+    pthread_mutex_unlock(&g_lock);
+    return out[0] != 0;
 }
 
 void d3_input_read_player(int player, struct d3_pad_state * out)

@@ -14,6 +14,10 @@
 #include <mutex>
 #include <pthread.h>
 
+// src/host/crash.c: each thread's room for the crash handler, so a stack overflow is reported.
+extern "C" void d3_crash_thread_start(void);
+extern "C" void d3_crash_thread_end(void);
+
 namespace {
 
 const int kTlsSlots = 32;
@@ -41,6 +45,7 @@ void * ThreadEntry(void * p)
 {
     nn::os::ThreadType * thread = static_cast<nn::os::ThreadType *>(p);
     t_current = thread;
+    d3_crash_thread_start();
 #ifdef __APPLE__
     pthread_setname_np(thread->namePointer ? thread->namePointer : thread->name);
 #endif
@@ -52,6 +57,7 @@ void * ThreadEntry(void * p)
             g_tlsDestructors[i](t_tls[i]);
         }
     }
+    d3_crash_thread_end();
     return nullptr;
 }
 

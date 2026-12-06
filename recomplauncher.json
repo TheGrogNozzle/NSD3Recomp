@@ -35,12 +35,18 @@
   "config": [{ "id": "main", "format": "ini", "file": [{ "path": "{data}/saves/mods.txt" }] }],
   "settings": [
     {
-      "id": "render_size", "label": "Render size", "group": "Display", "help": "The size the game draws at; the window scales it to fit. Takes effect at the next start.",
+      "id": "render_size", "label": "Render size", "group": "Display", "help": "The size the game draws at; the window scales it to fit. Pick your screen's shape (16:10, 21:9, 32:9) to fill it with a wider view instead of black bars. Takes effect at the next start.",
       "choices": [
         { "label": "1600x900 (Switch)", "set": { "render_size": "1600x900" } },
         { "label": "1920x1080", "set": { "render_size": "1920x1080" } },
         { "label": "2560x1440", "set": { "render_size": "2560x1440" } },
-        { "label": "3840x2160", "set": { "render_size": "3840x2160" } }
+        { "label": "3840x2160", "set": { "render_size": "3840x2160" } },
+        { "label": "1920x1200 (16:10, Steam Deck)", "set": { "render_size": "1920x1200" } },
+        { "label": "2560x1600 (16:10)", "set": { "render_size": "2560x1600" } },
+        { "label": "2560x1080 (21:9 ultrawide)", "set": { "render_size": "2560x1080" } },
+        { "label": "3440x1440 (21:9 ultrawide)", "set": { "render_size": "3440x1440" } },
+        { "label": "3840x1080 (32:9 super ultrawide)", "set": { "render_size": "3840x1080" } },
+        { "label": "5120x1440 (32:9 super ultrawide)", "set": { "render_size": "5120x1440" } }
       ],
       "defaults": { "render_size": "1920x1080" }
     },
@@ -69,6 +75,42 @@
         { "label": "On", "set": { "fps": "1" } }
       ],
       "defaults": { "fps": "0" }
+    },
+    {
+      "id": "fsr", "label": "FSR 1 upscaling", "group": "Display", "help": "Windows and Linux: AMD FSR 1 scales the picture up to the window, sharper than a plain stretch.",
+      "choices": [
+        { "label": "Off", "set": { "fsr": "0" } },
+        { "label": "On", "set": { "fsr": "1" } }
+      ],
+      "defaults": { "fsr": "0" }
+    },
+    {
+      "id": "sharpen", "label": "Sharpening", "group": "Display", "help": "Windows and Linux: AMD's RCAS sharpening on the whole picture.",
+      "choices": [
+        { "label": "Off", "set": { "sharpen": "0" } },
+        { "label": "Low", "set": { "sharpen": "0.25" } },
+        { "label": "Medium", "set": { "sharpen": "0.5" } },
+        { "label": "High", "set": { "sharpen": "0.75" } },
+        { "label": "Highest", "set": { "sharpen": "1" } }
+      ],
+      "defaults": { "sharpen": "0" }
+    },
+    {
+      "id": "msaa", "label": "MSAA", "group": "Display", "help": "Windows and Linux: smooths the edges of the world's shapes. 4x is slowest.",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "1" } },
+        { "label": "2x", "set": { "msaa": "2" } },
+        { "label": "4x", "set": { "msaa": "4" } }
+      ],
+      "defaults": { "msaa": "1" }
+    },
+    {
+      "id": "fxaa", "label": "FXAA", "group": "Display", "help": "The game's own edge smoothing. Off is sharper, with jagged edges.",
+      "choices": [
+        { "label": "On", "set": { "fxaa": "1" } },
+        { "label": "Off", "set": { "fxaa": "0" } }
+      ],
+      "defaults": { "fxaa": "1" }
     },
     {
       "id": "controller_icons", "label": "Controller buttons", "group": "Controls", "help": "Which buttons the game shows and confirms with. Auto follows your controller. Takes effect at the next start.",
@@ -120,6 +162,14 @@
         { "label": "0.5", "set": { "stick_sens": "0.5" } }
       ],
       "defaults": { "stick_sens": "1" }
+    },
+    {
+      "id": "coop_saves", "label": "Local co-op saves", "group": "Controls", "help": "Players 2 to 4 on this computer. Own saves: each controller signs in with a profile of its own, remembered by the controller, and keeps its own heroes, stash and Paragon levels. Guests: they play as the game's guests, whose heroes aren't kept. Player 1 always plays the main save.",
+      "choices": [
+        { "label": "Own saves", "set": { "coop_saves": "own" } },
+        { "label": "Guests", "set": { "coop_saves": "guest" } }
+      ],
+      "defaults": { "coop_saves": "own" }
     }
   ],
   "saves": ["{data}/saves"],

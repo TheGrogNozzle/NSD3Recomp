@@ -109,7 +109,17 @@ def locale_archives(folders, locale):
     return [*(base[k] for k in sorted(base)), *(updates[k] for k in sorted(updates))]
 
 
-def select(folders, locale="enUS"):
+def game_locale(folders):
+    """The language the game runs in with this copy: enUS, or enGB for a European copy (CUSA00433)
+    that has no enUS archives (as tools/ps4/ps4pack.py game_locale)."""
+    for locale in ("enUS", "enGB"):
+        if locale_archives(folders, locale):
+            return locale
+    return "enUS"
+
+
+def select(folders, locale=None):
+    locale = locale or game_locale(folders)
     result, catalog = {}, set()
     for path, stage_payloads in [
         *((path, True) for path in archives(folders)),
@@ -128,7 +138,7 @@ def select(folders, locale="enUS"):
     return result, catalog
 
 
-def stage(folders, output, allow_missing_coretoc=False, locale="enUS"):
+def stage(folders, output, allow_missing_coretoc=False, locale=None):
     files, catalog = select(folders, locale)
     required = {"ui/gamehudpc.ui"} if allow_missing_coretoc else {"coretoc.dat", "ui/gamehudpc.ui"}
     missing = required - files.keys()
@@ -157,7 +167,8 @@ def main():
     parser.add_argument("--out", required=True, type=Path, help="empty private scratch directory")
     parser.add_argument("--allow-missing-coretoc", action="store_true",
                         help="stage available metadata and a names-only archive catalog for preview")
-    parser.add_argument("--locale", default="enUS", help="locale archive names to include in preview catalog")
+    parser.add_argument("--locale", help="locale archive names to include in preview catalog (default enUS, "
+                        "or enGB for a European copy with no enUS)")
     args = parser.parse_args()
     try:
         count = stage(args.ps4, args.out, args.allow_missing_coretoc, args.locale)

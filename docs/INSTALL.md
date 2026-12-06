@@ -287,6 +287,17 @@ Xbox or PlayStation button pictures, the bottom button confirms instead). Up to 
 the keyboard and the first controller are player 1, and each further controller is the next
 player, for local co-op (the game's own drop-in) and local PvP.
 
+Each player keeps their own saves. Player 1 plays the main save. When player 2, 3 or 4 joins,
+their controller signs in with a profile of its own (Profile 2 to 8), with its own heroes,
+stash and Paragon levels, and the game remembers which controller plays which profile, by its
+serial number where it reports one (most PlayStation and Switch controllers), else by its model.
+`profiles.txt` in the save folder lists them, one line each: `<profile> <controller> <name>`.
+With the game closed, write a name in place of `-` to name the profile, or delete a line to
+free its profile. Two controllers of the same model without a serial number each get a profile,
+given in the order they join. Options > Multiplayer > **Local co-op saves** set to **guests**
+makes players 2-4 the game's guests instead, whose heroes aren't kept. Earlier versions signed
+every player in as player 1, so player 2 played player 1's heroes; those stay in the main save.
+
 | Keyboard | Switch controller |
 |---|---|
 | W A S D | Left stick |
@@ -398,6 +409,14 @@ SDL2: `sudo apt install libsdl2-2.0-0` (Ubuntu, Debian), `sudo dnf install SDL2`
 **Reporting a problem**: open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
 (and `setup.log` for a setup problem). Never attach game files.
+
+**After a crash** the release asks whether to report it. Choose yes, and your browser opens
+the bug report form with the version, your system, your kind of copy and the end of
+`d3.log` already filled in (your home folder is shortened to `~`), and the `logs` folder
+opens so you can drag in the whole log. Nothing is sent until you read the report and press
+**Create** on GitHub. If the game closes with no message at all, the last line of `d3.log`
+(`exit: the game ended with code ...`) says how it ended. To stop the question, set
+`NSD3RECOMP_NO_CRASH_REPORT=1`.
 
 ## What has been tested
 

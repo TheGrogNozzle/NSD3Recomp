@@ -273,9 +273,10 @@ def copy_folders(game, update):
     PREVIOUS_PATCH) when no folder of the copy holds a newer one.
     A merged dump can carry the patch's param.sfo if it holds both the base and update archives.
     A separate update's param.sfo must describe a patch (gp) of the same title. Each may be a
-    folder or a .zar. The game reads the English (enUS) archives, so the copy must have them."""
+    folder or a .zar. The game reads the English archives (enUS, or enGB in a European copy),
+    so the copy must have them."""
     from ps4pack import (LAST_PATCH, PREVIOUS_PATCH, TITLES, game_folders, has_last_patch, has_patch, has_update,
-                         is_base_game, languages, patched_languages, read_sfo)
+                         game_locale, is_base_game, languages, patched_languages, read_sfo)
     import zar
     ids = " or ".join(TITLES)
     if not game or not zar.isdir(game):
@@ -334,8 +335,8 @@ def copy_folders(game, update):
                                   f"{LAST_PATCH} (or {PREVIOUS_PATCH}) in Update/CPKs. The game needs the last "
                                   "update (1.47 for CUSA00242), or the one before it (1.46).")
     langs = languages(found)
-    if "enUS" not in langs:
-        wrong_input("game", "Your copy has no English (enUS) archives, which the game reads. Its languages: "
+    if not game_locale(found):
+        wrong_input("game", "Your copy has no English archives (enUS or enGB), which the game reads. Its languages: "
                             f"{', '.join(langs) or 'none found'}. Please report this, with that list, at "
                             "https://github.com/loremipsum1077/NSD3Recomp/issues/18.")
     title = (base or {}).get("TITLE_ID")
