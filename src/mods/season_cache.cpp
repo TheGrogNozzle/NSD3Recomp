@@ -5,7 +5,7 @@
 // closes the whole Mailbox, so the cache could never be reached. Offline, the Mailbox opens on
 // the Season Cache instead (patched in ClientMessageReceive.cpp by DecompSources.cmake); in a
 // seasonal game, where the game hides the cache, it opens as before.
-#include "BlizzardCore/Include/Blizzard/Types.h"
+#include "X/Sigma/SigmaTypes.h"
 
 #include <stdio.h>
 
