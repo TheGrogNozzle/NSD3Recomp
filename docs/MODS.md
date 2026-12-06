@@ -192,6 +192,12 @@ the stash. Choose mods in the game.
   always walks away from the camera.
 - `-DD3_MOD_CAMERA_DISTANCE=1.5`: move the in-game camera to that multiple of its
   normal distance from the hero. Turn it off with `-DD3_MOD_CAMERA_DISTANCE=`.
+- `-DD3_MOD_TARGET_MARKER=marker` (Options > Mods: Gameplay > Target marker, issue #55):
+  how the enemy you target is shown. `outline` (the default) is the consoles' red outline,
+  with local co-op's per-player arrow above each player's target; `marker` shows that
+  arrow with one player too and drops the outline and its red tint; `both` shows both;
+  `none` shows neither. NPCs, items and objects keep their outline. A change shows from
+  the next target on.
 - `-DD3_MOD_SEASON=1`: make that season number active without the online service,
   so the Season Journey and seasonal heroes are available. The game's data holds 12 sets
   of seasonal content that repeat, so 1 to 12 already cover every Season Journey; 14 to 37

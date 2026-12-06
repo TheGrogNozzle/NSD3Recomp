@@ -669,6 +669,33 @@ d3_patch_source("X/Client/Camera/ConsoleViewController.cpp"
     --replace "csThis.transform.Set(csThis.wvLookFrom, csThis.wvLookAt, cgwvZAxis);"
               "{ const float flModK = d3_mod_float(\"camera_distance\", 1.0f)$<SEMICOLON> Vector3D wvModFrom = csThis.wvLookFrom$<SEMICOLON> wvModFrom.x = csThis.wvLookAt.x + (csThis.wvLookFrom.x - csThis.wvLookAt.x) * flModK$<SEMICOLON> wvModFrom.y = csThis.wvLookAt.y + (csThis.wvLookFrom.y - csThis.wvLookAt.y) * flModK$<SEMICOLON> wvModFrom.z = csThis.wvLookAt.z + (csThis.wvLookFrom.z - csThis.wvLookAt.z) * flModK$<SEMICOLON> csThis.transform.Set(wvModFrom, csThis.wvLookAt, cgwvZAxis)$<SEMICOLON> }")
 
+# D3_MOD_TARGET_MARKER (setting target_marker, issue #55): how the targeted enemy is shown:
+# outline (the game's own, also when unset), marker (the local co-op arrow above the target,
+# also with one player, and no outline), both, or none. src/mods/target_marker.cpp reads it.
+set(D3_MOD_TARGET_MARKER "" CACHE STRING "Mod: how the targeted enemy is shown: outline, marker, both or none (empty: outline)")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/target_marker.cpp")
+# The outline: hostile actors leave the highlight layer (and its occluded silhouette).
+d3_patch_source_lines("X/Client/RActors/RActorGfx.cpp"
+    "        return ACDCanBeHighlighted(ptACD);"
+    "        { int D3ModTargetMarker(); if (!(D3ModTargetMarker() & 1) && RActorIsHostile(ptOwnerRActor)) { return FALSE; } }
+        return ACDCanBeHighlighted(ptACD);")
+# The red selection light on a highlighted hostile actor goes with the outline.
+d3_patch_source_lines("X/Client/RActors/RActors.cpp"
+    "        tRActor.snoIrradianceTexHighlight = GlobalSNOGet(fIsHostile ? GLOBALSNO_SELECTION_HOSTILE_IRRADIANCE_TEXTURE : GLOBALSNO_SELECTION_IRRADIANCE_TEXTURE);"
+    "        int D3ModTargetMarker();
+        if (!fIsHostile || (D3ModTargetMarker() & 1))
+        tRActor.snoIrradianceTexHighlight = GlobalSNOGet(fIsHostile ? GLOBALSNO_SELECTION_HOSTILE_IRRADIANCE_TEXTURE : GLOBALSNO_SELECTION_IRRADIANCE_TEXTURE);")
+# The marker: the game shows it only with two or more local players. The function is declared
+# at the top of the file, as the code using it is inside namespace UIHUD::Console.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[#include "../../../../BlizzardCore/Include/Blizzard/Types.h"]=]
+    [=[#include "../../../../BlizzardCore/Include/Blizzard/Types.h"
+int D3ModTargetMarker();  // src/mods/target_marker.cpp]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    "    if (bApply && (PlayerGetLocalPlayerCount() < 2 || RActorIsHidden(ptRActor))) {"
+    "    const int nD3ModMarker = D3ModTargetMarker();
+    if (bApply && ((PlayerGetLocalPlayerCount() < 2 ? !(nD3ModMarker & 2) : nD3ModMarker == 0) || RActorIsHidden(ptRActor))) {")
+
 # D3_MOD_CHASE_CAMERA=1 (setting chase_camera): F4 switches to a camera behind and above the
 # hero (a third-person chase view) and back. src/mods/chase_camera.cpp replaces the console
 # camera's view once ConsoleViewController has made it; the game's own camera state is left alone.
