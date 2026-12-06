@@ -1024,6 +1024,18 @@ d3_patch_source("X/Server/SGame.cpp"
 d3_patch_source("X/Common/Game.cpp"
     --replace "    return (tGCD.tTemplate.uFlags >> eFlag) & 1$<SEMICOLON>"
               "    { unsigned long long D3ModRulesApply(unsigned long long)$<SEMICOLON> return (D3ModRulesApply(tGCD.tTemplate.uFlags) >> eFlag) & 1$<SEMICOLON> }")
+# A save whose spoken language is one this copy has no files for (made with an American
+# copy, played with a European one that has enGB and no enUS: issue 18) would offer, after
+# "Press any button", to download that language, which nothing here can do. When the language
+# the game runs in is installed, the save is switched to it instead and nothing is shown.
+d3_patch_source_lines("X/Common/Game.cpp" [=[    BOOL bNotInstalled = blz::find(tDetectedLocales.begin(), tDetectedLocales.end(), eXLocale) == tDetectedLocales.end();
+]=] [=[    BOOL bNotInstalled = blz::find(tDetectedLocales.begin(), tDetectedLocales.end(), eXLocale) == tDetectedLocales.end();
+    if (bNotInstalled && blz::find(tDetectedLocales.begin(), tDetectedLocales.end(), UnicodeText::GetCurrentLocale()) != tDetectedLocales.end())
+    {
+        Prefs::GetMutableGameplayPrefs().SetSelectedAudioLocale(UnicodeText::GetCurrentLocale());
+        return false;
+    }
+]=])
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
 # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
