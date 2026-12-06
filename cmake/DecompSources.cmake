@@ -567,7 +567,34 @@ if(D3_MOD_RENDER_SIZE AND NOT D3_MOD_RENDER_SIZE MATCHES "^([0-9]+)x([0-9]+)$")
 endif()
 d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
     --replace "globals.dwDeviceWidth = 1600;" "globals.dwDeviceWidth = d3_mod_start_dim(\"render_size\", 0, 1600);"
-    --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = d3_mod_start_dim(\"render_size\", 1, 900);")
+    --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = d3_mod_start_dim(\"render_size\", 1, 900);"
+    --replace "globals.flDeviceAspectRatio = 16.0f / 9.0f;"
+              "globals.flDeviceAspectRatio = (float)d3_mod_start_dim(\"render_size\", 0, 1600) / (float)d3_mod_start_dim(\"render_size\", 1, 900);")
+# Other shapes than 16:9 (ultrawide 21:9 and 32:9, 16:10): the game's screen shape above
+# follows the render size, so the camera sees more to the sides on a wider screen (the
+# game's own handling, as on PC; its UI keeps its 4:3 middle and anchors to the edges). On a
+# taller screen such as 16:10 the camera would see less to the sides: it sees more above
+# and below instead, the same width as at 16:9 (src/mods/settings_game.cpp). The servers'
+# area around each player, which loads the scenes it may see, takes the wider shape too.
+d3_patch_source("X/Client/Camera/Camera.cpp"
+    --replace "    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aFOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
+              "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
+    --replace "    float flTanHalfFOV = Math::Tan(aFOV * 0.5f)$<SEMICOLON>"
+              "    float flTanHalfFOV = Math::Tan(aD3FOV * 0.5f)$<SEMICOLON>")
+# The menus' backdrops (title, main menu, hero select) are painted scenes made for 16:9:
+# wider, their unfinished edges show. Their camera keeps 16:9's width of view instead,
+# cropping a little above and below, and on a taller screen keeps its height (no taller view),
+# so the hero stays where the menus' UI expects it. Wider than about 2.8:1 (32:9), the full
+# crop would cut off the hero's head: the crop stops there, so a little of the backdrop's
+# sides show past 16:9's.
+d3_patch_source("X/Client/Battlenet/Subsystems/FrontendBackgroundCameraManager.cpp"
+    --replace "CameraStateSetPerspective(newState, transform, aFOV, flAspectRatioToUse,"
+              "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newState, transform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,"
+    --replace "CameraStateSetPerspective(newStateTarget, newTransform, aFOV, flAspectRatioToUse,"
+              "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newStateTarget, newTransform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,")
+d3_patch_source("X/Common/SceneCommon.cpp"
+    --replace "    Frustum::ComputeCorners(wpLookFrom, wpLookTo, cgwvZAxis, aFOV, cflAspectRatio,"
+              "    float D3ModSceneView(float &, float)$<SEMICOLON> const float flD3Aspect = D3ModSceneView(aFOV, cflAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    Frustum::ComputeCorners(wpLookFrom, wpLookTo, cgwvZAxis, aFOV, flD3Aspect,")
 d3_patch_source("X/Sigma/Memory/SigmaMemory.cpp"
     --replace "static const size_t GRAPHICS_PERSISTENT_MEMORY_SIZE = 0x17400000$<SEMICOLON>"
               "size_t D3ModGraphicsBudget()$<SEMICOLON>@D3_PATCH_NEWLINE@#define GRAPHICS_PERSISTENT_MEMORY_SIZE D3ModGraphicsBudget()")

@@ -3,12 +3,18 @@
     "id": "D3_MOD_RENDER_SIZE",
     "title": "Higher resolution",
     "group": "Display",
-    "description": "Draw the game at a larger size than the Switch's docked 1600x900. Costs GPU time and memory.",
+    "description": "Draw the game at a larger size than the Switch's docked 1600x900. A 16:10, 21:9 or 32:9 size fills a screen of that shape with a wider view. Costs GPU time and memory.",
     "type": "choice",
     "choices": [
       "1920x1080",
       "2560x1440",
-      "3840x2160"
+      "3840x2160",
+      "1920x1200",
+      "2560x1600",
+      "2560x1080",
+      "3440x1440",
+      "3840x1080",
+      "5120x1440"
     ],
     "default": "2560x1440",
     "pattern": "^[0-9]{3,5}x[0-9]{3,5}$"

@@ -135,7 +135,11 @@ the stash. Choose mods in the game.
 
 - `-DD3_MOD_RENDER_SIZE=2560x1440`: draw the game at that size instead of the
   Switch's docked 1600x900. The game's memory budget for screen-sized buffers is
-  raised to match. Turn it off with `-DD3_MOD_RENDER_SIZE=`.
+  raised to match. Turn it off with `-DD3_MOD_RENDER_SIZE=`. Any shape works: an
+  ultrawide size (2560x1080 or 3440x1440 for 21:9, 3840x1080 or 5120x1440 for 32:9) shows
+  more to the sides instead of black bars, and a 16:10 size (1920x1200, the Steam Deck's
+  shape) shows the same width as 16:9 with more above and below. The game's own HUD stays
+  in its places at the screen's edges. Choose it in the game under Options > Video > Render size.
 - `-DD3_MOD_GRAPHICS=Anisotropic,TextureDetail,Sharpen,Shadows`: picture improvements,
   comma-separated. `Anisotropic` turns on 16x anisotropic filtering in the Metal renderer,
   so slanted textures such as the floor stay sharp into the distance. `TextureDetail`
