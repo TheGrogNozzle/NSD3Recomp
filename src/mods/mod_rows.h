@@ -227,7 +227,7 @@ static const char * const kD3ModGameplayRows[][3] = {
     {"Chase camera on F4", "on chase_camera",
      "F4 switches to a camera behind and above the hero, and back."},
     {"Mouse", "on mouse",
-     "The pointer picks menu entries; left button walks, right button uses the primary skill."},
+     "The pointer picks menu entries; left button walks, right button uses the primary skill. Mods: Keyboard and mouse changes the buttons."},
     {"Stick dead zone", "set stick_dead 0=off|0.05=5%|0.1=10%|0.15=15%|0.2=20%|0.3=30%",
      "How far a stick must move before it counts. Raise it if your hero drifts."},
     {"Stick sensitivity", "set stick_sens 1=normal|1.25|1.5|2|0.75|0.5",

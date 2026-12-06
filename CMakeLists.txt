@@ -142,7 +142,7 @@ include(cmake/DecompSources.cmake)
 # The platform layer: everything that replaces the Switch underneath the game.
 file(GLOB_RECURSE D3_PLATFORM_SOURCES CONFIGURE_DEPENDS
     src/nn/*.c src/nn/*.cpp src/gfx/*.c src/gfx/*.cpp
-    src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/audio.cpp
+    src/libc/*.c src/replace/*.c src/host/unimplemented.c src/host/crash.c src/host/window.cpp src/host/keys.cpp src/host/audio.cpp
     src/host/mod_settings.cpp src/host/startup.cpp src/host/frame_log.cpp src/host/pack.cpp src/host/restart.cpp src/host/tommath_cutoffs.c src/host/touch.cpp src/host/zar.cpp src/host/discord.cpp
     src/gfx/*.mm src/host/android.cpp)
 # The renderer: Metal on macOS, Vulkan elsewhere (src/gfx/vulkan/; it needs only the

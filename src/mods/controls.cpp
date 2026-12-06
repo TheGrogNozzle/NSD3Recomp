@@ -389,3 +389,12 @@ void D3ModControlsDescription(int nAction, CRefString & sText)
     }
     sText.Format("Switch layout: %s. PlayStation/Xbox: %s. Taking another action's button swaps the two.", ptSwitch->szSwitch, szPs);
 }
+
+// A button's name in the scheme, by the game's InputButton number (0 A, 1 B, 2 X, 3 Y as
+// named on an Xbox pad, 4 to 7 the shoulders, 11 the d-pad's right), or NULL. For the
+// Options page's "Mods: Keyboard and mouse".
+const char * D3ModControlsButtonName(int nButton)
+{
+    const ButtonName * ptName = NameOf(nButton);
+    return ptName ? SchemeName(*ptName) : NULL;
+}

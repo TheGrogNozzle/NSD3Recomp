@@ -12,6 +12,13 @@
 //               tilted from the hero toward it); the right button holds A, the primary
 //               skill, which also talks, opens and picks up
 //
+// Those are the defaults. The Options menu's "Mods: Keyboard and mouse" page gives each of
+// the five buttons (left, right, middle and the two side buttons) "walk", "nothing" or a
+// controller button to hold in a game: setting mouse_buttons, such as
+// "left=walk,right=a,middle=x,back=none,forward=zr" (the buttons' words as in the keys
+// setting, src/host/keys.cpp). A left click on a menu still clicks it, whatever it does in a
+// game.
+//
 // The decomp's InputPlatformUpdate is patched to call D3ModMouseUpdate() once per input
 // update, on the thread that runs the UI. D3_MOUSE_TRACE=1 prints what each click hit.
 #include "X/Client/CGame.h"
@@ -34,6 +41,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 UI & UIGet();                          // X/Client/UserInterface/UI.cpp
 const UIID & UI_GetControllerFocus();  // X/Client/UserInterface/UI.cpp
@@ -42,8 +50,11 @@ BOOL UI_SendMessage(const UIID & idRecipient, const UIMsg & msg, const uintptr d
 extern "C" {
 // src/host/window.h
 enum { D3_MOUSE_MOVE, D3_MOUSE_DOWN, D3_MOUSE_UP, D3_MOUSE_WHEEL };
-enum { D3_MOUSE_LEFT, D3_MOUSE_MIDDLE, D3_MOUSE_RIGHT };
-enum { D3_PAD_A = 0, D3_PAD_B, D3_PAD_X, D3_PAD_Y };
+enum { D3_MOUSE_LEFT, D3_MOUSE_MIDDLE, D3_MOUSE_RIGHT, D3_MOUSE_BACK, D3_MOUSE_FORWARD };
+enum {
+    D3_PAD_A = 0, D3_PAD_B, D3_PAD_X, D3_PAD_Y, D3_PAD_STICK_L, D3_PAD_STICK_R, D3_PAD_L, D3_PAD_R,
+    D3_PAD_ZL, D3_PAD_ZR, D3_PAD_PLUS, D3_PAD_MINUS, D3_PAD_LEFT, D3_PAD_UP, D3_PAD_RIGHT, D3_PAD_DOWN
+};
 struct d3_mouse_event {
     int type;
     int button;
@@ -63,8 +74,81 @@ const int kTapMilliseconds = 100;
 const float kWalkDeadZonePixels = 24;  // closer to the hero than this, stand still
 
 IVector2D gPoint(0, 0);
-bool gWalking;    // left button held on the world
-bool gAttacking;  // right button held on the world
+
+// What each mouse button does in a game (by D3_MOUSE_*): walk, nothing, or hold a pad button.
+enum { kMouseButtons = 5, BIND_WALK = -2, BIND_NONE = -1 };
+const char * const kMouseWords[kMouseButtons] = {"left", "middle", "right", "back", "forward"};
+struct Bind
+{
+    const char * szWord;  // in the setting
+    int nPad;             // D3_PAD_*, or BIND_*
+};
+const Bind kBinds[] = {
+    {"walk", BIND_WALK}, {"none", BIND_NONE},
+    {"a", D3_PAD_A}, {"b", D3_PAD_B}, {"x", D3_PAD_X}, {"y", D3_PAD_Y},
+    {"l", D3_PAD_L}, {"r", D3_PAD_R}, {"zl", D3_PAD_ZL}, {"zr", D3_PAD_ZR},
+    {"plus", D3_PAD_PLUS}, {"minus", D3_PAD_MINUS},
+    {"dup", D3_PAD_UP}, {"ddown", D3_PAD_DOWN}, {"dleft", D3_PAD_LEFT}, {"dright", D3_PAD_RIGHT},
+    {"l3", D3_PAD_STICK_L}, {"r3", D3_PAD_STICK_R},
+};
+const int kBindCount = sizeof kBinds / sizeof kBinds[0];
+const int kDefaultBinds[kMouseButtons] = {0 /* left: walk */, 1, 2 /* right: A */, 1, 1};
+
+unsigned gnBindGeneration;  // of the settings gnarBind was read at, plus one
+int gnarBind[kMouseButtons];  // index in kBinds
+
+const int * Binds()
+{
+    const unsigned nGeneration = d3_mod_generation() + 1;
+    if (gnBindGeneration == nGeneration)
+    {
+        return gnarBind;
+    }
+    memcpy(gnarBind, kDefaultBinds, sizeof gnarBind);
+    const char * sz = d3_mod_str("mouse_buttons");
+    while (*sz)
+    {
+        const char * szEnd = sz + strcspn(sz, ",");
+        const char * szEq = (const char *)memchr(sz, '=', szEnd - sz);
+        for (int m = 0; szEq && m < kMouseButtons; m++)
+        {
+            if ((size_t)(szEq - sz) != strlen(kMouseWords[m]) || strncasecmp(sz, kMouseWords[m], szEq - sz) != 0)
+            {
+                continue;
+            }
+            for (int b = 0; b < kBindCount; b++)
+            {
+                if ((size_t)(szEnd - szEq - 1) == strlen(kBinds[b].szWord) && strncasecmp(szEq + 1, kBinds[b].szWord, szEnd - szEq - 1) == 0)
+                {
+                    gnarBind[m] = b;
+                }
+            }
+        }
+        sz = *szEnd ? szEnd + 1 : szEnd;
+    }
+    gnBindGeneration = nGeneration;
+    return gnarBind;
+}
+
+int BindOf(int nButton)
+{
+    return nButton >= 0 && nButton < kMouseButtons ? kBinds[Binds()[nButton]].nPad : BIND_NONE;
+}
+
+bool gHeld[kMouseButtons];  // pressed on the world, and doing something there
+bool gWalking;              // the stick is tilted toward the pointer
+
+bool AnyHeld()
+{
+    for (bool b : gHeld)
+    {
+        if (b)
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 bool Trace()
 {
@@ -314,6 +398,10 @@ void D3ModMouseUpdate()
             IVector2D point((int32)floorf(e.x * width), (int32)floorf(e.y * height));
             bool moved = point.x != gPoint.x || point.y != gPoint.y;
             gPoint = point;
+            if (e.type == D3_MOUSE_UP && e.button >= 0 && e.button < kMouseButtons)
+            {
+                gHeld[e.button] = false;  // even while the UI is busy, or the button stays held (#91)
+            }
             if (!UIReady())
             {
                 continue;
@@ -321,58 +409,100 @@ void D3ModMouseUpdate()
             switch (e.type)
             {
             case D3_MOUSE_MOVE:
-                if (moved && !gWalking && !gAttacking)
+                if (moved && !AnyHeld())
                 {
                     Hover();
                 }
                 break;
             case D3_MOUSE_DOWN:
-                if (e.button == D3_MOUSE_LEFT)
+                if (e.button < 0 || e.button >= kMouseButtons)
                 {
-                    if (!ClickUI() && InWorld())
-                    {
-                        gWalking = true;
-                    }
+                    break;
                 }
-                else if (e.button == D3_MOUSE_RIGHT && InWorld() && ButtonAt(gPoint) == NULL)
+                // The left button clicks menus first; the others leave the HUD's buttons alone.
+                if (e.button == D3_MOUSE_LEFT ? !ClickUI() && InWorld() : InWorld() && ButtonAt(gPoint) == NULL)
                 {
-                    gAttacking = true;
+                    gHeld[e.button] = BindOf(e.button) != BIND_NONE;
                 }
                 if (Trace())
                 {
-                    fprintf(stderr, "mouse: button %d down at %d,%d walking %d attacking %d\n", e.button, gPoint.x, gPoint.y, gWalking, gAttacking);
+                    fprintf(stderr, "mouse: button %d down at %d,%d held %d does %s\n", e.button, gPoint.x, gPoint.y,
+                            gHeld[e.button], kBinds[Binds()[e.button]].szWord);
                 }
                 break;
             case D3_MOUSE_UP:
-                if (e.button == D3_MOUSE_LEFT && gWalking)
-                {
-                    gWalking = false;
-                    d3_mouse_stick(0, 0);
-                }
-                else if (e.button == D3_MOUSE_RIGHT)
-                {
-                    gAttacking = false;
-                }
-                break;
+                break;  // handled above
             }
         }
     }
 
-    if (gWalking || gAttacking)
+    if (AnyHeld() && (!UIReady() || !InWorld()))
     {
-        if (!UIReady() || !InWorld())
+        memset(gHeld, 0, sizeof gHeld);
+    }
+    bool bWalk = false;
+    for (int m = 0; m < kMouseButtons; m++)
+    {
+        if (!gHeld[m])
         {
-            gWalking = gAttacking = false;
-            d3_mouse_stick(0, 0);
-            return;
+            continue;
         }
-        if (gWalking)
+        const int nPad = BindOf(m);
+        if (nPad == BIND_WALK)
         {
-            Walk();
+            bWalk = true;
         }
-        if (gAttacking)
+        else if (nPad >= 0)
         {
-            d3_pad_tap(D3_PAD_A, kTapMilliseconds);  // renewed every update while held
+            d3_pad_tap(nPad, kTapMilliseconds);  // renewed every update while held
         }
     }
+    if (bWalk)
+    {
+        Walk();
+    }
+    else if (gWalking)
+    {
+        d3_mouse_stick(0, 0);
+    }
+    gWalking = bWalk;
+}
+
+// For the Options page's mouse rows (src/mods/options_page.inc): what button nButton
+// (D3_MOUSE_*) does, as an index in the choices, and the choices.
+int D3ModMouseChoices()
+{
+    return kBindCount;
+}
+
+int D3ModMouseChoicePad(int nChoice)
+{
+    return nChoice >= 0 && nChoice < kBindCount ? kBinds[nChoice].nPad : BIND_NONE;
+}
+
+int D3ModMouseChoice(int nButton)
+{
+    return nButton >= 0 && nButton < kMouseButtons ? Binds()[nButton] : 1;
+}
+
+void D3ModMouseChoose(int nButton, int nChoice)
+{
+    if (nButton < 0 || nButton >= kMouseButtons || nChoice < 0 || nChoice >= kBindCount)
+    {
+        return;
+    }
+    int arBind[kMouseButtons];
+    memcpy(arBind, Binds(), sizeof arBind);
+    arBind[nButton] = nChoice;
+    char szValue[160] = "";
+    int n = 0;
+    for (int m = 0; m < kMouseButtons; m++)
+    {
+        if (arBind[m] != kDefaultBinds[m])
+        {
+            n += snprintf(szValue + n, sizeof szValue - n, "%s%s=%s", n ? "," : "", kMouseWords[m], kBinds[arBind[m]].szWord);
+        }
+    }
+    d3_mod_set("mouse_buttons", szValue);
+    fprintf(stderr, "mouse: %s = %s\n", kMouseWords[nButton], kBinds[nChoice].szWord);
 }

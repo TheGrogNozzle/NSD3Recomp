@@ -327,9 +327,15 @@ every player in as player 1, so player 2 played player 1's heroes; those stay in
 | 1 / 2 / 3 / 4 | L / R / ZL / ZR |
 | Tab / Backspace | Plus / Minus |
 
-With the Mouse mod on, the mouse or trackpad works alongside these: pointing selects in
-menus and a left click chooses; in a game, holding the left button walks toward the pointer
-and the right button uses the main skill.
+Those are the defaults. Options > **Mods: Keyboard and mouse** changes them: choose a row,
+press accept, then press the new key (Escape cancels). A key another row had moves to the
+row you changed, so each key still does one thing. F1 to F12 stay the hotkeys.
+
+With the Mouse mod on (**Use the mouse** on the same page), the mouse or trackpad works
+alongside these: pointing selects in menus and a left click chooses; in a game, holding the
+left button walks toward the pointer and the right button uses the main skill. The same page
+gives each mouse button (left, right, middle and the two side buttons) walk, nothing or any
+controller button to hold in a game.
 
 `F11` (or `Cmd+F` on a Mac) switches between full screen and a window, and the choice is kept.
 The picture keeps its 16:9 shape, with black bars on a screen of another shape.

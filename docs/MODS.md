@@ -53,8 +53,8 @@ has every mod's patch; each patched line asks the mod's setting whether to act
 All are off by default.
 
 **The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
-lists **Mods: Gameplay**, **Mods: Looks**, **Mods: World and events**, **Mods: Classes**
-and **Mods: Controls** after Controller.
+lists **Mods: Gameplay**, **Mods: Looks**, **Mods: World and events**, **Mods: Classes**,
+**Mods: Controls** and **Mods: Keyboard and mouse** after Controller.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
 Every row explains itself in the box below the list while it is chosen (issue #53).
 The pages:
@@ -89,6 +89,17 @@ The pages:
   `controls_p4` in `mods.txt`: `switch`, `playstation`, or a layout with changes, such as
   `playstation:potion=rb,skill5=lb` (buttons named as on an Xbox pad: `a b x y lb rb lt rt
   right`). `src/mods/controls.cpp`.
+- **Keyboard and mouse**: the keyboard's keys (it is player 1's controller) and the mouse's
+  buttons. A row for each way the keys push the sticks and each controller button they press
+  shows its keys; press accept on it, then the new key (Escape cancels, except on the B
+  button's row; F1 to F12 stay hotkeys). A key another row had moves to the changed row's
+  old key. **Use the mouse** is the Mouse setting; then the left, right, middle and two side
+  buttons each walk toward the pointer, do nothing, or hold a controller button in a game (a
+  left click on a menu still clicks it). **Reset keys and mouse** (pressed twice) puts them
+  back. Settings `keys` (the rows that differ, such as `a=f,b=escape+q,l3=none`, keys by
+  SDL's names in lower case with `_` for a space) and `mouse_buttons` (such as
+  `left=walk,right=a,middle=x,back=none,forward=zr`). `src/host/keys.cpp`,
+  `src/mods/mouse.cpp`.
 
 A setting the game only reads as it starts (render size, the season, LAN play, the sharper
 textures and shadows, among others) says so in its description, and its name has a ` *`

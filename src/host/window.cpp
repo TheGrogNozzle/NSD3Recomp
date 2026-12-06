@@ -2,7 +2,8 @@
 //
 // Keyboard: W A S D left stick, I J K L right stick, arrow keys d-pad,
 //   Space or Return = A, Escape = B, Q = Y, E = X, Tab = Plus, Backspace = Minus,
-//   1 = L, 2 = R, 3 = ZL, 4 = ZR.
+//   1 = L, 2 = R, 3 = ZL, 4 = ZR, by default: Options, "Mods: Keyboard and mouse" changes
+//   them (src/host/keys.cpp).
 //   F1, F2 and F3 are the Cheats mod's hotkeys (d3_hotkeys_take).
 // Mouse: queued for the Mouse mod (d3_mouse_take), which hands it to the game.
 // Game controllers map by position: the right-hand face button is always the
@@ -19,6 +20,7 @@
 // D3_EXTRA_PADS=<n> also shows players 2 to n+1 as connected controllers that press nothing,
 // so a game with more local heroes (D3_PLAYERS) can be tried with one controller.
 #include "window.h"
+#include "keys.h"
 #include "compat/d3_mod_settings.h"
 
 #include <SDL.h>
@@ -207,17 +209,17 @@ int g_mouseStickX, g_mouseStickY;
 
 int MouseButtonOf(Uint8 sdlButton)
 {
-    return sdlButton == SDL_BUTTON_RIGHT ? D3_MOUSE_RIGHT : sdlButton == SDL_BUTTON_MIDDLE ? D3_MOUSE_MIDDLE : D3_MOUSE_LEFT;
+    return sdlButton == SDL_BUTTON_RIGHT    ? D3_MOUSE_RIGHT
+         : sdlButton == SDL_BUTTON_MIDDLE ? D3_MOUSE_MIDDLE
+         : sdlButton == SDL_BUTTON_X1     ? D3_MOUSE_BACK
+         : sdlButton == SDL_BUTTON_X2     ? D3_MOUSE_FORWARD
+                                          : D3_MOUSE_LEFT;
 }
 
-struct KeyButton { SDL_Scancode key; int button; };
-const KeyButton kKeys[] = {
-    {SDL_SCANCODE_SPACE, D3_PAD_A}, {SDL_SCANCODE_RETURN, D3_PAD_A}, {SDL_SCANCODE_ESCAPE, D3_PAD_B},
-    {SDL_SCANCODE_E, D3_PAD_X}, {SDL_SCANCODE_Q, D3_PAD_Y}, {SDL_SCANCODE_TAB, D3_PAD_PLUS},
-    {SDL_SCANCODE_BACKSPACE, D3_PAD_MINUS}, {SDL_SCANCODE_1, D3_PAD_L}, {SDL_SCANCODE_2, D3_PAD_R},
-    {SDL_SCANCODE_3, D3_PAD_ZL}, {SDL_SCANCODE_4, D3_PAD_ZR}, {SDL_SCANCODE_LEFT, D3_PAD_LEFT},
-    {SDL_SCANCODE_UP, D3_PAD_UP}, {SDL_SCANCODE_RIGHT, D3_PAD_RIGHT}, {SDL_SCANCODE_DOWN, D3_PAD_DOWN},
-};
+// Keys held by D3_INPUT_FILE's "KEYDOWN name" lines (until "KEYUP name"), as if on the
+// keyboard. Main thread.
+Uint8 g_fileKeys[SDL_NUM_SCANCODES];
+void OnKeyDown(SDL_Scancode key, Uint16 mod, bool repeat);
 
 struct PadButton { SDL_GameControllerButton from; int button; };
 // The face buttons, by where they sit (SDL is told to name them by position, Xbox style:
@@ -245,11 +247,6 @@ const PadButton kPad[] = {
 
 // d3_set_ps4_data: the PS4's menu buttons in place of kPad's Start and Back.
 std::atomic<bool> g_ps4Data{false};
-
-int Axis(int positive, int negative)
-{
-    return (positive ? 32767 : 0) - (negative ? 32767 : 0);
-}
 
 int Clamp(int value)
 {
@@ -330,6 +327,20 @@ uint64_t FileButtons()
                     t.key = k;
                     g_typed.push_back(t);
                 }
+            }
+        }
+        // "KEYDOWN name" and "KEYUP name": a keyboard key by SDL's name ("KEYDOWN Left Shift").
+        const bool keyDown = strncmp(line, "KEYDOWN ", 8) == 0, keyUp = strncmp(line, "KEYUP ", 6) == 0;
+        if (keyDown || keyUp)
+        {
+            SDL_Scancode key = SDL_GetScancodeFromName(line + (keyDown ? 8 : 6));
+            if (key != SDL_SCANCODE_UNKNOWN)
+            {
+                if (keyDown && !g_fileKeys[key] && !g_typing)
+                {
+                    OnKeyDown(key, 0, false);
+                }
+                g_fileKeys[key] = keyDown;
             }
         }
         line[strcspn(line, " ")] = '\0';
@@ -618,28 +629,24 @@ void Sample()
     // every key is up, so the Return that closed the field is not also an A press.
     static bool waitForRelease;
     int keyCount = 0;
-    const Uint8 * keys = SDL_GetKeyboardState(&keyCount);
-    if (g_typing)
+    const Uint8 * sdlKeys = SDL_GetKeyboardState(&keyCount);
+    static Uint8 keys[SDL_NUM_SCANCODES];
+    for (int k = 0; k < SDL_NUM_SCANCODES; k++)
+    {
+        keys[k] = (k < keyCount && sdlKeys[k]) || g_fileKeys[k];
+    }
+    // Choosing a key on the Options page is like typing: the key chosen doesn't also play.
+    if (g_typing || KeysChoosing())
     {
         waitForRelease = true;
     }
     else if (waitForRelease)
     {
-        waitForRelease = std::find(keys, keys + keyCount, 1) != keys + keyCount;
+        waitForRelease = std::find(keys, keys + SDL_NUM_SCANCODES, 1) != keys + SDL_NUM_SCANCODES;
     }
     if (!waitForRelease)
     {
-        for (const KeyButton & k : kKeys)
-        {
-            if (keys[k.key])
-            {
-                s.buttons |= 1ull << k.button;
-            }
-        }
-        s.leftX = Axis(keys[SDL_SCANCODE_D], keys[SDL_SCANCODE_A]);
-        s.leftY = Axis(keys[SDL_SCANCODE_W], keys[SDL_SCANCODE_S]);
-        s.rightX = Axis(keys[SDL_SCANCODE_L], keys[SDL_SCANCODE_J]);
-        s.rightY = Axis(keys[SDL_SCANCODE_I], keys[SDL_SCANCODE_K]);
+        KeysSample(keys, s);
     }
 
     bool padUsed = false;
@@ -682,7 +689,8 @@ void Sample()
     pthread_mutex_lock(&g_lock);
     for (int b = 0; b < 64; b++)
     {
-        if (g_tapUntil[b] && SDL_TICKS_PASSED(g_tapUntil[b], SDL_GetTicks()) == SDL_FALSE)
+        // Held until its time is up (SDL_TICKS_PASSED(now, until) is "until has come"; #91).
+        if (g_tapUntil[b] && !SDL_TICKS_PASSED(SDL_GetTicks(), g_tapUntil[b]))
         {
             s.buttons |= 1ull << b;
         }
@@ -932,6 +940,41 @@ void KeepFullScreen()
 }
 #endif
 
+// A key went down: choosing a key on the Options page, full screen, or a hotkey.
+void OnKeyDown(SDL_Scancode key, Uint16 mod, bool repeat)
+{
+    if (!repeat && KeysPressed(key))
+    {
+        return;
+    }
+    if (!repeat && g_window &&
+        (key == SDL_SCANCODE_F11 ||
+         (key == SDL_SCANCODE_F && (mod & KMOD_GUI))))
+    {
+        ToggleFullScreen();
+        return;
+    }
+    if (!repeat)
+    {
+        int hotkey = key == SDL_SCANCODE_F1   ? D3_HOTKEY_LEVEL_MAX
+                  : key == SDL_SCANCODE_F2 ? D3_HOTKEY_PARAGON
+                  : key == SDL_SCANCODE_F3 ? D3_HOTKEY_GOLD
+                  : key == SDL_SCANCODE_F4 ? D3_HOTKEY_CHASE_CAMERA
+                  : key == SDL_SCANCODE_F5 ? D3_HOTKEY_CAMERA
+                  : key == SDL_SCANCODE_F6 ? D3_HOTKEY_TARGET_NAME
+                  : key == SDL_SCANCODE_F7 ? D3_HOTKEY_STICK_VIEW
+                  : key == SDL_SCANCODE_F8 ? D3_HOTKEY_DESIGNER
+                  : key == SDL_SCANCODE_F9 ? D3_HOTKEY_FREECAM
+                     : 0;
+        if (hotkey)
+        {
+            pthread_mutex_lock(&g_lock);
+            g_hotkeys |= hotkey;
+            pthread_mutex_unlock(&g_lock);
+        }
+    }
+}
+
 }  // namespace
 
 // The window carries a Vulkan surface where the Vulkan renderer is built (src/gfx/vulkan/; on
@@ -1061,32 +1104,7 @@ int d3_window_pump(void)
                     break;
                 }
             }
-            if (!e.key.repeat && g_window &&
-                (e.key.keysym.scancode == SDL_SCANCODE_F11 ||
-                 (e.key.keysym.scancode == SDL_SCANCODE_F && (e.key.keysym.mod & KMOD_GUI))))
-            {
-                ToggleFullScreen();
-                break;
-            }
-            if (!e.key.repeat)
-            {
-                int key = e.key.keysym.scancode == SDL_SCANCODE_F1   ? D3_HOTKEY_LEVEL_MAX
-                          : e.key.keysym.scancode == SDL_SCANCODE_F2 ? D3_HOTKEY_PARAGON
-                          : e.key.keysym.scancode == SDL_SCANCODE_F3 ? D3_HOTKEY_GOLD
-                          : e.key.keysym.scancode == SDL_SCANCODE_F4 ? D3_HOTKEY_CHASE_CAMERA
-                          : e.key.keysym.scancode == SDL_SCANCODE_F5 ? D3_HOTKEY_CAMERA
-                          : e.key.keysym.scancode == SDL_SCANCODE_F6 ? D3_HOTKEY_TARGET_NAME
-                          : e.key.keysym.scancode == SDL_SCANCODE_F7 ? D3_HOTKEY_STICK_VIEW
-                          : e.key.keysym.scancode == SDL_SCANCODE_F8 ? D3_HOTKEY_DESIGNER
-                          : e.key.keysym.scancode == SDL_SCANCODE_F9 ? D3_HOTKEY_FREECAM
-                                                                     : 0;
-                if (key)
-                {
-                    pthread_mutex_lock(&g_lock);
-                    g_hotkeys |= key;
-                    pthread_mutex_unlock(&g_lock);
-                }
-            }
+            OnKeyDown(e.key.keysym.scancode, e.key.keysym.mod, e.key.repeat != 0);
             break;
         case SDL_TEXTINPUT:
             if (g_typing)
@@ -1107,7 +1125,8 @@ int d3_window_pump(void)
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
-            if (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_MIDDLE)
+            if (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_MIDDLE ||
+                e.button.button == SDL_BUTTON_X1 || e.button.button == SDL_BUTTON_X2)
             {
                 QueueMouse(e.type == SDL_MOUSEBUTTONDOWN ? D3_MOUSE_DOWN : D3_MOUSE_UP, MouseButtonOf(e.button.button), 0,
                            e.button.x, e.button.y);
@@ -1121,16 +1140,27 @@ int d3_window_pump(void)
                 QueueMouse(D3_MOUSE_WHEEL, 0, e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y, x, y);
             }
             break;
-#ifdef _WIN32
-        // Only on Windows: a full-screen window on a Mac with a notch is smaller than its
-        // display, and macOS keeps its own full-screen windows' size.
         case SDL_WINDOWEVENT:
+#ifdef _WIN32
+            // Only on Windows: a full-screen window on a Mac with a notch is smaller than its
+            // display, and macOS keeps its own full-screen windows' size.
             if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_window)
             {
                 KeepFullScreen();
             }
-            break;
 #endif
+            // Switching away with a mouse button held: its release may never come, so let go
+            // of every button, or the Mouse mod keeps holding what it presses (#91).
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+            {
+                int x = 0, y = 0;
+                SDL_GetMouseState(&x, &y);
+                for (int b = D3_MOUSE_LEFT; b <= D3_MOUSE_FORWARD; b++)
+                {
+                    QueueMouse(D3_MOUSE_UP, b, 0, x, y);
+                }
+            }
+            break;
         case SDL_CONTROLLERDEVICEADDED:
             OpenControllers();
             break;
