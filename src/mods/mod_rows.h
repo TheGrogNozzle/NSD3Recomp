@@ -200,6 +200,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Multiplies all experience, so levels and paragon levels come faster."},
     {"One-hit kills", "on one_hit_kill",
      "Any hit from your side kills a monster. Bosses still change phase in order."},
+    {"Unlimited resource", "on unlimited_resource",
+     "Skills cost no Mana, Fury, Spirit, Hatred, Discipline, Wrath, Arcane Power or Essence."},
     {"Camera distance", "set camera_distance 1|1.25|1.5|2",
      "Moves the camera further from the hero, to see more."},
     {"Chase camera on F4", "on chase_camera",

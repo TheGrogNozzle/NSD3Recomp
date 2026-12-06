@@ -298,6 +298,14 @@ the stash. Choose mods in the game.
   still stop there and change phase, so their fights play out in order. Other players, in
   PvP, are hurt as usual. `src/mods/cheats.cpp` (`D3ModOneHitKill`), through
   `X/Server/Powers/PowerAPI.cpp`.
+- **Unlimited resource** (setting `unlimited_resource`, on the Gameplay page): skills cost
+  heroes no Mana, Fury, Spirit, Hatred, Discipline, Wrath, Arcane Power or Essence, and the
+  pools stay full, so Fury no longer drains out of a fight. It changes at once. Effects that
+  work on resource spent (healing from it, items and passives that count it) still see the
+  cost. In a game with others it applies to every hero in the host's game. Like the Switch
+  cheat it replaces, it only skips the cost; cooldowns and life costs (the Necromancer's
+  blood skills) are the game's. `src/mods/cheats.cpp` (`D3ModUnlimitedResource`), through
+  `X/Common/ActorCommonData.cpp`.
 - **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods: Classes >
   Crusader**, at the next start): the Crusader's Steed Charge spirit horse, and its rider, in Whimsyshire's bright
   pastel rainbow instead of the skill's blue (or a rune's colour). Bands of pink, lemon,
