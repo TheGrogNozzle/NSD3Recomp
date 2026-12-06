@@ -268,11 +268,14 @@ def copy_folders(game, update):
     """The PS4 copy's folders, base game first, the update (with Update/CPKs) last. The game
     is the CUSA00242 (American) or CUSA00433 (European) folder itself, or a folder holding it
     and its update. The update is its own folder, or found beside the game (<game>-patch,
-    <game>-UPDATE), or already copied into the game folder, and must hold the 2.7.7 patch.
+    <game>-UPDATE), or already copied into the game folder, and must hold the 2.7.7 patch, or
+    the 2.7.6 one (update 1.46), which runs with 2.7.7's few changes left out (ps4pack.py,
+    PREVIOUS_PATCH) when no folder of the copy holds a newer one.
     A merged dump can carry the patch's param.sfo if it holds both the base and update archives.
     A separate update's param.sfo must describe a patch (gp) of the same title. Each may be a
     folder or a .zar. The game reads the English (enUS) archives, so the copy must have them."""
-    from ps4pack import LAST_PATCH, TITLES, game_folders, has_last_patch, has_update, is_base_game, languages, read_sfo
+    from ps4pack import (LAST_PATCH, PREVIOUS_PATCH, TITLES, game_folders, has_last_patch, has_patch, has_update,
+                         is_base_game, languages, patched_languages, read_sfo)
     import zar
     ids = " or ".join(TITLES)
     if not game or not zar.isdir(game):
@@ -302,9 +305,11 @@ def copy_folders(game, update):
     update_folders = [f for f in found if has_update(f)]
     if not update_folders:
         wrong_input("update", "Your copy has no update. The game needs the PS4 update to game version 2.7.7 "
-                              "(update 1.47 for CUSA00242): choose its dumped folder or .zar, or put it beside "
-                              "the game as <game folder>-patch (CUSA00242-patch, CUSA00433-patch; a .zar such as "
-                              "CUSA00242-patch.zar or CUSA00242-UPDATE.zar works too).")
+                              "(update 1.47 for CUSA00242; 1.46, game 2.7.6, works too): choose its dumped "
+                              "folder or .zar, or put it beside the game as <game folder>-patch (CUSA00242-patch, "
+                              "CUSA00433-patch; a .zar such as CUSA00242-patch.zar or CUSA00242-UPDATE.zar works "
+                              "too).")
+    other_region = None
     for f in found[1:]:
         upd = read_sfo(f)
         if not upd or not has_update(f):
@@ -313,12 +318,21 @@ def copy_folders(game, update):
             wrong_input("update", f"{f} is a game, not its update. Choose the update's folder (the one holding "
                                   "CPKs and Update).")
         if base and upd.get("TITLE_ID") and base.get("TITLE_ID") and upd["TITLE_ID"] != base["TITLE_ID"]:
-            wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is {base['TITLE_ID']}.")
+            # Another region's update (an EU one over the American game, say) is the same game's
+            # archives; only the languages it patches differ (said below). An unknown title is not.
+            if upd["TITLE_ID"] not in TITLES or base["TITLE_ID"] not in TITLES:
+                wrong_input("update", f"{f} is the update for {upd['TITLE_ID']}, but the game is "
+                                      f"{base['TITLE_ID']}.")
+            other_region = upd["TITLE_ID"]
+    previous = False
     if not has_last_patch(update_folders[-1:]):
         version = (read_sfo(update_folders[-1]) or {}).get("APP_VER")
-        wrong_input("update", f"Your update{f' (version {version})' if version else ''} needs a readable "
-                              f"{LAST_PATCH} in Update/CPKs. The game needs the last "
-                              "update (1.47 for CUSA00242).")
+        # 2.7.6 (update 1.46) runs too, unless it would be read over a newer copy's patches.
+        previous = has_patch(update_folders[-1:], PREVIOUS_PATCH) and not has_last_patch(found)
+        if not previous:
+            wrong_input("update", f"Your update{f' (version {version})' if version else ''} needs a readable "
+                                  f"{LAST_PATCH} (or {PREVIOUS_PATCH}) in Update/CPKs. The game needs the last "
+                                  "update (1.47 for CUSA00242), or the one before it (1.46).")
     langs = languages(found)
     if "enUS" not in langs:
         wrong_input("game", "Your copy has no English (enUS) archives, which the game reads. Its languages: "
@@ -328,6 +342,17 @@ def copy_folders(game, update):
     if title:
         print(f"Your copy: {title} ({TITLES.get(title, 'not a release this was tested with')}), "
               f"languages {', '.join(langs)}", flush=True)
+    if other_region:
+        unpatched = [lang for lang in langs if lang not in patched_languages(update_folders)]
+        print(f"Your update is {other_region}'s ({TITLES[other_region]}), not {title}'s. Its game archives are the "
+              "same; the languages it has no patches for"
+              f"{' (' + ', '.join(unpatched) + ')' if unpatched else ''} keep the base game's text, so some "
+              "names and descriptions may be missing or old. An update for your game's own title has them.",
+              flush=True)
+    if previous:
+        print("Your update is game version 2.7.6 (update 1.46), the one before 2.7.7. The game runs on it, "
+              "without 2.7.7's last changes: legendary item and set bonus balance, some skills, menus and "
+              "text fixes. Update 1.47 has them.", flush=True)
     return [os.path.abspath(f) for f in found]
 
 
@@ -586,7 +611,7 @@ def game_data(decomp, folders):
         staging += ["--ps4", folder]
     if not mp.run(staging + ["--out", metadata]):
         raise Stop("Could not read your copy's metadata: the lines above say why. Check that the update is the "
-                   "one to game version 2.7.7.")
+                   "one to game version 2.7.7 (or 2.7.6).")
     if not mp.run([sys.executable, "tools/bootstrap_game_data.py", "--no-switch", metadata, "--protoc", protoc()],
                   cwd=decomp):
         raise Stop("Could not make the game data from your copy: the lines above say why.")
@@ -785,7 +810,9 @@ def check(args):
         check_space(data, PS4_SPACE, "The setup")
     from ps4pack import read_sfo
     title = (read_sfo(folders[0]) or {}).get("TITLE_ID", "")
-    print(f"ok A PS4 copy{f' ({title})' if title else ''} with the 2.7.7 update, in "
+    from ps4pack import has_last_patch
+    version = "2.7.7" if has_last_patch(folders) else "2.7.6"
+    print(f"ok A PS4 copy{f' ({title})' if title else ''} with the {version} update, in "
           f"{', '.join(folders)}", flush=True)
 
 

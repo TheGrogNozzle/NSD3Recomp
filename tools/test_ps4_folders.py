@@ -48,14 +48,15 @@ class PS4FoldersTest(unittest.TestCase):
         self.root = Path(scratch.name)
 
     def folder(self, name, category=None, version="01.00", title="CUSA00242", update=False, last_patch=True,
-               langs=("enUS",)):
+               langs=("enUS",), patch=None):
         d = self.root / name
         (d / "CPKs").mkdir(parents=True)
         for lang in langs:
             (d / "CPKs" / f"{lang}_Common.cpk").touch()
         if update:
             (d / "Update" / "CPKs").mkdir(parents=True)
-            patch = "Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk"
+            # last_patch=False: an update older than any the game takes (2.7.5, update 1.45).
+            patch = patch or ("Patch2_7_7.cpk" if last_patch else "Patch2_7_5.cpk")
             (d / "Update" / "CPKs" / patch).write_bytes(archive_header())
         if category:
             (d / "sce_sys").mkdir()
@@ -117,14 +118,14 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertEqual(self.run_copy(game)[0], [game])
 
     def test_merged_dump_with_older_patch(self):
-        game = self.folder("CUSA00242", "gp", "01.46", update=True, last_patch=False)
+        game = self.folder("CUSA00242", "gp", "01.45", update=True, last_patch=False)
         self.base_archives(game)
         found, out = self.run_copy(game)
         self.assertIsNone(found)
         self.assertIn("wrong-input update", out)
 
     def test_parent_with_older_patch_beside_current_merged_dump(self):
-        patch = self.folder("a-patch", "gp", "01.46", update=True, last_patch=False)
+        patch = self.folder("a-patch", "gp", "01.45", update=True, last_patch=False)
         (Path(patch) / "CPKs" / "CoreCommon.cpk").write_bytes(archive_header())
         game = self.folder("z-merged", "gp", "01.47", update=True)
         self.base_archives(game)
@@ -140,7 +141,7 @@ class PS4FoldersTest(unittest.TestCase):
     def test_older_explicit_patch_cannot_override_current_merged_dump(self):
         game = self.folder("CUSA00242", "gp", "01.47", update=True)
         self.base_archives(game)
-        patch = self.folder("older", "gp", "01.46", update=True, last_patch=False)
+        patch = self.folder("older", "gp", "01.45", update=True, last_patch=False)
         found, out = self.run_copy(game, patch)
         self.assertIsNone(found)
         self.assertIn("wrong-input update", out)
@@ -244,10 +245,42 @@ class PS4FoldersTest(unittest.TestCase):
 
     def test_update_older_than_277(self):
         game = self.folder("CUSA00242", "gd")
-        upd = self.folder("CUSA00242-patch", "gp", "01.46", update=True, last_patch=False)
+        upd = self.folder("CUSA00242-patch", "gp", "01.45", update=True, last_patch=False)
         found, out = self.run_copy(game, upd)
         self.assertIsNone(found)
-        self.assertIn("(version 01.46) needs a readable Patch2_7_7.cpk", out)
+        self.assertIn("(version 01.45) needs a readable Patch2_7_7.cpk", out)
+
+    def test_update_146(self):
+        # 2.7.6 (update 1.46) runs too: setup takes it and says what it lacks.
+        game = self.folder("CUSA00242", "gd")
+        upd = self.folder("CUSA00242-patch", "gp", "01.46", update=True, patch="Patch2_7_6.cpk")
+        found, out = self.run_copy(game, upd)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("game version 2.7.6 (update 1.46)", out)
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game, upd], out)
+
+    def test_merged_dump_at_276(self):
+        game = self.folder("CUSA00242", "gp", "01.46", update=True, patch="Patch2_7_6.cpk")
+        self.base_archives(game)
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game], out)
+        self.assertIn("game version 2.7.6", out)
+
+    def test_update_146_cannot_override_current_merged_dump(self):
+        game = self.folder("CUSA00242", "gp", "01.47", update=True)
+        self.base_archives(game)
+        patch = self.folder("older", "gp", "01.46", update=True, patch="Patch2_7_6.cpk")
+        found, out = self.run_copy(game, patch)
+        self.assertIsNone(found)
+        self.assertIn("wrong-input update", out)
+
+    def test_update_147_says_nothing_of_276(self):
+        game = self.folder("CUSA00242", "gd")
+        self.folder("CUSA00242-patch", "gp", "01.47", update=True)
+        found, out = self.run_copy(game)
+        self.assertIsNotNone(found, out)
+        self.assertNotIn("2.7.6", out)
 
     def test_european_copy(self):
         # CUSA00433: its update's APP_VER need not be 1.47; the 2.7.7 patch archive is what counts.
@@ -258,11 +291,23 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertIn("CUSA00433 (European), languages deDE, enUS, frFR", out)
 
     def test_european_update_for_american_game(self):
+        # Another known region's update is taken, saying which languages it leaves unpatched.
+        game = self.folder("CUSA00242", "gd", langs=("enUS", "frFR"))
+        upd = self.folder("eu-patch", "gp", "01.46", "CUSA00434", update=True, patch="Patch2_7_6.cpk",
+                          langs=("plPL",))
+        (Path(upd) / "Update" / "CPKs" / "frFR_Patch2_7_6.cpk").write_bytes(archive_header())
+        found, out = self.run_copy(game, upd)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("Your update is CUSA00434's (European), not CUSA00242's", out)
+        self.assertIn("(enUS, plPL)", out)
+        self.assertIn("game version 2.7.6", out)
+
+    def test_unknown_title_update(self):
         game = self.folder("CUSA00242", "gd")
-        upd = self.folder("eu-patch", "gp", "01.47", "CUSA00433", update=True)
+        upd = self.folder("other-patch", "gp", "01.47", "CUSA99999", update=True)
         found, out = self.run_copy(game, upd)
         self.assertIsNone(found)
-        self.assertIn("is the update for CUSA00433, but the game is CUSA00242", out)
+        self.assertIn("is the update for CUSA99999, but the game is CUSA00242", out)
 
     def test_no_english_archives(self):
         game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB"))

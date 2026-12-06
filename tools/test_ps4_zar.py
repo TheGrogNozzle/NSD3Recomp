@@ -36,7 +36,7 @@ def game_files(category="gd", version="01.00", title="CUSA00242", update=False, 
         files[f"CPKs/{lang}_Common.cpk"] = lang.encode()
     if update:
         # The 2.7.7 patch must at least start like an archive (a CPK header), as setup checks.
-        files["Update/CPKs/" + ("Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk")] = archive_header()
+        files["Update/CPKs/" + ("Patch2_7_7.cpk" if last_patch else "Patch2_7_5.cpk")] = archive_header()
     if category:
         files["sce_sys/param.sfo"] = sfo({"APP_VER": version, "CATEGORY": category, "TITLE_ID": title})
     return files
@@ -205,10 +205,10 @@ class ZarCopyTest(unittest.TestCase):
         found, out = self.run_copy(game)
         self.assertIsNone(found)
         self.assertIn("needs a readable Patch2_7_7.cpk", out)
-        upd = self.archive("other.zar", category="gp", title="CUSA00433", update=True)
+        upd = self.archive("other.zar", category="gp", title="CUSA99999", update=True)
         found, out = self.run_copy(game, upd)
         self.assertIsNone(found)
-        self.assertIn("is the update for CUSA00433", out)
+        self.assertIn("is the update for CUSA99999", out)
         found, out = self.run_copy(upd)
         self.assertIsNone(found)
         self.assertIn("wrong-input game", out)

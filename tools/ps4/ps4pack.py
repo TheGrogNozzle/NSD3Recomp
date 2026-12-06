@@ -82,7 +82,8 @@ nothing you would see, as the files they write equal the Switch's in what the ga
                   python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --all-textures \
                       --fonts --strings --ui --materials --particles --models --soundbanks --shaders PROGRAMS
 
-The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version): --ps4
+The counts are for the base game with update 1.47 (game 2.7.7, the Switch's version; update
+1.46, game 2.7.6, works too, with 2.7.7's few changes left out): --ps4
 takes the folder holding both, reads the base game's archives, then the update's
 replacements and its patches in version order.
 
@@ -249,25 +250,40 @@ def is_base_game(folder, sfo):
     return all(has_cpk_header(os.path.join(folder, 'CPKs', name + '.cpk')) for name in names)
 
 
-# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433)
-# Reaper of Souls - Ultimate Evil Edition. Both are updated to game version 2.7.7.
-TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European'}
+# The PS4 releases the game is built from: the American (CUSA00242) and European (CUSA00433,
+# and CUSA00434 with Polish and Russian) Reaper of Souls - Ultimate Evil Edition. An update for
+# one of them is taken with another's game (release.py copy_folders): the archives are the same
+# game's, only their languages differ.
+TITLES = {'CUSA00242': 'American', 'CUSA00433': 'European', 'CUSA00434': 'European'}
 
 # The update's last patch archive: an update folder holding it is at game version 2.7.7,
 # whatever its APP_VER (update 1.47 for CUSA00242).
 LAST_PATCH = 'Patch2_7_7.cpk'
 
+# The one before it, 2.7.6 (update 1.46), is accepted too. Every file 2.7.7 changes keeps 2.7.6's
+# format (the same header version, group by group), and the game applies whatever patches its
+# Update/CPKs holds (SNOFilesApplyAllHotfixInFolder), so 2.7.6's data runs as it is. It lacks
+# the 104 files of 2.7.7's patch (legendary item and set bonus balance, some powers, UI layouts and
+# shaders, a few collision actors) and its English, Spanish and French string fixes.
+PREVIOUS_PATCH = 'Patch2_7_6.cpk'
 
-def has_last_patch(folders):
-    """Whether any of the folders' Update/CPKs holds the 2.7.7 patch (compared without case)."""
+
+def has_patch(folders, patch):
+    """Whether any of the folders' Update/CPKs holds the patch archive `patch` (compared without
+    case), a readable CPK."""
     for f in folders:
         try:
-            if any(n.lower() == LAST_PATCH.lower() and has_cpk_header(os.path.join(f, 'Update', 'CPKs', n))
+            if any(n.lower() == patch.lower() and has_cpk_header(os.path.join(f, 'Update', 'CPKs', n))
                    for n in zar.listdir(os.path.join(f, 'Update', 'CPKs'))):
                 return True
         except OSError:
             pass
     return False
+
+
+def has_last_patch(folders):
+    """Whether any of the folders' Update/CPKs holds the 2.7.7 patch (compared without case)."""
+    return has_patch(folders, LAST_PATCH)
 
 
 def languages(folders):
@@ -283,6 +299,21 @@ def languages(folders):
                 m = re.match(r'([a-z]{2}[A-Z]{2})_.*\.cpk$', n, re.I)
                 if m:
                     found.add(m.group(1)[:2].lower() + m.group(1)[2:].upper())
+    return sorted(found)
+
+
+def patched_languages(folders):
+    """The languages the folders' Update/CPKs has patches for (enUS_Patch2_7_6.cpk -> enUS)."""
+    found = set()
+    for f in folders:
+        try:
+            names = zar.listdir(os.path.join(f, 'Update', 'CPKs'))
+        except OSError:
+            continue
+        for n in names:
+            m = re.match(r'([a-z]{2}[A-Z]{2})_Patch.*\.cpk$', n, re.I)
+            if m:
+                found.add(m.group(1)[:2].lower() + m.group(1)[2:].upper())
     return sorted(found)
 
 
