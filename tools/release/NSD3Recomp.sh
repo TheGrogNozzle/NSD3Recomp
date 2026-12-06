@@ -34,7 +34,7 @@ script=$here/src/recomp/tools/release.py
 title="Diablo III (NSD3Recomp)"
 export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
 
-mode=play data= game= update= server=
+mode=play data= game= update= server= switch_copy= ps4_copy=
 for arg in "$@"; do
     case $arg in
         --prepare) mode=prepare ;;
@@ -44,11 +44,19 @@ for arg in "$@"; do
         --data=*) data=${arg#--data=} ;;
         --game=*) game=${arg#--game=} ;;
         --update=*) update=${arg#--update=} ;;
+        --switch=*) switch_copy=${arg#--switch=} ;;   # RecompLauncher's games list: each copy
+        --ps4=*) ps4_copy=${arg#--ps4=} ;;            # built into <data>/switch and <data>/ps4
     esac
 done
 [ -n "$data" ] || data=${RECOMPLAUNCHER_DATA:-$here/recompdata}
 mkdir -p "$data" 2>/dev/null
 data=$(cd "$data" && pwd -P) || exit 1
+# A launcher too old for RecompLauncher's games list starts with <data> itself, which then holds
+# no build but games.txt: the first copy built there is played.
+if [ "$mode" = play ] && [ ! -e "$data/build/d3" ] && [ -f "$data/games.txt" ]; then
+    kind=$(head -n 1 "$data/games.txt")
+    case $kind in switch|ps4) data=$data/$kind ;; esac
+fi
 
 # --- talking to the player -------------------------------------------------------------------
 
@@ -349,6 +357,8 @@ case $mode in
         set --
         [ -n "$game" ] && set -- "$@" --game="$game"
         [ -n "$update" ] && set -- "$@" --update="$update"
+        [ -n "$switch_copy" ] && set -- "$@" --switch="$switch_copy"
+        [ -n "$ps4_copy" ] && set -- "$@" --ps4="$ps4_copy"
         [ -n "$server" ] && set -- "$@" --server
         prepare "$@"
         ;;
