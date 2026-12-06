@@ -6,7 +6,63 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.19
+## Latest release: v0.4.20
+
+Released on 2026-12-06. New since v0.4.19:
+
+- **Change your keys and mouse buttons**
+  ([#89](https://github.com/loremipsum1077/NSD3Recomp/pull/89)). The new page Options > **Mods:
+  Keyboard and mouse** sets the key for every direction and button, and what each mouse button
+  does, the middle and side buttons included. Choose a row, press accept, then press the new key.
+- **Right-click attack no longer gets stuck**
+  ([#89](https://github.com/loremipsum1077/NSD3Recomp/pull/89), for
+  [#91](https://github.com/loremipsum1077/NSD3Recomp/issues/91)). With the mouse on, the hero
+  kept attacking after you let go of the right button. They now stop when you do.
+- **PS4 voices in other languages**
+  ([#94](https://github.com/loremipsum1077/NSD3Recomp/pull/94), for
+  [#18](https://github.com/loremipsum1077/NSD3Recomp/issues/18)). Choosing another Audio Language
+  changed the text and cutscenes but left the voices English. Tick the languages you want in the
+  setup window (or under **Voices** in RecompLauncher) and set up again. Each takes about 10 GB.
+  Tested with French and Spanish. After this update, setup converts a PS4 copy's voices once
+  more, which takes a few minutes.
+- **Brazilian PS4 copies**
+  ([#97](https://github.com/loremipsum1077/NSD3Recomp/pull/97)). Setup now takes `CUSA00243`, and
+  a copy with no English runs in Brazilian Portuguese. A save made with another copy follows the
+  language of the copy you play. Tested with a simulated Brazilian copy, not a real one yet. Setup
+  also explains why the game can't be played without its update.
+- **FSR 3 upscaling (experimental)**
+  ([#93](https://github.com/loremipsum1077/NSD3Recomp/pull/93)). On Windows and Linux, Options >
+  Video > **FSR 3 upscaling** draws the world smaller and rebuilds the full-size picture; the HUD
+  stays sharp. Off by default. Moving monsters can smear a little.
+- **Rotating seasons**
+  ([#88](https://github.com/loremipsum1077/NSD3Recomp/pull/88)). Options > Mods: World and events >
+  **New season every** starts a new season by itself every 15, 30, 60 or 90 days. When one ends,
+  its heroes, stash and Paragon levels become non-seasonal. Off by default. The Mailbox's Season
+  Cache, where the ended season's stash items go, now opens offline too.
+- **More options in Mods: Gameplay**, all off until you choose them. **Hero takes no damage**
+  ([#96](https://github.com/loremipsum1077/NSD3Recomp/pull/96), for
+  [#92](https://github.com/loremipsum1077/NSD3Recomp/issues/92)) is a god mode for every hero in
+  the host's game. **Other editions' cosmetics**
+  ([#95](https://github.com/loremipsum1077/NSD3Recomp/pull/95)) unlocks the Switch's wings, Cucco
+  pet, Triforce frame and Ganondorf transmog, and the PlayStation 3's wings. **Target marker**
+  ([#83](https://github.com/loremipsum1077/NSD3Recomp/pull/83), for
+  [#55](https://github.com/loremipsum1077/NSD3Recomp/issues/55)) shows the targeted enemy with the
+  red outline, an arrow above it, both or neither.
+- **Launcher extras**
+  ([#90](https://github.com/loremipsum1077/NSD3Recomp/pull/90)). **Add to Steam** in the Windows
+  setup window, or `--steam-shortcut`, adds the game to your Steam library with artwork made from
+  your own PS4 copy; close Steam first. The Windows setup window works with a controller.
+  `--set name=value` changes a setting for one run. Discord presence is there for those who set up
+  their own Discord application id; without one nothing is shown.
+- **Frame pacing log**
+  ([#87](https://github.com/loremipsum1077/NSD3Recomp/pull/87)). If the game stutters, turn on
+  Options > Video > **Frame pacing log**, play until it happens, and attach `d3.log` to your bug
+  report.
+
+Correction to v0.4.19's notes: **Quiet start** is off until you turn it on in Options > Mods:
+Gameplay, on new installs too.
+
+## v0.4.19
 
 Released on 2026-12-06. New since v0.4.18:
 
@@ -39,8 +95,8 @@ Released on 2026-12-06. New since v0.4.18:
 - **Quiet start** ([#77](https://github.com/loremipsum1077/NSD3Recomp/pull/77), for
   [#76](https://github.com/loremipsum1077/NSD3Recomp/issues/76)). A new save no longer starts
   with about a minute of achievement banners. Achievements from a hero's first minute in a game
-  are still earned, without a banner; later ones show as usual. It's on for new installs; if
-  you already have the game, turn it on in Options > **Mods: Gameplay**.
+  are still earned, without a banner; later ones show as usual. Turn it on
+  in Options > **Mods: Gameplay**.
 - **Text size, full co-op effects, Mystic in story order**
   ([#82](https://github.com/loremipsum1077/NSD3Recomp/pull/82)). Three new options, all off by
   default. **Text size** (Options > Video) draws menu and HUD text larger; a few labels get cut
@@ -338,7 +394,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.19 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.20 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
