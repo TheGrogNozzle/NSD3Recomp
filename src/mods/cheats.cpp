@@ -752,6 +752,12 @@ void HeroNoDamage()
             ptACD->AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 0.0f);
             continue;
         }
+        // A dead hero is left alone: filling a corpse's life closes the death screen but
+        // doesn't resurrect it, which strands the hero. It is covered again once it's back.
+        if (!ptACD->IsAlive())
+        {
+            continue;
+        }
         if (ptACD->AttributesGetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL) != 1.0f)
         {
             ptACD->AttributesSetFloat(ATTRIBUTE_DAMAGE_ABSORB_PERCENT_ALL, 1.0f);
