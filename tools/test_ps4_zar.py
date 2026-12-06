@@ -26,7 +26,7 @@ sys.path.insert(0, str(HERE / "port10"))
 import release  # noqa: E402
 import zar  # noqa: E402
 from ps4pack import game_folders, read_sfo  # noqa: E402
-from test_ps4_folders import sfo  # noqa: E402
+from test_ps4_folders import archive_header, sfo  # noqa: E402
 
 
 def game_files(category="gd", version="01.00", title="CUSA00242", update=False, last_patch=True, langs=("enUS",)):
@@ -35,7 +35,8 @@ def game_files(category="gd", version="01.00", title="CUSA00242", update=False, 
     for lang in langs:
         files[f"CPKs/{lang}_Common.cpk"] = lang.encode()
     if update:
-        files["Update/CPKs/" + ("Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk")] = b"patch"
+        # The 2.7.7 patch must at least start like an archive (a CPK header), as setup checks.
+        files["Update/CPKs/" + ("Patch2_7_7.cpk" if last_patch else "Patch2_7_6.cpk")] = archive_header()
     if category:
         files["sce_sys/param.sfo"] = sfo({"APP_VER": version, "CATEGORY": category, "TITLE_ID": title})
     return files
@@ -169,6 +170,23 @@ class ZarCopyTest(unittest.TestCase):
         game = self.archive("CUSA00242.zar", update=True)
         self.assertEqual(self.run_copy(game)[0], [game])
 
+    def test_merged_zar_with_patch_metadata(self):
+        # The update copied over the game before packing: the patch's param.sfo (gp) over the
+        # game's, with the base archives still there (PR 51).
+        files = game_files(category="gp", version="01.47", update=True)
+        for name in ("Common", "CoreCommon", "Act1", "Act2", "Act3", "Act4", "Act5"):
+            files[f"CPKs/{name}.cpk"] = archive_header()
+        game = str(self.root / "CUSA00242.zar")
+        zar.write(game, files)
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game], out)
+
+    def test_patch_zar_alone_is_not_a_game(self):
+        upd = self.archive("CUSA00242-patch.zar", category="gp", version="01.47", update=True)
+        found, out = self.run_copy(upd)
+        self.assertIsNone(found)
+        self.assertIn("wrong-input game", out)
+
     def test_parent_folder_of_zars(self):
         game = self.archive("CUSA00242.zar")
         upd = self.archive("CUSA00242-patch.zar", category="gp", version="01.47", update=True)
@@ -186,14 +204,15 @@ class ZarCopyTest(unittest.TestCase):
         self.archive("CUSA00242-patch.zar", category="gp", version="01.40", update=True, last_patch=False)
         found, out = self.run_copy(game)
         self.assertIsNone(found)
-        self.assertIn("older than game version 2.7.7", out)
+        self.assertIn("needs a readable Patch2_7_7.cpk", out)
         upd = self.archive("other.zar", category="gp", title="CUSA00433", update=True)
         found, out = self.run_copy(game, upd)
         self.assertIsNone(found)
         self.assertIn("is the update for CUSA00433", out)
         found, out = self.run_copy(upd)
         self.assertIsNone(found)
-        self.assertIn("is the update", out)
+        self.assertIn("wrong-input game", out)
+        self.assertIn("base game archives", out)
         found, out = self.run_copy(self.archive("fr.zar", update=True, langs=("frFR",)))
         self.assertIsNone(found)
         self.assertIn("no English (enUS)", out)
