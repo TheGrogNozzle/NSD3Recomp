@@ -1097,7 +1097,12 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource
         m_eTextLocaleOverride = tGameplayPrefs.GetSelectedTextLocale();
 ]=] [=[        const GameplayPrefs & tGameplayPrefs = Prefs::GetGameplayPrefs(); // line 1038
         m_eTextLocaleOverride = tGameplayPrefs.GetSelectedTextLocale();
-        { bool D3LocaleInstalled(const char *); if (m_eTextLocaleOverride != UnicodeText::GetCurrentLocale() && !D3LocaleInstalled(XLocaleToString(m_eTextLocaleOverride))) m_eTextLocaleOverride = UnicodeText::GetCurrentLocale(); }
+        if (m_eTextLocaleOverride != UnicodeText::GetCurrentLocale() && !::D3LocaleInstalled(XLocaleToString(m_eTextLocaleOverride))) m_eTextLocaleOverride = UnicodeText::GetCurrentLocale();
+]=])
+# (declared at file scope: a declaration inside the function would land in its namespace)
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[#include "../../../Sigma/UnicodeText.h"
+]=] [=[#include "../../../Sigma/UnicodeText.h"
+bool D3LocaleInstalled(const char *);  // src/nn/fs/fs.cpp
 ]=])
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
