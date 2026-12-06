@@ -6,7 +6,29 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.17
+## Latest release: v0.4.18
+
+Released on 2026-12-06. New since v0.4.17:
+
+- **Unlimited resource**
+  ([#69](https://github.com/loremipsum1077/NSD3Recomp/issues/69),
+  [#71](https://github.com/loremipsum1077/NSD3Recomp/pull/71)). A new on/off row in Options >
+  **Mods: Gameplay**: skills cost no Mana, Fury, Spirit, Hatred, Discipline, Wrath, Arcane Power
+  or Essence, and the pools stay full. It applies to every hero in the host's game.
+- **Your Switch cheat codes** ([#71](https://github.com/loremipsum1077/NSD3Recomp/pull/71)).
+  Copy the Switch cheat file you already use into the save folder as `cheats/codes.txt` (or
+  any `.txt` into `cheats/codes/`). Each cheat the game knows turns on the matching mod, with
+  no compiling; so far that's `[Unlimited MP]`. `cheats/codes-status.txt` lists every cheat as
+  on or not supported, with the address of an unknown code to quote in a mod request. The
+  **Cheat codes** row on Mods: Gameplay switches them all off. See
+  [MODS.md](MODS.md).
+- **PS4 update 1.46 and other regions' updates**
+  ([#72](https://github.com/loremipsum1077/NSD3Recomp/pull/72)). PS4 setup now accepts update
+  1.46 (game 2.7.6) as well as 1.47, and an update from CUSA00242, CUSA00433 or CUSA00434
+  (EU, Polish and Russian) goes with any of those games. Setup names the languages the update
+  has no text patches for; their text stays the base game's. The Switch copy still needs 2.7.7.
+
+## v0.4.17
 
 Released on 2026-12-06. New since v0.4.16:
 
@@ -270,7 +292,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.17 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.18 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
