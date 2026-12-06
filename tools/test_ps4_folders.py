@@ -309,13 +309,27 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertIsNone(found)
         self.assertIn("is the update for CUSA99999, but the game is CUSA00242", out)
 
+    def test_british_english_copy(self):
+        # The European CUSA00433 has enGB archives and no enUS ones (issue 18): the game runs in enGB.
+        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB", "esES", "frFR", "itIT"))
+        upd = self.folder("CUSA00433-patch", "gp", "01.52", "CUSA00433", update=True, langs=())
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("CUSA00433 (European), languages deDE, enGB, esES, frFR, itIT", out)
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
+        import ps4pack
+        import stage_desktop_metadata as sdm
+        self.assertEqual(ps4pack.game_locale([game, upd]), "enGB")
+        self.assertEqual(ps4pack.font_locales([game, upd]), ["deDE", "enGB", "esES", "frFR", "itIT"])
+        self.assertEqual(sdm.game_locale([Path(game), Path(upd)]), "enGB")
+
     def test_no_english_archives(self):
-        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB"))
+        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "frFR"))
         self.folder("CUSA00433-patch", "gp", "01.47", "CUSA00433", update=True, langs=())
         found, out = self.run_copy(game)
         self.assertIsNone(found)
-        self.assertIn("no English (enUS) archives", out)
-        self.assertIn("Its languages: deDE, enGB.", out)
+        self.assertIn("no English archives (enUS or enGB)", out)
+        self.assertIn("Its languages: deDE, frFR.", out)
 
     def test_update_for_another_title(self):
         game = self.folder("CUSA00242", "gd")
