@@ -398,6 +398,10 @@ void D3ModMouseUpdate()
             IVector2D point((int32)floorf(e.x * width), (int32)floorf(e.y * height));
             bool moved = point.x != gPoint.x || point.y != gPoint.y;
             gPoint = point;
+            if (e.type == D3_MOUSE_UP && e.button >= 0 && e.button < kMouseButtons)
+            {
+                gHeld[e.button] = false;  // even while the UI is busy, or the button stays held (#91)
+            }
             if (!UIReady())
             {
                 continue;
@@ -427,11 +431,7 @@ void D3ModMouseUpdate()
                 }
                 break;
             case D3_MOUSE_UP:
-                if (e.button >= 0 && e.button < kMouseButtons)
-                {
-                    gHeld[e.button] = false;
-                }
-                break;
+                break;  // handled above
             }
         }
     }

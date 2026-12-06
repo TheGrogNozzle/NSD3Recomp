@@ -1132,16 +1132,27 @@ int d3_window_pump(void)
                 QueueMouse(D3_MOUSE_WHEEL, 0, e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y, x, y);
             }
             break;
-#ifdef _WIN32
-        // Only on Windows: a full-screen window on a Mac with a notch is smaller than its
-        // display, and macOS keeps its own full-screen windows' size.
         case SDL_WINDOWEVENT:
+#ifdef _WIN32
+            // Only on Windows: a full-screen window on a Mac with a notch is smaller than its
+            // display, and macOS keeps its own full-screen windows' size.
             if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_window)
             {
                 KeepFullScreen();
             }
-            break;
 #endif
+            // Switching away with a mouse button held: its release may never come, so let go
+            // of every button, or the Mouse mod keeps holding what it presses (#91).
+            if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)
+            {
+                int x = 0, y = 0;
+                SDL_GetMouseState(&x, &y);
+                for (int b = D3_MOUSE_LEFT; b <= D3_MOUSE_FORWARD; b++)
+                {
+                    QueueMouse(D3_MOUSE_UP, b, 0, x, y);
+                }
+            }
+            break;
         case SDL_CONTROLLERDEVICEADDED:
             OpenControllers();
             break;
