@@ -567,7 +567,34 @@ if(D3_MOD_RENDER_SIZE AND NOT D3_MOD_RENDER_SIZE MATCHES "^([0-9]+)x([0-9]+)$")
 endif()
 d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
     --replace "globals.dwDeviceWidth = 1600;" "globals.dwDeviceWidth = d3_mod_start_dim(\"render_size\", 0, 1600);"
-    --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = d3_mod_start_dim(\"render_size\", 1, 900);")
+    --replace "globals.dwDeviceHeight = 900;" "globals.dwDeviceHeight = d3_mod_start_dim(\"render_size\", 1, 900);"
+    --replace "globals.flDeviceAspectRatio = 16.0f / 9.0f;"
+              "globals.flDeviceAspectRatio = (float)d3_mod_start_dim(\"render_size\", 0, 1600) / (float)d3_mod_start_dim(\"render_size\", 1, 900);")
+# Other shapes than 16:9 (ultrawide 21:9 and 32:9, 16:10): the game's screen shape above
+# follows the render size, so the camera sees more to the sides on a wider screen (the
+# game's own handling, as on PC; its UI keeps its 4:3 middle and anchors to the edges). On a
+# taller screen such as 16:10 the camera would see less to the sides: it sees more above
+# and below instead, the same width as at 16:9 (src/mods/settings_game.cpp). The servers'
+# area around each player, which loads the scenes it may see, takes the wider shape too.
+d3_patch_source("X/Client/Camera/Camera.cpp"
+    --replace "    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aFOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
+              "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
+    --replace "    float flTanHalfFOV = Math::Tan(aFOV * 0.5f)$<SEMICOLON>"
+              "    float flTanHalfFOV = Math::Tan(aD3FOV * 0.5f)$<SEMICOLON>")
+# The menus' backdrops (title, main menu, hero select) are painted scenes made for 16:9:
+# wider, their unfinished edges show. Their camera keeps 16:9's width of view instead,
+# cropping a little above and below, and on a taller screen keeps its height (no taller view),
+# so the hero stays where the menus' UI expects it. Wider than about 2.8:1 (32:9), the full
+# crop would cut off the hero's head: the crop stops there, so a little of the backdrop's
+# sides show past 16:9's.
+d3_patch_source("X/Client/Battlenet/Subsystems/FrontendBackgroundCameraManager.cpp"
+    --replace "CameraStateSetPerspective(newState, transform, aFOV, flAspectRatioToUse,"
+              "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newState, transform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,"
+    --replace "CameraStateSetPerspective(newStateTarget, newTransform, aFOV, flAspectRatioToUse,"
+              "float D3ModMenuFOV(float, float)$<SEMICOLON> CameraStateSetPerspective(newStateTarget, newTransform, D3ModMenuFOV(aFOV, flAspectRatioToUse), flAspectRatioToUse,")
+d3_patch_source("X/Common/SceneCommon.cpp"
+    --replace "    Frustum::ComputeCorners(wpLookFrom, wpLookTo, cgwvZAxis, aFOV, cflAspectRatio,"
+              "    float D3ModSceneView(float &, float)$<SEMICOLON> const float flD3Aspect = D3ModSceneView(aFOV, cflAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    Frustum::ComputeCorners(wpLookFrom, wpLookTo, cgwvZAxis, aFOV, flD3Aspect,")
 d3_patch_source("X/Sigma/Memory/SigmaMemory.cpp"
     --replace "static const size_t GRAPHICS_PERSISTENT_MEMORY_SIZE = 0x17400000$<SEMICOLON>"
               "size_t D3ModGraphicsBudget()$<SEMICOLON>@D3_PATCH_NEWLINE@#define GRAPHICS_PERSISTENT_MEMORY_SIZE D3ModGraphicsBudget()")
@@ -623,6 +650,16 @@ d3_patch_source("X/Client/Weather.cpp"
     --replace "    SNO snoWeatherToUse = GetWeatherToUse(tRWindow)$<SEMICOLON>"
               "    SNO snoWeatherToUse = D3ModFiltersWeather(GetWeatherToUse(tRWindow))$<SEMICOLON>")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/filters.cpp")
+
+# D3_MOD_FXAA (setting fxaa, on unless set empty or 0): the game's own anti-aliasing, the
+# console FXAA pass PostFXFSAA runs over the 3D picture every frame. Off, the picture goes to
+# the window texture as drawn: sharper, with jagged edges, as with MSAA (setting msaa, which
+# the Vulkan renderer draws, src/gfx/vulkan/nvn_vulkan.cpp) or a big render size it needs
+# no smoothing after.
+set(D3_MOD_FXAA "1" CACHE STRING "Mod: the game's FXAA; 1 for on (the default), empty or 0 for off")
+d3_patch_source("X/Client/PostFX.cpp"
+    --replace "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON>"
+              "    snoFXAASource = tRWindow.GetDefaultColorTarget()$<SEMICOLON> if (!d3_mod_on(\"fxaa\")) return snoFXAASource$<SEMICOLON>")
 
 # D3_MOD_CAMERA_DISTANCE=1.5 (setting camera_distance) pulls the in-game camera back to that
 # multiple of its normal distance from the hero, along the same line of sight. Only the
@@ -1540,6 +1577,14 @@ list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp")
 set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp" PROPERTIES COMPILE_DEFINITIONS
     "D3_MOD_CHALLENGE_DIR=\"${D3_GAME_DIR}/rift_data\"")
 
+# Text size (setting text_size, at the next start; Options > Video): the game adds the
+# global gnFontBoost to every text's font size (UIText::GetFontSize), and nothing in the
+# game sets it. The fonts are drawn from fixed glyph sets, so a size between two of them
+# takes the next one up; text that must fit its box (shrink-to-fit) still steps back down.
+d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
+    --replace "    ptTextControlGlobals->tStringAllocator.Initialize(STRING_ALLOCATOR_BLOCK_SIZE, STRING_ALLOCATOR_BLOCK_COUNT, NULL)$<SEMICOLON>"
+              "    ptTextControlGlobals->tStringAllocator.Initialize(STRING_ALLOCATOR_BLOCK_SIZE, STRING_ALLOCATOR_BLOCK_COUNT, NULL)$<SEMICOLON> gnFontBoost = d3_mod_start_int(\"text_size\", 0)$<SEMICOLON> if (gnFontBoost < 0 || gnFontBoost > 8) gnFontBoost = 0$<SEMICOLON>")
+
 # D3_MOD_QOL (setting qol): quality-of-life tweaks for offline play, comma-separated:
 #   InstantPortal  Town Portal skips its 3-second channel;
 #   InstantIdentify  identifying an item, and the Book of Cain, take no time;
@@ -1561,17 +1606,23 @@ set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/challenge.cpp" PROPE
 #                  and affixes (bosses' too) is not shown (issue #60);
 #   NoHUD          the whole in-game HUD is hidden: health globe, skills, potion, the party,
 #                  the target bar, the minimap and the quest tracker. Menus still show.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD; comma-separated); empty for off")
+#   CoopEffects    local co-op keeps every effect: the game turns on its low-effects mode
+#                  (the effects marked to drop on consoles) when a second player joins on
+#                  the same screen, and with this it never does. PvP still uses it.
+#   MysticStoryOrder  in the story (not adventure mode) the Mystic stays away until Act V,
+#                  where she joins after her rescue, as before 2.x made her account-wide
+#                  and put her in every act's town from Act I.
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
 string(REPLACE "," ";" _options "${D3_MOD_QOL}")
 foreach(_option IN LISTS _options)
-    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD)$")
-        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD)")
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder)")
     endif()
 endforeach()
 set(_ui "X/Client/UserInterface/Console")
 set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 # Each tweak's test, as patched-in C++.
-foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups NoAutosaveNotice NoTargetBar NoHUD)
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups NoAutosaveNotice NoTargetBar NoHUD CoopEffects MysticStoryOrder)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
 # InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
@@ -1662,6 +1713,42 @@ d3_patch_source_lines("${_ui}/UIConsoleHUD.cpp"
             }
         }
     }")
+# CoopEffects: the low-effects mode is only ever turned on for a second local player
+# (CPlayer.cpp's PlayersAddLocalPlayer), so its getter answers no while the tweak is on.
+d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
+    --replace "    return bLowFX$<SEMICOLON>"
+              "    return bLowFX && !${_qol_CoopEffects}$<SEMICOLON>")
+# MysticStoryOrder: the server hides town NPCs per player in NPCShouldBeHiddenForClient. A
+# crafter's marker can be "hidden until unlocked", shown once its quest range is reached or
+# the account has the crafter; since 2.x the Mystic is unlocked for the account from the
+# start, so she stands in every town. In a story game the tweak hides her before Act V, and
+# in Act V leaves it to her marker's quest range alone (not the account's unlock).
+d3_patch_source("X/Server/SNPC.cpp"
+    --replace "#include \"SNPC.h\"" "#include \"SNPC.h\"@D3_PATCH_NEWLINE@#include <stdio.h>@D3_PATCH_NEWLINE@#include \"../Common/Crafting/ItemCraftingSwig.h\"")
+d3_patch_source_lines("X/Server/SNPC.cpp"
+    [=[    if (eHirelingClass != HC_NONE)
+    {
+
+        Player * ptOwner = tACD.GetPetOwnerPlayer();]=]
+    [=[    if (eHirelingClass == HC_NONE && d3_mod_has("qol", "MysticStoryOrder") && !GameIsOpenWorld() && NPCGetCrafterType(tACD) == CRAFTER_TYPE_MYSTIC)
+    {
+        const Act eD3ModAct = GameGetCurrentAct();
+        static int32 snD3ModLogged = -2;
+        if (snD3ModLogged != (int32)eD3ModAct * 4 + (bHideUntilUnlocked ? 2 : 0) + (snoQuestRangeUnlock != SNO_NONE ? 1 : 0))
+        {
+            snD3ModLogged = (int32)eD3ModAct * 4 + (bHideUntilUnlocked ? 2 : 0) + (snoQuestRangeUnlock != SNO_NONE ? 1 : 0);
+            fprintf(stderr, "mystic story order: act %d, hidden until unlocked %d, quest range %d\n", (int)eD3ModAct, (int)bHideUntilUnlocked, (int)snoQuestRangeUnlock);
+        }
+        if (eD3ModAct >= ACT_1 && eD3ModAct < ACT_5)
+            return TRUE;
+        if (eD3ModAct == ACT_5 && bHideUntilUnlocked && snoQuestRangeUnlock != SNO_NONE)
+            return !QuestRangeEvaluate(snoQuestRangeUnlock, NULL);
+    }
+    if (eHirelingClass != HC_NONE)
+    {
+
+        Player * ptOwner = tACD.GetPetOwnerPlayer();]=])
+
 # NoAutosaveNotice: the last start-up screen drops its 600-tick (10-second) minimum: it closes
 # as soon as the priority loading it covers is done (about half a second). Its window must
 # still open, as its update is what moves the start-up on, but its contents (the text and

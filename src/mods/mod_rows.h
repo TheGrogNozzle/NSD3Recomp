@@ -127,8 +127,10 @@ static inline bool sRowOn(const D3ModRow & tRow, bool bStart)
 // Video: rows added to the end of the game's own Options > Video page (issue #53), after its
 // brightness and subtitles, as a PC version's display settings would be.
 static const char * const kD3ModVideoRows[][3] = {
-    {"Render size", "set* render_size 1600x900|1920x1080|2560x1440|3840x2160",
-     "Drawing size; the window scales it. Bigger is sharper, slower."},
+    {"Render size", "set* render_size 1600x900=1600x900 (16:9)|1920x1080=1920x1080 (16:9)|2560x1440=2560x1440 (16:9)|"
+     "3840x2160=3840x2160 (16:9)|1920x1200=1920x1200 (16:10)|2560x1600=2560x1600 (16:10)|2560x1080=2560x1080 (21:9)|"
+     "3440x1440=3440x1440 (21:9)|3840x1080=3840x1080 (32:9)|5120x1440=5120x1440 (32:9)",
+     "Size and shape drawn. Match your screen's shape for a wider view. Bigger is slower."},
     {"Frame cap", "set fps_cap -1=60 (console)|30|120|0=none",
      "Most frames a second. None leaves the game's own limit of 150. Game speed stays the same."},
     {"Vsync", "on vsync",
@@ -147,8 +149,22 @@ static const char * const kD3ModVideoRows[][3] = {
      "A light sharpening pass over the picture. Menus and text are left alone."},
     {"MetalFX upscaling", "on filter_upscale",
      "Scales the picture up to the window with Apple's MetalFX."},
+    {"FSR 1 upscaling", "on fsr",
+     "AMD FSR 1 scales the picture up to the window, sharper than a plain stretch."},
+    {"Sharpening", "set sharpen 0=off|0.25|0.5|0.75|1",
+     "AMD's RCAS sharpening on the whole picture. Goes well with FSR 1."},
+    {"FXAA", "on fxaa",
+     "The game's own edge smoothing. Off is sharper, with jagged edges."},
+    {"MSAA", "set msaa 1=off|2=2x|4=4x",
+     "Smooths the edges of the world's shapes with more samples a pixel. 4x is slowest."},
+    {"Ambient occlusion", "set filter_ao 0=off|0.5|1",
+     "Soft shading where surfaces meet, worked out from the depth of the picture."},
     {"Button prompts", "set* controller_icons Auto|Switch|Xbox|PlayStation",
      "Which controller's buttons are shown. Auto follows your controller."},
+    {"Text size", "set* text_size 0=normal|2=larger",
+     "Draws menu and HUD text bigger. A few labels, such as Equipped in the inventory, get clipped."},
+    {"Full effects in co-op", "item qol CoopEffects",
+     "Keeps every spell effect with 2 to 4 players on one screen; the game cuts some."},
 };
 
 // Multiplayer: rows added to the end of the game's own Options > Multiplayer page.
@@ -175,8 +191,6 @@ static const char * const kD3ModLooksRows[][3] = {
      "Draws the world in big square pixels of this size."},
     {"Tilt-shift", "set filter_tiltshift 0=off|0.5|1",
      "Blurs the top and bottom of the picture, so the world looks like a miniature model."},
-    {"Ambient occlusion", "set filter_ao 0=off|0.5|1",
-     "Soft shading where surfaces meet, worked out from the depth of the picture."},
     {"Fog", "set filter_fog 0=off|0.5|1",
      "A haze that thickens with distance."},
     {"Outlines", "set filter_outline 0=off|0.5|1",
@@ -288,18 +302,19 @@ static const char * const kD3ModWorldRows[][3] = {
      "Opens the Darkening of Tristram all year."},
     {"Cow level", "item* events CowLevel",
      "The game's not-a-cow-level easter egg."},
+    {"Mystic in story order", "item qol MysticStoryOrder",
+     "In the story the Mystic waits for Act V, where you rescue her. Adventure mode is unchanged."},
 };
 
-// Whether a row's setting does anything with this renderer: the looks, Sharpen and MetalFX
-// are the Metal renderer's (src/gfx/metal/nvn_metal.mm); the Vulkan one has no filter pass.
+// Whether a row's setting does anything with this renderer, which says what it draws
+// (d3_renderer_filters): 1 the picture filters (looks, ambient occlusion; both renderers),
+// 2 MetalFX and Sharpen (src/gfx/metal/nvn_metal.mm), 4 FSR 1, RCAS sharpening and MSAA
+// (src/gfx/vulkan/nvn_vulkan.cpp). Headless builds draw none of them.
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 
 static inline bool sRowShown(const char * szCommand)
 {
-    if (d3_renderer_filters && d3_renderer_filters())
-    {
-        return true;
-    }
+    const int nDrawn = d3_renderer_filters ? d3_renderer_filters() : 0;
     D3ModRow tRow;
     if (!sParseRow(szCommand, tRow))
     {
@@ -307,9 +322,17 @@ static inline bool sRowShown(const char * szCommand)
     }
     if (strcmp(tRow.szName, "graphics") == 0)
     {
-        return strcmp(tRow.szArg, "Sharpen") != 0;
+        return strcmp(tRow.szArg, "Sharpen") != 0 || (nDrawn & 2);
     }
-    return strncmp(tRow.szName, "filter_", 7) != 0 || strcmp(tRow.szName, "filter_retro") == 0;
+    if (strcmp(tRow.szName, "filter_upscale") == 0)
+    {
+        return (nDrawn & 2) != 0;
+    }
+    if (strcmp(tRow.szName, "fsr") == 0 || strcmp(tRow.szName, "sharpen") == 0 || strcmp(tRow.szName, "msaa") == 0)
+    {
+        return (nDrawn & 4) != 0;
+    }
+    return strncmp(tRow.szName, "filter_", 7) != 0 || strcmp(tRow.szName, "filter_retro") == 0 || (nDrawn & 1);
 }
 
 }  // namespace D3ModRows

@@ -22,6 +22,7 @@
 #include "../null/nvn_null.h"
 #include "host/startup.h"
 #include "host/window.h"
+#include "vk_post.h"
 
 #define VK_NO_PROTOTYPES
 #ifdef __APPLE__
@@ -300,6 +301,11 @@ struct Image {
     int width = 0, height = 0, depth = 1, levels = 1, layers = 1;
     bool isDepth = false, hasStencil = false;
     VkImageViewType viewType = VK_IMAGE_VIEW_TYPE_2D;
+    // MSAA (setting msaa): the multisampled image the scene's passes draw into in this one's
+    // place, resolved into it as each pass ends; msaaFresh while it holds what this one holds.
+    Image * msaa = nullptr;
+    int msaaSamples = 1;
+    bool msaaFresh = false;
 };
 
 uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags want)
@@ -408,6 +414,7 @@ struct CounterReport {
     bool incomplete;
 };
 std::vector<CounterReport> g_reports;
+uint8_t g_querySamples[kQueryCount];      // each query's samples a pixel (MSAA): counts are of pixels, as on the Switch
 std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, samples: see FlushCounterWrites
 
 VkCommandBuffer NewCommandBuffer()
@@ -551,12 +558,23 @@ Image * MakeImage(VkFormat format, int w, int h, int d, int levels, int layers, 
 
 // Images that a submitted frame may still use are destroyed after it has finished.
 std::vector<Image *> g_dying;
+std::vector<Image *> g_msaaHolders;     // images with a multisampled one (MSAA)
+Image * g_lastDepth;                    // the last depth target drawn with (the picture filters read it)
 
 void DestroyImage(Image * im)
 {
     if (!im)
     {
         return;
+    }
+    if (im->msaa)
+    {
+        g_msaaHolders.erase(std::remove(g_msaaHolders.begin(), g_msaaHolders.end(), im), g_msaaHolders.end());
+        DestroyImage(im->msaa);
+    }
+    if (g_lastDepth == im)
+    {
+        g_lastDepth = nullptr;
     }
     if (im->attachView) vkDestroyImageView(g_device, im->attachView, nullptr);
     if (im->arrayView) vkDestroyImageView(g_device, im->arrayView, nullptr);
@@ -589,6 +607,202 @@ void EndPass()
     }
 }
 
+// ---- MSAA (setting msaa: 1, 2 or 4) ----
+// The game draws its 3D scene with one sample a pixel, as on the Switch. With MSAA on, the
+// passes that draw the scene (its colour and depth targets, at the size of the picture the
+// window shows) draw into multisampled images instead, which each pass resolves into the
+// game's own as it ends (dynamic rendering's resolve attachments: the colour averaged, depth
+// and stencil from the first sample). Everything that reads those targets afterwards, the
+// game's post effects included, sees the smoothed picture.
+//
+// A multisampled image holds the scene only while nothing else has written its game image:
+// a pass with one sample, or an upload, leaves it stale (msaaFresh false), and the next pass
+// on it then also draws with one sample, until a clear starts the picture again. So a frame
+// is drawn with MSAA from its clears for as long as the game keeps to its scene targets, and
+// is always drawn correctly. Colour-only passes continue an MSAA picture but do not start one,
+// which keeps the full-screen post passes (no depth) at one sample.
+int g_msaa = 1;                         // the setting, as allowed by the GPU
+int g_sceneWidth, g_sceneHeight;        // the size of the picture the window shows
+VkSampleCountFlagBits g_passSamples = VK_SAMPLE_COUNT_1_BIT;
+
+bool MsaaFormat(VkFormat f)
+{
+    switch (f)
+    {
+    case VK_FORMAT_R8G8B8A8_UNORM: case VK_FORMAT_B8G8R8A8_UNORM: case VK_FORMAT_R8G8B8A8_SRGB: case VK_FORMAT_B8G8R8A8_SRGB:
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32: case VK_FORMAT_A2R10G10B10_UNORM_PACK32: case VK_FORMAT_R16G16B16A16_SFLOAT:
+    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: case VK_FORMAT_R16G16_SFLOAT: case VK_FORMAT_R32_SFLOAT: case VK_FORMAT_R16_SFLOAT:
+    case VK_FORMAT_R8_UNORM: case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R5G6B5_UNORM_PACK16: case VK_FORMAT_B5G6R5_UNORM_PACK16:
+    case VK_FORMAT_D24_UNORM_S8_UINT: case VK_FORMAT_D32_SFLOAT_S8_UINT: case VK_FORMAT_D32_SFLOAT: case VK_FORMAT_D16_UNORM:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Whether `im`'s multisampled image can carry on from where it is: fresh, at the samples wanted.
+bool MsaaCurrent(const Image * im)
+{
+    return im->msaa && im->msaaFresh && im->msaaSamples == g_msaa;
+}
+
+// The samples the pass on the current targets draws with (the one open, or the next).
+VkSampleCountFlagBits PassSamples()
+{
+    if (g_rendering)
+    {
+        return g_passSamples;
+    }
+    if (g_msaa <= 1)
+    {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    Image * color = ImageOf(g_color);
+    Image * depth = ImageOf(g_depth);
+    const bool hasColor = color && color->attachView, hasDepth = depth && depth->attachView;
+    if (!hasColor && !hasDepth)
+    {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    const Image * size = hasColor ? color : depth;
+    if (size->width != g_sceneWidth || size->height != g_sceneHeight || size->levels != 1 || size->layers != 1 ||
+        size->viewType != VK_IMAGE_VIEW_TYPE_2D)
+    {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    if (hasColor && (!MsaaFormat(color->format) || (hasDepth && (depth->width != color->width || depth->height != color->height))))
+    {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    if (hasColor && !g_color->cleared && !MsaaCurrent(color))
+    {
+        return VK_SAMPLE_COUNT_1_BIT;
+    }
+    if (!hasDepth && !MsaaCurrent(color))
+    {
+        return VK_SAMPLE_COUNT_1_BIT;     // a colour-only pass continues an MSAA picture, never starts one
+    }
+    if (hasDepth)
+    {
+        const bool clearing = g_depth->clearDepthPending && (!depth->hasStencil || g_depth->clearStencilPending);
+        if (!MsaaFormat(depth->format) || (!clearing && !MsaaCurrent(depth)))
+        {
+            return VK_SAMPLE_COUNT_1_BIT;
+        }
+    }
+    return static_cast<VkSampleCountFlagBits>(g_msaa);
+}
+
+// `im`'s multisampled image at `samples`, made when missing (false when it cannot be).
+bool MakeMsaa(Image * im, VkSampleCountFlagBits samples)
+{
+    if (im->msaa && im->msaaSamples == samples)
+    {
+        return true;
+    }
+    if (im->msaa)
+    {
+        g_dying.push_back(im->msaa);
+        im->msaa = nullptr;
+    }
+    Image * m = new Image;
+    m->format = im->format;
+    m->width = im->width;
+    m->height = im->height;
+    m->isDepth = im->isDepth;
+    m->hasStencil = im->hasStencil;
+    VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = im->format;
+    ci.extent = {static_cast<uint32_t>(im->width), static_cast<uint32_t>(im->height), 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = samples;
+    ci.tiling = VK_IMAGE_TILING_OPTIMAL;
+    ci.usage = im->isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    VkMemoryRequirements req;
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    if (vkCreateImage(g_device, &ci, nullptr, &m->image) != VK_SUCCESS)
+    {
+        m->image = VK_NULL_HANDLE;
+        DestroyImage(m);
+        return false;
+    }
+    vkGetImageMemoryRequirements(g_device, m->image, &req);
+    ai.allocationSize = req.size;
+    ai.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(g_device, &ai, nullptr, &m->memory) != VK_SUCCESS)
+    {
+        m->memory = VK_NULL_HANDLE;
+        DestroyImage(m);
+        return false;
+    }
+    vkBindImageMemory(g_device, m->image, m->memory, 0);
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = m->image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = m->format;
+    vi.subresourceRange.aspectMask =
+        m->isDepth ? (VK_IMAGE_ASPECT_DEPTH_BIT | (m->hasStencil ? VK_IMAGE_ASPECT_STENCIL_BIT : 0)) : VK_IMAGE_ASPECT_COLOR_BIT;
+    vi.subresourceRange.levelCount = 1;
+    vi.subresourceRange.layerCount = 1;
+    if (vkCreateImageView(g_device, &vi, nullptr, &m->attachView) != VK_SUCCESS)
+    {
+        m->attachView = VK_NULL_HANDLE;
+        DestroyImage(m);
+        return false;
+    }
+    // Into GENERAL in the frame's own commands (the pass that uses it comes next).
+    ImageToGeneral(FrameCmd(), *m);
+    im->msaa = m;
+    im->msaaSamples = samples;
+    im->msaaFresh = false;
+    if (std::find(g_msaaHolders.begin(), g_msaaHolders.end(), im) == g_msaaHolders.end())
+    {
+        g_msaaHolders.push_back(im);
+    }
+    static bool s_told;
+    if (!s_told)
+    {
+        s_told = true;
+        fprintf(stderr, "vulkan: MSAA %dx at %dx%d\n", static_cast<int>(samples), im->width, im->height);
+    }
+    return true;
+}
+
+// The msaa setting, read at the start of each frame; the multisampled images go when it changes.
+void MsaaSetting()
+{
+    static unsigned s_generation = ~0u;
+    const unsigned generation = d3_mod_generation();
+    if (generation == s_generation)
+    {
+        return;
+    }
+    s_generation = generation;
+    int want = d3_mod_int("msaa", 1);
+    want = want >= 8 ? 8 : want >= 4 ? 4 : want >= 2 ? 2 : 1;
+    const VkSampleCountFlags allowed = g_gpuProps.limits.framebufferColorSampleCounts & g_gpuProps.limits.framebufferDepthSampleCounts &
+                                       g_gpuProps.limits.framebufferStencilSampleCounts;
+    while (want > 1 && !(allowed & static_cast<VkSampleCountFlags>(want)))
+    {
+        want /= 2;
+    }
+    if (want == g_msaa)
+    {
+        return;
+    }
+    fprintf(stderr, "vulkan: MSAA %s\n", want > 1 ? (want == 2 ? "2x" : want == 4 ? "4x" : "8x") : "off");
+    g_msaa = want;
+    for (Image * im : g_msaaHolders)
+    {
+        g_dying.push_back(im->msaa);
+        im->msaa = nullptr;
+        im->msaaFresh = false;
+    }
+    g_msaaHolders.clear();
+}
+
 // Starts a render pass on the current targets if none is open; clears asked for since the
 // last pass are applied as it begins.
 bool Pass()
@@ -603,6 +817,15 @@ bool Pass()
     {
         return false;
     }
+    g_passSamples = PassSamples();
+    if (g_passSamples > 1 && ((color && color->attachView && !MakeMsaa(color, g_passSamples)) ||
+                              (depth && depth->attachView && !MakeMsaa(depth, g_passSamples))))
+    {
+        fprintf(stderr, "vulkan: no memory for MSAA; turned off\n");
+        g_msaa = 1;
+        g_passSamples = VK_SAMPLE_COUNT_1_BIT;
+    }
+    const bool multisampled = g_passSamples > 1;
     VkCommandBuffer cb = FrameCmd();
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
     VkRenderingAttachmentInfo da = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -611,8 +834,18 @@ bool Pass()
     int w = 0, h = 0;
     if (color && color->attachView)
     {
-        ca.imageView = color->attachView;
+        ca.imageView = multisampled ? color->msaa->attachView : color->attachView;
         ca.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        if (multisampled)
+        {
+            ca.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+            ca.resolveImageView = color->attachView;
+            ca.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        }
+        if (color->msaa)
+        {
+            color->msaaFresh = multisampled;
+        }
         ca.loadOp = g_color->cleared ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         memcpy(ca.clearValue.color.float32, g_color->clearColor, sizeof(float) * 4);
@@ -624,8 +857,19 @@ bool Pass()
     }
     if (depth && depth->attachView)
     {
-        da.imageView = depth->attachView;
+        da.imageView = multisampled ? depth->msaa->attachView : depth->attachView;
         da.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        if (multisampled)
+        {
+            da.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+            da.resolveImageView = depth->attachView;
+            da.resolveImageLayout = VK_IMAGE_LAYOUT_GENERAL;
+        }
+        if (depth->msaa)
+        {
+            depth->msaaFresh = multisampled;
+        }
+        g_lastDepth = depth;
         da.loadOp = g_depth->clearDepthPending ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         da.clearValue.depthStencil.depth = g_depth->clearDepth;
@@ -677,7 +921,8 @@ void ResolveCounters()
         uint64_t samples = 0;
         for (uint32_t i = r.first; i < r.first + r.count && i < g_queriesUsed; i++)
         {
-            samples += results[i];
+            const uint64_t perPixel = g_querySamples[i] > 1 ? g_querySamples[i] : 1;
+            samples += (results[i] + perPixel - 1) / perPixel;
         }
         // A count that could not be made whole says "visible": a wall silhouette drawn
         // over an actor in the open is worse than one missing behind a wall.
@@ -733,6 +978,7 @@ void SubmitAndWait()
     // Both command buffers are free again; so is everything they read.
     vkResetCommandPool(g_device, g_pool, 0);
     vkResetDescriptorPool(g_device, g_descriptors, 0);
+    d3post::FrameDone();
     g_frameRing.Reset();
     g_uploadRing.Reset();
     for (Image * im : g_dying)
@@ -1027,6 +1273,7 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
     {
         return;
     }
+    im->msaaFresh = false;
     FormatInfo f = Format(t->desc.format);
     const uint8_t * src = static_cast<const uint8_t *>(t->desc.pool->memory) + t->desc.offset;
     if (t->desc.target == 2)
@@ -1972,6 +2219,7 @@ struct PipelineKey {
     uint32_t blendEnable, mask;
     uint32_t colorFormat, depthFormat;
     uint32_t topology, polygonMode;
+    uint32_t samples;
 };
 
 struct KeyHash {
@@ -2017,6 +2265,7 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     key.depthFormat = depth && depth->attachView ? depth->format : 0;
     key.topology = topology;
     key.polygonMode = g_draw.polygon.mode == 1 && g_fillNonSolid ? 1 : 0;
+    key.samples = PassSamples();
     std::string k(reinterpret_cast<const char *>(&key), sizeof(key));
     auto known = g_pipelines.find(k);
     if (known != g_pipelines.end())
@@ -2145,7 +2394,7 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     rs.polygonMode = key.polygonMode ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
     rs.lineWidth = 1.0f;
     VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(key.samples);
     VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     VkPipelineColorBlendAttachmentState ba = {};
     ba.blendEnable = key.blendEnable ? VK_TRUE : VK_FALSE;
@@ -2638,6 +2887,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     const uint32_t queryIndex = query ? g_queriesUsed++ : 0;
     if (query)
     {
+        g_querySamples[queryIndex] = static_cast<uint8_t>(g_passSamples);
         vkCmdBeginQuery(cmd, g_queries, queryIndex, g_queryFlags);
     }
     vkCmdDrawIndexed(cmd, static_cast<uint32_t>(count), 1, 0, -static_cast<int32_t>(minIndex), 0);
@@ -2667,6 +2917,29 @@ void QueueFinish(void * queue)
 }
 
 // ---- presenting ----
+
+// The passes of vk_post.cpp: whether they could be made, and their settings (fsr: FSR 1
+// upscaling; sharpen: RCAS, 0 to 1), read again when the settings change.
+bool g_post;
+struct PostSettings {
+    bool fsr = false;
+    float sharpen = 0;
+};
+const PostSettings & CurrentPostSettings()
+{
+    static PostSettings s_settings;
+    static unsigned s_generation = ~0u;
+    const unsigned generation = d3_mod_generation();
+    if (generation != s_generation)
+    {
+        s_generation = generation;
+        s_settings.fsr = d3_mod_on("fsr") != 0;
+        const float sharpen = d3_mod_float("sharpen", 0.0f);
+        s_settings.sharpen = sharpen < 0 ? 0 : sharpen > 1 ? 1 : sharpen;
+        fprintf(stderr, "render: FSR 1 %s, sharpening %.2f\n", s_settings.fsr ? "on" : "off", s_settings.sharpen);
+    }
+    return s_settings;
+}
 
 VkSwapchainKHR g_swapchain;
 VkFormat g_swapFormat;
@@ -2770,6 +3043,7 @@ bool MakeSwapchain()
         if (g_swapchain)
         {
             vkDeviceWaitIdle(g_device);
+            d3post::SwapchainChanged();
             vkDestroySwapchainKHR(g_device, g_swapchain, nullptr);
             g_swapchain = VK_NULL_HANDLE;
             g_swapImages.clear();
@@ -2783,6 +3057,8 @@ bool MakeSwapchain()
     }
     if (g_swapchain)
     {
+        vkDeviceWaitIdle(g_device);
+        d3post::SwapchainChanged();
         vkDestroySwapchainKHR(g_device, g_swapchain, nullptr);
     }
     g_swapchain = made;
@@ -3452,6 +3728,12 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             MakeSwapchain();        // after a failed one (#15); does nothing until it may try again
         }
+        MsaaSetting();
+        if (source)
+        {
+            g_sceneWidth = source->width;
+            g_sceneHeight = source->height;
+        }
         if (source && g_swapchain)
         {
             g_presentWidth = source->width;
@@ -3481,24 +3763,36 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             int fx, fy, fw, fh;
             d3_fit_picture(source->width, source->height, static_cast<int>(g_swapExtent.width), static_cast<int>(g_swapExtent.height),
                            &fx, &fy, &fw, &fh);
+            // FSR 1 and RCAS (src/gfx/vulkan/vk_post.cpp) when they are chosen and apply;
+            // otherwise a plain stretch.
+            const PostSettings & post = CurrentPostSettings();
+            const d3post::Source shown = {source->image, source->attachView ? source->attachView : source->view, source->format,
+                                          source->width, source->height};
+            const bool passes = g_post && d3post::Present(cb, shown, target, g_swapFormat, fx, fy, fw, fh, post.fsr, post.sharpen);
             // The size the game draws at, and what the window shows it at (#9), whenever
             // either changes.
-            static int s_logged[4];
-            const int now[4] = {static_cast<int>(source->width), static_cast<int>(source->height), fw, fh};
+            static int s_logged[6];
+            const bool fsr = passes && post.fsr && (fw > source->width || fh > source->height);
+            const int now[6] = {static_cast<int>(source->width), static_cast<int>(source->height), fw, fh, fsr ? 1 : 0,
+                                passes && post.sharpen > 0 ? 1 : 0};
             if (memcmp(now, s_logged, sizeof now) != 0)
             {
                 memcpy(s_logged, now, sizeof now);
-                fprintf(stderr, "render: drawing at %dx%d, shown at %dx%d in a %ux%u swap chain (%s)\n", now[0], now[1], fw, fh,
-                        g_swapExtent.width, g_swapExtent.height, fw == now[0] && fh == now[1] ? "not scaled" : "scaled");
+                fprintf(stderr, "render: drawing at %dx%d, shown at %dx%d in a %ux%u swap chain (%s%s)\n", now[0], now[1], fw, fh,
+                        g_swapExtent.width, g_swapExtent.height,
+                        fsr ? "FSR 1" : fw == now[0] && fh == now[1] ? "not scaled" : "scaled", now[5] ? ", sharpened" : "");
             }
-            VkImageBlit blit = {};
-            blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            blit.srcOffsets[1] = {source->width, source->height, 1};
-            blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            blit.dstOffsets[0] = {fx, fy, 0};
-            blit.dstOffsets[1] = {fx + fw, fy + fh, 1};
-            vkCmdBlitImage(cb, source->image, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                           VK_FILTER_LINEAR);
+            if (!passes)
+            {
+                VkImageBlit blit = {};
+                blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                blit.srcOffsets[1] = {source->width, source->height, 1};
+                blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                blit.dstOffsets[0] = {fx, fy, 0};
+                blit.dstOffsets[1] = {fx + fw, fy + fh, 1};
+                vkCmdBlitImage(cb, source->image, VK_IMAGE_LAYOUT_GENERAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                               VK_FILTER_LINEAR);
+            }
             if (FpsShown())
             {
                 FpsDraw(cb, target, fx, fy, FpsUpdate(s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu));
@@ -3797,6 +4091,11 @@ bool Start()
     }
     MakeSwapchain();
     MakeBlanks();
+    g_post = d3post::Start(vkGetInstanceProcAddr, g_instance, g_gpu, g_device);
+    if (!g_post)
+    {
+        fprintf(stderr, "vulkan: FSR, sharpening and the picture filters are not available\n");
+    }
     fprintf(stderr, "vulkan: %s (Vulkan %u.%u), vsync %s, shader cache %s\n", g_gpuProps.deviceName,
             VK_API_VERSION_MAJOR(g_gpuProps.apiVersion), VK_API_VERSION_MINOR(g_gpuProps.apiVersion), d3_vsync() ? "on" : "off",
             CacheFolder().c_str());
@@ -3899,15 +4198,50 @@ extern "C" int d3_nvn_metal_start(void)
     return Start() ? 1 : 0;
 }
 
-// Screenshots, frame counting and picture filters (src/mods/dev.cpp, filters.cpp, mouse.cpp):
-// not done on Vulkan yet, apart from the counts.
+// Screenshots and frame counting (src/mods/dev.cpp, mouse.cpp): not done on Vulkan yet, apart
+// from the counts.
 extern "C" void d3_capture_next(const char *) {}
 extern "C" unsigned d3_captures_done(void) { return 0; }
 extern "C" unsigned d3_frames_presented(void) { return g_framesPresented; }
 extern "C" int d3_image_stitch(const char *, const char * const *, int, int, int, int, float) { return 0; }
-extern "C" void d3_scene_filters(const void *) {}
-extern "C" void d3_set_upscale(int) {}
-extern "C" int d3_renderer_filters(void) { return 0; }  // no filter pass: the Options menu hides the looks
+
+// The picture filters (src/mods/filters.cpp, which calls this once the 3D picture is in the
+// game's window texture and before the HUD is drawn): drawn by vk_post.cpp over the current
+// colour target, with the last depth target the game drew with (the scene's; the HUD pass
+// clears it only later).
+extern "C" void d3_scene_filters(const void * filters)
+{
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    Image * color = ImageOf(g_color);
+    if (!g_post || !filters || !color || !color->attachView || color->isDepth)
+    {
+        return;
+    }
+    FlushClears();
+    Image * depth = ImageOf(g_depth) && ImageOf(g_depth)->isDepth ? ImageOf(g_depth) : g_lastDepth;
+    static bool s_logged;
+    if (!s_logged)
+    {
+        s_logged = true;
+        fprintf(stderr, "filters: picture %dx%d format %d, depth %dx%d format %d\n", color->width, color->height,
+                static_cast<int>(color->format), depth ? depth->width : 0, depth ? depth->height : 0,
+                depth ? static_cast<int>(depth->format) : 0);
+    }
+    static const char * debug = getenv("D3_FILTER_DEBUG");
+    const int debugMode = debug && strcmp(debug, "ao") == 0 ? 1 : debug && strcmp(debug, "depth") == 0 ? 2 : 0;
+    const d3post::Source picture = {color->image, color->attachView, color->format, color->width, color->height};
+    const d3post::Source scene = {depth ? depth->image : VK_NULL_HANDLE, depth ? depth->view : VK_NULL_HANDLE,
+                                  depth ? depth->format : VK_FORMAT_UNDEFINED, depth ? depth->width : 0, depth ? depth->height : 0};
+    if (d3post::SceneFilters(FrameCmd(), picture, color->attachView, depth ? &scene : nullptr,
+                             *static_cast<const d3post::Filters *>(filters), static_cast<float>(NowSeconds()), debugMode))
+    {
+        color->msaaFresh = false;       // the game's picture changed under any multisampled one
+    }
+}
+extern "C" void d3_set_upscale(int) {}      // MetalFX's setting; FSR 1 has its own (fsr)
+// What the Options menu offers with this renderer (src/mods/mod_rows.h): the picture filters
+// (1) and the Vulkan passes, FSR 1, RCAS and MSAA (4); not MetalFX or the Metal sharpen (2).
+extern "C" int d3_renderer_filters(void) { return g_post ? 1 | 4 : 0; }
 extern "C" void d3_loading_frame(double seconds) { LoadingFrame(seconds); }
 extern "C" void d3_present_size(int * width, int * height)
 {
