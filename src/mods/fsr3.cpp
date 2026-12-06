@@ -47,10 +47,11 @@ struct D3Fsr3Frame
     float reproject[16];        // column-major: this frame's unjittered clip position to the last frame's
     float nearPlane, farPlane, fovY, deltaMs;
     int reset;
-    int hero;                   // the hero's part of the picture below is set
-    float heroRect[4];          // where the hero may be: left, top, right, bottom in 0 to 1 of the 3D picture
+    int hero;                   // the hero's part below is set
+    float heroLocal[16];        // column-major: this frame's unjittered clip position to the hero's cylinder
+                                // (x, y within 1 inside it, z 0 at the feet and 1 at the top)
+    float heroFloor;            // the z above which a pixel inside counts as the hero, not the ground
     float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
-    float heroNear, heroFar;    // the hero's distances from the camera (along its view)
 };
 extern "C" __attribute__((weak)) int d3_fsr3_upscale(const D3Fsr3Frame * ptFrame);
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
@@ -188,7 +189,7 @@ bool sProject(const double m[16], const double wp[3], double & u, double & v, do
 // Where the hero is on screen this frame and how far they moved since the last (into t). The
 // camera follows the hero, so the camera's motion is wrong for them: FSR 3 would smear the
 // ground's motion over them.
-void sHero(const double dViewProj[16], bool bReset, D3Fsr3Frame & t)
+void sHero(const double dViewProj[16], const double dInverse[16], bool bReset, D3Fsr3Frame & t)
 {
     const RActor * ptRActor = RActorTryToGet(LocalPlayerRActorGet());
     if (!ptRActor)
@@ -196,44 +197,35 @@ void sHero(const double dViewProj[16], bool bReset, D3Fsr3Frame & t)
         sgbHavePreviousHero = false;
         return;
     }
-    const Vector3D & wp = RActorGetClientTransform(ptRActor).wp;
+    const Vector3D & wp = RActorGetClientTransform(ptRActor).wp;   // at their feet
     const AxialCylinder & cyl = ptRActor->tLocation.tWorldLocation.wcylBounds;
-    // Room for weapons, capes and a stride beyond the body's own cylinder.
-    const double dRadius = (cyl.wdRadius > 0.1f ? cyl.wdRadius : 2.0f) * 1.5 + 1.5;
-    const double dHeight = (cyl.wdHeight > 0.1f ? cyl.wdHeight : 6.0f) * 1.25 + 1.0;
+    // A little room for weapons and capes beyond the body's own cylinder; the ground and what
+    // stands beside them must stay out, as it would move with them.
+    const double dRadius = (cyl.wdRadius > 0.1f ? cyl.wdRadius : 2.0f) * 1.15 + 0.4;
+    const double dHeight = (cyl.wdHeight > 0.1f ? cyl.wdHeight : 6.0f) * 1.15 + 0.5;
     const double dHero[3] = {wp.x, wp.y, wp.z};
-    double dLeft = 1e9, dTop = 1e9, dRight = -1e9, dBottom = -1e9, dNear = 1e9, dFar = -1e9;
-    for (int i = 0; i < 8; i++)
-    {
-        const double dCorner[3] = {dHero[0] + (i & 1 ? dRadius : -dRadius), dHero[1] + (i & 2 ? dRadius : -dRadius),
-                                   dHero[2] + (i & 4 ? dHeight : -0.5)};
-        double u, v, w;
-        if (!sProject(dViewProj, dCorner, u, v, w))
-        {
-            sgbHavePreviousHero = false;
-            return;
-        }
-        dLeft = fmin(dLeft, u);
-        dRight = fmax(dRight, u);
-        dTop = fmin(dTop, v);
-        dBottom = fmax(dBottom, v);
-        dNear = fmin(dNear, w);
-        dFar = fmax(dFar, w);
-    }
+    // Row vectors: the hero's space = (world - feet) scaled so the cylinder is radius 1, height 1.
+    const double dToHero[16] = {1.0 / dRadius, 0, 0, 0, 0, 1.0 / dRadius, 0, 0, 0, 0, 1.0 / dHeight, 0,
+                                -dHero[0] / dRadius, -dHero[1] / dRadius, -dHero[2] / dHeight, 1};
+    double dLocal[16];
+    sMultiply(dInverse, dToHero, dLocal);
     double u, v, w, uPrev, vPrev, wPrev;
-    const bool bMoved = !bReset && sgbHavePreviousHero && sProject(dViewProj, dHero, u, v, w) &&
-                        sProject(sgdPrevViewProj, sgdPrevHero, uPrev, vPrev, wPrev);
+    if (!sProject(dViewProj, dHero, u, v, w))
+    {
+        sgbHavePreviousHero = false;
+        return;
+    }
+    const bool bMoved = !bReset && sgbHavePreviousHero && sProject(sgdPrevViewProj, sgdPrevHero, uPrev, vPrev, wPrev);
     memcpy(sgdPrevHero, dHero, sizeof dHero);
     sgbHavePreviousHero = true;
     t.hero = 1;
-    t.heroRect[0] = static_cast<float>(dLeft);
-    t.heroRect[1] = static_cast<float>(dTop);
-    t.heroRect[2] = static_cast<float>(dRight);
-    t.heroRect[3] = static_cast<float>(dBottom);
+    for (int i = 0; i < 16; i++)
+    {
+        t.heroLocal[i] = static_cast<float>(dLocal[i]);
+    }
+    t.heroFloor = static_cast<float>(0.3 / dHeight);  // the ground under their feet, give or take a slope
     t.heroMotion[0] = bMoved ? static_cast<float>(uPrev - u) : 0.0f;
     t.heroMotion[1] = bMoved ? static_cast<float>(vPrev - v) : 0.0f;
-    t.heroNear = static_cast<float>(dNear);
-    t.heroFar = static_cast<float>(dFar);
 }
 
 // The scale chosen, or 0 for off (or not drawn by this renderer).
@@ -357,7 +349,7 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
     double dReproject[16];
     sMultiply(dInverse, bReset ? dViewProj : sgdPrevViewProj, dReproject);
     D3Fsr3Frame t = {};
-    sHero(dViewProj, bReset, t);
+    sHero(dViewProj, dInverse, bReset, t);
     memcpy(sgdPrevViewProj, dViewProj, sizeof dViewProj);
     memcpy(sgdPrevEye, dEye, sizeof dEye);
     sgnPrevWidth = sgnRenderWidth;

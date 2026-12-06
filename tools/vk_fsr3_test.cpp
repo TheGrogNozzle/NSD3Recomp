@@ -386,12 +386,20 @@ int main(int argc, char ** argv)
         f.deltaMs = 16.6f;
         f.reset = frame == 0;
         // The hero stays in the middle of the screen, as the game's camera follows them (set
-        // D3_TEST_NO_HERO to see the pass without it).
+        // D3_TEST_NO_HERO to see the pass without it). Their "cylinder" here: x within 1.6 of
+        // the camera's, from 29 to 31 away, up from -2.9 to 1.1 (the game's has z up; here y is).
         f.hero = !getenv("D3_TEST_NO_HERO");
-        const float heroRect[4] = {0.44f, 0.43f, 0.56f, 0.67f};
-        memcpy(f.heroRect, heroRect, sizeof heroRect);
-        f.heroNear = kHero - 2.0f;
-        f.heroFar = kHero + 2.0f;
+        {
+            const double toHero[16] = {1 / 1.6, 0, 0, 0, 0, 0, 1 / 4.0, 0, 0, 1, 0, 0, -now.x / 1.6, kHero, 2.9 / 4.0, 1};
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++)
+                {
+                    double s = 0;
+                    for (int k = 0; k < 4; k++) s += inv[i * 4 + k] * toHero[k * 4 + j];
+                    f.heroLocal[i * 4 + j] = (float)s;
+                }
+        }
+        f.heroFloor = 0.0f;
         BeginCb();
         VkBufferImageCopy c = {};
         c.bufferRowLength = ow;

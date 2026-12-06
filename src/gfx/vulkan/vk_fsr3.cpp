@@ -313,6 +313,9 @@ struct Bound
 };
 typedef std::map<std::string, Bound> Bindings;
 
+// inputs.comp's constants (every desktop GPU takes 256 bytes; Vulkan promises only 128).
+const uint32_t kPushSize = 192;
+
 // Two floats as half floats in one word, as GLSL's unpackHalf2x16 reads them (a first, in the low half).
 uint32_t PackHalves(float a, float b)
 {
@@ -488,6 +491,11 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     vkGetPhysicalDeviceMemoryProperties(gpu, &g_memory);
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(gpu, &props);
+    if (props.limits.maxPushConstantsSize < kPushSize)
+    {
+        fprintf(stderr, "fsr3: the GPU takes %u bytes of push constants, not %u\n", props.limits.maxPushConstantsSize, kPushSize);
+        return false;
+    }
     g_uniformAlign = props.limits.minUniformBufferOffsetAlignment > 0 ? props.limits.minUniformBufferOffsetAlignment : 256;
     for (VkFormat f : kStorageFormats)
     {
@@ -558,7 +566,7 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
         {
             return false;
         }
-        VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 128};
+        VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, kPushSize};
         VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &p.setLayout;
@@ -884,10 +892,12 @@ bool Upscale(VkCommandBuffer cb, const Frame & f)
     struct
     {
         float reproject[16];
+        float hero[16];
         float a[4], b[4];
         int32_t c[4];
         float e[4];
     } push;
+    memcpy(push.hero, f.heroLocal, sizeof push.hero);
     memcpy(push.reproject, f.reproject, sizeof push.reproject);
     push.a[0] = 2.0f * f.jitter[0] / static_cast<float>(rw);
     push.a[1] = -2.0f * f.jitter[1] / static_cast<float>(rh);
@@ -899,13 +909,11 @@ bool Upscale(VkCommandBuffer cb, const Frame & f)
     push.b[3] = f.hero ? f.heroMotion[1] : 0.0f;
     push.c[0] = (reset ? 0 : 1) | (f.hero ? 2 : 0);
     push.c[1] = g_debug;
-    push.c[2] = static_cast<int32_t>(PackHalves(f.heroNear, f.heroFar));
-    push.c[3] = static_cast<int32_t>(PackHalves(g_threshold, g_reactiveMost));
-    for (int i = 0; i < 4; i++)
-    {
-        push.e[i] = f.hero ? f.heroRect[i] : 0.0f;
-    }
-    static_assert(sizeof push <= 128, "push constants");
+    push.c[2] = static_cast<int32_t>(PackHalves(g_threshold, g_reactiveMost));
+    push.c[3] = 0;
+    push.e[0] = f.heroFloor;
+    push.e[1] = push.e[2] = push.e[3] = 0.0f;
+    static_assert(sizeof push <= kPushSize, "push constants");
 
     const uint32_t sx = (static_cast<uint32_t>(rw) + 7) / 8, sy = (static_cast<uint32_t>(rh) + 7) / 8;
     const uint32_t dx = (static_cast<uint32_t>(ow) + 7) / 8, dy = (static_cast<uint32_t>(oh) + 7) / 8;

@@ -33,13 +33,15 @@ struct Frame
     float fovY;                 // radians
     float deltaMs;              // since the last frame
     bool reset;                 // nothing from earlier frames applies (a new place, a cut, a size change)
-    // The hero, whom the camera follows, moves on their own: pixels inside heroRect (0 to 1 of the
-    // 3D picture, left, top, right, bottom) at a distance from the camera between heroNear and
-    // heroFar move by heroMotion (last frame's place minus this one's, 0 to 1 units).
+    // The hero, whom the camera follows, moves on their own. heroLocal (column-major) takes this
+    // frame's unjittered clip position to the hero's own space: x and y within 1 of 0 inside their
+    // cylinder, z 0 at their feet and 1 at their top. Pixels inside it, above heroFloor (so the
+    // ground under them is left out), move by heroMotion (last frame's place minus this one's,
+    // 0 to 1 units).
     bool hero;
-    float heroRect[4];
+    float heroLocal[16];
+    float heroFloor;
     float heroMotion[2];
-    float heroNear, heroFar;
 };
 
 // Loads the functions and makes the passes. False (and every call after does nothing) when

@@ -4272,10 +4272,11 @@ struct D3Fsr3Frame
     float reproject[16];
     float nearPlane, farPlane, fovY, deltaMs;
     int reset;
-    int hero;                   // the hero's part of the picture below is set
-    float heroRect[4];          // where the hero may be: left, top, right, bottom in 0 to 1 of the 3D picture
+    int hero;                   // the hero's part below is set
+    float heroLocal[16];        // column-major: this frame's unjittered clip position to the hero's cylinder
+                                // (x, y within 1 inside it, z 0 at the feet and 1 at the top)
+    float heroFloor;            // the z above which a pixel inside counts as the hero, not the ground
     float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
-    float heroNear, heroFar;    // the hero's distances from the camera (along its view)
 };
 extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
 {
@@ -4314,10 +4315,9 @@ extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
     f.deltaMs = frame->deltaMs;
     f.reset = frame->reset != 0;
     f.hero = frame->hero != 0;
-    memcpy(f.heroRect, frame->heroRect, sizeof f.heroRect);
+    memcpy(f.heroLocal, frame->heroLocal, sizeof f.heroLocal);
+    f.heroFloor = frame->heroFloor;
     memcpy(f.heroMotion, frame->heroMotion, sizeof f.heroMotion);
-    f.heroNear = frame->heroNear;
-    f.heroFar = frame->heroFar;
     static int s_logged[4];
     const int now[4] = {f.renderWidth, f.renderHeight, f.targetWidth, f.targetHeight};
     if (memcmp(now, s_logged, sizeof now) != 0)
