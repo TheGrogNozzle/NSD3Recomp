@@ -5032,6 +5032,7 @@ bool Start()
 
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     cpi.queueFamilyIndex = g_queueFamily;
+    cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;   // command buffers are begun again without a pool reset
     vkCreateCommandPool(g_device, &cpi, nullptr, &g_pool);
     g_frameCmd = NewCommandBuffer();
     g_uploadCmd = NewCommandBuffer();
