@@ -6,7 +6,61 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.21
+## Latest release: v0.4.22
+
+Released on 2026-12-07. New since v0.4.21:
+
+- **NEW, BETA: your own hideout, and a builder to change it**
+  ([#108](https://github.com/loremipsum1077/NSD3Recomp/pull/108),
+  [#114](https://github.com/loremipsum1077/NSD3Recomp/pull/114), for
+  [#67](https://github.com/loremipsum1077/NSD3Recomp/issues/67)). A home with the town's services:
+  stash, Kanai's Cube, waypoint, rifts, armory, artisans, merchants, Kadala, followers, and Tyrael
+  for bounty rewards. The builder lets you add, swap and remove dungeon tiles from your own copy of
+  the game, look at each one in place first, and put every station where you want it. Turn on
+  **Player hideout** in Options > Mods: World and events and choose **Restart now**; then find "The
+  Nephalem's Archive" on the waypoint map. **Hideout is home** makes town portals lead there. In
+  co-op only the host has a hideout. Not on Android, iPhone or iPad yet. The guide is
+  [HIDEOUT.md](HIDEOUT.md). **This is a beta and has only been tried on a few set-ups: please
+  [report any issues](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose) you find.**
+- **Much smaller PS4 installs**
+  ([#110](https://github.com/loremipsum1077/NSD3Recomp/pull/110),
+  [#112](https://github.com/loremipsum1077/NSD3Recomp/pull/112)). The game now plays the sound and
+  voices straight from your PS4 copy instead of converting them. That saves about 16 GB, and 10 GB
+  for each extra voice language. Every language your copy has works as **Audio Language** with no
+  extra setup, so the voice choices are gone from the setup window and RecompLauncher.
+  **Keep your PS4 copy where it is: the game needs it to play.** A game you already set up
+  shrinks the next time setup runs. That needs about 16 GB free for a few minutes; with less, setup
+  says how much to free, and the game plays meanwhile. Tested on Windows only: please report any
+  sound that is missing or wrong.
+- **Setup works on the Mac again**
+  ([#114](https://github.com/loremipsum1077/NSD3Recomp/pull/114)). In v0.4.20 and v0.4.21, building
+  the game on a Mac stopped with a link error.
+- **Fewer stutters the first time you see something**
+  ([#113](https://github.com/loremipsum1077/NSD3Recomp/pull/113)). On Windows and Linux, shaders are
+  now compiled while the game loads instead of when they are first drawn, and kept for the next
+  start. On our first-play test route stutters went from 39 to 13. **Tested on NVIDIA on Windows
+  only.** AMD, Intel and Linux are untested: if something looks wrong or the game crashes, please
+  report it with `d3.log`, and try starting with the environment variable `D3_VULKAN_GPL=0`.
+- **A menu over the game (F10)**
+  ([#111](https://github.com/loremipsum1077/NSD3Recomp/pull/111)). `F10`, or a controller's two
+  middle buttons together, opens a menu with every Mods setting, for the mouse, keyboard or
+  controller. You can add pages of your own with simple text files: see
+  [OVERLAY.md](OVERLAY.md). Windows, Linux and macOS; tested on Windows.
+- **Season themes stack**
+  ([#101](https://github.com/loremipsum1077/NSD3Recomp/pull/101), for
+  [#99](https://github.com/loremipsum1077/NSD3Recomp/issues/99)). Turn on as many season themes at
+  once as you like, each with its own row, in Options > Mods: World and events or the pause menu's
+  **Mods** > Season themes.
+- **More options in Mods: Gameplay**
+  ([#109](https://github.com/loremipsum1077/NSD3Recomp/pull/109), for
+  [#100](https://github.com/loremipsum1077/NSD3Recomp/issues/100)), all off until you choose them.
+  **Pick up everything** takes any item you walk over. **Bigger stash** opens the five console tabs
+  for free, or 13 tabs (910 slots). **Nephalem Glory always on** keeps the bonus without its globes.
+  **Unlock all cosmetics** gives every wing, pet, portrait frame and pennant, and **Unlock all
+  transmog** every appearance at the Mystic. What those two unlock, and the bigger stash, stay if
+  you turn the option off.
+
+## v0.4.21
 
 Released on 2026-12-06. New since v0.4.20:
 
@@ -408,7 +462,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.20 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.22 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
