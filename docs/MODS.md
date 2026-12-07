@@ -134,6 +134,11 @@ settings it last started with (kept as `<save>/mods-lastgood.txt`), or the build
 never started, and keeps the ones it tried as `<save>/mods-failed.txt`. The Mods pages' entries in
 Options say when this has happened. Closing the game normally doesn't count as a failed start.
 
+**The overlay menu.** On Windows, Linux and macOS, `F10` or a controller's two middle buttons
+pressed together (Back + Start) open a menu of our own over the game, with every setting of the
+Options Mods pages and pages you write yourself in a small text file. See
+[OVERLAY.md](OVERLAY.md).
+
 **The Mods menu.** In a game, **Mods** on the pause menu (Minus), above Quit, F8, or both
 sticks pressed in together (L3 + R3) opens the rest: **Cheats** (with the Cheat keys row
 on), **Quests**, **Season themes** (the one in use marked `[on]`) and **Music**, the

@@ -135,6 +135,33 @@ def add_zstd(toolchain, cache, notices):
                     "into the game)"))
 
 
+def add_imgui(toolchain, cache, notices):
+    """toolchain/imgui: Dear ImGui's source for the overlay menu (src/host/overlay.cpp), the files
+    and hashes cmake/Overlay.cmake lists, so a release builds it without a download."""
+    import re
+    text = (pathlib.Path(__file__).resolve().parents[2] / "cmake" / "Overlay.cmake").read_text()
+    version = re.search(r'set\(D3_IMGUI_VERSION "([^"]+)"\)', text).group(1)
+    files = re.findall(r'"([\w./]+) ([0-9a-f]{64})"', text)
+    say(f"Dear ImGui {version}: {len(files)} files")
+    for name, sha in files:
+        url = f"https://raw.githubusercontent.com/ocornut/imgui/{version}/{name}"
+        # Cached under a name of its own: several projects' files are called LICENSE.txt.
+        path = cache / "imgui" / version / name
+        if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            say(f"Downloading {url}")
+            with urllib.request.urlopen(url, timeout=120) as response:
+                path.write_bytes(response.read())
+        got = hashlib.sha256(path.read_bytes()).hexdigest()
+        if got != sha:
+            raise SystemExit(f"{url}: SHA-256 {got}, expected {sha}")
+        dest = toolchain / "imgui" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dest)
+    notices.append(("imgui", version, "", "MIT", f"https://github.com/ocornut/imgui/tree/{version} (source; built into the "
+                    "game for the overlay menu)"))
+
+
 def unzip(archive, target, strip=True):
     """Unpacks a zip into target, without its one top folder when `strip`."""
     with zipfile.ZipFile(archive) as z:
@@ -307,6 +334,7 @@ def main():
     shutil.copy2(vk / "LICENSE.md", toolchain / "vulkan-headers" / "LICENSE.md")
     notices.append(("vulkan-headers", tag, commit, "Apache-2.0 OR MIT", f"{repo}/tree/{tag}"))
     add_zstd(toolchain, cache, notices)
+    add_imgui(toolchain, cache, notices)
 
     # The build's environment: the toolchain first on PATH, as tools/release.py sets it.
     env = dict(os.environ)

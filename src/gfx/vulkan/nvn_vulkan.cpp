@@ -32,6 +32,12 @@
 #endif
 #include <filesystem>
 #include <vulkan/vulkan.h>
+#ifdef D3_OVERLAY
+#define IMGUI_IMPL_VULKAN_NO_PROTOTYPES
+#include "imgui.h"
+#include "imgui_impl_vulkan.h"
+#include "host/overlay.h"
+#endif
 #include <SDL.h>
 #include <SDL_vulkan.h>
 
@@ -3602,6 +3608,149 @@ void TouchDraw(VkCommandBuffer cb, VkImage target)
     SwapBarrier(cb, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 }
 
+// ---- the overlay menu (src/host/overlay.cpp) ----
+
+#ifdef D3_OVERLAY
+// Dear ImGui's Vulkan backend, drawing into the window's image with dynamic rendering, as
+// the on-screen controls do. It is set up the first time the menu opens, and again when a new
+// swap chain changes the image format.
+struct OverlayRenderer
+{
+    bool ready, failed;
+    VkFormat format;
+    std::vector<std::pair<VkImage, VkImageView>> views;
+};
+OverlayRenderer g_overlay;
+
+PFN_vkVoidFunction OverlayFunction(const char * name, void *)
+{
+    PFN_vkVoidFunction f = g_device ? vkGetDeviceProcAddr(g_device, name) : nullptr;
+    return f ? f : vkGetInstanceProcAddr(g_instance, name);
+}
+
+bool OverlayStart()
+{
+    OverlayRenderer & o = g_overlay;
+    if (o.ready && o.format == g_swapFormat)
+    {
+        return true;
+    }
+    if (o.failed)
+    {
+        return false;
+    }
+    d3_overlay_context();
+    static bool s_loaded;
+    if (!s_loaded && !(s_loaded = ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_3, OverlayFunction)))
+    {
+        o.failed = true;
+        fprintf(stderr, "vulkan: the overlay menu cannot be drawn (Vulkan functions missing)\n");
+        return false;
+    }
+    if (o.ready)
+    {
+        vkDeviceWaitIdle(g_device);
+        ImGui_ImplVulkan_Shutdown();
+        o.ready = false;
+    }
+    o.format = g_swapFormat;
+    ImGui_ImplVulkan_InitInfo info = {};
+    info.ApiVersion = VK_API_VERSION_1_3;
+    info.Instance = g_instance;
+    info.PhysicalDevice = g_gpu;
+    info.Device = g_device;
+    info.QueueFamily = g_queueFamily;
+    info.Queue = g_queue;
+    info.DescriptorPoolSize = 32;
+    info.MinImageCount = 2;
+    info.ImageCount = std::max<uint32_t>(2, static_cast<uint32_t>(g_swapImages.size()));
+    info.UseDynamicRendering = true;
+    info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
+    info.PipelineInfoMain.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    info.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+    info.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &o.format;
+    if (!ImGui_ImplVulkan_Init(&info))
+    {
+        o.failed = true;
+        fprintf(stderr, "vulkan: the overlay menu cannot be drawn (ImGui's Vulkan backend did not start)\n");
+        return false;
+    }
+    o.ready = true;
+    fprintf(stderr, "vulkan: overlay menu ready (Dear ImGui %s)\n", IMGUI_VERSION);
+    return true;
+}
+
+// Draws the menu over the window's image, which is in TRANSFER_DST_OPTIMAL and stays so.
+void OverlayDraw(VkCommandBuffer cb, VkImage target)
+{
+    if (d3_overlay_is_open() && !OverlayStart())
+    {
+        d3_overlay_toggle();  // it cannot be drawn, so it must not hold the input either
+    }
+    if (!d3_overlay_is_open())
+    {
+        d3_overlay_frame(0, 0);  // lets go of held keys while closed
+        return;
+    }
+    ImGui_ImplVulkan_NewFrame();
+    if (!d3_overlay_frame(static_cast<int>(g_swapExtent.width), static_cast<int>(g_swapExtent.height)))
+    {
+        return;
+    }
+    OverlayRenderer & o = g_overlay;
+    VkImageView view = VK_NULL_HANDLE;
+    for (const auto & v : o.views)
+    {
+        if (v.first == target)
+        {
+            view = v.second;
+        }
+    }
+    if (!view)
+    {
+        for (size_t i = 0; i < o.views.size();)
+        {
+            if (std::find(g_swapImages.begin(), g_swapImages.end(), o.views[i].first) == g_swapImages.end())
+            {
+                vkDestroyImageView(g_device, o.views[i].second, nullptr);
+                o.views.erase(o.views.begin() + static_cast<long>(i));
+            }
+            else
+            {
+                i++;
+            }
+        }
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = target;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = g_swapFormat;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        if (vkCreateImageView(g_device, &vi, nullptr, &view) != VK_SUCCESS)
+        {
+            return;
+        }
+        o.views.push_back({target, view});
+    }
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    ca.imageView = view;
+    ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    ca.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, g_swapExtent};
+    ri.layerCount = 1;
+    ri.colorAttachmentCount = 1;
+    ri.pColorAttachments = &ca;
+    vkCmdBeginRendering(cb, &ri);
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
+    vkCmdEndRendering(cb);
+    SwapBarrier(cb, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+}
+#else
+void OverlayDraw(VkCommandBuffer, VkImage) {}
+#endif
+
 // ---- the loading screen ----
 
 // Until the game shows its first frame (some seconds; longer on a first start), the window
@@ -3804,6 +3953,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
                 FpsDraw(cb, target, fx, fy, FpsUpdate(s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu));
             }
             TouchDraw(cb, target);   // the on-screen controls, over everything (src/host/touch.cpp)
+            OverlayDraw(cb, target);  // the overlay menu, when open (src/host/overlay.cpp)
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             vkEndCommandBuffer(cb);
             g_frameOpen = false;

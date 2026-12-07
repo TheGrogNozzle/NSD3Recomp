@@ -25,6 +25,11 @@
 #include "host/startup.h"
 #include "host/frame_log.h"
 #include "host/window.h"
+#ifdef D3_OVERLAY
+#include "host/overlay.h"
+#include "imgui.h"
+#include "imgui_impl_metal.h"
+#endif
 
 #include <unordered_map>
 #include <vector>
@@ -3101,6 +3106,39 @@ void DrawTouch(id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger he
     [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 }
 
+// The overlay menu (src/host/overlay.cpp), with Dear ImGui's Metal backend, set up the first
+// time the menu opens; drawn last, over the whole drawable.
+void DrawOverlay(MTLRenderPassDescriptor * d, id<MTLRenderCommandEncoder> pass, NSUInteger width, NSUInteger height)
+{
+#ifdef D3_OVERLAY
+    static bool s_ready, s_failed;
+    if (d3_overlay_is_open() && !s_ready && !s_failed)
+    {
+        d3_overlay_context();
+        s_ready = ImGui_ImplMetal_Init(g_device);
+        s_failed = !s_ready;
+        fprintf(stderr, s_ready ? "metal: overlay menu ready (Dear ImGui %s)\n" : "metal: the overlay menu cannot be drawn (ImGui %s)\n",
+                IMGUI_VERSION);
+    }
+    if (d3_overlay_is_open() && !s_ready)
+    {
+        d3_overlay_toggle();  // it cannot be drawn, so it must not hold the input either
+    }
+    if (!d3_overlay_is_open())
+    {
+        d3_overlay_frame(0, 0);  // lets go of held keys while closed
+        return;
+    }
+    ImGui_ImplMetal_NewFrame(d);
+    if (d3_overlay_frame(static_cast<int>(width), static_cast<int>(height)))
+    {
+        ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), Commands(), pass);
+    }
+#else
+    (void)d, (void)pass, (void)width, (void)height;
+#endif
+}
+
 // The fps setting (D3_MOD_FPS; D3_FPS=1 or 0 when starting the game overrides it): frames per second,
 // the time per frame, and how much of it the game's own work (CPU) and the GPU took,
 // averaged over half a second. Also printed every ten seconds.
@@ -3457,6 +3495,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             [pass setFragmentBytes:&overlay length:sizeof overlay atIndex:0];
             [pass drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
             DrawTouch(pass, drawable.texture.width, drawable.texture.height);
+            DrawOverlay(d, pass, drawable.texture.width, drawable.texture.height);
             [pass endEncoding];
             [Commands() presentDrawable:drawable];
             d3_startup_frame();
