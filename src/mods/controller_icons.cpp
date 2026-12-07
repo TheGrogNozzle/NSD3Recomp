@@ -470,10 +470,10 @@ size_t Align(size_t v, size_t a)
 struct Layout
 {
     size_t rowBytes, rows, blockHeight, tilesAcross;
-    // DXT5: a 4 x 4 block is 16 bytes; uncompressed: a pixel is 4.
-    Layout(int width, int height, bool dxt)
+    // DXT5: a 4 x 4 block is 16 bytes; uncompressed: a pixel is 4, or `pixel` bytes.
+    Layout(int width, int height, bool dxt, int pixel = 4)
     {
-        rowBytes = dxt ? Align(width, 4) / 4 * 16 : width * 4;
+        rowBytes = dxt ? Align(width, 4) / 4 * 16 : width * pixel;
         rows = dxt ? Align(height, 4) / 4 : height;
         blockHeight = 16;
         while (blockHeight > 1 && Align(rows, 8) <= 8 * blockHeight / 2)
@@ -943,7 +943,7 @@ SNO WorldPromptTexture()
 
 void DrawWorldPrompt(Canvas & c, int scheme)
 {
-    const float cx = c.w / 2.0f, cy = c.h / 2.0f, r = std::min(c.w, c.h) * 0.40f;
+    const float cx = c.w / 2.0f, cy = c.h / 2.0f, r = std::min(c.w, c.h) * 0.48f;
     DrawPanel(c, cx - r, cy - r, cx + r, cy + r, r, r, Rgb(104, 104, 108), Rgb(40, 40, 44));
     const float size = r * 1.1f;
     if (scheme == SCHEME_XBOX)
@@ -954,6 +954,41 @@ void DrawWorldPrompt(Canvas & c, int scheme)
     {
         DrawGlyph(c, Text("A", cx, cy, size), size * 0.17f, Rgb(240, 240, 240));
     }
+}
+
+// The picture is 16-bit (ARGB1555: one bit of alpha at the top, then blue, green and red, red
+// lowest). Each of its levels is painted, as the prompt is drawn smaller than the picture.
+void PaintWorldPrompt1555(const TextureDefinition * pdef, uint8_t * pTexels, uint32 dwSize, int scheme)
+{
+    size_t at = 0;
+    int levels = 0;
+    for (int w = (int)pdef->dwWidth, h = (int)pdef->dwHeight; levels <= (int)pdef->dwMipMapLevelMax;
+         w = std::max(w / 2, 1), h = std::max(h / 2, 1))
+    {
+        const Layout layout(w, h, false, 2);
+        if (at + layout.Size() > dwSize)
+        {
+            break;
+        }
+        Canvas c(w, h);
+        DrawWorldPrompt(c, scheme);
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                const float * q = &c.px[(y * w + x) * 4];
+                auto five = [&](int k) { return (int)lroundf(std::max(0.0f, std::min(1.0f, q[3] > 0 ? q[k] / q[3] : 0)) * 31); };
+                const uint16_t v = (uint16_t)((q[3] >= 0.5f ? 0x8000 : 0) | five(2) << 10 | five(1) << 5 | five(0));
+                const size_t xb = (size_t)x * 2;
+                memcpy(pTexels + at + layout.At(xb - xb % 16, y) + xb % 16, &v, 2);
+            }
+        }
+        at += layout.Size();
+        levels++;
+    }
+    fprintf(stderr, "controller icons: the prompt over people and things shows %s A (%dx%d, 16-bit, %d of %d levels)\n",
+            scheme == SCHEME_XBOX ? "Xbox" : "the Switch's", (int)pdef->dwWidth, (int)pdef->dwHeight, levels,
+            (int)pdef->dwMipMapLevelMax + 1);
 }
 
 // Repaints the world prompt's picture as it loads; returns true when pdef was that picture.
@@ -970,6 +1005,11 @@ bool PaintWorldPrompt(const TextureDefinition * pdef, void * pTexels, uint32 dwS
     }
     const bool dxt = pdef->eTexFormat == TEXTUREFORMAT_DXT5;
     const int width = (int)pdef->dwWidth, height = (int)pdef->dwHeight;
+    if (pdef->eTexFormat == TEXTUREFORMAT_ARGB1555 && width > 0 && height > 0 && width <= 512 && height <= 512)
+    {
+        PaintWorldPrompt1555(pdef, (uint8_t *)pTexels, dwSize, scheme);
+        return true;
+    }
     if ((!dxt && pdef->eTexFormat != TEXTUREFORMAT_ARGB8888) || width <= 0 || height <= 0 || width > 512 || height > 512)
     {
         fprintf(stderr, "controller icons: the world prompt's picture is format %d, %dx%d; left as it is\n", (int)pdef->eTexFormat,
