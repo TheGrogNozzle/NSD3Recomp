@@ -48,9 +48,11 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -96,7 +98,8 @@
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable)              \
     X(vkCmdSetDepthCompareOp) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) X(vkCmdSetStencilCompareMask)    \
     X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdPushConstants) \
-    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults)
+    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults) \
+    X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyShaderModule)
 
 #define D3_VK_DECLARE(name) static PFN_##name name;
 D3_VK_GLOBAL(D3_VK_DECLARE)
@@ -1715,11 +1718,15 @@ VkResult MakeShaderModule(const VkShaderModuleCreateInfo * ci, VkShaderModule * 
     return r;
 }
 
+// The pipelines' cache (pipeline_cache.cpp's part, below): what the driver compiled, kept
+// between runs. Null when the driver gives none.
+VkPipelineCache g_pipelineCache = VK_NULL_HANDLE;
+
 VkResult MakePipeline(const VkGraphicsPipelineCreateInfo * gp, VkPipeline * out)
 {
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
-    VkResult r = vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1, gp, nullptr, out);
+    VkResult r = vkCreateGraphicsPipelines(g_device, g_pipelineCache, 1, gp, nullptr, out);
     d3_startup_add(D3_STARTUP_PIPELINES, SecondsSince(began), 0);
     return r;
 }
@@ -1914,7 +1921,8 @@ void ParsePs4(const std::vector<char> & vk, Shader * s)
     }
 }
 
-Shader * Ps4ShaderFor(uint64_t hash, int stage)
+// Where the PS4 shaders' translations are (D3_PS4_SHADERS), or empty.
+const std::string & Ps4Folder()
 {
     static std::string folder;
     static bool looked;
@@ -1928,6 +1936,12 @@ Shader * Ps4ShaderFor(uint64_t hash, int stage)
             fprintf(stderr, "vulkan: PS4 shaders from %s\n", folder.c_str());
         }
     }
+    return folder;
+}
+
+Shader * Ps4ShaderFor(uint64_t hash, int stage)
+{
+    const std::string & folder = Ps4Folder();
     if (folder.empty())
     {
         return nullptr;
@@ -2229,7 +2243,56 @@ struct PipelineKey {
     uint32_t colorFormat, depthFormat;
     uint32_t topology, polygonMode;
     uint32_t samples;
+    uint32_t stencilFormat;
 };
+
+// A pipeline as it is kept between runs (pipelines.bin, below): the key with each shader named
+// by its hash and whether it is a PS4 one, instead of by its address.
+struct SavedPipeline {
+    uint64_t vertex, fragment;
+    uint32_t ps4;                       // bit 0: the vertex shader is a PS4 one, bit 1: the fragment
+    AttribState attribs[16];
+    int32_t strides[16];
+    BlendDesc blend;
+    uint32_t blendEnable, mask;
+    uint32_t colorFormat, depthFormat;
+    uint32_t topology, polygonMode;
+    uint32_t samples;
+    uint32_t stencilFormat;
+};
+
+SavedPipeline Saved(const PipelineKey & key)
+{
+    SavedPipeline s;
+    memset(&s, 0, sizeof s);
+    s.vertex = key.vertex->hash;
+    s.fragment = key.fragment->hash;
+    s.ps4 = (key.vertex->ps4 ? 1u : 0u) | (key.fragment->ps4 ? 2u : 0u);
+    memcpy(s.attribs, key.attribs, sizeof s.attribs);
+    memcpy(s.strides, key.strides, sizeof s.strides);
+    s.blend = key.blend;
+    s.blendEnable = key.blendEnable;
+    s.mask = key.mask;
+    s.colorFormat = key.colorFormat;
+    s.depthFormat = key.depthFormat;
+    s.topology = key.topology;
+    s.polygonMode = key.polygonMode;
+    s.samples = key.samples;
+    s.stencilFormat = key.stencilFormat;
+    return s;
+}
+
+std::string Bytes(const SavedPipeline & s) { return std::string(reinterpret_cast<const char *>(&s), sizeof s); }
+
+// The pipelines made ahead (the warm-up thread, below), by Bytes(SavedPipeline), for the first
+// draw that needs each; and the pipelines made since this run started, for pipelines.bin.
+std::mutex g_warmLock;
+std::unordered_map<std::string, Pipeline *> g_warm;
+std::vector<SavedPipeline> g_madeSince;
+std::unordered_map<std::string, bool> g_madeHere;          // every pipeline a draw made itself
+std::atomic<int> g_warmedUsed{0};
+
+Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead);
 
 struct KeyHash {
     size_t operator()(const std::string & k) const { return std::hash<std::string>()(k); }
@@ -2275,12 +2338,56 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     key.topology = topology;
     key.polygonMode = g_draw.polygon.mode == 1 && g_fillNonSolid ? 1 : 0;
     key.samples = PassSamples();
+    key.stencilFormat = depth && depth->attachView && depth->hasStencil ? depth->format : VK_FORMAT_UNDEFINED;
     std::string k(reinterpret_cast<const char *>(&key), sizeof(key));
     auto known = g_pipelines.find(k);
     if (known != g_pipelines.end())
     {
         return known->second;
     }
+    // Made ahead by the warm-up thread, from an earlier run's list?
+    SavedPipeline saved = Saved(key);
+    Pipeline * p = nullptr;
+    bool warmed = false;
+    {
+        std::lock_guard<std::mutex> lock(g_warmLock);
+        auto ahead = g_warm.find(Bytes(saved));
+        if (ahead != g_warm.end())
+        {
+            p = ahead->second;
+            g_warm.erase(ahead);
+            warmed = true;
+            g_warmedUsed++;
+        }
+    }
+    if (!warmed)
+    {
+        p = MakePipelineFor(key, false);
+        if (p)
+        {
+            std::lock_guard<std::mutex> lock(g_warmLock);
+            g_madeSince.push_back(saved);
+            g_madeHere[Bytes(saved)] = true;
+        }
+        if (getenv("D3_VULKAN_PIPELINES"))
+        {
+            fprintf(stderr, "vulkan: pipeline vs %016llx fs %016llx -> %dx%d format %d blend %d%s\n",
+                    static_cast<unsigned long long>(vs->hash), static_cast<unsigned long long>(fs->hash), color ? color->width : 0,
+                    color ? color->height : 0, g_color ? g_color->desc.format : 0, static_cast<int>(key.blendEnable),
+                    p ? "" : "  REJECTED");
+        }
+    }
+    g_pipelines[k] = p;
+    return p;
+}
+
+// The pipeline for a key, made from the key alone (and its shaders): on the render thread for a
+// draw, or ahead on the warm-up thread (`ahead`), which counts nothing in the startup totals.
+Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
+{
+    Shader * vs = key.vertex;
+    Shader * fs = key.fragment;
+    VkPrimitiveTopology topology = static_cast<VkPrimitiveTopology>(key.topology);
 
     // Vertex inputs.
     VkVertexInputAttributeDescription attrs[32];
@@ -2307,32 +2414,33 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
             }
             continue;
         }
-        if (i >= 16 || i >= g_draw.attribCount || !g_draw.attribs[i].set)
+        // (key.attribs holds the draw's description of each input the shader reads, and
+        // nothing past the ones the game described.)
+        if (i >= 16 || !key.attribs[i].set)
         {
             ok = false;     // the shader reads an input the game did not describe
             break;
         }
         bool integer = (vs->integerInputs >> i) & 1;
-        VkFormat format = vs->ps4 && integer ? Ps4IntegerFormat(g_draw.attribs[i].format, (vs->signedInputs >> i) & 1)
-                                             : VertexFormat(g_draw.attribs[i].format, integer);
+        VkFormat format = vs->ps4 && integer ? Ps4IntegerFormat(key.attribs[i].format, (vs->signedInputs >> i) & 1)
+                                             : VertexFormat(key.attribs[i].format, integer);
         if (format == VK_FORMAT_UNDEFINED)
         {
-            fprintf(stderr, "vulkan: vertex format %d is not mapped yet\n", g_draw.attribs[i].format);
+            fprintf(stderr, "vulkan: vertex format %d is not mapped yet\n", key.attribs[i].format);
             ok = false;
             break;
         }
-        int stream = g_draw.attribs[i].stream;
-        attrs[nAttrs++] = {static_cast<uint32_t>(i), static_cast<uint32_t>(stream), format, g_draw.attribs[i].offset};
+        int stream = key.attribs[i].stream;
+        attrs[nAttrs++] = {static_cast<uint32_t>(i), static_cast<uint32_t>(stream), format, key.attribs[i].offset};
         if (!(streamsUsed & (1u << stream)))
         {
             streamsUsed |= 1u << stream;
-            binds[nBinds++] = {static_cast<uint32_t>(stream), static_cast<uint32_t>(g_draw.streams[stream].stride),
+            binds[nBinds++] = {static_cast<uint32_t>(stream), static_cast<uint32_t>(key.strides[stream]),
                                VK_VERTEX_INPUT_RATE_VERTEX};
         }
     }
     if (!ok)
     {
-        g_pipelines[k] = nullptr;
         return nullptr;
     }
 
@@ -2407,12 +2515,12 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     VkPipelineColorBlendAttachmentState ba = {};
     ba.blendEnable = key.blendEnable ? VK_TRUE : VK_FALSE;
-    ba.srcColorBlendFactor = BlendFactor(g_draw.blend.srcColor);
-    ba.dstColorBlendFactor = BlendFactor(g_draw.blend.dstColor);
-    ba.srcAlphaBlendFactor = BlendFactor(g_draw.blend.srcAlpha);
-    ba.dstAlphaBlendFactor = BlendFactor(g_draw.blend.dstAlpha);
-    ba.colorBlendOp = BlendOp(g_draw.blend.opColor);
-    ba.alphaBlendOp = BlendOp(g_draw.blend.opAlpha);
+    ba.srcColorBlendFactor = BlendFactor(key.blend.srcColor);
+    ba.dstColorBlendFactor = BlendFactor(key.blend.dstColor);
+    ba.srcAlphaBlendFactor = BlendFactor(key.blend.srcAlpha);
+    ba.dstAlphaBlendFactor = BlendFactor(key.blend.dstAlpha);
+    ba.colorBlendOp = BlendOp(key.blend.opColor);
+    ba.alphaBlendOp = BlendOp(key.blend.opAlpha);
     ba.colorWriteMask = key.mask;
     VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
     cbs.attachmentCount = key.colorFormat ? 1 : 0;
@@ -2430,7 +2538,7 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     rinfo.colorAttachmentCount = key.colorFormat ? 1 : 0;
     rinfo.pColorAttachmentFormats = &colorFormat;
     rinfo.depthAttachmentFormat = static_cast<VkFormat>(key.depthFormat);
-    rinfo.stencilAttachmentFormat = depth && depth->attachView && depth->hasStencil ? depth->format : VK_FORMAT_UNDEFINED;
+    rinfo.stencilAttachmentFormat = static_cast<VkFormat>(key.stencilFormat);
     VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gp.pNext = &rinfo;
     gp.stageCount = 2;
@@ -2444,25 +2552,344 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     gp.pColorBlendState = &cbs;
     gp.pDynamicState = &dy;
     gp.layout = p->layout;
-    if (MakePipeline(&gp, &p->pipeline) != VK_SUCCESS)
+    VkResult made = ahead ? vkCreateGraphicsPipelines(g_device, g_pipelineCache, 1, &gp, nullptr, &p->pipeline)
+                          : MakePipeline(&gp, &p->pipeline);
+    if (made != VK_SUCCESS)
     {
-        static int shown;
+        static std::atomic<int> shown{0};
         if (shown++ < 12)
         {
             fprintf(stderr, "vulkan: pipeline rejected: vs %016llx fs %016llx\n", static_cast<unsigned long long>(vs->hash),
                     static_cast<unsigned long long>(fs->hash));
         }
-        delete p;
+        delete p;     // (its layouts stay: a rejected pipeline is rare, and not made again)
         p = nullptr;
     }
-    if (getenv("D3_VULKAN_PIPELINES"))
-    {
-        fprintf(stderr, "vulkan: pipeline vs %016llx fs %016llx -> %dx%d format %d blend %d%s\n",
-                static_cast<unsigned long long>(vs->hash), static_cast<unsigned long long>(fs->hash), color ? color->width : 0,
-                color ? color->height : 0, g_color ? g_color->desc.format : 0, static_cast<int>(key.blendEnable), p ? "" : "  REJECTED");
-    }
-    g_pipelines[k] = p;
     return p;
+}
+
+// ---- pipelines kept between runs ----
+// A pipeline is made on the first draw that needs it (PipelineFor), and the driver compiles its
+// shaders then: tens of milliseconds, which shows as a hitch the first time an area, a monster
+// or an effect is seen, again in every run. Two files in the shader cache folder keep that work:
+//
+//   pipeline-cache.bin   the driver's compiled pipelines (a VkPipelineCache), read as the device
+//                        opens and written when pipelines were made: at most every 30 s, and
+//                        at exit;
+//   pipelines.bin        every pipeline made (SavedPipeline records), so that the next run makes
+//                        them all ahead, on the warm-up thread, as the game starts: a draw then
+//                        finds its pipeline made, and the driver's work comes from its cache.
+//
+// D3_VULKAN_WARM=0 makes none ahead (the files are still kept). The log says how many were made
+// ahead and how many of those draws used ("vulkan: pipelines: ...").
+
+const uint32_t kSavedMagic = 0x4c503344;      // "D3PL"
+const uint32_t kSavedVersion = 1;
+
+std::thread * g_warmThread;
+std::atomic<bool> g_warmStop{false};
+std::atomic<int> g_warmMade{0};
+std::unordered_map<std::string, bool> g_savedKnown;     // the records pipelines.bin holds (warm-up thread only)
+
+std::string PipelineListPath() { return CacheFolder() + "/pipelines.bin"; }
+std::string PipelineCachePath() { return CacheFolder() + "/pipeline-cache.bin"; }
+
+// The cache's data from an earlier run, when its header says this GPU and driver wrote it
+// (drivers should refuse other data themselves, but not all do).
+std::vector<char> ReadPipelineCache()
+{
+    std::vector<char> data;
+    if (!ReadFile(PipelineCachePath(), data) || data.size() < 32)
+    {
+        return {};
+    }
+    uint32_t length, version, vendor, device;
+    memcpy(&length, data.data(), 4);
+    memcpy(&version, data.data() + 4, 4);
+    memcpy(&vendor, data.data() + 8, 4);
+    memcpy(&device, data.data() + 12, 4);
+    if (length < 32 || version != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || vendor != g_gpuProps.vendorID ||
+        device != g_gpuProps.deviceID || memcmp(data.data() + 16, g_gpuProps.pipelineCacheUUID, VK_UUID_SIZE) != 0)
+    {
+        fprintf(stderr, "vulkan: the saved pipeline cache is from another GPU or driver; starting a new one\n");
+        return {};
+    }
+    return data;
+}
+
+void WritePipelineCache()
+{
+    if (!g_pipelineCache)
+    {
+        return;
+    }
+    size_t size = 0;
+    if (vkGetPipelineCacheData(g_device, g_pipelineCache, &size, nullptr) != VK_SUCCESS || !size)
+    {
+        return;
+    }
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(g_device, g_pipelineCache, &size, data.data()) != VK_SUCCESS)
+    {
+        return;
+    }
+    std::string path = PipelineCachePath(), part = path + ".part";
+    FILE * f = fopen(part.c_str(), "wb");
+    if (!f)
+    {
+        return;
+    }
+    bool ok = fwrite(data.data(), 1, size, f) == size;
+    ok = fclose(f) == 0 && ok;
+    std::error_code ignored;
+    if (ok)
+    {
+        std::filesystem::rename(part, path, ignored);
+    }
+    else
+    {
+        std::filesystem::remove(part, ignored);
+    }
+}
+
+// The records of pipelines.bin, each once; none when it is missing or from another layout.
+std::vector<SavedPipeline> ReadPipelineList()
+{
+    std::vector<char> data;
+    std::vector<SavedPipeline> out;
+    if (!ReadFile(PipelineListPath(), data) || data.size() < 12)
+    {
+        return out;
+    }
+    uint32_t head[3];
+    memcpy(head, data.data(), sizeof head);
+    if (head[0] != kSavedMagic || head[1] != kSavedVersion || head[2] != sizeof(SavedPipeline))
+    {
+        return out;
+    }
+    for (size_t at = 12; at + sizeof(SavedPipeline) <= data.size(); at += sizeof(SavedPipeline))
+    {
+        SavedPipeline s;
+        memcpy(&s, data.data() + at, sizeof s);
+        if (g_savedKnown.emplace(Bytes(s), true).second)
+        {
+            out.push_back(s);
+        }
+    }
+    return out;
+}
+
+// The pipelines made since the last call, added to pipelines.bin (each once). True if any were.
+bool AppendPipelineList()
+{
+    std::vector<SavedPipeline> made;
+    {
+        std::lock_guard<std::mutex> lock(g_warmLock);
+        made.swap(g_madeSince);
+    }
+    std::vector<SavedPipeline> fresh;
+    for (const SavedPipeline & s : made)
+    {
+        if (g_savedKnown.emplace(Bytes(s), true).second)
+        {
+            fresh.push_back(s);
+        }
+    }
+    if (fresh.empty())
+    {
+        return false;
+    }
+    std::string path = PipelineListPath();
+    struct stat st;
+    bool start = stat(path.c_str(), &st) != 0 || st.st_size < 12;
+    FILE * f = fopen(path.c_str(), start ? "wb" : "ab");
+    if (!f)
+    {
+        return false;
+    }
+    if (start)
+    {
+        uint32_t head[3] = {kSavedMagic, kSavedVersion, sizeof(SavedPipeline)};
+        fwrite(head, sizeof head, 1, f);
+    }
+    fwrite(fresh.data(), sizeof(SavedPipeline), fresh.size(), f);
+    fclose(f);
+    return true;
+}
+
+// A shader for the warm-up thread, from the translation PipelineFor's draw would load
+// (ShaderFor, Ps4ShaderFor), without touching their tables. Null when it is not there.
+Shader * WarmShader(uint64_t hash, bool ps4, int stage)
+{
+    char name[32];
+    snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
+    std::string base = (ps4 ? Ps4Folder() : CacheFolder()) + "/" + name;
+    std::vector<char> spv, meta;
+    if (!ReadFile(base + ".spv", spv) || spv.size() < 4 || !ReadFile(base + (ps4 ? ".vk" : ".glsl"), meta))
+    {
+        return nullptr;
+    }
+    Shader * s = new Shader;
+    s->stage = stage;
+    s->hash = hash;
+    s->ps4 = ps4;
+    if (ps4)
+    {
+        ParsePs4(meta, s);
+    }
+    else
+    {
+        ParseInterface(meta, s);
+    }
+    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    ci.codeSize = spv.size();
+    ci.pCode = reinterpret_cast<const uint32_t *>(spv.data());
+    if (vkCreateShaderModule(g_device, &ci, nullptr, &s->module) != VK_SUCCESS)
+    {
+        delete s;
+        return nullptr;
+    }
+    return s;
+}
+
+void WarmUp(std::vector<SavedPipeline> list)
+{
+    const auto began = std::chrono::steady_clock::now();
+    std::unordered_map<std::string, Shader *> shaders;
+    auto shader = [&](uint64_t hash, bool ps4, int stage) {
+        std::string k = std::to_string(hash) + (ps4 ? "p" : "s") + std::to_string(stage);
+        auto known = shaders.find(k);
+        if (known != shaders.end())
+        {
+            return known->second;
+        }
+        return shaders[k] = WarmShader(hash, ps4, stage);
+    };
+    int skipped = 0;
+    for (const SavedPipeline & saved : list)
+    {
+        if (g_warmStop)
+        {
+            break;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_warmLock);
+            if (g_madeHere.count(Bytes(saved)))
+            {
+                continue;       // a draw needed it before the thread came to it
+            }
+        }
+        PipelineKey key;
+        memset(&key, 0, sizeof key);
+        key.vertex = shader(saved.vertex, saved.ps4 & 1, 0);
+        key.fragment = shader(saved.fragment, (saved.ps4 & 2) != 0, 1);
+        if (!key.vertex || !key.fragment)
+        {
+            skipped++;      // a translation gone since (a new release's)
+            continue;
+        }
+        memcpy(key.attribs, saved.attribs, sizeof key.attribs);
+        memcpy(key.strides, saved.strides, sizeof key.strides);
+        key.blend = saved.blend;
+        key.blendEnable = saved.blendEnable;
+        key.mask = saved.mask;
+        key.colorFormat = saved.colorFormat;
+        key.depthFormat = saved.depthFormat;
+        key.topology = saved.topology;
+        key.polygonMode = saved.polygonMode;
+        key.samples = saved.samples;
+        key.stencilFormat = saved.stencilFormat;
+        Pipeline * p = MakePipelineFor(key, true);
+        if (!p)
+        {
+            skipped++;
+            continue;
+        }
+        std::lock_guard<std::mutex> lock(g_warmLock);
+        g_warm.emplace(Bytes(saved), p);
+        g_warmMade++;
+    }
+    // A pipeline keeps what it needs of its shaders: the modules can go.
+    for (auto & entry : shaders)
+    {
+        if (entry.second)
+        {
+            vkDestroyShaderModule(g_device, entry.second->module, nullptr);
+            delete entry.second;
+        }
+    }
+    fprintf(stderr, "vulkan: pipelines: %d of %zu made ahead in %.1f s%s\n", g_warmMade.load(), list.size(),
+            SecondsSince(began), skipped ? " (some had no translation any more)" : "");
+}
+
+// The warm-up thread: the saved pipelines made ahead, then the new ones written down (with the
+// cache) every 30 s while there are any.
+void WarmThread(std::vector<SavedPipeline> list)
+{
+    if (!list.empty())
+    {
+        WarmUp(std::move(list));
+        WritePipelineCache();
+    }
+    auto last = std::chrono::steady_clock::now();
+    while (!g_warmStop)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (SecondsSince(last) >= 30)
+        {
+            last = std::chrono::steady_clock::now();
+            if (AppendPipelineList())
+            {
+                WritePipelineCache();
+            }
+        }
+    }
+}
+
+void StopWarmThread()
+{
+    if (!g_warmThread)
+    {
+        return;
+    }
+    g_warmStop = true;
+    g_warmThread->join();
+    g_warmThread = nullptr;     // (not deleted: this runs as the program exits)
+    if (AppendPipelineList())
+    {
+        WritePipelineCache();
+    }
+    fprintf(stderr, "vulkan: pipelines: %d made ahead were used\n", g_warmedUsed.load());
+}
+
+// As the device opens: the cache from the last run, and the warm-up thread.
+void StartPipelineCache()
+{
+    std::vector<char> data = ReadPipelineCache();
+    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    ci.initialDataSize = data.size();
+    ci.pInitialData = data.empty() ? nullptr : data.data();
+    if (vkCreatePipelineCache(g_device, &ci, nullptr, &g_pipelineCache) != VK_SUCCESS)
+    {
+        ci.initialDataSize = 0;
+        ci.pInitialData = nullptr;
+        if (vkCreatePipelineCache(g_device, &ci, nullptr, &g_pipelineCache) != VK_SUCCESS)
+        {
+            g_pipelineCache = VK_NULL_HANDLE;
+        }
+    }
+    Ps4Folder();        // both folders are found here, before the thread reads them
+    CacheFolder();
+    const char * warm = getenv("D3_VULKAN_WARM");
+    std::vector<SavedPipeline> list = ReadPipelineList();
+    if (warm && strcmp(warm, "0") == 0)
+    {
+        list.clear();
+    }
+    fprintf(stderr, "vulkan: pipelines: cache %s (%zu KB), %zu saved to make ahead\n",
+            g_pipelineCache ? (data.empty() ? "new" : "read") : "not available", data.size() / 1024, list.size());
+    g_warmThread = new std::thread(WarmThread, std::move(list));
+    atexit(StopWarmThread);
 }
 
 // ---- drawing ----
@@ -4268,6 +4695,7 @@ bool Start()
     fprintf(stderr, "vulkan: %s (Vulkan %u.%u), vsync %s, shader cache %s\n", g_gpuProps.deviceName,
             VK_API_VERSION_MAJOR(g_gpuProps.apiVersion), VK_API_VERSION_MINOR(g_gpuProps.apiVersion), d3_vsync() ? "on" : "off",
             CacheFolder().c_str());
+    StartPipelineCache();
     d3_startup_mark("the Vulkan device is ready");
     return true;
 }
