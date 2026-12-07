@@ -25,7 +25,8 @@
 // The command word may end in "*" for a setting that takes effect at the next start (the row
 // says so when it has changed) and "!" for one whose items are saved with heroes (turning it
 // off asks for a second press). "cheat <line>" runs a cheats command (src/mods/cheats.cpp),
-// "theme <request>" switches the season theme (src/mods/theme.cpp); anything else (the
+// "theme <request>" switches the season theme (src/mods/theme.cpp), "hideout builder" opens the
+// hideout's builder (src/mods/hideout_builder.cpp); anything else (the
 // Quest and Music pages' original console commands) is only logged.
 
 #include "X/Client/CPlayer.h"
@@ -37,6 +38,7 @@
 #include <time.h>
 void D3ModCheatsQueue(const char *);    // src/mods/cheats.cpp
 void D3ModThemeRequest(const char *);   // src/mods/theme.cpp
+void D3ModHideoutBuilderOpen() __attribute__((weak));  // src/mods/hideout_builder.cpp, built in with Loose Files
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CHARACTER;  // X/Client/UserInterface/UIGlobals.cpp
 extern UIID UIDLG_CONSOLEDESIGNERMENU_GAME;
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CONSOLE;
@@ -162,6 +164,13 @@ static void D3ModDesignerCommand(LPCSTR szCommand)
     {
         D3ModCheatsQueue(szCommand + 6);
         fprintf(stderr, "mods menu: %s\n", szCommand + 6);
+        return;
+    }
+    if (strcmp(szCommand, "hideout builder") == 0 && D3ModHideoutBuilderOpen)
+    {
+        ::Console::Screens::CloseScreenSet(TRUE, FALSE);
+        D3ModHideoutBuilderOpen();
+        fprintf(stderr, "mods menu: %s\n", szCommand);
         return;
     }
     if (strncmp(szCommand, "theme ", 6) == 0)
@@ -292,6 +301,11 @@ CharacterFollowerListDataSource::CharacterFollowerListDataSource() {}
 D3_DESIGNER_ROWS(CharacterFollowerListDataSource, m_consoleCommandOptionItems, "Character.CharacterFollowerList.CharacterFollowerListItem", ".CharacterFollowerName")
 void CharacterFollowerListDataSource::Initialize()
 {
+    if (d3_mod_start_on("hideout") && d3_mod_hideout_built)
+    {
+        sAdd(m_consoleCommandOptionItems, "Go to your hideout", "cheat hideout");
+        sAdd(m_consoleCommandOptionItems, "Hideout builder", "hideout builder");
+    }
     sAdd(m_consoleCommandOptionItems, "Spawn Rime (ice Morlu)", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice boss");
     sAdd(m_consoleCommandOptionItems, "Spawn a champion pack", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice champion");
     sAdd(m_consoleCommandOptionItems, "Spawn a rare", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice rare");

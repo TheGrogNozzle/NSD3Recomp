@@ -23,6 +23,9 @@ void D3ModEventsUpdate();  // src/mods/events.cpp
 #if D3_HOOK_LOOSE
 const char * D3ModLooseString(SNO snoStringList, const char * szLabel);  // src/mods/loose_files.cpp
 #endif
+#if D3_HOOK_HIDEOUT
+const char * D3ModHideoutString(SNO snoStringList, const char * szLabel);  // src/mods/hideout.cpp
+#endif
 #if D3_HOOK_PVP
 const char * D3ModPvpString(SNO snoStringList, const char * szLabel);  // src/mods/pvp.cpp
 void D3ModPvpServerUpdate();
@@ -75,6 +78,12 @@ const char * D3ModString(SNO snoStringList, const char * szLabel)
     if (!szText)
     {
         szText = D3ModLooseString(snoStringList, szLabel);
+    }
+#endif
+#if D3_HOOK_HIDEOUT
+    if (!szText)
+    {
+        szText = D3ModHideoutString(snoStringList, szLabel);
     }
 #endif
     return szText;

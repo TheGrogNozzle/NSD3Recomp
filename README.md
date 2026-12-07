@@ -137,6 +137,8 @@ resize in a layout editor.
   (Torment-only items everywhere, Kadala always legendary).
 
 **New content**
+- A [player hideout](docs/HIDEOUT.md) (beta): a place of your own with the town's services, and a
+  builder that puts it together from the game's own dungeon tiles. Not on phones and tablets yet.
 - Deckard Cain back in New Tristram, selling custom legendary gems.
 - Kanai's Cube corrupting legendaries with a random boss skill.
 - The Crusader's Steed Charge horse in Whimsyshire's rainbow colours.
@@ -167,7 +169,8 @@ has been played into Act V, and Adventure Mode, rifts, saving and sound all work
 tested on Windows and macOS, and with RecompLauncher from both a PS4 and a Switch copy.
 
 Android, iPhone and iPad, and online servers are **betas**: they work on the devices and
-networks we have, and need players to try them on theirs.
+networks we have, and need players to try them on theirs. The [player hideout](docs/HIDEOUT.md)
+is new and a beta too: please report any issues.
 
 Known gaps:
 - **Linux and the Steam Deck: the v0.4.2 and v0.4.3 releases stop while setting up**

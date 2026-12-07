@@ -135,8 +135,17 @@ static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize
     return sLooseHas(sFolder + "/" + szFile);
 }
 
+// The hideout's files (src/mods/hideout.cpp), which that mod makes as the game starts.
+const char * D3ModHideoutFile(int32 snoGroup, uint32 uGuid);
+void D3ModHideoutRegister();
+
 BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference & tRef)
 {
+    if (const char * szHideout = D3ModHideoutFile(snoGroup, uGuid))
+    {
+        FileReferenceInit(tRef, szHideout);
+        return TRUE;
+    }
     const std::string & sFolder = sLooseFolder();
     if (sFolder.empty())
     {
@@ -271,8 +280,15 @@ static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16])
 // The same for a file the game reads from its archives, which are the PS4's when it runs from
 // the PS4's data alone (D3_GAME_DIR holding the PS4's CPKs; tools/ps4/ps4game.py). Called
 // with the header as it is on disk, before the game takes it in (SNOFiles.cpp, patched).
+// The Switch's archives have a few old files too, which the game is to go on reading as missing.
+static std::atomic<bool> sbSwitchArchives{false};
+
 void D3ModSnoArchiveHeader(int32 snoGroup, void * pHeader)
 {
+    if (sbSwitchArchives)
+    {
+        return;
+    }
     uint32 adwHeader[4];
     memcpy(adwHeader, pHeader, sizeof adwHeader);
     if (adwHeader[0] == 0xDEADBEEF && sPs4Version(static_cast<SNOGroup>(snoGroup), adwHeader, "an archive's file"))
@@ -389,8 +405,16 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
         return it->second;
     }
     char szFile[512];
-    bool bLoose = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
+    bool bLoose = D3ModHideoutFile(snoGroup, uGuid) || sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
     return sLooseKnown[uKey] = LooseState{bLoose, false, false};
+}
+
+// A file the hideout's builder has just written (src/mods/hideout.cpp) may have been asked for
+// before it was there.
+void D3ModLooseForget(int32 snoGroup, uint32 uGuid)
+{
+    std::lock_guard<std::mutex> tLock(sLooseMutex);
+    sLooseKnown.erase((static_cast<uint64_t>(static_cast<uint32>(snoGroup)) << 32) | uGuid);
 }
 
 // The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
@@ -545,7 +569,11 @@ extern "C" void d3_set_ps4_data(void) __attribute__((weak));  // src/host/window
 // Once the game's file list is read: add the files index.txt names. Returns bRead unchanged.
 BOOL D3ModLooseRegister(BOOL bRead)
 {
-    if (d3_set_ps4_data && SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4") != SNO_NONE)
+    const bool bPs4 = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4") != SNO_NONE;
+#ifndef D3_NO_SWITCH
+    sbSwitchArchives = !bPs4;
+#endif
+    if (d3_set_ps4_data && bPs4)
     {
         d3_set_ps4_data();
     }
@@ -554,6 +582,7 @@ BOOL D3ModLooseRegister(BOOL bRead)
     {
         sDumpTypes(szDump);
     }
+    D3ModHideoutRegister();
     const std::string & sFolder = sLooseFolder();
     if (sFolder.empty())
     {

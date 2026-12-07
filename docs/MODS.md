@@ -694,7 +694,44 @@ the stash. Choose mods in the game.
   by their path in the archives (`Data_D3/Locale/enUS/Cutscenes/<name>.ogv`), as the PS4
   pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
+- `-DD3_MOD_HIDEOUT=1` (**beta**; [guide with pictures](HIDEOUT.md)): a place of your own, **The Nephalem's Archive**, with the
+  town's services: stash, armory, blacksmith, jeweler, mystic, a merchant, Kadala, Kanai's Cube
+  (once you have it), Urshi, the followers, a waypoint and the rift obelisk. The game builds it
+  from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`, which
+  the Windows, Linux and macOS releases have from a PS4 copy and a Switch one. In Options it is
+  "Player hideout", under Mods: World and events, and starts off.
+  - **Getting there**: its waypoint is on the map of every act (in the story, once you can use
+    another one). The Mods menu (F8) has "Go to your
+    hideout" under Cheats (needs `-DD3_MOD_CHEATS=1`), and the cheats command is `hideout`. With
+    `-DD3_MOD_HIDEOUT_HOME=1` ("Hideout is home" in Options), town portals lead to the hideout
+    instead of the town, and the portal there leads back. A town portal opened in the hideout leads
+    to the town.
+  - **The builder**: use the machine in the middle of the first hall ("Hideout Builder"), or
+    "Hideout builder" in the Mods menu. Pick an act, a tileset, a shape and a tile, all read from
+    your own game, and the tile is shown at the cursor until you keep it. The right stick moves the
+    cursor, L and R zoom, and the panel names the other buttons; with the Mouse mod, click the list
+    or the ground. Tiles come as the game has them, without rotation, and without their monsters,
+    chests or lamps; the builder hangs lanterns over their floor instead. You cannot change the tile
+    you stand on, and tiles with services on them can be swapped, not removed.
+  - **Joins**: a tile from another tileset slides along the edge, and up or down, to where its way
+    in meets the neighbour's. Lines show the result: green where you can walk through, orange where
+    one side's floor ends at the other's wall.
+  - **Stations**: the list's first row. Pick one, move the circle (it is green where there is
+    floor), turn it with the d-pad and put it down, or take it away. One placed far from your hero
+    brings the hero along.
+  - **Bounties**: Tyrael stands in the first layout, and gives the reward for any act's five
+    bounties. In a layout of your own, place him from Stations.
+  - **Playing with others**: the hideout is the host's. Heroes on the host's machine can go there;
+    guests over the network are told they cannot, and their own hideouts stay at home.
+  - **The layout file**: what you keep is saved in `hideout/layout.txt` in the save folder; delete
+    it for the first layout. To change it by hand, copy `hideout/layout-default.txt` to `layout.txt`
+    beside it and edit that: it is a list of scene and actor names with positions (a scene may have
+    a height after its position, and `lit` for the lanterns). The cheats command `where` prints the
+    spot the hero stands on and `at <x> <y>` moves it there. `hideout/files` holds game data: do not
+    share it.
 
+  In the source: `src/mods/hideout.cpp` and `src/mods/hideout_builder.cpp` (the builder's screen);
+  turn it off with `-DD3_MOD_HIDEOUT=`.
 
 ## Discord presence
 
