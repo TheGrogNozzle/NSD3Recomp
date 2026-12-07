@@ -456,9 +456,10 @@ static const bdNChar8 BD_DEFAULT_ISS_ENV_JSON[406] =
         WeaponClass eWeaponClass = tACDTarget.GetWeaponClassForAnim(NULL);
         tACDClone.ChangeActor(tACDTarget.GetActorSNO());]=])
 
-    # The Switch-only neutral effect is not in the PS4 pack. The PS4 Cross
-    # is truthful for the PlayStation controller scheme (bottom confirms);
-    # other input schemes keep the normal tooltip without a wrong glyph.
+    # The Switch-only neutral effect is not in the PS4 pack, so every scheme
+    # shows the PS4's Cross effect. Its picture is repainted as the scheme's
+    # own button for Xbox and Switch (src/mods/controller_icons.cpp, issue
+    # #120); before, those schemes showed no prompt at all.
     d3_patch_source("X/Client/UserInterface/Interface/UIGame.cpp"
         --replace "BOOL InputPlatformAcceptButtonIsSwapped()$<SEMICOLON>"
                   "#include \"${PROJECT_SOURCE_DIR}/src/host/window.h\"")
@@ -474,7 +475,7 @@ static const bdNChar8 BD_DEFAULT_ISS_ENV_JSON[406] =
 
                     idEffectGroup = EffectGroupCreateTracked(GlobalSNOGet(GLOBALSNO_EFFECT_GROUP_INTERACT_ICON_NEUTRAL), tUIRActor.GetRActor(), RACTORID_INVALID, 0, FALSE);
                 }]=]
-        [=[                if (d3_controller_scheme() == D3_SCHEME_PLAYSTATION) {
+        [=[                {
                     const SNO snoPrompt = GlobalSNOGet(GLOBALSNO_EFFECT_GROUP_INTERACT_ICON);
                     if (snoPrompt != SNO_NONE)
                         idEffectGroup = EffectGroupCreateTracked(snoPrompt, tUIRActor.GetRActor(), RACTORID_INVALID, 0, FALSE);

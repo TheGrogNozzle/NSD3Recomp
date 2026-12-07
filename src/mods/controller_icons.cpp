@@ -470,10 +470,10 @@ size_t Align(size_t v, size_t a)
 struct Layout
 {
     size_t rowBytes, rows, blockHeight, tilesAcross;
-    // DXT5: a 4 x 4 block is 16 bytes; uncompressed: a pixel is 4.
-    Layout(int width, int height, bool dxt)
+    // DXT5: a 4 x 4 block is 16 bytes; uncompressed: a pixel is 4, or `pixel` bytes.
+    Layout(int width, int height, bool dxt, int pixel = 4)
     {
-        rowBytes = dxt ? Align(width, 4) / 4 * 16 : width * 4;
+        rowBytes = dxt ? Align(width, 4) / 4 * 16 : width * pixel;
         rows = dxt ? Align(height, 4) / 4 : height;
         blockHeight = 16;
         while (blockHeight > 1 && Align(rows, 8) <= 8 * blockHeight / 2)
@@ -927,6 +927,137 @@ const char * D3ModIconsActionName(const char * sz)
     return NULL;
 }
 
+// The prompt over people and things in the world, from the PS4's data. The game shows the
+// effect group console_Button_PS3_X there (GLOBALSNO_EFFECT_GROUP_INTERACT_ICON; the Switch's
+// neutral one is not in the PS4's data), whose picture, Textures/Console_Button_PS3_X, is the
+// PlayStation cross. For the Xbox and Switch schemes it is repainted as their button that
+// talks or uses (issue #120): Xbox A, and the Switch's A, its right button. The PlayStation
+// scheme keeps Blizzard's picture.
+namespace {
+
+SNO WorldPromptTexture()
+{
+    static const SNO sno = SNOFileLookupGUID(TEXTURE_SNO, "Console_Button_PS3_X");
+    return sno;
+}
+
+void DrawWorldPrompt(Canvas & c, int scheme)
+{
+    const float cx = c.w / 2.0f, cy = c.h / 2.0f, r = std::min(c.w, c.h) * 0.48f;
+    DrawPanel(c, cx - r, cy - r, cx + r, cy + r, r, r, Rgb(104, 104, 108), Rgb(40, 40, 44));
+    const float size = r * 1.1f;
+    if (scheme == SCHEME_XBOX)
+    {
+        DrawFaceSymbol(c, scheme, 0, cx, cy, size);
+    }
+    else
+    {
+        DrawGlyph(c, Text("A", cx, cy, size), size * 0.17f, Rgb(240, 240, 240));
+    }
+}
+
+// The picture is 16-bit (ARGB1555: one bit of alpha at the top, then blue, green and red, red
+// lowest). Each of its levels is painted, as the prompt is drawn smaller than the picture.
+void PaintWorldPrompt1555(const TextureDefinition * pdef, uint8_t * pTexels, uint32 dwSize, int scheme)
+{
+    size_t at = 0;
+    int levels = 0;
+    for (int w = (int)pdef->dwWidth, h = (int)pdef->dwHeight; levels <= (int)pdef->dwMipMapLevelMax;
+         w = std::max(w / 2, 1), h = std::max(h / 2, 1))
+    {
+        const Layout layout(w, h, false, 2);
+        if (at + layout.Size() > dwSize)
+        {
+            break;
+        }
+        Canvas c(w, h);
+        DrawWorldPrompt(c, scheme);
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                const float * q = &c.px[(y * w + x) * 4];
+                auto five = [&](int k) { return (int)lroundf(std::max(0.0f, std::min(1.0f, q[3] > 0 ? q[k] / q[3] : 0)) * 31); };
+                const uint16_t v = (uint16_t)((q[3] >= 0.5f ? 0x8000 : 0) | five(2) << 10 | five(1) << 5 | five(0));
+                const size_t xb = (size_t)x * 2;
+                memcpy(pTexels + at + layout.At(xb - xb % 16, y) + xb % 16, &v, 2);
+            }
+        }
+        at += layout.Size();
+        levels++;
+    }
+    fprintf(stderr, "controller icons: the prompt over people and things shows %s A (%dx%d, 16-bit, %d of %d levels)\n",
+            scheme == SCHEME_XBOX ? "Xbox" : "the Switch's", (int)pdef->dwWidth, (int)pdef->dwHeight, levels,
+            (int)pdef->dwMipMapLevelMax + 1);
+}
+
+// Repaints the world prompt's picture as it loads; returns true when pdef was that picture.
+bool PaintWorldPrompt(const TextureDefinition * pdef, void * pTexels, uint32 dwSize, int scheme)
+{
+    const SNO sno = WorldPromptTexture();
+    if (sno == SNO_NONE || pdef->tHeader.snoHandle != sno)
+    {
+        return false;
+    }
+    if (scheme == SCHEME_PLAYSTATION)
+    {
+        return true;
+    }
+    const bool dxt = pdef->eTexFormat == TEXTUREFORMAT_DXT5;
+    const int width = (int)pdef->dwWidth, height = (int)pdef->dwHeight;
+    if (pdef->eTexFormat == TEXTUREFORMAT_ARGB1555 && width > 0 && height > 0 && width <= 512 && height <= 512)
+    {
+        PaintWorldPrompt1555(pdef, (uint8_t *)pTexels, dwSize, scheme);
+        return true;
+    }
+    if ((!dxt && pdef->eTexFormat != TEXTUREFORMAT_ARGB8888) || width <= 0 || height <= 0 || width > 512 || height > 512)
+    {
+        fprintf(stderr, "controller icons: the world prompt's picture is format %d, %dx%d; left as it is\n", (int)pdef->eTexFormat,
+                width, height);
+        return true;
+    }
+    const Layout layout(width, height, dxt);
+    if (layout.Size() > dwSize)
+    {
+        fprintf(stderr, "controller icons: the world prompt's picture is not as expected; left as it is\n");
+        return true;
+    }
+    // Each frame of the picture, or the whole of it when it lists none.
+    std::vector<int> rects;
+    for (uint32 i = 0; pdef->ptFrame && i < pdef->dwFrameCount; i++)
+    {
+        const TexFrame & t = pdef->ptFrame[i];
+        const int x0 = (int)lroundf(t.flU0 * width), y0 = (int)lroundf(t.flV0 * height);
+        const int x1 = (int)lroundf(t.flU1 * width), y1 = (int)lroundf(t.flV1 * height);
+        if (x1 > x0 && y1 > y0 && x0 >= 0 && y0 >= 0 && x1 <= width && y1 <= height)
+        {
+            rects.insert(rects.end(), {x0, y0, x1, y1});
+        }
+    }
+    if (rects.empty())
+    {
+        rects = {0, 0, width, height};
+    }
+    for (size_t i = 0; i < rects.size(); i += 4)
+    {
+        Canvas c(rects[i + 2] - rects[i], rects[i + 3] - rects[i + 1]);
+        DrawWorldPrompt(c, scheme);
+        if (dxt)
+        {
+            PaintFrame((uint8_t *)pTexels, layout, width, height, rects[i], rects[i + 1], rects[i + 2], rects[i + 3], c);
+        }
+        else
+        {
+            PaintFrameRgba((uint8_t *)pTexels, layout, rects[i], rects[i + 1], c);
+        }
+    }
+    fprintf(stderr, "controller icons: the prompt over people and things shows %s A (%dx%d, %d frames)\n",
+            scheme == SCHEME_XBOX ? "Xbox" : "the Switch's", width, height, (int)(rects.size() / 4));
+    return true;
+}
+
+}  // namespace
+
 // Called around each texture's GFXNX64NVN::LoadAllMipLevels (TextureDefinition.cpp).
 void D3ModIconsBegin(const TextureDefinition * pdef)
 {
@@ -941,6 +1072,10 @@ void D3ModIconsData(void * pTexels, uint32 dwSize)
     void D3ModSteedTexture(const TextureDefinition *, void *, uint32);  // src/mods/steed.cpp
     D3ModSteedTexture(pdef, pTexels, dwSize);
     const int scheme = d3_controller_scheme();
+    if (pdef && pTexels && Sheets().snoPs4 != SNO_NONE && PaintWorldPrompt(pdef, pTexels, dwSize, scheme))
+    {
+        return;
+    }
     if (!pdef || !pTexels || scheme == SCHEME_SWITCH || ConsoleSheet(pdef->tHeader.snoHandle))
     {
         return;

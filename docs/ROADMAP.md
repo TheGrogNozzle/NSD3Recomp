@@ -6,7 +6,39 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.22
+## Latest release: v0.4.23
+
+Released on 2026-12-07. New since v0.4.22:
+
+- **Ground drawn in Leoric's Manor Courtyard and the Northern Highlands with PS4 data**
+  ([#123](https://github.com/loremipsum1077/NSD3Recomp/pull/123), fixes
+  [#121](https://github.com/loremipsum1077/NSD3Recomp/issues/121)). The ground there was missing and
+  showed as flat lavender, because one floor shader didn't fit the PS4 conversion. A game you
+  already set up converts only its shaders again the next time setup runs, which takes a couple of
+  seconds. Switch data was never affected. Tested on Windows; the Mac is untested.
+- **The interact prompt shows with every controller icon set on PS4 data**
+  ([#124](https://github.com/loremipsum1077/NSD3Recomp/pull/124), fixes
+  [#120](https://github.com/loremipsum1077/NSD3Recomp/issues/120)). With Xbox or Switch icons, the
+  button over people and things you can talk to or use was missing. It now shows Xbox A, Switch A or
+  the PlayStation cross to match your icons, and the cross is blue again instead of orange.
+  Tested on Windows; the Mac is untested.
+- **Faster start and fewer loading stutters**
+  ([#115](https://github.com/loremipsum1077/NSD3Recomp/pull/115),
+  [#117](https://github.com/loremipsum1077/NSD3Recomp/pull/117),
+  [#119](https://github.com/loremipsum1077/NSD3Recomp/pull/119)). The game no longer checks
+  thousands of files one by one as it loads, so the first frame comes in under 4 s instead of over
+  8 s on our test PC. Music and ambience no longer make the game wait, the freeze when a game
+  starts is about half as long, and the run of slow frames on entering a new area with PS4 data is
+  gone. If textures look wrong on Windows or Linux, try starting with the environment variable
+  `D3_VULKAN_IMAGE_BLOCKS=0` and please report it.
+- **Fewer stutters on the Mac the first time you see something**
+  ([#118](https://github.com/loremipsum1077/NSD3Recomp/pull/118)). With the Metal renderer, PS4
+  shaders are compiled as the game starts and pipelines are made ahead of their first draw, for PS4
+  and Switch data. On our first-play test route stutters went from 81 to about 12 with PS4 data and
+  from 40 to about 7 with Switch data. Start with `D3_METAL_AHEAD=0` to turn it off. Tested on
+  Apple silicon only; not on iPhone or iPad.
+
+## v0.4.22
 
 Released on 2026-12-07. New since v0.4.21:
 
@@ -462,7 +494,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.22 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.23 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
