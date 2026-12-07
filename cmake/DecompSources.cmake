@@ -1559,8 +1559,8 @@ if(D3_MOD_LOOSE_FILES)
     d3_patch_source("X/Common/Gizmo.cpp"
         --replace "            int32 nWaypointNumber = ActGetWaypointByLevelArea(snoLevelArea, 0)$<SEMICOLON>"
                   "            int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> int32 nWaypointNumber = D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, 0))$<SEMICOLON>")
-    # Its place on the waypoint maps is the last of each, and needs no finding in the story. It is
-    # not in a hero's saved list of them.
+    # Its place on the waypoint maps is the last of each, and is open in the story once another
+    # is (with none, the only way back would be a town portal). It is not in a hero's saved list.
     d3_patch_source_lines("X/Common/Act.cpp"
         [=[            }
         }
@@ -1581,21 +1581,19 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=]
 
 const CachedWaypointArray & ActGetCachedWaypointArray()]=])
     d3_patch_source_lines("X/Common/Player.cpp"
-        [=[    if (nWaypointNumber >= 0 && nWaypointNumber < 32)
-]=]
-        [=[    bool D3ModHideoutIsWaypoint(int32);
-    if (D3ModHideoutIsWaypoint(nWaypointNumber))
-    {
-        return TRUE;
-    }
-    if (nWaypointNumber >= 0 && nWaypointNumber < 32)
-]=])
+        [=[        return (tPlayer.tHeroStateData.tSavedData.m_ActivatedWaypoints >> nWaypointNumber) & 1;]=]
+        [=[        bool D3ModHideoutIsWaypoint(int32);
+        if (D3ModHideoutIsWaypoint(nWaypointNumber))
+        {
+            return TRUE;
+        }
+        return (tPlayer.tHeroStateData.tSavedData.m_ActivatedWaypoints >> nWaypointNumber) & 1;]=])
     d3_patch_source_lines("X/Server/SGame.cpp"
-        [=[    int32 nActivatedWaypoints = CountSetBits(]=]
+        [=[    return (dwActivatedWaypoints >> nWaypoint) & 1;]=]
         [=[    bool D3ModHideoutIsWaypoint(int32);
     if (D3ModHideoutIsWaypoint(nWaypoint))
         return TRUE;
-    int32 nActivatedWaypoints = CountSetBits(]=])
+    return (dwActivatedWaypoints >> nWaypoint) & 1;]=])
     d3_patch_source_lines("X/Server/SGizmo.cpp"
         [=[    return nWaypointNumber != -1;]=]
         [=[    bool D3ModHideoutIsWaypoint(int32);
@@ -1609,8 +1607,8 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
         return D3ModHideoutGo(idACDPlayer);]=])
     d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
         [=[    if (snoHub == SNO_NONE)]=]
-        [=[    SNO D3ModHideoutHome(SNO);
-    snoHub = D3ModHideoutHome(snoHub);
+        [=[    SNO D3ModHideoutHome(SNO, const ActorCommonData &);
+    snoHub = D3ModHideoutHome(snoHub, *ptACDOwner);
     if (snoHub == SNO_NONE)]=])
     # The machine in the middle of the hideout opens the builder.
     d3_patch_source_lines("X/Server/SGizmo.cpp"

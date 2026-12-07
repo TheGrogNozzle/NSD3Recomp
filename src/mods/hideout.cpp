@@ -1150,10 +1150,12 @@ bool D3ModHideoutIsWaypoint(int32 nWaypoint)
     return gReady && nWaypoint >= 0 && (uint32)ActGetLevelAreaByWaypointIndex(nWaypoint) == kLevelAreaSno;
 }
 
-// Where a town portal leads.
-SNO D3ModHideoutHome(SNO snoHub)
+// Where a hero's town portal leads: from the hideout itself, to the town, which is the way out when
+// the story has no waypoint yet.
+SNO D3ModHideoutHome(SNO snoHub, const ActorCommonData & tACDHero)
 {
-    return gReady && snoHub != SNO_NONE && d3_mod_on("hideout_home") ? (SNO)kWorldSno : snoHub;
+    const bool bHome = gReady && snoHub != SNO_NONE && d3_mod_on("hideout_home") && !GameIsWeeklyChallenge();
+    return bHome && WorldCommonGetWorldSNO(tACDHero.GetPlace().idSWorld) != (SNO)kWorldSno ? (SNO)kWorldSno : snoHub;
 }
 
 // The waypoint of a level area: one that is on no map opens nothing, so the hideout's then counts

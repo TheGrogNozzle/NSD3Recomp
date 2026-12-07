@@ -654,10 +654,12 @@ the stash. Choose mods in the game.
   (once you have it), Urshi, the followers, a waypoint and the rift obelisk. The game builds it
   from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`. In Options it is
   "Player hideout", under Mods: World and events, and starts off.
-  - **Getting there**: its waypoint is on the map of every act. The Mods menu (F8) has "Go to your
+  - **Getting there**: its waypoint is on the map of every act (in the story, once you can use
+    another one). The Mods menu (F8) has "Go to your
     hideout" under Cheats (needs `-DD3_MOD_CHEATS=1`), and the cheats command is `hideout`. With
     `-DD3_MOD_HIDEOUT_HOME=1` ("Hideout is home" in Options), town portals lead to the hideout
-    instead of the town, and the portal there leads back.
+    instead of the town, and the portal there leads back. A town portal opened in the hideout leads
+    to the town.
   - **The builder**: use the machine in the middle of the first hall ("Hideout Builder"), or
     "Hideout builder" in the Mods menu. Pick an act, a tileset, a shape and a tile, all read from
     your own game, and the tile is shown at the cursor until you keep it. The right stick moves the
