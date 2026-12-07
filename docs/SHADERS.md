@@ -210,6 +210,29 @@ draw hitched the first time an area or effect was seen. Now:
 none of them pipeline builds). AMD, Intel and Linux drivers are untested; report problems with
 the log, and try `D3_VULKAN_GPL=0`.
 
+## Pipelines without hitches (Metal)
+
+Metal compiles a pipeline's two shaders for the GPU as the pipeline is made, with its vertex
+layout and blending. macOS keeps most of the results between runs, so there is no saved list; the hitches
+were in the first play, and the first after an update of macOS or the game. Now:
+
+- Every translated shader, the PS4's too, is compiled in the background as the game starts
+  (the PS4's used to be compiled on their first draw). `D3_SHADER_PREPARE=0` turns it off.
+- The game loads every shader pass as it starts: which two shaders go together, and their
+  blending and colour writes. `src/mods/shader_passes.cpp` tells the renderer, with each of the
+  game's twelve vertex formats that has the inputs the vertex shader reads, and the pipelines
+  for the main screen's formats (about 4,800 with PS4 data, 4,400 with Switch data) are made on
+  background threads. `D3_METAL_AHEAD=0` turns it off.
+- A draw that comes before its pipeline is ready, or draws to another kind of target, makes its
+  own as before. The log's "metal: pipelines:" lines say how many were made ahead and used, and
+  `D3_METAL_PIPELINES=1` marks each pipeline that was.
+
+First play on our 3-minute test route, on an M4 Mac with nothing cached: 81 stutters before and
+11 to 16 after with PS4 data, 40 before and 4 to 8 after with Switch data (one run before, three
+after). Making them took 7 to 9 seconds in the background. The game used about 90 MB (Switch) to
+340 MB (PS4) more memory in one comparison. It is off on iOS (`D3_METAL_AHEAD=1` turns it on),
+where it has not been tried.
+
 ## Open questions
 
 - The program header has not been decoded beyond the shader kind, and the control

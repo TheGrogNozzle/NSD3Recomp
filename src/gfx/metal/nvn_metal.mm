@@ -22,6 +22,7 @@
 // draws that are not indexed. D3_METAL_STATS=1 prints what was drawn and skipped.
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
+#include "../shader_pass.h"
 #include "host/startup.h"
 #include "host/frame_log.h"
 #include "host/window.h"
@@ -49,8 +50,10 @@
 #import <MetalFX/MetalFX.h>
 #define D3_METALFX 1
 #endif
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <memory>
 #include <math.h>
 #include <mutex>
@@ -1255,8 +1258,18 @@ NSString * CacheFolder()
     return folder;
 }
 
-NSMutableDictionary<NSNumber *, id> * g_functions;      // code hash -> id<MTLFunction>, or NSNull when there is none
 unsigned g_missingShaders;
+
+// The PS4 shaders' folder (D3_PS4_SHADERS), nil when there is none.
+NSString * Ps4Folder()
+{
+    static NSString * const folder = [] {
+        const char * env = getenv("D3_PS4_SHADERS");
+        const char * path = env ? env : D3_DEFAULT_PS4_SHADERS;
+        return path && *path ? @(path) : (NSString *)nil;
+    }();
+    return folder;
+}
 
 // The Graphics mod's texture detail: a fragment shader's plain texture samples (those
 // that leave the mip level to the GPU) get a bias, so a sharper mip level is used.
@@ -1304,21 +1317,21 @@ NSString * WithMipBias(NSString * source, float bias)
 // Compiling the translated shaders ahead of the game. The game creates its shader programs one
 // after another as it starts (about 1,300), and Metal compiling each from source on the one
 // thread asking took 50 s on an iPhone. So as the renderer starts, every translated shader in
-// the cache is compiled on all cores (newLibraryWithSource is safe to call from any thread),
-// and FunctionFor takes the finished library. A shader the game asks for before a worker
-// reaches it is compiled where it is asked for; one being compiled is waited for. A
-// <hash>.metallib next to the source (compiled on the Mac by tools/ios_setup.py) is loaded
-// instead of compiling, unless it is older than the source.
-struct Prepared
+// the cache, and every PS4 one, is compiled on all cores (newLibraryWithSource is safe to call
+// from any thread) into g_compiled, where the draws and the pipelines made ahead find it. A
+// shader wanted before a worker reaches it is compiled where it is wanted (CompiledFunction);
+// one being compiled is waited for. A <hash>.metallib next to the source (compiled on the Mac
+// by tools/ios_setup.py) is loaded instead of compiling, unless it is older than the source.
+struct Compiled
 {
-    int state;                  // 0 queued, 1 being compiled, 2 done, 3 taken by FunctionFor
-    id<MTLLibrary> library;
+    int state;                  // 0 queued, 1 being compiled, 2 done
+    id<MTLFunction> function;   // nil when there is no translation, or it does not compile
     NSError * error;
-    float bias;                 // the mip bias put into a fragment shader's source
+    bool missing;               // there is no translation
 };
-std::mutex g_prepareLock;
-std::condition_variable g_prepareDone;
-std::unordered_map<uint64_t, Prepared> g_prepared;
+std::mutex g_compiledLock;
+std::condition_variable g_compiledDone;
+std::unordered_map<uint64_t, Compiled> g_compiled[2];       // [0] the cache's shaders, [1] the PS4's, by code hash
 std::atomic<unsigned> g_preparedFromLib{0};
 
 // The library for one translated shader: from its .metallib when there is a current one,
@@ -1355,6 +1368,50 @@ id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, 
     return [g_device newLibraryWithSource:source options:nil error:error];
 }
 
+// A shader's function, compiled now unless it has been already. Any thread. <onlyQueued>:
+// nothing when another thread has it already (PrepareShaders' workers need not wait for it).
+Compiled CompiledFunction(uint64_t hash, bool ps4, bool onlyQueued = false)
+{
+    {
+        std::unique_lock<std::mutex> lock(g_compiledLock);
+        Compiled & c = g_compiled[ps4][hash];
+        if (c.state != 0)
+        {
+            if (onlyQueued)
+            {
+                return {};
+            }
+            g_compiledDone.wait(lock, [&] { return c.state == 2; });     // (the map's values do not move)
+            return c;
+        }
+        c.state = 1;
+    }
+    Compiled made = {2, nil, nil, true};
+    @autoreleasepool
+    {
+        NSString * folder = ps4 ? Ps4Folder() : CacheFolder();
+        NSString * base = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx", hash]];
+        NSString * source = folder ? [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"]
+                                                               encoding:NSUTF8StringEncoding error:nil] : nil;
+        if (source)
+        {
+            const bool fragment = [source rangeOfString:@"d3_fragment"].location != NSNotFound;
+            NSError * error = nil;
+            id<MTLLibrary> library = ps4 ? [g_device newLibraryWithSource:source options:nil error:&error]
+                                         : CompileShader(base, source, fragment, D3_MOD_GFX_MIP_BIAS, &error);
+            made.function = [library newFunctionWithName:fragment ? @"d3_fragment" : @"d3_vertex"];
+            made.error = error;
+            made.missing = false;
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_compiledLock);
+        g_compiled[ps4][hash] = made;
+    }
+    g_compiledDone.notify_all();
+    return made;
+}
+
 void PrepareShaders()
 {
     const char * env = getenv("D3_SHADER_PREPARE");
@@ -1362,91 +1419,32 @@ void PrepareShaders()
     {
         return;
     }
-    NSString * folder = CacheFolder();
-    NSArray<NSString *> * names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:nil];
-    std::vector<uint64_t> hashes;
-    for (NSString * name in names)
+    auto list = std::make_shared<std::vector<std::pair<uint64_t, bool>>>();
+    for (int ps4 = 0; ps4 < 2; ps4++)
     {
-        if ([name hasSuffix:@".metal"] && name.length == 22)
+        NSString * folder = ps4 ? Ps4Folder() : CacheFolder();
+        for (NSString * name in folder ? [[NSFileManager defaultManager] contentsOfDirectoryAtPath:folder error:nil] : nil)
         {
-            hashes.push_back(strtoull([name substringToIndex:16].UTF8String, nullptr, 16));
+            if ([name hasSuffix:@".metal"] && name.length == 22)
+            {
+                list->push_back({strtoull([name substringToIndex:16].UTF8String, nullptr, 16), ps4 != 0});
+            }
         }
     }
-    if (hashes.empty())
+    if (list->empty())
     {
         return;
     }
-    {
-        std::lock_guard<std::mutex> lock(g_prepareLock);
-        for (uint64_t h : hashes)
-        {
-            g_prepared[h] = Prepared{};
-        }
-    }
-    const float bias = D3_MOD_GFX_MIP_BIAS;
     const double began = d3_startup_seconds();
-    fprintf(stderr, "metal: compiling %zu translated shaders on %ld cores\n", hashes.size(),
+    fprintf(stderr, "metal: compiling %zu translated shaders on %ld cores\n", list->size(),
             (long)[NSProcessInfo processInfo].activeProcessorCount);
-    auto list = std::make_shared<std::vector<uint64_t>>(std::move(hashes));
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         dispatch_apply(list->size(), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t i) {
-            const uint64_t h = (*list)[i];
-            {
-                std::lock_guard<std::mutex> lock(g_prepareLock);
-                Prepared & p = g_prepared[h];
-                if (p.state != 0)
-                {
-                    return;
-                }
-                p.state = 1;
-            }
-            @autoreleasepool
-            {
-                NSString * base = [folder stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx", h]];
-                NSString * source = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"]
-                                                              encoding:NSUTF8StringEncoding error:nil];
-                const bool fragment = source && [source rangeOfString:@"d3_fragment"].location != NSNotFound;
-                NSError * error = nil;
-                id<MTLLibrary> library = CompileShader(base, source, fragment, bias, &error);
-                std::lock_guard<std::mutex> lock(g_prepareLock);
-                Prepared & p = g_prepared[h];
-                p.library = library;
-                p.error = error;
-                p.bias = bias;
-                p.state = 2;
-            }
-            g_prepareDone.notify_all();
+            CompiledFunction((*list)[i].first, (*list)[i].second, true);
         });
         fprintf(stderr, "metal: %zu shaders ready (%u precompiled) %.1f s after they were started\n", list->size(),
                 g_preparedFromLib.load(), d3_startup_seconds() - began);
     });
-}
-
-// What PrepareShaders made of a shader: true with *library set (nil if it did not compile)
-// when it is used here, false when FunctionFor is to compile it itself.
-bool TakePrepared(uint64_t hash, float bias, id<MTLLibrary> * library, NSError ** error)
-{
-    std::unique_lock<std::mutex> lock(g_prepareLock);
-    auto it = g_prepared.find(hash);
-    if (it == g_prepared.end())
-    {
-        return false;
-    }
-    if (it->second.state == 0)
-    {
-        it->second.state = 3;   // not reached yet: the caller compiles it
-        return false;
-    }
-    g_prepareDone.wait(lock, [&] { return it->second.state != 1; });
-    if (it->second.state != 2 || it->second.bias != bias)
-    {
-        return false;
-    }
-    *library = it->second.library;
-    *error = it->second.error;
-    it->second.library = nil;
-    it->second.state = 3;
-    return true;
 }
 
 // `instructionBytes` is how much of the code is instructions; literal constants and
@@ -1462,55 +1460,37 @@ id<MTLFunction> FunctionFor(const void * code, size_t size, size_t instructionBy
     uint32_t word0;
     memcpy(&word0, static_cast<const uint8_t *>(code) + 0x30, 4);
     *stage = ((word0 >> 10) & 15) == 5 ? 1 : 0;
-    if (!g_functions)
-    {
-        g_functions = [NSMutableDictionary dictionary];
-    }
-    id known = g_functions[@(hash)];
-    if (known)
-    {
-        return known == [NSNull null] ? nil : known;
-    }
-    NSString * base = [CacheFolder() stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx", hash]];
-    NSString * source = [NSString stringWithContentsOfFile:[base stringByAppendingString:@".metal"] encoding:NSUTF8StringEncoding error:nil];
     // For finding a shader that draws wrongly: D3_SHADER_SKIP lists hashes (separated by
     // commas) to treat as untranslated, so their draws are skipped.
     static const char * skip = getenv("D3_SHADER_SKIP");
     if (skip && strstr(skip, [NSString stringWithFormat:@"%016llx", hash].UTF8String))
     {
-        g_functions[@(hash)] = [NSNull null];
         return nil;
     }
-    id<MTLFunction> function = nil;
-    if (source)
+    static std::unordered_map<uint64_t, bool> seen;
+    const bool first = seen.emplace(hash, true).second;
+    d3_startup_keepalive();
+    const double compileBegan = d3_startup_seconds();
+    const Compiled c = CompiledFunction(hash, false);
+    if (first && !c.missing)
     {
-        NSError * error = nil;
-        d3_startup_keepalive();
-        const double compileBegan = d3_startup_seconds();
-        id<MTLLibrary> library = nil;
-        if (!TakePrepared(hash, D3_MOD_GFX_MIP_BIAS, &library, &error))
-        {
-            library = CompileShader(base, source, *stage != 0, D3_MOD_GFX_MIP_BIAS, &error);
-        }
-        function = [library newFunctionWithName:*stage ? @"d3_fragment" : @"d3_vertex"];
         d3_startup_add(D3_STARTUP_SHADERS, d3_startup_seconds() - compileBegan, 0);
-        if (!function)
+        if (!c.function)
         {
-            fprintf(stderr, "metal: translated shader %016llx does not compile: %s\n", hash, error.localizedDescription.UTF8String);
+            fprintf(stderr, "metal: translated shader %016llx does not compile: %s\n", hash, c.error.localizedDescription.UTF8String);
         }
     }
-    else
+    else if (first)
     {
         // Leave the code where the translator will find it.
-        NSString * codePath = [base stringByAppendingString:@".code"];
+        NSString * codePath = [CacheFolder() stringByAppendingPathComponent:[NSString stringWithFormat:@"%016llx.code", hash]];
         if (![[NSFileManager defaultManager] fileExistsAtPath:codePath])
         {
             [[NSData dataWithBytes:code length:instructionBytes] writeToFile:codePath atomically:YES];
         }
         g_missingShaders++;
     }
-    g_functions[@(hash)] = function ?: [NSNull null];
-    return function;
+    return c.function;
 }
 
 // PS4 shaders (tools/ps4shader): the PS4 version of a Switch shader, translated to Metal and
@@ -1536,21 +1516,15 @@ std::unordered_map<uint64_t, Ps4Info> g_ps4Info;
 // Stand-ins for textures only the PS4 build has, so its shader draws as the Switch one does.
 enum StubKind : uint8_t { kStubWhite, kStubFlatNormal, kStubKinds };
 
-id<MTLFunction> Ps4FunctionFor(uint64_t hash, int stage, Ps4Info * info)
+id<MTLFunction> Ps4FunctionFor(uint64_t hash, Ps4Info * info)
 {
-    static NSString * folder;
+    NSString * const folder = Ps4Folder();
     static bool looked;
-    if (!looked)
+    if (folder && !looked)
     {
-        looked = true;
-        const char * env = getenv("D3_PS4_SHADERS");
-        const char * path = env ? env : D3_DEFAULT_PS4_SHADERS;
-        folder = path && *path ? @(path) : nil;
-        if (folder)
-        {
-            fprintf(stderr, "metal: PS4 shaders from %s\n", path);
-        }
+        fprintf(stderr, "metal: PS4 shaders from %s\n", folder.UTF8String);
     }
+    looked = true;
     if (!folder)
     {
         return nil;
@@ -1570,15 +1544,14 @@ id<MTLFunction> Ps4FunctionFor(uint64_t hash, int stage, Ps4Info * info)
     id<MTLFunction> function = nil;
     if (source)
     {
-        NSError * error = nil;
         d3_startup_keepalive();
         const double compileBegan = d3_startup_seconds();
-        id<MTLLibrary> library = [g_device newLibraryWithSource:source options:nil error:&error];
-        function = [library newFunctionWithName:stage ? @"d3_fragment" : @"d3_vertex"];
+        const Compiled c = CompiledFunction(hash, true);
+        function = c.function;
         d3_startup_add(D3_STARTUP_SHADERS, d3_startup_seconds() - compileBegan, 0);
         if (!function)
         {
-            fprintf(stderr, "metal: PS4 shader %016llx does not compile: %s\n", hash, error.localizedDescription.UTF8String);
+            fprintf(stderr, "metal: PS4 shader %016llx does not compile: %s\n", hash, c.error.localizedDescription.UTF8String);
         }
     }
     // tools/ps4shader names the constant buffers it reads in the PS4's CBLights layout, and
@@ -1674,15 +1647,15 @@ void LightsPs4(const uint8_t * nx, size_t size, uint8_t * ps4)
     }
 }
 
-// Compiled on the first draw that uses the shader: the game makes all its programs at the
-// start, and compiling every PS4 shader then would hold up the title screen.
+// Looked up on the first draw that uses the shader: PrepareShaders compiles them all in the
+// background, and waiting for every one as the game makes its programs would hold up the title screen.
 void * Ps4Function(ProgramState * p)
 {
     if (!p->ps4Looked)
     {
         p->ps4Looked = 1;
         Ps4Info info;
-        id<MTLFunction> ps4 = Ps4FunctionFor(p->hash, p->stage, &info);
+        id<MTLFunction> ps4 = Ps4FunctionFor(p->hash, &info);
         p->ps4Lights = info.lights;
         p->ps4Stubs = info.stubs;
         memcpy(p->ps4StubKind, info.stubKind, sizeof(info.stubKind));
@@ -1894,56 +1867,56 @@ MTLStencilOperation StencilOp(int op)
     }
 }
 
+// What a pipeline is made from. The shaders are named by their hashes, so that a pipeline made
+// ahead on another thread is found by the first draw that needs it.
 struct PipelineKey {
-    void * vertex;
-    void * fragment;
-    AttribState attribs[16];
+    uint64_t vertex, fragment;      // code hashes
+    uint32_t ps4;                   // the PS4 versions of both
+    AttribState attribs[16];        // only those the vertex shader reads
     int32_t strides[16];
-    BlendDesc blend;
+    BlendDesc blend;                // zero when not blending
     uint32_t blendEnable, mask;
     uint32_t colorFormat, depthFormat;
 };
 
-NSMutableDictionary<NSData *, id> * g_pipelines;
-NSMutableDictionary<NSNumber *, id<MTLDepthStencilState>> * g_depthStates;
+std::string Bytes(const PipelineKey & key) { return std::string(reinterpret_cast<const char *>(&key), sizeof key); }
 
-id<MTLRenderPipelineState> Pipeline()
+PipelineKey MakeKey(uint64_t vertexHash, uint64_t fragmentHash, bool ps4, id<MTLFunction> vertex, const AttribState * attribs,
+                    int attribCount, const StreamState * streams, const BlendDesc & blend, uint32_t colorState, uint32_t mask,
+                    MTLPixelFormat color, MTLPixelFormat depth)
 {
-    id<MTLFunction> vertex = (__bridge id<MTLFunction>)ActiveFunction(0);
-    id<MTLFunction> fragment = (__bridge id<MTLFunction>)ActiveFunction(1);
     PipelineKey key;
     memset(&key, 0, sizeof(key));
-    key.vertex = ActiveFunction(0);
-    key.fragment = ActiveFunction(1);
+    key.vertex = vertexHash;
+    key.fragment = fragmentHash;
+    key.ps4 = ps4;
     for (MTLVertexAttribute * a in vertex.vertexAttributes)
     {
         NSUInteger i = a.attributeIndex;
-        if (a.active && i < 16 && i < static_cast<NSUInteger>(g_draw.attribCount))
+        if (a.active && i < 16 && i < static_cast<NSUInteger>(attribCount))
         {
-            key.attribs[i] = g_draw.attribs[i];
-            key.strides[g_draw.attribs[i].stream] = g_draw.streams[g_draw.attribs[i].stream].stride;
+            key.attribs[i] = attribs[i];
+            key.strides[attribs[i].stream & 15] = streams[attribs[i].stream & 15].stride;
         }
     }
-    key.blend = g_draw.blend;
-    key.blendEnable = g_draw.color.blendEnable & 1;
-    key.mask = g_draw.mask.mask & 15;
-    key.colorFormat = static_cast<uint32_t>(Metal(g_color).pixelFormat);
-    key.depthFormat = static_cast<uint32_t>(Metal(g_depth).pixelFormat);
-    if (!g_pipelines)
+    key.blendEnable = colorState & 1;
+    if (key.blendEnable)
     {
-        g_pipelines = [NSMutableDictionary dictionary];
+        key.blend = blend;
     }
-    NSData * k = [NSData dataWithBytes:&key length:sizeof(key)];
-    id known = g_pipelines[k];
-    if (known)
-    {
-        return known == [NSNull null] ? nil : known;
-    }
+    key.mask = mask & 15;
+    key.colorFormat = static_cast<uint32_t>(color);
+    key.depthFormat = static_cast<uint32_t>(depth);
+    return key;
+}
+
+// The pipeline for a key, nil when it is rejected. Any thread.
+id<MTLRenderPipelineState> BuildPipeline(const PipelineKey & key, id<MTLFunction> vertex, id<MTLFunction> fragment, NSError ** error)
+{
     MTLRenderPipelineDescriptor * d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = vertex;
     d.fragmentFunction = fragment;
     MTLVertexDescriptor * layout = [MTLVertexDescriptor vertexDescriptor];
-    bool ok = true;
     for (MTLVertexAttribute * a in vertex.vertexAttributes)
     {
         NSUInteger i = a.attributeIndex;
@@ -1951,7 +1924,7 @@ id<MTLRenderPipelineState> Pipeline()
         {
             continue;
         }
-        if (g_usePs4 && i >= kStubAttribFirst && i < kStubAttribFirst + 2)
+        if (key.ps4 && i >= kStubAttribFirst && i < kStubAttribFirst + 2)
         {
             layout.attributes[i].format = MTLVertexFormatUChar4;
             layout.attributes[i].offset = (i - kStubAttribFirst) * 4;
@@ -1961,14 +1934,13 @@ id<MTLRenderPipelineState> Pipeline()
             layout.layouts[kStubAttribBuffer].stepRate = 0;
             continue;
         }
-        if (i >= static_cast<NSUInteger>(g_draw.attribCount) || !g_draw.attribs[i].set)
+        if (i >= 16 || !key.attribs[i].set)
         {
-            ok = false;     // the shader reads an input the game did not describe
-            break;
+            return nil;     // the shader reads an input the game did not describe
         }
         bool integer = a.attributeType == MTLDataTypeUInt4 || a.attributeType == MTLDataTypeInt4;
-        MTLVertexFormat format = VertexFormat(g_draw.attribs[i].format, integer);
-        if (g_usePs4 && integer)
+        MTLVertexFormat format = VertexFormat(key.attribs[i].format, integer);
+        if (key.ps4 && integer)
         {
             // A PS4 shader's integer input is four bytes or four 16-bit values whatever the
             // Switch format calls them (two shorts of texture coordinates arrive as four
@@ -1990,46 +1962,198 @@ id<MTLRenderPipelineState> Pipeline()
         }
         if (format == MTLVertexFormatInvalid)
         {
-            fprintf(stderr, "metal: vertex format %d is not mapped yet\n", g_draw.attribs[i].format);
-            ok = false;
-            break;
+            fprintf(stderr, "metal: vertex format %d is not mapped yet\n", key.attribs[i].format);
+            return nil;
         }
-        int stream = g_draw.attribs[i].stream;
+        int stream = key.attribs[i].stream & 15;
         layout.attributes[i].format = format;
-        layout.attributes[i].offset = g_draw.attribs[i].offset;
+        layout.attributes[i].offset = key.attribs[i].offset;
         layout.attributes[i].bufferIndex = 16 + stream;
-        layout.layouts[16 + stream].stride = g_draw.streams[stream].stride;
+        layout.layouts[16 + stream].stride = key.strides[stream];
         layout.layouts[16 + stream].stepFunction = MTLVertexStepFunctionPerVertex;
     }
     d.vertexDescriptor = layout;
-    if (Metal(g_color))
+    if (key.colorFormat)
     {
         MTLRenderPipelineColorAttachmentDescriptor * c = d.colorAttachments[0];
-        c.pixelFormat = Metal(g_color).pixelFormat;
+        c.pixelFormat = static_cast<MTLPixelFormat>(key.colorFormat);
         c.blendingEnabled = key.blendEnable != 0;
-        c.sourceRGBBlendFactor = BlendFactor(g_draw.blend.srcColor);
-        c.destinationRGBBlendFactor = BlendFactor(g_draw.blend.dstColor);
-        c.sourceAlphaBlendFactor = BlendFactor(g_draw.blend.srcAlpha);
-        c.destinationAlphaBlendFactor = BlendFactor(g_draw.blend.dstAlpha);
-        c.rgbBlendOperation = BlendOp(g_draw.blend.opColor);
-        c.alphaBlendOperation = BlendOp(g_draw.blend.opAlpha);
+        if (key.blendEnable)
+        {
+            c.sourceRGBBlendFactor = BlendFactor(key.blend.srcColor);
+            c.destinationRGBBlendFactor = BlendFactor(key.blend.dstColor);
+            c.sourceAlphaBlendFactor = BlendFactor(key.blend.srcAlpha);
+            c.destinationAlphaBlendFactor = BlendFactor(key.blend.dstAlpha);
+            c.rgbBlendOperation = BlendOp(key.blend.opColor);
+            c.alphaBlendOperation = BlendOp(key.blend.opAlpha);
+        }
         c.writeMask = ((key.mask & 1) ? MTLColorWriteMaskRed : 0) | ((key.mask & 2) ? MTLColorWriteMaskGreen : 0) |
                       ((key.mask & 4) ? MTLColorWriteMaskBlue : 0) | ((key.mask & 8) ? MTLColorWriteMaskAlpha : 0);
     }
-    if (id<MTLTexture> depth = Metal(g_depth))
+    if (key.depthFormat)
     {
-        d.depthAttachmentPixelFormat = depth.pixelFormat;
-        if (depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8)
+        d.depthAttachmentPixelFormat = static_cast<MTLPixelFormat>(key.depthFormat);
+        if (key.depthFormat == MTLPixelFormatDepth32Float_Stencil8)
         {
-            d.stencilAttachmentPixelFormat = depth.pixelFormat;
+            d.stencilAttachmentPixelFormat = MTLPixelFormatDepth32Float_Stencil8;
         }
+    }
+    return [g_device newRenderPipelineStateWithDescriptor:d error:error];
+}
+
+// ---- pipelines made ahead ----
+// Metal compiles the two shaders of a pipeline for the GPU as the pipeline is made, together
+// with its vertex layout and blending: 10 to 70 ms, a hitch when it is the first draw of a new
+// monster or effect that makes it. macOS keeps the result between runs, so only a first play
+// (or the first after an update of either) has them. The game loads every shader pass as it
+// starts and src/mods/shader_passes.cpp tells them here, with the blending and the vertex
+// layouts each can be drawn with: the pipelines for the game's own screen formats are made
+// from that on background threads while the title screen and menus are up, and a draw finds
+// its pipeline ready. A draw that comes first, or needs something else, makes its own as before.
+// D3_METAL_AHEAD=0 turns it off; it is off on iOS unless D3_METAL_AHEAD=1 (not tried there).
+
+struct ShaderPass {       // what d3_gfx_shader_pass was told
+    uint64_t vertex, fragment;
+    AttribState attribs[16];
+    int attribCount;
+    StreamState streams[16];
+    BlendDesc blend;
+    uint32_t color, mask;
+};
+struct Ahead {
+    bool done;
+    id<MTLRenderPipelineState> state;
+};
+std::mutex g_aheadLock;
+std::condition_variable g_aheadDone;
+std::deque<ShaderPass> g_passes;                              // not looked at yet
+std::unordered_map<std::string, Ahead> g_ahead;         // by Bytes(PipelineKey): made, being made, or made by a draw
+int g_aheadWorkers;                                     // running now
+double g_aheadBegan;
+unsigned g_aheadMade, g_aheadUsed, g_aheadLate;         // made ahead; those draws used; made by draws instead
+
+bool AheadOn()
+{
+    static const bool on = [] {
+        const char * env = getenv("D3_METAL_AHEAD");
+        return env ? atoi(env) != 0 : !TARGET_OS_IPHONE;
+    }();
+    return on;
+}
+
+void MakeAhead(const ShaderPass & pass)
+{
+    bool ps4 = Ps4Folder() != nil;
+    id<MTLFunction> vertex = ps4 ? CompiledFunction(pass.vertex, true).function : nil;
+    id<MTLFunction> fragment = vertex ? CompiledFunction(pass.fragment, true).function : nil;
+    if (!vertex || !fragment)
+    {
+        ps4 = false;        // as UsePs4: both, or neither
+        vertex = CompiledFunction(pass.vertex, false).function;
+        fragment = CompiledFunction(pass.fragment, false).function;
+    }
+    if (!vertex || !fragment)
+    {
+        return;
+    }
+    const PipelineKey key = MakeKey(pass.vertex, pass.fragment, ps4, vertex, pass.attribs, pass.attribCount, pass.streams, pass.blend,
+                                    pass.color, pass.mask, MTLPixelFormatRGBA8Unorm, MTLPixelFormatDepth32Float_Stencil8);
+    const std::string bytes = Bytes(key);
+    {
+        std::lock_guard<std::mutex> lock(g_aheadLock);
+        if (!g_ahead.emplace(bytes, Ahead{}).second)
+        {
+            return;
+        }
+    }
+    NSError * error = nil;
+    id<MTLRenderPipelineState> state = BuildPipeline(key, vertex, fragment, &error);
+    {
+        std::lock_guard<std::mutex> lock(g_aheadLock);
+        g_ahead[bytes] = {true, state};
+        g_aheadMade += state != nil;
+    }
+    g_aheadDone.notify_all();
+}
+
+void AheadWorker()
+{
+    for (;;)
+    {
+        ShaderPass pass;
+        {
+            std::lock_guard<std::mutex> lock(g_aheadLock);
+            if (g_passes.empty())
+            {
+                if (--g_aheadWorkers == 0)
+                {
+                    fprintf(stderr, "metal: pipelines: %u made ahead, %.1f s after the first was asked for\n", g_aheadMade,
+                            d3_startup_seconds() - g_aheadBegan);
+                }
+                return;
+            }
+            pass = g_passes.front();
+            g_passes.pop_front();
+        }
+        @autoreleasepool
+        {
+            MakeAhead(pass);
+        }
+    }
+}
+
+extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
+
+void AheadReport()
+{
+    std::lock_guard<std::mutex> lock(g_aheadLock);
+    fprintf(stderr, "metal: pipelines: %u made ahead, %u of them used, %u made by draws\n", g_aheadMade, g_aheadUsed, g_aheadLate);
+}
+
+NSMutableDictionary<NSData *, id> * g_pipelines;        // the draws' own, by PipelineKey
+NSMutableDictionary<NSNumber *, id<MTLDepthStencilState>> * g_depthStates;
+
+id<MTLRenderPipelineState> Pipeline()
+{
+    id<MTLFunction> vertex = (__bridge id<MTLFunction>)ActiveFunction(0);
+    id<MTLFunction> fragment = (__bridge id<MTLFunction>)ActiveFunction(1);
+    const PipelineKey key = MakeKey(g_draw.program[0]->hash, g_draw.program[1]->hash, g_usePs4, vertex, g_draw.attribs, g_draw.attribCount,
+                                    g_draw.streams, g_draw.blend, g_draw.color.blendEnable, g_draw.mask.mask,
+                                    Metal(g_color).pixelFormat, Metal(g_depth).pixelFormat);
+    if (!g_pipelines)
+    {
+        g_pipelines = [NSMutableDictionary dictionary];
+    }
+    NSData * k = [NSData dataWithBytes:&key length:sizeof(key)];
+    id known = g_pipelines[k];
+    if (known)
+    {
+        return known == [NSNull null] ? nil : known;
     }
     NSError * error = nil;
     d3_startup_keepalive();
     const double pipelineBegan = d3_startup_seconds();
-    id<MTLRenderPipelineState> state = ok ? [g_device newRenderPipelineStateWithDescriptor:d error:&error] : nil;
+    id<MTLRenderPipelineState> state = nil;
+    bool ahead = false;
+    if (AheadOn())
+    {
+        std::unique_lock<std::mutex> lock(g_aheadLock);
+        auto [it, mine] = g_ahead.emplace(Bytes(key), Ahead{true, nil});    // (when it is this draw's, no worker need make it)
+        if (!mine)
+        {
+            Ahead & a = it->second;                                         // (the map's values do not move)
+            g_aheadDone.wait(lock, [&] { return a.done; });
+            state = a.state;
+        }
+        ahead = state != nil;
+        (ahead ? g_aheadUsed : g_aheadLate)++;
+    }
+    if (!ahead)
+    {
+        state = BuildPipeline(key, vertex, fragment, &error);
+    }
     d3_startup_add(D3_STARTUP_PIPELINES, d3_startup_seconds() - pipelineBegan, 0);
-    if (ok && !state)
+    if (!state && error)
     {
         static int shown;
         if (shown++ < 12)
@@ -2038,12 +2162,14 @@ id<MTLRenderPipelineState> Pipeline()
         }
     }
     // D3_METAL_PIPELINES=1 lists each new combination of shaders and target, with the
-    // cache file names of the shaders, for tracking down a pass that draws wrongly.
+    // cache file names of the shaders, for tracking down a pass that draws wrongly, and
+    // whether it had been made ahead.
     if (getenv("D3_METAL_PIPELINES"))
     {
-        fprintf(stderr, "metal: pipeline vs %016llx fs %016llx -> %lux%lu format %d blend %d%s\n", g_draw.program[0]->hash,
-                g_draw.program[1]->hash, static_cast<unsigned long>(Metal(g_color).width), static_cast<unsigned long>(Metal(g_color).height),
-                g_color ? g_color->desc.format : 0, static_cast<int>(key.blendEnable), state ? "" : "  REJECTED");
+        fprintf(stderr, "metal: pipeline vs %016llx fs %016llx -> %lux%lu format %d blend %d mask %u stride %d targets %u %u%s%s\n",
+                g_draw.program[0]->hash, g_draw.program[1]->hash, static_cast<unsigned long>(Metal(g_color).width),
+                static_cast<unsigned long>(Metal(g_color).height), g_color ? g_color->desc.format : 0, static_cast<int>(key.blendEnable),
+                key.mask, key.strides[0], key.colorFormat, key.depthFormat, ahead ? " ahead" : "", state ? "" : "  REJECTED");
     }
     g_pipelines[k] = state ?: [NSNull null];
     return state;
@@ -3644,6 +3770,42 @@ extern "C" const d3_nvn_entry d3_nvn_metal_overrides[] = {
     {"nvnQueueFlush", (d3_nvn_function)QueueFinish},
     {nullptr, nullptr},
 };
+
+extern "C" void d3_gfx_shader_pass(const void * vertex, const void * fragment, const void * attribs, int attribCount,
+                                   const void * streams, int streamCount, const void * blend, const void * color, const void * mask)
+{
+    if (!g_device || !AheadOn() || attribCount > 16 || streamCount > 16)
+    {
+        return;
+    }
+    ShaderPass pass = {};
+    pass.vertex = static_cast<const ProgramState *>(vertex)->hash;
+    pass.fragment = static_cast<const ProgramState *>(fragment)->hash;
+    memcpy(pass.attribs, attribs, attribCount * sizeof(AttribState));
+    pass.attribCount = attribCount;
+    memcpy(pass.streams, streams, streamCount * sizeof(StreamState));
+    memcpy(&pass.blend, blend, sizeof pass.blend);
+    memcpy(&pass.color, color, sizeof pass.color);
+    memcpy(&pass.mask, mask, sizeof pass.mask);
+    if (!pass.vertex || !pass.fragment)
+    {
+        return;
+    }
+    // Some cores are left for the game, which is loading or playing meanwhile.
+    static const int kWorkers = std::max(1, static_cast<int>([NSProcessInfo processInfo].activeProcessorCount) - 4);
+    std::lock_guard<std::mutex> lock(g_aheadLock);
+    if (g_aheadBegan == 0)
+    {
+        g_aheadBegan = d3_startup_seconds();
+        d3_at_quit(AheadReport);
+    }
+    g_passes.push_back(pass);
+    if (g_aheadWorkers < kWorkers)
+    {
+        g_aheadWorkers++;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ AheadWorker(); });
+    }
+}
 
 // Sets Metal up on the host window's layer. False when there is no window (headless
 // runs), in which case the do-nothing driver handles everything.

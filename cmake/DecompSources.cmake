@@ -610,6 +610,26 @@ if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(
         --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_1080P_BIT);")
 endif()
 
+# Pipelines made ahead (Metal only): each shader pass is told to the renderer as it is loaded
+# (src/mods/shader_passes.cpp, docs/SHADERS.md).
+if(APPLE AND NOT D3_MAC_VULKAN AND NOT D3_DEDICATED_PROBE AND NOT D3_HEADLESS_HOST)
+    d3_patch_source_lines("X/Client/Definitions/ShaderDefinition.cpp"
+        [=[        GfxShaderStateBlockCreate(pdef, i, tPass.tPostprocessed.ptStateBlock);]=]
+        [=[        GfxShaderStateBlockCreate(pdef, i, tPass.tPostprocessed.ptStateBlock);
+        void D3ModShaderPassLoaded(const ShaderDefinition *, int32);
+        D3ModShaderPassLoaded(pdef, i);]=])
+    d3_patch_source_lines("X/Client/Gfx/NX64/NX64NVNEngine.cpp"
+        [=[static nvn::ChannelMaskState ChannelMaskStates[2][2];]=]
+        [=[static nvn::ChannelMaskState ChannelMaskStates[2][2];
+void D3ModPassStates(const RenderParams & tParams, const void ** ppBlend, const void ** ppColor, const void ** ppMask)
+{
+    *ppBlend = &BlendStates[tParams.eSrcBlendFactor][tParams.eDestBlendFactor][tParams.eBlendOp];
+    *ppColor = &ColorStates[tParams.fAlphaBlendEnable ? 1 : 0];
+    *ppMask = &ChannelMaskStates[tParams.fColorWriteEnable ? 1 : 0][tParams.fAlphaWriteEnable ? 1 : 0];
+}]=])
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/shader_passes.cpp")
+endif()
+
 # D3_MOD_GRAPHICS (setting graphics): picture improvements, comma-separated. Anisotropic,
 # TextureDetail and Sharpen are the renderer's (src/gfx/metal/nvn_metal.mm); these change
 # the game, at the next start:
