@@ -1171,7 +1171,24 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[#include "../../../Sigma/UnicodeText.h"
 ]=] [=[#include "../../../Sigma/UnicodeText.h"
 bool D3LocaleInstalled(const char *);  // src/nn/fs/fs.cpp
+bool D3LanguageMissing(int32, int32);  // src/mods/language_packs.cpp
 ]=])
+# A text or spoken language picked in Options that the copy has no archives for (a Switch
+# language pack the setup was not given: issue 122) is not taken: a message says which pack is
+# needed and the language in use stays, instead of the silent fall-back above.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[    case TEXT_LANGUAGE_OVERRIDE: {
+            GameplayPrefs & tPrefs = Prefs::GetMutableGameplayPrefs();
+]=] [=[    case TEXT_LANGUAGE_OVERRIDE: { if (::D3LanguageMissing(m_eTextLocaleOverride, UI_GetPrimaryUIController())) { m_eTextLocaleOverride = Prefs::GetGameplayPrefs().GetSelectedTextLocale(); break; }
+            GameplayPrefs & tPrefs = Prefs::GetMutableGameplayPrefs();
+]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[    case AUDIO_LANGUAGE_OVERRIDE: {
+
+            int32 nController = UI_GetPrimaryUIController();
+]=] [=[    case AUDIO_LANGUAGE_OVERRIDE: { if (::D3LanguageMissing(m_eAudioLocaleOverride, UI_GetPrimaryUIController())) { m_eAudioLocaleOverride = Prefs::GetGameplayPrefs().GetSelectedAudioLocale(); break; }
+
+            int32 nController = UI_GetPrimaryUIController();
+]=])
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/language_packs.cpp")
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
 # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)

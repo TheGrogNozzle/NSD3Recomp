@@ -512,6 +512,9 @@ def prepare_switch(data, folder):
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
     if built.exists() and exe.exists() and built.read_text() == stamp([folder]):
+        # Linked again all the same: language packs added to the copy since (issue 122) need no
+        # rebuild, only their archives beside the game's.
+        link_archives([folder])
         progress.stage(1.0, 1.0, "Already built")
         return
     use_data_folder(data)

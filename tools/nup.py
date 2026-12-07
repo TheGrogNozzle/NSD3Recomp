@@ -10,7 +10,10 @@ each stored as is or as one zstd frame. Files with the same contents may share t
 
 The game is the base package with each update laid over it in version order, path by path, as
 the console applies an update (SPEC.md: "consumer overlays the `update` package tree onto
-`base`"). DLC is not read.
+`base`"). Of the add-on content (DLC), only the language packs are read (issue 122): Japanese,
+Chinese, Korean and the other languages the console adds as a pack each. Their archives
+(jaJP_Common.cpk and the rest, at the top of the pack's RomFS) are unpacked into
+language-packs/<pack's title ID>/, where the setup finds them (tools/ps4/ps4game.py).
 
     python3 tools/nup.py info game.nup
     python3 tools/nup.py unpack game.nup out/
@@ -19,6 +22,7 @@ zstd needs Python 3.14 (compression.zstd; the release brings it) or the zstandar
 """
 import hashlib
 import os
+import re
 import shutil
 import struct
 import sys
@@ -27,7 +31,9 @@ MAGIC = b"NUP\x01"
 TOC_MAGIC = b"TOC\x01"
 NO_DIR = 0xFFFFFFFF
 KINDS = ("base", "update", "addon", "addon_update", "system")
-BASE, UPDATE = 0, 1
+BASE, UPDATE, ADDON, ADDON_UPDATE = 0, 1, 2, 3
+LANGUAGE_CPK = re.compile(r"^[a-z]{2}[A-Z]{2}_.+\.cpk$", re.IGNORECASE)   # as tools/ps4/ps4game.py
+LANGUAGE_PACKS = "language-packs"
 RAW, ZSTD = 0, 1
 
 SUPER = struct.Struct("<4sHHQQ32sQQII16s32s")   # 0x80
@@ -171,7 +177,23 @@ class Nup:
                 top = "exefs" if part == package.exefs else "romfs"
                 for parts, record in self.walk(part, (top,)):
                     files["/".join(parts)] = record
-        return files, used
+        packs = self.language_packs()
+        for package, pack in packs:
+            files.update(pack)
+        return files, used + [p for p, _ in packs]
+
+    def language_packs(self):
+        """[(package, {relative path: File})] for each language pack (add-on content whose RomFS
+        holds a language's archives), its updates laid over it, under language-packs/<title ID>/."""
+        found = {}
+        addons = sorted((p for p in self.packages if p.kind in (ADDON, ADDON_UPDATE) and p.romfs != NO_DIR),
+                        key=lambda p: (p.title_id, p.kind, p.version))
+        for package in addons:
+            for parts, record in self.walk(package.romfs):
+                if LANGUAGE_CPK.match(parts[-1]):
+                    pack = found.setdefault(package.title_id, (package, {}))[1]
+                    pack[f"{LANGUAGE_PACKS}/{package.title_id:016X}/{parts[-1]}"] = record
+        return [found[t] for t in sorted(found)]
 
 
 def decompressor():
@@ -224,8 +246,10 @@ def _write(src, record, path):
 
 
 def identity(nup):
-    """What DONE holds: the .nup's path, size and content ID."""
-    return f"{nup.path}\n{nup.size}\n{nup.uuid.hex()}\n"
+    """What DONE holds: the .nup's path, size and content ID, and whether its language packs
+    were unpacked too (a folder unpacked before they were read is unpacked again)."""
+    packs = "language-packs\n" if nup.language_packs() else ""
+    return f"{nup.path}\n{nup.size}\n{nup.uuid.hex()}\n{packs}"
 
 
 def unpacked(nup, out):

@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "ps4"))
 import release  # noqa: E402
 import mods  # noqa: E402
-from ps4game import list_in_place  # noqa: E402
+from ps4game import language_pack_folders, link_folder, cpk_sources, list_in_place  # noqa: E402
 from ps4pack import game_folders, read_sfo  # noqa: E402
 
 
@@ -75,6 +75,41 @@ class PS4FoldersTest(unittest.TestCase):
     def base_archives(self, folder):
         for name in ("Common", "CoreCommon", "Act1", "Act2", "Act3", "Act4", "Act5"):
             (Path(folder) / "CPKs" / f"{name}.cpk").write_bytes(archive_header())
+
+    def switch_with_packs(self):
+        """A made-up Switch copy with a Japanese pack in language-packs and a Chinese one
+        extracted over the game's romfs."""
+        game = self.root / "Switch"
+        (game / "exefs").mkdir(parents=True)
+        (game / "romfs" / "CPKs").mkdir(parents=True)
+        (game / "romfs" / "Update" / "CPKs").mkdir(parents=True)
+        for name in ("enUS_Common.cpk", "Common.cpk"):
+            (game / "romfs" / "CPKs" / name).write_bytes(b"game")
+        ja = game / "language-packs" / "Japanese"
+        ja.mkdir(parents=True)
+        for name in ("jaJP_Common.cpk", "jaJP_Act1.cpk", "Common.cpk", "notes.txt"):
+            (ja / name).write_bytes(b"pack")
+        (game / "romfs" / "zhTW_Common.cpk").write_bytes(b"pack")
+        return game
+
+    def test_switch_language_packs_found(self):
+        game = self.switch_with_packs()
+        self.assertEqual(sorted(language_pack_folders(str(game / "romfs"))),
+                         sorted([str(game / "language-packs" / "Japanese"), str(game / "romfs")]))
+        # A PS4 copy has none.
+        self.assertEqual(language_pack_folders(self.folder("CUSA00242")), [])
+
+    def test_switch_language_packs_linked(self):
+        game = self.switch_with_packs()
+        out = self.root / "work"
+        names = link_folder(cpk_sources([str(game / "romfs")]), str(out / "CPKs"))
+        self.assertEqual(sorted(names), ["Common.cpk", "enUS_Common.cpk", "jaJP_Act1.cpk", "jaJP_Common.cpk",
+                                         "zhTW_Common.cpk"])
+        # The game's own Common.cpk wins over a stray copy in a pack.
+        self.assertEqual((out / "CPKs" / "Common.cpk").read_bytes(), b"game")
+        list_in_place([str(game / "romfs")], str(out / "listed"), str(out / "listed" / "romfs"))
+        listed = (out / "listed" / "ps4game-files.txt").read_text()
+        self.assertIn("romfs/CPKs/jaJP_Common.cpk\t", listed)
 
     def test_read_sfo(self):
         game = self.folder("CUSA00242", "gd")

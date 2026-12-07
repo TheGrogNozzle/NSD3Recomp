@@ -31,6 +31,7 @@ archives (hard links would be copied in full).
 """
 import argparse
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -38,13 +39,50 @@ from ps4pack import game_folders  # noqa: E402
 import zar  # noqa: E402
 
 
+# A language's own archives (jaJP_Common.cpk, zhTW_Act1.cpk ...), and the one the game looks for
+# to know the language is there (Game.cpp LocaleIsInstalled).
+LANGUAGE_CPK = re.compile(r'^[a-z]{2}[A-Z]{2}_.+\.cpk$', re.IGNORECASE)
+LANGUAGE_COMMON = re.compile(r'^[a-z]{2}[A-Z]{2}_Common\.cpk$', re.IGNORECASE)
+LANGUAGE_PACKS = 'language-packs'   # in the Switch copy's folder: the language packs' RomFS
+
+
+def language_pack_folders(folder):
+    """The folders holding a Switch language pack's archives for the copy whose romfs is `folder`
+    (issue 122). On the Switch, Japanese, Chinese, Korean and the rest are add-on content that
+    the console mounts beside the game; the pack's RomFS holds jaJP_Common.cpk and the rest at
+    its top. They are found anywhere in the copy's folder (a language-packs folder, or a pack
+    extracted over the game's romfs) apart from the game's own CPKs. A PS4 copy has none."""
+    if os.path.basename(os.path.normpath(folder)).lower() != 'romfs' or zar.split(folder):
+        return []
+    root = os.path.dirname(os.path.normpath(folder))
+    own = {os.path.normcase(os.path.normpath(os.path.join(folder, *p))) for p in (('CPKs',), ('Update', 'CPKs'))}
+    found = []
+    for here, dirs, names in os.walk(root):
+        if os.path.normcase(os.path.normpath(here)) in own:
+            dirs[:] = []
+            continue
+        dirs.sort()
+        if any(LANGUAGE_COMMON.match(n) for n in names):
+            found.append(here)
+    return found
+
+
+def cpk_sources(folders):
+    """The folders whose .cpk files go in romfs/CPKs: the language packs' first, so that the
+    game's own copy of an archive wins, then each game folder's CPKs."""
+    packs = [p for f in folders for p in language_pack_folders(f)]
+    return [(p, LANGUAGE_CPK) for p in packs] + [os.path.join(f, 'CPKs') for f in folders]
+
+
 def choose(sources):
-    """{name: path} of every .cpk of the folders in `sources`, a later folder's copy winning."""
+    """{name: path} of every .cpk of the folders in `sources`, a later folder's copy winning. A
+    source may be (folder, pattern) to take only the names the pattern matches."""
     chosen = {}
-    for folder in sources:
+    for source in sources:
+        folder, pattern = source if isinstance(source, tuple) else (source, None)
         if zar.isdir(folder):
             for name in sorted(zar.listdir(folder)):
-                if name.lower().endswith('.cpk'):
+                if name.lower().endswith('.cpk') and (pattern is None or pattern.match(name)):
                     chosen[name] = os.path.join(folder, name)
     return chosen
 
@@ -112,7 +150,7 @@ LISTED = 'ps4game-files.txt'
 def list_in_place(folders, out, romfs):
     """No links allowed: list each archive and where it goes in OUT/ps4game-files.txt, which the
     game follows (it opens the archive where it is), and make the folders it lists them in."""
-    places = [(os.path.join('romfs', 'CPKs'), choose([os.path.join(f, 'CPKs') for f in folders])),
+    places = [(os.path.join('romfs', 'CPKs'), choose(cpk_sources(folders))),
               (os.path.join('romfs', 'Update', 'CPKs'), choose([os.path.join(f, 'Update', 'CPKs') for f in folders]))]
     for place, _ in places:
         os.makedirs(os.path.join(out, place), exist_ok=True)
@@ -172,7 +210,7 @@ def main():
         return
     hard = not can_link(out)
     try:
-        cpks = link_folder([os.path.join(f, 'CPKs') for f in folders], os.path.join(romfs, 'CPKs'), hard)
+        cpks = link_folder(cpk_sources(folders), os.path.join(romfs, 'CPKs'), hard)
         patches = link_folder([os.path.join(f, 'Update', 'CPKs') for f in folders],
                               os.path.join(romfs, 'Update', 'CPKs'), hard)
     except OSError as e:
@@ -184,6 +222,9 @@ def main():
         os.remove(os.path.join(out, LISTED))
     print('%s: %d archives, %d patches, %s links (from %s)'
           % (romfs, len(cpks), len(patches), 'hard' if hard else 'symbolic', ', '.join(folders)))
+    packs = [p for f in folders for p in language_pack_folders(f)]
+    if packs:
+        print('%s: language packs from %s' % (romfs, ', '.join(packs)))
 
 
 if __name__ == '__main__':
