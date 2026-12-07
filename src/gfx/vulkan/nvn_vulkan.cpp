@@ -1280,6 +1280,15 @@ int TextureInitialize(TextureState * t, const TextureDesc * b)
         return 1;
     }
     VkComponentMapping swizzle = {Swizzle(b->swizzle[0]), Swizzle(b->swizzle[1]), Swizzle(b->swizzle[2]), Swizzle(b->swizzle[3])};
+    if (b->format == 59)
+    {
+        // NVN's RGB5A1 has red in the low bits, as its RGB565; the Vulkan format every GPU has
+        // (A1R5G5B5) has blue there, so red and blue change places (issue #120).
+        for (VkComponentSwizzle * c : {&swizzle.r, &swizzle.g, &swizzle.b, &swizzle.a})
+        {
+            *c = *c == VK_COMPONENT_SWIZZLE_R ? VK_COMPONENT_SWIZZLE_B : *c == VK_COMPONENT_SWIZZLE_B ? VK_COMPONENT_SWIZZLE_R : *c;
+        }
+    }
     bool identity = b->swizzle[0] == 2 && b->swizzle[1] == 3 && b->swizzle[2] == 4 && b->swizzle[3] == 5;
     VkImageViewType type = b->target == 8 ? VK_IMAGE_VIEW_TYPE_CUBE : b->target == 2 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     bool renderable = !f.block && identity && type == VK_IMAGE_VIEW_TYPE_2D;
