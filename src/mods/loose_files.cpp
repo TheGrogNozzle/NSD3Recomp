@@ -61,6 +61,7 @@
 #include <sys/stat.h>
 
 #include <atomic>
+#include <deque>
 #include <thread>
 #include <chrono>
 #include <mutex>
@@ -506,7 +507,7 @@ struct LoosePending
     uint32 uGuid;
     std::string sPath;
 };
-static std::vector<LoosePending> sLoosePending;
+static std::deque<LoosePending> sLoosePending;
 
 // The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
 // this first, and the call returns TRUE when the file is in the folder (the prefetcher then

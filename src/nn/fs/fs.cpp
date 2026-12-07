@@ -721,8 +721,11 @@ Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer
             }
         }
     }
-    d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
-                   static_cast<long long>(done));
+    if (!f->memory)     // (bytes read ahead were counted when the reading thread read them)
+    {
+        d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                       static_cast<long long>(done));
+    }
     *out = done;
     return ResultSuccess();
 }
