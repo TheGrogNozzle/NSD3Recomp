@@ -2846,6 +2846,8 @@ void WarmThread(std::vector<SavedPipeline> list)
     }
 }
 
+extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
+
 void StopWarmThread()
 {
     if (!g_warmThread)
@@ -2889,6 +2891,7 @@ void StartPipelineCache()
     fprintf(stderr, "vulkan: pipelines: cache %s (%zu KB), %zu saved to make ahead\n",
             g_pipelineCache ? (data.empty() ? "new" : "read") : "not available", data.size() / 1024, list.size());
     g_warmThread = new std::thread(WarmThread, std::move(list));
+    d3_at_quit(StopWarmThread);     // the game's own close (src/nn/oe/oe.cpp) skips atexit
     atexit(StopWarmThread);
 }
 

@@ -1805,8 +1805,15 @@ void Mix(float * out, int frames)
     g_statMixed += static_cast<unsigned long long>(frames) * 2;
 }
 
+extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
+
 void PrintStats()
 {
+    static std::atomic<bool> printed;
+    if (printed.exchange(true))
+    {
+        return;     // registered with both d3_at_quit and atexit
+    }
     fprintf(stderr, "sound: made %u from Ogg Vorbis files, %u from bank Vorbis, %u from bank ADPCM, %u from bank ATRAC9, %u other bank samples, %u raw, %u WAV, "
                     "%u game-filled streams, %u of unknown kind; %u could not be decoded; %u plays\n",
             g_statVorbis, g_statBankVorbis, g_statBankAdpcm, g_statBankAtrac9, g_statBankOther, g_statRaw, g_statWav, g_statUser, g_statUnknown, g_statFailed, g_statPlayed);
@@ -1910,6 +1917,7 @@ FMOD_RESULT FMOD_System_Init(FMOD_SYSTEM *, int maxchannels, FMOD_INITFLAGS, voi
         d3_audio_start(kRate, Mix);
         if (getenv("D3_SOUND_STATS"))
         {
+            d3_at_quit(PrintStats);     // the game's own close skips atexit
             atexit(PrintStats);
         }
     }
