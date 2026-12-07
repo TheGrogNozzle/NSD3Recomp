@@ -65,6 +65,8 @@ which a computer cannot reach, it lists:
 - **Remove an online server** (once you have one): asks about each server in turn;
 - **LAN addresses**: other players' addresses that LAN play asks directly, for a VPN such as
   Tailscale ([LAN-COOP.md](LAN-COOP.md#when-a-game-is-not-listed));
+- **LAN Play (PS4)** (builds with Switch data, and PS4-only builds set up with the 2.7.7 update): play with a PS4 on your network, see
+  [LAN play with a PS4](LAN-COOP.md#lan-play-with-a-ps4);
 - **Local Communication**: LAN play, as before.
 
 While "Connecting" shows, the game checks the passcode with the server. Then it switches to

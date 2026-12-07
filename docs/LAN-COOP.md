@@ -162,6 +162,32 @@ on your router, and allow it through the firewall on private networks only.
   advertised party data) has not been tested against deliberately malformed traffic.
 - Saves stay on each computer; nothing reads or writes another player's files.
 
+## LAN play with a PS4
+
+**Experimental.** The PS4 version plays over a home network with its own LAN Play. **LAN Play
+(PS4)** in Network Settings makes this copy speak it, so the two can play together. It is off
+at every start until you pick it; picking Local Communication or an online server turns it
+off again.
+
+You need a build with Switch data, or a PS4-only build set up from a copy with the 2.7.7
+update (it then keeps heroes in the console's own format; one set up without the update keeps
+them in a format of its own and does not have the row), and the PS4 game at 2.7.7 with
+**LAN Play** chosen in its Network Settings, on the same network.
+
+- **To join the PS4**: pick **LAN Play (PS4)**, then **Find Game** on the main menu, then the
+  PS4's game, then **Enter Game**.
+- **To host**: pick **LAN Play (PS4)**; the PS4 finds your game under its own **Find Game**.
+
+It uses UDP ports 1200 (finding games) and 3074 (playing), and only ever reaches addresses
+on a home network, a VPN or this computer. `D3_PS4_LAN=1` chooses it from the start,
+`D3_PS4_LAN_IP=<address>` names this computer's address when the wrong one is found, and
+`D3_PS4_LAN_LOG=1` logs every datagram. The log's lines start with `ps4lan:`.
+
+It was tested with the PS4 game's own code running on a PC, in both directions: finding,
+joining, walking, killing an enemy and leaving, and, as a guest, dropping and picking up an
+item. It has not been tested with a real PS4, nor with later acts, seasons or the Altar of
+Rites. `src/nn/socket/ps4_lan.cpp`; build without it with `-DD3_MOD_PS4_LAN=OFF`.
+
 ## What has been checked
 
 - Two copies on one Mac (Switch builds): finding the host, joining the party, playing in

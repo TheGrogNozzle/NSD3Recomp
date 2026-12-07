@@ -1357,6 +1357,167 @@ elseif(D3_MOD_ONLINE_MENU)
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/online_menu.cpp")
 endif()
 
+# D3_MOD_PS4_LAN (on in builds with Switch data unless set OFF; needs the online servers
+# menu): "LAN Play (PS4)" in Network Settings, off at every start until it is chosen there
+# (D3_PS4_LAN=1 chooses it for tests). The game has the PS4's LAN play, which the Switch
+# version switches off; chosen, it is on again with the PS4's title number, discovery port,
+# online states and messages, over real sockets that only reach the LAN
+# (src/nn/socket/ps4_lan.cpp). Not chosen, every change below does what the game did.
+# PS4-only builds have it when set up with the console's own formats (D3_CONSOLE_FORMATS,
+# cmake/Decomp.cmake); with the desktop v1 formats they would send heroes and accounts the PS4
+# cannot read, so they do not.
+include(CMakeDependentOption)
+cmake_dependent_option(D3_MOD_PS4_LAN "Mod: LAN play with a PS4" ON
+    "D3_MOD_ONLINE_MENU;D3_MOD_NAME_ENTRY;NOT D3_NO_SWITCH OR D3_CONSOLE_FORMATS" OFF)
+if(D3_MOD_PS4_LAN)
+    message(STATUS "Mod: LAN play with a PS4")
+    target_compile_definitions(d3_decomp_flags INTERFACE D3_MOD_PS4_LAN=1)
+    set_source_files_properties("${PROJECT_SOURCE_DIR}/src/nn/socket/ps4_lan.cpp" PROPERTIES COMPILE_DEFINITIONS D3_MOD_PS4_LAN=1)
+    set(_online "X/Client/Console/Online.cpp")
+    d3_patch_source_lines("${_online}" [=[void SwitchToNetworkMode(NetworkMode eMode, BOOL bForce)
+{]=] [=[extern "C" int d3_ps4_lan_active(void);
+void SwitchToNetworkMode(NetworkMode eMode, BOOL bForce)
+{
+    // LAN play with a PS4 never goes online: no lobby, no address or NAT lookup.
+    if (d3_ps4_lan_active() && eMode == NET_ONLINE)
+    {
+        eMode = NET_LAN;
+    }]=])
+    d3_patch_source_lines("${_online}" [=[if (nPrimaryUser != -1 && eMode == NET_LAN && !bForce)]=]
+        [=[if (nPrimaryUser != -1 && eMode == NET_LAN && !bForce && !d3_ps4_lan_active())]=])
+    d3_patch_source_lines("${_online}" [=[tPartyDiscoveryClient.discover(0x1671, 1.0f, tBroadcastAddress, 50000);]=]
+        [=[tPartyDiscoveryClient.discover(d3_ps4_lan_active() ? 0x1558 : 0x1671, 1.0f, tBroadcastAddress, d3_ps4_lan_active() ? 1200 : 50000);]=])
+    d3_patch_source_lines("${_online}" [=[sptLANDiscoveryServer->start(ptGameInfo, bdInetAddr::Any(), 50000);]=]
+        [=[sptLANDiscoveryServer->start(ptGameInfo, bdInetAddr::Any(), d3_ps4_lan_active() ? 1200 : 50000);]=])
+    d3_patch_source_lines("${_online}" [=[ptGameInfo->setTitleID(0x1671);]=]
+        [=[ptGameInfo->setTitleID(d3_ps4_lan_active() ? 0x1558 : 0x1671);]=])
+    d3_patch_source_lines("${_online}" [=[(!IsPhysicalNetworkConnected() || eState == PARTY_LAN))]=]
+        [=[(!IsPhysicalNetworkConnected() || (eState == PARTY_LAN && !d3_ps4_lan_active())))]=])
+    d3_patch_source_lines("${_online}" [=[    if (eState == PARTY_LAN)
+]=] [=[    if (eState == PARTY_LAN && !d3_ps4_lan_active())
+]=])
+    d3_patch_source_lines("${_online}" [=[    sptParty->SetOnlineState(eOnlineState);]=]
+        [=[    if (d3_ps4_lan_active() && nControllerIndex != -1 && !bOfflineOnly)
+        eOnlineState = PARTY_LAN;
+    sptParty->SetOnlineState(eOnlineState);]=])
+    # The PS4 has no Local Communication state, so its LAN and online states are one lower. The
+    # number takes three bits in both.
+    d3_patch_source_lines("${_online}" [=[    tBitBuffer.writeRangedInt32(m_eOnlineState, PARTY_OFFLINE, NUM_PARTY_ONLINE_STATES);]=]
+        [=[    tBitBuffer.writeRangedInt32(d3_ps4_lan_active() && m_eOnlineState > PARTY_ADHOC ? m_eOnlineState - 1 : m_eOnlineState, PARTY_OFFLINE, NUM_PARTY_ONLINE_STATES);]=])
+    d3_patch_source_lines("${_online}" [=[    m_eOnlineState = eOnlineState;
+    m_bInGame = bInGame;]=] [=[    m_eOnlineState = d3_ps4_lan_active() && eOnlineState > PARTY_OFFLINE ? eOnlineState + 1 : eOnlineState;
+    m_bInGame = bInGame;]=])
+    set(_party "X/Client/Console/ConsoleParty.cpp")
+    foreach(_file "${_party}" "X/Client/Network/Client.cpp")
+        d3_patch_source_lines("${_file}" [=[#include "../../Common/WorldPlace.h"]=] [=[#include "../../Common/WorldPlace.h"
+#include <stdio.h>
+extern "C" int d3_ps4_lan_active(void);]=])
+    endforeach()
+    d3_patch_source_lines("${_party}" [=[    if (m_ePendingOnlineState == PARTY_LAN)
+]=] [=[    if (m_ePendingOnlineState == PARTY_LAN && !d3_ps4_lan_active())
+]=])
+    # Chosen in the menu, the party is offline while the network changes over, and the game
+    # then goes back to the state wanted only when it is online.
+    d3_patch_source_lines("${_party}" [=[        else if (GetNetworkMode() == NET_ONLINE &&]=]
+        [=[        else if (d3_ps4_lan_active() && GetNetworkMode() == NET_LAN && m_eOnlineState != PARTY_LAN)
+        {
+            if (!IsNetworkChanging() && !IsOnlineStateChanging() &&
+                PartyCanSwitchOnlineState(PARTY_LAN) == PARTY_SWITCH_ONLINE_OK)
+                SetOnlineState(PARTY_LAN);
+        }
+        else if (GetNetworkMode() == NET_ONLINE &&]=])
+    # The party's own state goes to every player with the same numbers.
+    d3_patch_source_lines("${_party}" [=[    ptBitBuffer->writeUByte8(m_eOnlineState);]=]
+        [=[    ptBitBuffer->writeUByte8(d3_ps4_lan_active() && m_eOnlineState > PARTY_ADHOC ? m_eOnlineState - 1 : m_eOnlineState);]=])
+    d3_patch_source_lines("${_party}" [=[    bOk = bOk && ptBitBuffer->readUByte8(eOnlineState);]=]
+        [=[    bOk = bOk && ptBitBuffer->readUByte8(eOnlineState);
+    if (d3_ps4_lan_active() && eOnlineState > PARTY_OFFLINE)
+        ++eOnlineState;]=])
+    # A player's Switch friend-list key, which the PS4's messages do not have.
+    d3_patch_source_lines("${_party}" [=[    ptBitBuffer->writeFull(m_tAdditionalPlatformInfo);]=]
+        [=[    if (!d3_ps4_lan_active())
+        ptBitBuffer->writeFull(m_tAdditionalPlatformInfo);]=])
+    d3_patch_source_lines("${_party}" [=[bOk && ptBitBuffer->readFull(m_tAdditionalPlatformInfo);]=]
+        [=[bOk && (d3_ps4_lan_active() || ptBitBuffer->readFull(m_tAdditionalPlatformInfo));]=])
+    # A new player's message ends with two amiibo times, which the PS4's does not have.
+    d3_patch_source_lines("X/Common/Player.cpp" [=[static const TypeDescriptorField PlayerKickTimerMessage_Fields[4] = {]=]
+        [=[// LAN play with a PS4: the same without the two amiibo times (D3_MOD_PS4_LAN).
+static const struct NewPlayerMessagePs4Fields
+{
+    TypeDescriptorField m_tFields[21];
+    NewPlayerMessagePs4Fields()
+    {
+        for (int32 i = 0; i < 20; ++i)
+            m_tFields[i] = NewPlayerMessage_Fields[i];
+        m_tFields[20] = NewPlayerMessage_Fields[22];
+    }
+} s_tNewPlayerMessagePs4Fields;
+ComplexTypeDescriptor TypeDescriptor_NewPlayerMessagePs4("NewPlayerMessagePs4", 0, s_tNewPlayerMessagePs4Fields.m_tFields, 21, NULL, 0x80, NULL, NULL, NULL, NULL);
+const XTypeDescriptor * DT_NEW_PLAYER_MESSAGE_PS4 = &TypeDescriptor_NewPlayerMessagePs4;
+
+static const TypeDescriptorField PlayerKickTimerMessage_Fields[4] = {]=])
+    # An object's flags take nine bits on the PS4, seven here.
+    d3_patch_source_lines("X/Common/Networking/GameMessage.cpp" [=[static const TypeDescriptorField EnterKnownLookOverrides_Fields[2] = {]=]
+        [=[// LAN play with a PS4: the same with nine bits of flags (D3_MOD_PS4_LAN).
+static const struct ACDEnterKnownMessagePs4Fields
+{
+    TypeDescriptorField m_tFields[18];
+    ACDEnterKnownMessagePs4Fields()
+    {
+        for (int32 i = 0; i < 18; ++i)
+            m_tFields[i] = ACDEnterKnownMessage_Fields[i];
+        m_tFields[3] = BoundedTypeDescriptorField("", DT_INT, offsetof(ACDEnterKnownMessage, dwFlags), NULL, NULL, (const void *)0x1ff);
+    }
+} s_tACDEnterKnownMessagePs4Fields;
+ComplexTypeDescriptor TypeDescriptor_ACDEnterKnownMessagePs4("ACDEnterKnownMessagePs4", 0, s_tACDEnterKnownMessagePs4Fields.m_tFields, 18, NULL, 0x80, NULL, NULL, NULL, NULL);
+const XTypeDescriptor * DT_ACD_ENTER_KNOWN_MESSAGE_PS4 = &TypeDescriptor_ACDEnterKnownMessagePs4;
+
+static const TypeDescriptorField EnterKnownLookOverrides_Fields[2] = {]=])
+    set(_codec "X/Common/Networking/ByteswapMessage.cpp")
+    d3_patch_source_lines("${_codec}" [=[extern const XTypeDescriptor * DT_NEW_PLAYER_MESSAGE;]=]
+        [=[extern "C" int d3_ps4_lan_active(void);
+extern const XTypeDescriptor * DT_NEW_PLAYER_MESSAGE_PS4;
+extern const XTypeDescriptor * DT_ACD_ENTER_KNOWN_MESSAGE_PS4;
+extern const XTypeDescriptor * DT_NEW_PLAYER_MESSAGE;]=])
+    d3_patch_source_lines("${_codec}" [=[MESSAGE_CASE(SMSG_NEW_PLAYER, DT_NEW_PLAYER_MESSAGE, NewPlayerMessage)]=]
+        [=[MESSAGE_CASE(SMSG_NEW_PLAYER, (d3_ps4_lan_active() ? DT_NEW_PLAYER_MESSAGE_PS4 : DT_NEW_PLAYER_MESSAGE), NewPlayerMessage)]=])
+    d3_patch_source_lines("${_codec}" [=[MESSAGE_CASE(SMSG_ACD_ENTER_KNOWN, DT_ACD_ENTER_KNOWN_MESSAGE, ACDEnterKnownMessage)]=]
+        [=[MESSAGE_CASE(SMSG_ACD_ENTER_KNOWN, (d3_ps4_lan_active() ? DT_ACD_ENTER_KNOWN_MESSAGE_PS4 : DT_ACD_ENTER_KNOWN_MESSAGE), ACDEnterKnownMessage)]=])
+    d3_patch_source_lines("${_codec}" [=[    XDecoder::Result eResult = GenericDecode(tDecoder, pTypeDescriptor, pDecodeToBuffer, dwSize);]=]
+        [=[    XDecoder::Result eResult = GenericDecode(tDecoder, pTypeDescriptor, pDecodeToBuffer, dwSize);
+    if (eMessageType == SMSG_NEW_PLAYER && d3_ps4_lan_active())
+    {
+        ((NewPlayerMessage *)pDecodeToBuffer)->nNFPDefaultScanTime = 0;
+        ((NewPlayerMessage *)pDecodeToBuffer)->nNFPGoblinScanTime = 0;
+    }]=])
+    # What went wrong, for the log: LAN play with a PS4 is only known from the outside.
+    d3_patch_source_lines("${_party}" [=[        ptPlayer->ReleaseChunkedData();]=]
+        [=[        if (d3_ps4_lan_active())
+            fprintf(stderr, "ps4lan: player data %d, %d bytes\n", (int)eType, (int)uUncompressedDataSize);
+        ptPlayer->ReleaseChunkedData();]=])
+    d3_patch_source_lines("${_party}" [=[    if (ptConnection == m_ptHostConnection)
+    {]=] [=[    if (d3_ps4_lan_active())
+        fprintf(stderr, "ps4lan: connection closed, %s\n", m_bIsHost ? "a player of this game" : "the host");
+    if (ptConnection == m_ptHostConnection)
+    {]=])
+    d3_patch_source_lines("X/Client/Network/Client.cpp" [=[        if (DecodeMessage(tHeader.eType, pauDecodedMessage, 0x8000, tDecoder) != XDecoder::RESULT_VALID)
+        {]=] [=[        if (DecodeMessage(tHeader.eType, pauDecodedMessage, 0x8000, tDecoder) != XDecoder::RESULT_VALID)
+        {
+            if (d3_ps4_lan_active())
+                fprintf(stderr, "ps4lan: cannot read game message %d\n", (int)tHeader.eType);]=])
+    set(_messages "X/Client/Console/ConsolePartyMessages.cpp")
+    d3_patch_source_lines("${_messages}" [=[#include "ConsoleParty.h"]=] [=[#include "ConsoleParty.h"
+extern "C" int d3_ps4_lan_active(void);]=])
+    d3_patch_source_lines("${_messages}" [=[    ptBitBuffer->writeFull(m_tAdditionalPlatformInfo);]=]
+        [=[    if (!d3_ps4_lan_active())
+        ptBitBuffer->writeFull(m_tAdditionalPlatformInfo);]=])
+    d3_patch_source_lines("${_messages}" [=[ptBitBuffer->readFull(m_tAdditionalPlatformInfo) &&]=]
+        [=[(d3_ps4_lan_active() || ptBitBuffer->readFull(m_tAdditionalPlatformInfo)) &&]=])
+    d3_patch_source("X/Client/UserInterface/Console/UIConsoleNetworkOptionsNX64.cpp"
+        --append "// LAN Play (PS4) was chosen (src/mods/online_menu.cpp)."
+        --append "void D3OnlineUsePs4Lan() { ::Console::Online::PartySwitchOnlineState( ::Console::Online::PARTY_LAN )$<SEMICOLON> if ( GameIsStartUp() ) { UIMainMenu::Console::RefreshMainMenu( FALSE )$<SEMICOLON> } UIPartyDisplay::Console::RefreshPartyDisplay()$<SEMICOLON> UIPartyDisplay::Console::RefreshFriendsDisplay()$<SEMICOLON> }")
+endif()
+
 
 # D3_MOD_CONTROLLER_ICONS=<Auto|Xbox|PlayStation|Switch> (setting controller_icons, at the
 # next start; Auto unless set empty) picks the controller scheme and shows Xbox or
