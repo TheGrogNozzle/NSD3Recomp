@@ -1660,6 +1660,14 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
 
     if (ptSCD->dwSceneFlags & ((1 << SCENE_ACTIVATED) | (1 << SCENE_FLAGGED_FOR_DELETE)))
 ]=])
+    # No lightning in the hideout: the sky it borrows flashes red.
+    d3_patch_source_lines("X/Client/Weather.cpp"
+        [=[static void sHandleLightning(]=]
+        [=[bool D3ModHideoutCalm();
+static void sHandleLightning(]=])
+    d3_patch_source_lines("X/Client/Weather.cpp"
+        [=[    if (pdefWeather->snoLightning != SNO_NONE) {]=]
+        [=[    if (pdefWeather->snoLightning != SNO_NONE && !D3ModHideoutCalm()) {]=])
     # The builder (src/mods/hideout_builder.cpp) needs room around the layout, and is drawn with
     # the game's own debug views.
     d3_patch_source("X/Common/DRLGWorld.cpp"

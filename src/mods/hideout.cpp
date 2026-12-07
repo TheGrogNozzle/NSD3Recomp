@@ -42,6 +42,7 @@
 // D3_LOAD_WORLD=D3Mod_Hideout for tests.
 #include "hideout_builder.h"
 
+#include "X/Client/CPlayer.h"
 #include "X/Common/ActorCommonData.h"
 #include "X/Common/Definitions/ActDefinition.h"
 #include "X/Common/Definitions/Definitions.h"
@@ -885,7 +886,10 @@ void Light(const Scene & tScene, std::vector<Placed> & aOut)
     }
 }
 
-// The markers for the layout's things that stand on a scene.
+int StationOf(const std::string & sActor);
+
+// The markers for the layout's things that stand on a scene. A station whose spot has no floor (its
+// tile was swapped for another) stands on the nearest there is.
 uint32 gNextHash = 0x48440000;
 std::vector<MarkerData> MarkersFor(const Layout & tLayout, const Scene & tScene)
 {
@@ -928,7 +932,7 @@ std::vector<MarkerData> MarkersFor(const Layout & tLayout, const Scene & tScene)
         t.y = p.y - tScene.y;
         t.z = p.z;
         t.flAngle = p.flAngle;
-        if (!p.bHasZ && !Height(tScene, t.x, t.y, t.z) && !(ptTown && NearestGround(tScene, t.x, t.y, t.z)))
+        if (!p.bHasZ && !Height(tScene, t.x, t.y, t.z) && !((ptTown || StationOf(p.sActor) >= 0) && NearestGround(tScene, t.x, t.y, t.z)))
         {
             fprintf(stderr, "hideout: %s at %g, %g is not on walkable ground\n", p.sActor.c_str(), p.x, p.y);
         }
@@ -1165,6 +1169,14 @@ SNO D3ModHideoutHome(SNO snoHub, const ActorCommonData & tACDHero)
     const Player * ptPlayer = PlayerGetByACD(tACDHero.id);
     const bool bHome = gReady && snoHub != SNO_NONE && d3_mod_on("hideout_home") && !GameIsWeeklyChallenge() && ptPlayer && SPlayerIsLocal(*ptPlayer);
     return bHome && WorldCommonGetWorldSNO(tACDHero.GetPlace().idSWorld) != (SNO)kWorldSno ? (SNO)kWorldSno : snoHub;
+}
+
+// Whether the hero on this screen is in the hideout, where the weather has no lightning: the sky is
+// Kulle's archive's, whose red flashes lit up everything every ten seconds or so.
+bool D3ModHideoutCalm()
+{
+    const ActorCommonData * ptACD = gReady ? ACDTryToGet(LocalPlayerACDGet()) : NULL;
+    return ptACD && WorldCommonGetWorldSNO(ptACD->GetPlace().idSWorld) == (SNO)kWorldSno;
 }
 
 // What Tyrael says in the hideout to hand out the reward for an act's bounties, if they are done.
@@ -1635,6 +1647,8 @@ std::vector<Station> Stations()
                 float x = p.x - pt->x, y = p.y - pt->y;
                 if (Height(*pt, x, y, s.z) || NearestGround(*pt, x, y, s.z))
                 {
+                    s.x = pt->x + x;  // where it stands, which MarkersFor may have moved
+                    s.y = pt->y + y;
                     s.z += pt->z;
                 }
             }
