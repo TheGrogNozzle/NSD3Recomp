@@ -292,6 +292,7 @@ if(NOT D3_DEDICATED_PROBE AND NOT D3_HEADLESS_HOST AND (NOT APPLE OR D3_MAC_VULK
     target_compile_definitions(d3_platform PRIVATE D3_VULKAN)
 endif()
 target_link_libraries(d3_platform PRIVATE SDL2::SDL2)
+include(cmake/Overlay.cmake)   # the overlay menu (F10)
 if(D3_DEDICATED_PROBE)
     target_compile_definitions(d3_platform PRIVATE D3_DEDICATED_PROBE=1)
 endif()
