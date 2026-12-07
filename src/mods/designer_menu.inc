@@ -38,6 +38,7 @@
 #include <time.h>
 void D3ModCheatsQueue(const char *);    // src/mods/cheats.cpp
 void D3ModThemeRequest(const char *);   // src/mods/theme.cpp
+bool D3ModThemeHas(const char *);       // src/mods/theme.cpp
 void D3ModHideoutBuilderOpen() __attribute__((weak));  // src/mods/hideout_builder.cpp, built in with Loose Files
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CHARACTER;  // X/Client/UserInterface/UIGlobals.cpp
 extern UIID UIDLG_CONSOLEDESIGNERMENU_GAME;
@@ -134,7 +135,7 @@ static void sRunRow(const D3ModRow & tRow)
         sgszConfirm = NULL;
         if (strcmp(tRow.szKind, "item") == 0)
         {
-            d3_mod_set_item(tRow.szName, tRow.szArg, !bOn);
+            sSetItem(tRow, !bOn);
         }
         else
         {
@@ -216,8 +217,12 @@ static void sSetCommandRow(const UIConsoleListBox & tListBox, const UIID & idIte
     }
     else if (strncmp(sCommand, "theme ", 6) == 0)
     {
+        // A theme's row is on while all its buffs are; the list rows while the setting is that word.
         const char * szTheme = d3_mod_str("theme");
-        const bool bCurrent = strcmp(sCommand.str() + 6, "default") == 0 ? false : strcasecmp(sCommand.str() + 6, *szTheme ? szTheme : "off") == 0;
+        const char * szRow = sCommand.str() + 6;
+        const bool bCurrent = *szRow == '+' ? D3ModThemeHas(szRow + 1)
+                              : strcmp(szRow, "default") == 0 ? false
+                              : strcasecmp(szRow, *szTheme ? szTheme : "off") == 0;
         sText.Format("%s%s", sLabel.str(), bCurrent ? "  [on]" : "");
         bDim = FALSE;
     }
@@ -349,26 +354,28 @@ void ConsoleListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, cons
 // The rows are in src/mods/mod_rows.h (kD3ModVideoRows, kD3ModLooksRows, then the classes' rows such as
 // kD3ModCrusaderRows), shared with the Options menu's pages.
 
-// Season themes (src/mods/theme.cpp): the first season of each, and off.
+// Season themes (src/mods/theme.cpp). The first three rows choose the whole list; each row
+// after them is one theme, toggled on or off on its own, so several stack (issue 99). A
+// theme that came back in later seasons has one row, with every season it was in.
 static LPCSTR const sgarThemes[][2] = {
-    {"Theme: off", "theme off"},
-    {"Theme: the build's", "theme default"},
-    {"Theme: the season's", "theme Season"},
-    {"14: double goblins", "theme 14"},
-    {"15: double bounty caches", "theme 15"},
-    {"16: Royal Grandeur", "theme 16"},
-    {"17: Legacy of Nightmares", "theme 17"},
-    {"18: Triune's Will", "theme 18"},
-    {"19: Pandemonium", "theme 19"},
-    {"20: Kanai's powers", "theme 20"},
-    {"21: Trials of the Tempests", "theme 21"},
-    {"22: shadow clones, 4th cube slot", "theme 22"},
-    {"24: ethereal items", "theme 24"},
-    {"25: soul shards", "theme 25"},
-    {"26: swarm rifts", "theme 26"},
-    {"27: sanctified items", "theme 27"},
-    {"28: Altar of Rites", "theme 28"},
-    {"29: nesting portals", "theme 29"},
+    {"Themes: all off", "theme off"},
+    {"Themes: the build's", "theme default"},
+    {"Themes: only the season's", "theme Season"},
+    {"14: double goblins", "theme +DoubleGoblins"},
+    {"15: double bounty caches", "theme +DoubleBountyBags"},
+    {"16: Royal Grandeur", "theme +RoyalGrandeur"},
+    {"17: Legacy of Nightmares", "theme +LegacyOfNightmares"},
+    {"18: Triune's Will", "theme +TriunesWill"},
+    {"19, 35: Pandemonium", "theme +Pandemonium"},
+    {"20, 31, 37: Kanai's powers", "theme +KanaiPowers"},
+    {"21: Trials of the Tempests", "theme +TrialsOfTempests"},
+    {"22, 33: shadow clones, 4th cube slot", "theme +ShadowClones,FourthKanaisCubeSlot"},
+    {"24, 32: ethereal items", "theme +EtherealItems"},
+    {"25, 30, 36: soul shards", "theme +SoulShards"},
+    {"26: swarm rifts", "theme +SwarmRifts"},
+    {"27, 34: sanctified items", "theme +SanctifiedItems"},
+    {"28: Altar of Rites", "theme +DarkAlchemy"},
+    {"29: nesting portals", "theme +NestingPortals"},
 };
 
 // ---- Season themes (the Game page) ----

@@ -598,7 +598,7 @@ void DrawSetting(const Row & row, int index)
                 g_confirm = nullptr;
                 if (strcmp(tRow.szKind, "item") == 0)
                 {
-                    d3_mod_set_item(tRow.szName, tRow.szArg, on);
+                    sSetItem(tRow, on);  // theme rows go through src/mods/theme.cpp
                 }
                 else
                 {

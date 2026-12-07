@@ -7,8 +7,10 @@
 // them, as LobbyService::Idle does when an event window opens, and gives the buffs to the
 // heroes already in the game (the game gives them to a hero when it joins).
 //
-// The theme setting is a season number (14 to 37), "off", or the comma-separated list of
-// buff names (the part after "CommunityBuff"), e.g. "ShadowClones,FourthKanaisCubeSlot".
+// The theme setting is a comma-separated list; each item is a season number (14 and up, its
+// theme), "off", or a buff name (the part after "CommunityBuff"), e.g.
+// "ShadowClones,FourthKanaisCubeSlot" or "22,SoulShards". Several themes stack (issue 99):
+// each buff has its own Perk cvar and its own attribute or power, so they don't clash.
 // The name "Season" stands for the theme of the season the season mod made active, from
 // the table below; "Pick" is no theme. The events setting's DoubleBloodShards and
 // DoubleRiftKeystones are buffs too, and come with every theme. The buffs apply to every hero, not only seasonal ones. In
@@ -16,7 +18,7 @@
 // community event runs, so they come with every theme.
 //
 // The theme can be changed while the game runs, from the Mods menu (src/mods/designer_menu.inc),
-// which sets the theme setting; "default" goes back to the build's. (A request in
+// which sets the theme setting; "default" goes back to the build's, "+<buffs>" toggles one theme. (A request in
 // <save>/theme/request.txt, as the old Mods page wrote, sets it too.) A switch takes the old
 // theme's powers off every hero and puts the new ones on, through the server's own
 // SPlayerApplyPerkBuffs. The game lists the themes in <save>/theme/themes.json and answers in
@@ -39,6 +41,7 @@
 
 #include <mutex>
 #include <string>
+#include <vector>
 
 // The season the season mod made active (0 for none).
 #define D3_MOD_THEME_SEASON d3_mod_start_int("season", 0)
@@ -175,53 +178,86 @@ std::string sEventKeys()
     return s;
 }
 
-// A request's buff names, or false when it is not one this understands.
-bool sResolve(const std::string & sRequest, std::string & sKeys)
+// Splits a comma-separated list, trimming each name and leaving out empty ones.
+std::vector<std::string> sSplit(const std::string & s)
 {
-    std::string s = sTrim(sRequest);
-    if (s.empty() || s == "off" || s == "Off" || s == "Pick")
-    {
-        sKeys.clear();
-        return true;
-    }
-    if (isdigit((unsigned char)s[0]))
-    {
-        const SeasonTheme * ptTheme = sFindSeason(atoi(s.c_str()));
-        if (!ptTheme)
-        {
-            return false;
-        }
-        sKeys = ptTheme->szKeys;
-        return true;
-    }
-    // Buff names; "Season" stands for the build's season's theme.
-    sKeys.clear();
+    std::vector<std::string> arNames;
     size_t nAt = 0;
     while (nAt < s.size())
     {
         size_t nEnd = s.find(',', nAt);
         std::string sName = sTrim(s.substr(nAt, nEnd == std::string::npos ? std::string::npos : nEnd - nAt));
         nAt = nEnd == std::string::npos ? s.size() : nEnd + 1;
-        if (sName == "Season")
+        if (!sName.empty())
+        {
+            arNames.push_back(sName);
+        }
+    }
+    return arNames;
+}
+
+bool sHasName(const std::vector<std::string> & arNames, const std::string & sName)
+{
+    for (const std::string & s : arNames)
+    {
+        if (strcasecmp(s.c_str(), sName.c_str()) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A request's buff names, or false when it is not one this understands. A request is a
+// list: each item a season number (its theme's buffs), "Season" (the season's theme), "off"
+// or "Pick" (nothing) or a buff name, so several themes stack ("22,25" or
+// "ShadowClones,FourthKanaisCubeSlot,SoulShards"). A buff named twice is given once.
+bool sResolve(const std::string & sRequest, std::string & sKeys)
+{
+    sKeys.clear();
+    std::vector<std::string> arKeys;
+    for (const std::string & sItem : sSplit(sRequest))
+    {
+        std::string sName = sItem;
+        if (sName == "off" || sName == "Off" || sName == "Pick")
+        {
+            continue;
+        }
+        if (isdigit((unsigned char)sName[0]))
+        {
+            const SeasonTheme * ptTheme = sFindSeason(atoi(sName.c_str()));
+            if (!ptTheme)
+            {
+                return false;
+            }
+            sName = ptTheme->szKeys;
+        }
+        else if (sName == "Season")
         {
             const SeasonTheme * ptTheme = sFindSeason(D3_MOD_THEME_SEASON);
             sName = ptTheme ? ptTheme->szKeys : "";
         }
-        else if (sName == "Pick")
+        else
         {
-            sName.clear();
-        }
-        for (char c : sName)
-        {
-            if (!isalpha((unsigned char)c) && c != ',')
+            for (char c : sName)
             {
-                return false;
+                if (!isalpha((unsigned char)c))
+                {
+                    return false;
+                }
             }
         }
-        if (!sName.empty())
+        for (const std::string & sKey : sSplit(sName))
         {
-            sKeys += (sKeys.empty() ? "" : ",") + sName;
+            if (!sHasName(arKeys, sKey))
+            {
+                arKeys.push_back(sKey);
+            }
         }
+    }
+    for (const std::string & sKey : arKeys)
+    {
+        sKeys += (sKeys.empty() ? "" : ",") + sKey;
     }
     return true;
 }
@@ -230,7 +266,7 @@ bool sResolve(const std::string & sRequest, std::string & sKeys)
 std::string sDescribe(const std::string & sRequest, const std::string & sKeys)
 {
     std::string s = sTrim(sRequest);
-    if (!s.empty() && isdigit((unsigned char)s[0]))
+    if (!s.empty() && isdigit((unsigned char)s[0]) && s.find(',') == std::string::npos)
     {
         const SeasonTheme * ptTheme = sFindSeason(atoi(s.c_str()));
         return "Season " + s + ": " + (ptTheme ? ptTheme->szName : "?");
@@ -372,12 +408,74 @@ void sSwitch(const std::string & sRequest)
 
 }  // namespace
 
+// The buff names the theme setting gives now ("" when it is off or not understood).
+static std::string sCurrentKeys()
+{
+    std::string sKeys;
+    return sResolve(d3_mod_str("theme"), sKeys) ? sKeys : std::string();
+}
+
 // The Mods menu's requests (any thread): the setting changes, and the next server update
-// applies it.
+// applies it. "+<buffs>" (a theme's buff names, comma-separated) toggles that theme within the
+// themes already on: it comes off when all its buffs are on, otherwise its buffs are added.
+// The result is saved as the plain list of buff names, so it stacks any number of themes.
 void D3ModThemeRequest(const char * szRequest)
 {
     std::string s = sTrim(szRequest ? szRequest : "");
+    if (!s.empty() && s[0] == '+')
+    {
+        std::vector<std::string> arTheme = sSplit(s.substr(1));
+        std::vector<std::string> arKeys = sSplit(sCurrentKeys());
+        bool bAllOn = !arTheme.empty();
+        for (const std::string & sKey : arTheme)
+        {
+            bAllOn = bAllOn && sHasName(arKeys, sKey);
+        }
+        std::string sList;
+        for (const std::string & sKey : arKeys)
+        {
+            if (!(bAllOn && sHasName(arTheme, sKey)))
+            {
+                sList += (sList.empty() ? "" : ",") + sKey;
+            }
+        }
+        for (const std::string & sKey : arTheme)
+        {
+            if (!bAllOn && !sHasName(arKeys, sKey))
+            {
+                sList += (sList.empty() ? "" : ",") + sKey;
+            }
+        }
+        d3_mod_set("theme", sList.empty() ? "off" : sList.c_str());
+        return;
+    }
     d3_mod_set("theme", s == "default" ? "" : s.empty() ? "off" : s.c_str());
+}
+
+bool D3ModThemeHas(const char * szKeys);
+
+// For the Options page's rows (src/mods/mod_rows.h): turns one theme (its buff names) on or off.
+void D3ModThemeSet(const char * szKeys, bool bOn)
+{
+    if (D3ModThemeHas(szKeys) != bOn)
+    {
+        D3ModThemeRequest((std::string("+") + (szKeys ? szKeys : "")).c_str());
+    }
+}
+
+// For the Mods menu's rows: 1 when every buff named in <keys> (comma-separated) is on now.
+bool D3ModThemeHas(const char * szKeys)
+{
+    std::vector<std::string> arTheme = sSplit(szKeys ? szKeys : "");
+    std::vector<std::string> arKeys = sSplit(sCurrentKeys());
+    for (const std::string & sKey : arTheme)
+    {
+        if (!sHasName(arKeys, sKey))
+        {
+            return false;
+        }
+    }
+    return !arTheme.empty();
 }
 
 // Once per server player update (src/mods/hooks.cpp).
