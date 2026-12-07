@@ -34,6 +34,7 @@
 #include "sound_effects.h"
 #include "atrac9_bank.h"
 #include <math.h>
+#include <atomic>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1809,11 +1810,6 @@ extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
 
 void PrintStats()
 {
-    static std::atomic<bool> printed;
-    if (printed.exchange(true))
-    {
-        return;     // registered with both d3_at_quit and atexit
-    }
     fprintf(stderr, "sound: made %u from Ogg Vorbis files, %u from bank Vorbis, %u from bank ADPCM, %u from bank ATRAC9, %u other bank samples, %u raw, %u WAV, "
                     "%u game-filled streams, %u of unknown kind; %u could not be decoded; %u plays\n",
             g_statVorbis, g_statBankVorbis, g_statBankAdpcm, g_statBankAtrac9, g_statBankOther, g_statRaw, g_statWav, g_statUser, g_statUnknown, g_statFailed, g_statPlayed);
@@ -1827,6 +1823,16 @@ void PrintStats()
     g_statReverbEnergy = 0;
     g_statMixed = 0;
     g_statVoices = 0;
+}
+
+// The last statistics line, as the game closes: registered with both d3_at_quit and atexit.
+void PrintStatsAtExit()
+{
+    static std::atomic<bool> printed;
+    if (!printed.exchange(true))
+    {
+        PrintStats();
+    }
 }
 
 }  // namespace
@@ -1917,8 +1923,8 @@ FMOD_RESULT FMOD_System_Init(FMOD_SYSTEM *, int maxchannels, FMOD_INITFLAGS, voi
         d3_audio_start(kRate, Mix);
         if (getenv("D3_SOUND_STATS"))
         {
-            d3_at_quit(PrintStats);     // the game's own close skips atexit
-            atexit(PrintStats);
+            d3_at_quit(PrintStatsAtExit);   // the game's own close skips atexit
+            atexit(PrintStatsAtExit);
         }
     }
     return FMOD_OK;
