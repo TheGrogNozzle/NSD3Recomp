@@ -687,28 +687,31 @@ void Sample()
         }
     }
 
-    s.buttons |= ScriptedButtons();
+    const uint64_t scripted = ScriptedButtons();
+    s.buttons |= scripted;
     ScriptedMouse();
 
     // The overlay menu: the two middle buttons together (Back + Start, View + Menu, Minus +
     // Plus; with the PS4's data the touchpad + Options) open or close it. While it is open it
     // has player one's controller and the game gets an idle one; after it closes the
     // controller's buttons wait to be let go, so the B that closed it does not also play.
+    // D3_INPUT_SCRIPT's and the buttons file's presses count as the controller's, for tests.
     {
         static bool s_chord, s_release;
         const uint64_t middle = (1ull << D3_PAD_MINUS) | (1ull << D3_PAD_PLUS);
-        const bool both = (c.buttons & middle) == middle;
+        const uint64_t pad = c.buttons | scripted;
+        const bool both = (pad & middle) == middle;
         if (both && !s_chord)
         {
             d3_overlay_toggle();
         }
         s_chord = both;
-        d3_overlay_pad(both ? 0 : c.buttons, c.leftX, c.leftY, c.rightX, c.rightY);
+        d3_overlay_pad(both ? 0 : pad, c.leftX, c.leftY, c.rightX, c.rightY);
         if (d3_overlay_is_open() || both)
         {
             s_release = true;
         }
-        else if (s_release && !c.buttons)
+        else if (s_release && !pad)
         {
             s_release = false;
         }
