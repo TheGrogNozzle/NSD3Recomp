@@ -116,7 +116,7 @@ Options say when this has happened. Closing the game normally doesn't count as a
 
 **The Mods menu.** In a game, **Mods** on the pause menu (Minus), above Quit, F8, or both
 sticks pressed in together (L3 + R3) opens the rest: **Cheats** (with the Cheat keys row
-on), **Quests**, **Season themes** (the one in use marked `[on]`) and **Music**, the
+on), **Quests**, **Season themes** (every theme in use marked `[on]`; each row turns its theme on or off, so several stack) and **Music**, the
 developer pages described under `D3_MOD_DEV_TOOLS`. Its settings pages moved to Options.
 
 | | |
@@ -265,9 +265,19 @@ the stash. Choose mods in the game.
   The theme applies to every hero. With any theme on, the Altar of Rites and Visions of
   Enmity are on too, as in 2.7.7. Turn it off with `-DD3_MOD_THEME=`.
 
+  **Stacking themes** (issue 99). The value may hold several themes at once: buff names,
+  season numbers and `Season` mix in one list, e.g. `22,SoulShards,DoubleGoblins` or
+  `Season,EtherealItems`, and each buff is given once. Every buff has its own switch in
+  2.7.7's code (its own cvar, and its own attribute or power on the hero), so any set works
+  together: the item themes (ethereal, soul shards, sanctified) each unlock their own items,
+  Kanai's powers (any power in any cube slot) and the fourth cube slot add up, and swarm
+  rifts (a Cube recipe) and nesting portals (a power) don't touch each other.
+
   **Switching themes while you play.** With the mod on (`Pick` builds it with no theme at
-  the start), any season's theme can be put on at any time, on every hero in the game:
-  from the Mods menu's World and events page, which lists seasons 14 to 37. The game takes
+  the start), any season's theme can be turned on or off at any time, on every hero in the
+  game: from the Mods menu's Season themes page (one row per theme, plus "all off", "the
+  build's" and "only the season's") or the theme rows at the end of Options > Mods: World
+  and events. Choosing one there adds it to the themes already on. The game takes
   the old theme's powers off and puts the new ones on within a second, through the
   server's own perk code. The choice is kept as the `theme` setting in `<save>/mods.txt`;
   "The build's theme" goes back to the `D3_MOD_THEME` value. Buffs from `D3_MOD_EVENTS` stay on whatever the theme.

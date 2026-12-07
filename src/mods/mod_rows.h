@@ -115,8 +115,38 @@ static inline int sSetIndex(const D3ModRow & tRow, const char * szCurrent)
     return 0;
 }
 
+}  // namespace D3ModRows
+
+// The theme setting's items are season themes (src/mods/theme.cpp): the setting may also be a
+// season number or "Season", which stand for their themes' buffs, so its rows ask the theme
+// code what is on and change it through it.
+bool D3ModThemeHas(const char * szKeys);
+void D3ModThemeSet(const char * szKeys, bool bOn);
+
+namespace D3ModRows {
+
+static inline bool sIsThemeRow(const D3ModRow & tRow)
+{
+    return strcmp(tRow.szKind, "item") == 0 && strcmp(tRow.szName, "theme") == 0;
+}
+
+// Turns an item row's item on or off.
+static inline void sSetItem(const D3ModRow & tRow, bool bOn)
+{
+    if (sIsThemeRow(tRow))
+    {
+        D3ModThemeSet(tRow.szArg, bOn);
+        return;
+    }
+    d3_mod_set_item(tRow.szName, tRow.szArg, bOn);
+}
+
 static inline bool sRowOn(const D3ModRow & tRow, bool bStart)
 {
+    if (sIsThemeRow(tRow))
+    {
+        return D3ModThemeHas(tRow.szArg);
+    }
     if (strcmp(tRow.szKind, "item") == 0)
     {
         return (bStart ? d3_mod_start_has(tRow.szName, tRow.szArg) : d3_mod_has(tRow.szName, tRow.szArg)) != 0;
@@ -318,6 +348,38 @@ static const char * const kD3ModWorldRows[][3] = {
      "The game's not-a-cow-level easter egg."},
     {"Mystic in story order", "item qol MysticStoryOrder",
      "In the story the Mystic waits for Act V, where you rescue her. Adventure mode is unchanged."},
+    // Season themes (issue 99): each on or off on its own, so several stack. They change at
+    // once, also in a game. The numbers are the seasons that had the theme.
+    {"Theme: double goblins (14)", "item theme DoubleGoblins",
+     "Season themes stack: turn on as many as you like. Twice the treasure goblins."},
+    {"Theme: double bounty caches (15)", "item theme DoubleBountyBags",
+     "Twice the Horadric Cache bags from bounties."},
+    {"Theme: Royal Grandeur (16)", "item theme RoyalGrandeur",
+     "Every hero wears Royal Grandeur's set bonus: sets need one item fewer."},
+    {"Theme: Legacy of Nightmares (17)", "item theme LegacyOfNightmares",
+     "Every hero gets the Legacy of Nightmares set's power."},
+    {"Theme: Triune's Will (18)", "item theme TriunesWill",
+     "Triune's Will circles (damage, cooldown, resource) appear in rifts."},
+    {"Theme: Pandemonium (19, 35)", "item theme Pandemonium",
+     "Angels and demons of the Eternal Conflict appear in rifts."},
+    {"Theme: Kanai's powers (20, 31, 37)", "item theme KanaiPowers",
+     "Any legendary power fits any of Kanai's Cube slots."},
+    {"Theme: Trials of the Tempests (21)", "item theme TrialsOfTempests",
+     "Elemental bonuses cycle through the elements, as in season 21."},
+    {"Theme: shadow clones, 4th cube slot (22, 33)", "item theme ShadowClones,FourthKanaisCubeSlot",
+     "Shadow clones fight beside you, and Kanai's Cube gets a fourth slot."},
+    {"Theme: ethereal items (24, 32)", "item theme EtherealItems",
+     "Ethereal weapons can drop."},
+    {"Theme: soul shards (25, 30, 36)", "item theme SoulShards",
+     "The Prime Evils' soul shards can drop."},
+    {"Theme: swarm rifts (26)", "item theme SwarmRifts",
+     "Kanai's Cube can open swarm rifts."},
+    {"Theme: sanctified items (27, 34)", "item theme SanctifiedItems",
+     "Sanctified legendaries, with an extra angelic power, become available."},
+    {"Theme: Altar of Rites (28)", "item theme DarkAlchemy",
+     "The Altar of Rites. With any theme on it comes on too, as in 2.7.7."},
+    {"Theme: nesting portals (29)", "item theme NestingPortals",
+     "Visions of Enmity portals. With any theme on they come on too, as in 2.7.7."},
 };
 
 // Whether a row's setting does anything with this renderer, which says what it draws
