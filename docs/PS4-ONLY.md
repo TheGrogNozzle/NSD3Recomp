@@ -189,7 +189,7 @@ cp /path/to/ps4programs/*.metal /path/to/ps4metal/
 ./build/ps4shader/mtlcheck /path/to/ps4metal/*.metal
 ```
 
-Expect all 1,398 programs to translate ("1398 ok, 0 failed") and every `.metal` to compile.
+Expect all 1,399 programs to translate ("1399 ok, 0 failed") and every `.metal` to compile.
 The renderer loads each one by name on the first draw that needs it. The translator also
 writes each program for the Vulkan renderer (`.spv` and `.vk`), which the Metal renderer
 ignores.
@@ -278,8 +278,6 @@ driver, drew the first screens (the ARM64 one up to the title) with the PS4 shad
 
 - **Five rare effects**, now translated but never seen on screen: the Crusader's slash buff,
   three bloom particle shaders and the noisy-deform foliage.
-- **One shader stage is left out**: it needs a stand-in texture and has no free unit. What
-  it draws is missing.
 - **186 textures stay out of the pack**, mostly small cube maps and sizes the converter does
   not expect.
 - **Sound banks in FSB Vorbis stay silent**: their decoder setup comes from the executable.
