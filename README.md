@@ -49,7 +49,7 @@ Deck, where your saves are, updating and troubleshooting. Windows players can fo
 [INSTALL-WINDOWS.md](docs/INSTALL-WINDOWS.md), with pictures.
 
 You'll need a graphics card with Vulkan 1.3 (Windows, Linux) or an Apple silicon Mac, and
-free space: about 45 GB for a PS4 copy, 2 GB for a Switch folder, 18 GB for a `.nup`.
+free space: about 25 GB for a PS4 copy, 2 GB for a Switch folder, 18 GB for a `.nup`.
 
 ### Phones and tablets (beta)
 
