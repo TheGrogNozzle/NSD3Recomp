@@ -69,7 +69,7 @@ const char * const kLevelArea = "A1_D3Mod_Hideout";  // LevelAreaGetAct reads th
 const uint32 kFirstSno = 930000;                     // above every number the game uses
 const uint32 kTownStart = 172;                       // the number of every town's return start
 
-// Kulle's archive: a sunken court with his orrery, a wing on three sides and the round
+// Kulle's archive: a sunken court with his orrery under a small sun, a wing on three sides and the round
 // landing on the fourth, over the abyss.
 const char * const kDefaultLayout = R"(# The Player hideout's layout (src/mods/hideout.cpp says what the lines mean).
 # Copy this file to layout.txt and change that one; this one is written again at each start.
@@ -114,12 +114,46 @@ place Templar 186 240 0
 place Scoundrel 176 252 20
 place Enchantress 192 228 45
 
-# The court, and furniture.
+# The court: Kulle's orrery among blue fires.
 place a2dun_Zolt_Centerpiece_A 281 279 0
-place a2dun_Zolt_FloatingLights 232 172 0
-place a2dun_Zolt_FloatingLights 328 172 0
-place a2dun_Zolt_FloatingLights 232 420 0
-place a2dun_Zolt_FloatingLights 328 420 0
+place x1_Pand_Ext_SmallTorch 252 252 0 1.8 -12.5
+place x1_Pand_Ext_SmallTorch 252 306 0 1.8 -12.5
+place x1_Pand_Ext_SmallTorch 308 252 0 1.8 -12.5
+place x1_Pand_Ext_SmallTorch 308 306 0 1.8 -12.5
+place x1_Pand_Ext_SmallTorch 281 246 0 1.8 -12.5
+place x1_Pand_Ext_SmallTorch 281 313 0 1.8 -12.5
+place trOut_OldTristram_Lantern_On 262 262 0 1.3 8
+place trOut_OldTristram_Lantern_On 300 298 0 1.3 8
+place a2dun_zolt_random_Lightbeam1 281 279 0 1 -5
+place a2dun_zolt_centerpiece_orb 281 279 0 1 1
+
+# Lanterns, hanging in the air as everything here does.
+place trOut_OldTristram_Lantern_On 414 262 0 1.3 14
+place trOut_OldTristram_Lantern_On 414 302 0 1.3 14
+place trOut_OldTristram_Lantern_On 452 240 0 1.3 14
+place trOut_OldTristram_Lantern_On 446 322 0 1.3 14
+place trOut_OldTristram_Lantern_On 360 280 0 1.3 14
+place trOut_OldTristram_Lantern_On 280 218 0 1.3 14
+place trOut_OldTristram_Lantern_On 262 190 0 1.3 14
+place trOut_OldTristram_Lantern_On 296 190 0 1.3 14
+place trOut_OldTristram_Lantern_On 280 160 0 1.3 14
+place trOut_OldTristram_Lantern_On 280 342 0 1.3 14
+place trOut_OldTristram_Lantern_On 255 388 0 1.3 14
+place trOut_OldTristram_Lantern_On 305 388 0 1.3 14
+place trOut_OldTristram_Lantern_On 262 424 0 1.3 14
+place trOut_OldTristram_Lantern_On 304 424 0 1.3 14
+place trOut_OldTristram_Lantern_On 218 280 0 1.3 14
+place trOut_OldTristram_Lantern_On 196 250 0 1.3 14
+place trOut_OldTristram_Lantern_On 196 308 0 1.3 14
+place trOut_OldTristram_Lantern_On 170 262 0 1.3 14
+
+# Furniture, for a library that is lived in.
+place a2dun_Zolt_Desk_Scrolls_A 280 440 -90
+place a2dun_Zolt_Book_Holder_A 164 296 0
+place a2dun_Zolt_Table_A_03_Scrolls 200 330 0
+place a2dun_Zolt_Books_Full_Wall_A 160 310 0
+place a2dun_Zolt_Books_Full_Wall_B 160 250 0
+place a2dun_zolt_WeaponRack_A 236 196 90
 )";
 
 struct Scene
@@ -869,6 +903,13 @@ SNO D3ModHideoutSource(SNO sno)
     return it == gSource.end() ? sno : it->second;
 }
 
+// The hideout's waypoint is on no map, and such a one opens nothing: it counts as the first,
+// the town's.
+int32 D3ModHideoutWaypoint(SNO snoLevelArea, int32 nWaypoint)
+{
+    return nWaypoint == -1 && (uint32)snoLevelArea == kLevelAreaSno && gReady ? 0 : nWaypoint;
+}
+
 // The area's name.
 const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
 {
@@ -877,6 +918,12 @@ const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
         return NULL;
     }
     return gLayout.sTitle.c_str();
+}
+
+// Being there tells the menus' rows that the mod is built in (src/mods/mod_rows.h).
+extern "C" int d3_mod_hideout_built(void)
+{
+    return 1;
 }
 
 // Sends a hero, and the others on this machine, to the hideout. False when it was not made.

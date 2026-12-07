@@ -19,6 +19,9 @@
 //       brawl              go where the brawler in New Tristram sends heroes: the dueling
 //                          world, or with the Loose Files mod one of the 1.0 arenas
 //       hideout            go to the Player hideout mod's hideout (src/mods/hideout.cpp)
+//       where              print the hero's world spot and the actors within 60 (to the
+//                          log), for a hideout layout
+//       at <x> <y>         put the hero at a world spot, or the nearest free one
 //       spawn <actor> [normal|champion|rare|boss [<dx> <dy> [calm]]]
 //                          add a monster (or any actor) near the hero, or <dx>, <dy> along
 //                          the world's x and y from it (calm: one that leaves the hero
@@ -52,6 +55,7 @@
 #include "X/Sigma/DataStructures/XVar.h"
 #include "X/Common/ActorInventory.h"
 #include "X/Common/GlobalSNO.h"
+#include "X/Common/Target.h"
 #include "X/Common/WorldPlace.h"
 #include "X/Sigma/MemoryPools.h"
 #include "X/Common/Actors/ActorCollision.h"
@@ -91,6 +95,7 @@ BOOL ScenesCommonNavMeshNodeFromPlace(const WorldPlace & tPlace, NavMeshHandle *
 // goto (below).
 void ACDsIntersectSphere(const WorldPlace & tPlace, const WorldDistance wdRadius, const ACDID idACDIgnore, XPooledDataIDList & listACDs, uint32 dwSphereTreeFlags);  // X/Common/Actors/ActorCollision.cpp
 BOOL ACDWarpToACD(ActorCommonData & tACDToWarp, const ActorCommonData & tACDTarget, const PlayerWarpReason eReason, float flMinWarpRadius);  // X/Server/AI/ActorAI.cpp
+BOOL ACDWarpToTarget(ActorCommonData & tACDToWarp, const Target & tWarpTarget, const PlayerWarpReason eReason, float flMinWarpRadius, BOOL bFailOnBadLocation);  // X/Server/AI/ActorAI.cpp
 
 BOOL ItemMeetsOwnerClassRestrictions(const GBID gbidItem, const PlayerClass ePlayerClass, BOOL bCheckLegendaryClassDropWeight);  // X/Common/Items.cpp
 BOOL ItemCanExtractLegendaryPower(GBID gbidItem);           // X/Common/Items.cpp
@@ -587,6 +592,44 @@ bool Goto(ActorCommonData & tHero)
     return true;
 }
 
+// where, at: for laying out a hideout.
+void Where(const ActorCommonData & tHero)
+{
+    const Vector3D wp = tHero.GetPlace().wp;
+    char sz[96];
+    snprintf(sz, sizeof(sz), "at %.0f %.0f (height %.1f)", wp.x, wp.y, wp.z);
+    Say(sz);
+    XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
+    ACDsIntersectSphere(tHero.GetPlace(), 60.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_ALL);
+    for (POS pos = listACDs.GetHeadPosition(); pos;)
+    {
+        ActorCommonData * pt = ACDTryToGet((ACDID)listACDs.GetNext(pos));
+        if (pt)
+        {
+            const Vector3D wpActor = pt->GetPlace().wp;
+            CRefString sActor = SNOToString(ACTOR_SNO, pt->GetActorSNO());
+            fprintf(stderr, "cheats:   %s at %.0f %.0f (height %.1f)\n", sActor.str(), wpActor.x, wpActor.y, wpActor.z);
+        }
+    }
+}
+
+void PutAt(ActorCommonData & tHero, float x, float y)
+{
+    WorldPlace tWant = tHero.GetPlace();
+    tWant.wp.x = x;
+    tWant.wp.y = y;
+    WorldPlace tFree;
+    if (!SPlayerFindGoodSpawnLocation(tWant, tFree, 50.0f))
+    {
+        Say("at: no free ground there");
+        return;
+    }
+    Target tTarget;
+    tTarget.InitializeFromPlace(tFree);
+    ACDWarpToTarget(tHero, tTarget, (PlayerWarpReason)10, 0.0f, FALSE);
+    Where(tHero);
+}
+
 void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonData & tACD)
 {
     char szRarity[16] = {};
@@ -596,6 +639,8 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     int nValue = 0;
     long long nGold = 0;
     int nAct = 0;
+    float flX = 0.0f;
+    float flY = 0.0f;
     if (strcmp(szLine, "cube") == 0)
     {
         UnlockCube(tPlayer);
@@ -610,6 +655,14 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     else if (strcmp(szLine, "hideout") == 0)
     {
         Say(D3ModHideoutGo && D3ModHideoutGo(idACDPlayer) ? "sent to the hideout" : "there is no hideout: turn on the Player hideout mod and start again");
+    }
+    else if (strcmp(szLine, "where") == 0)
+    {
+        Where(tACD);
+    }
+    else if (sscanf(szLine, "at %f %f", &flX, &flY) == 2)
+    {
+        PutAt(tACD, flX, flY);
     }
     else if (strcmp(szLine, "goto") == 0)
     {

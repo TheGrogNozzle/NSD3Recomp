@@ -292,14 +292,14 @@ CharacterFollowerListDataSource::CharacterFollowerListDataSource() {}
 D3_DESIGNER_ROWS(CharacterFollowerListDataSource, m_consoleCommandOptionItems, "Character.CharacterFollowerList.CharacterFollowerListItem", ".CharacterFollowerName")
 void CharacterFollowerListDataSource::Initialize()
 {
+    if (d3_mod_start_on("hideout") && d3_mod_hideout_built)
+    {
+        sAdd(m_consoleCommandOptionItems, "Go to your hideout", "cheat hideout");
+    }
     sAdd(m_consoleCommandOptionItems, "Spawn Rime (ice Morlu)", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice boss");
     sAdd(m_consoleCommandOptionItems, "Spawn a champion pack", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice champion");
     sAdd(m_consoleCommandOptionItems, "Spawn a rare", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice rare");
     sAdd(m_consoleCommandOptionItems, "Go to the dueling world", "cheat brawl");
-    if (d3_mod_start_on("hideout") && D3ModHideoutGo)
-    {
-        sAdd(m_consoleCommandOptionItems, "Go to your hideout", "cheat hideout");
-    }
 }
 
 CharacterBoostOptionsListDataSource::CharacterBoostOptionsListDataSource() {}

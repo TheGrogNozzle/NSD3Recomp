@@ -1541,7 +1541,8 @@ endif()
 # town's services from the player's own data (src/mods/hideout.cpp). It is built in wherever the
 # Loose Files mod is, whose hooks open the files it makes. A scene it copies shows the map
 # picture of the scene it was made from, which the game finds by name, and needs the same files
-# loaded (the game keeps a list for each of its own), or its ground is not drawn.
+# loaded (the game keeps a list for each of its own), or its ground is not drawn. Its waypoint
+# counts as the first on the map, the town's: one on no map does not open.
 set(D3_MOD_HIDEOUT "" CACHE STRING "Mod: a hideout with a town's services; 1 to turn on, empty for off")
 if(D3_MOD_LOOSE_FILES)
     list(APPEND D3_SHARED_HOOKS HIDEOUT)  # strings: the area's name
@@ -1551,6 +1552,12 @@ if(D3_MOD_LOOSE_FILES)
     d3_patch_source("X/Client/Prefetch.cpp"
         --replace "    uint32 dwIndex = sno$<SEMICOLON>"
                   "    SNO D3ModHideoutSource(SNO)$<SEMICOLON> uint32 dwIndex = D3ModHideoutSource(sno)$<SEMICOLON>")
+    d3_patch_source("X/Client/RActors/RActors.cpp"
+        --replace "    return ActGetWaypointByLevelArea(snoLevelArea, FALSE)$<SEMICOLON>"
+                  "    int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> return D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, FALSE))$<SEMICOLON>")
+    d3_patch_source("X/Common/Gizmo.cpp"
+        --replace "            int32 nWaypointNumber = ActGetWaypointByLevelArea(snoLevelArea, 0)$<SEMICOLON>"
+                  "            int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> int32 nWaypointNumber = D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, 0))$<SEMICOLON>")
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hideout.cpp")
 endif()
 

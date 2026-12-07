@@ -649,7 +649,16 @@ the stash. Choose mods in the game.
   by their path in the archives (`Data_D3/Locale/enUS/Cutscenes/<name>.ogv`), as the PS4
   pack writes them.
   `src/mods/loose_files.cpp`; turn it off with `-DD3_MOD_LOOSE_FILES=`.
-
+- `-DD3_MOD_HIDEOUT=1` (a trial): a place of your own, **The Nephalem's Archive**, with the
+  town's services: stash, armory, blacksmith, jeweler, mystic, a merchant, Kadala, Kanai's Cube
+  (once you have it), Urshi, the followers, a waypoint and the rift obelisk. The game builds it
+  from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`. Go there from the
+  Mods menu (F8), Cheats, "Go to your hideout" (needs `-DD3_MOD_CHEATS=1`), or with the cheats
+  command `hideout`. To change the layout, copy `hideout/layout-default.txt` in the save folder to
+  `layout.txt` beside it and edit that: it is a list of scene and actor names with positions. The
+  cheats command `where` prints the spot the hero stands on and `at <x> <y>` moves it there.
+  `hideout/files` holds game data: do not share it. In the source:
+  `src/mods/hideout.cpp`; turn it off with `-DD3_MOD_HIDEOUT=`.
 
 ## Discord presence
 
