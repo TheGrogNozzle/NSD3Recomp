@@ -75,7 +75,10 @@ if(D3_OVERLAY AND _d3_overlay_renderer)
     endif()
     target_sources(d3_platform PRIVATE ${_imgui_sources} src/host/overlay.cpp src/host/overlay_menu.cpp)
     target_include_directories(d3_platform PRIVATE "${_imgui}" "${_imgui}/backends")
-    target_compile_definitions(d3_platform PRIVATE D3_OVERLAY IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS)
+    # IMGUI_DISABLE_TIME_FUNCTIONS: ImGui defines its own localtime_r on Windows, which src/compat/win32/d3_posix.h
+    # already has; it only stamps debug logs with it.
+    target_compile_definitions(d3_platform PRIVATE D3_OVERLAY IMGUI_DISABLE_OBSOLETE_FUNCTIONS IMGUI_DISABLE_DEMO_WINDOWS
+        IMGUI_DISABLE_TIME_FUNCTIONS)
     message(STATUS "Overlay menu: Dear ImGui ${D3_IMGUI_VERSION} (${_d3_overlay_renderer}, from ${_imgui})")
 else()
     target_sources(d3_platform PRIVATE src/host/overlay_stub.cpp)
