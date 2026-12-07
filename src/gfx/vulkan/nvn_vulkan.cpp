@@ -576,6 +576,50 @@ std::vector<Image *> g_dying;
 std::vector<Image *> g_msaaHolders;     // images with a multisampled one (MSAA)
 Image * g_lastDepth;                    // the last depth target drawn with (the picture filters read it)
 
+// An image's Vulkan objects, destroyed on a thread of their own: freeing each image's memory
+// is a call into the system, and a game ending frees thousands at once (about 450 ms on the
+// render thread at the start of a game). The GPU is done with them when they get here.
+struct DeadImage {
+    VkImageView views[3];
+    VkImage image;
+    VkDeviceMemory memory;
+};
+
+void Reap(const DeadImage & dead)
+{
+    static std::mutex lock;
+    static std::condition_variable wake;
+    static std::vector<DeadImage> * queue;
+    if (!queue)
+    {
+        queue = new std::vector<DeadImage>;
+        std::thread([] {
+            std::vector<DeadImage> batch;
+            for (;;)
+            {
+                {
+                    std::unique_lock<std::mutex> hold(lock);
+                    wake.wait(hold, [] { return !queue->empty(); });
+                    batch.swap(*queue);
+                }
+                for (const DeadImage & d : batch)
+                {
+                    for (VkImageView v : d.views)
+                    {
+                        if (v) vkDestroyImageView(g_device, v, nullptr);
+                    }
+                    if (d.image) vkDestroyImage(g_device, d.image, nullptr);
+                    if (d.memory) vkFreeMemory(g_device, d.memory, nullptr);
+                }
+                batch.clear();
+            }
+        }).detach();
+    }
+    std::lock_guard<std::mutex> hold(lock);
+    queue->push_back(dead);
+    wake.notify_one();
+}
+
 void DestroyImage(Image * im)
 {
     if (!im)
@@ -591,11 +635,7 @@ void DestroyImage(Image * im)
     {
         g_lastDepth = nullptr;
     }
-    if (im->attachView) vkDestroyImageView(g_device, im->attachView, nullptr);
-    if (im->arrayView) vkDestroyImageView(g_device, im->arrayView, nullptr);
-    if (im->view) vkDestroyImageView(g_device, im->view, nullptr);
-    if (im->image) vkDestroyImage(g_device, im->image, nullptr);
-    if (im->memory) vkFreeMemory(g_device, im->memory, nullptr);
+    Reap({{im->attachView, im->arrayView, im->view}, im->image, im->memory});
     delete im;
 }
 
