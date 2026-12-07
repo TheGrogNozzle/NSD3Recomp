@@ -17,6 +17,7 @@
 #include "host/window.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"  // GImGui->NavId (ImGui is pinned in cmake/Overlay.cmake)
 
 #include <ctype.h>
 #include <dirent.h>
@@ -680,14 +681,18 @@ void D3OverlayMenu(bool & open)
     // its first row. The list is for the mouse. (ImGui's own move between the two lists lost
     // the cursor at the list's edge, so the list takes no part in it.)
     static bool s_focusRows;
+    static bool s_onButtons;  // the cursor was on the bottom buttons last frame: Left / Right move along them
     const bool listOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || ImGui::IsAnyItemActive();
     const int pages = static_cast<int>(g_pages.size());
     if (!listOpen && pages > 0)
     {
-        const bool previous = ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) ||
-                              ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow);
-        const bool next = ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) ||
-                          ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow);
+        const bool sideways = !s_onButtons;
+        const bool previous = ImGui::IsKeyPressed(ImGuiKey_GamepadL1) ||
+                              (sideways && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) ||
+                                            ImGui::IsKeyPressed(ImGuiKey_LeftArrow)));
+        const bool next = ImGui::IsKeyPressed(ImGuiKey_GamepadR1) ||
+                          (sideways && (ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) ||
+                                        ImGui::IsKeyPressed(ImGuiKey_RightArrow)));
         if (previous || next)
         {
             g_page = (g_page + (next ? 1 : pages - 1)) % pages;
@@ -705,6 +710,7 @@ void D3OverlayMenu(bool & open)
         if (ImGui::Selectable((g_pages[i].name + "##" + std::to_string(i)).c_str(), g_page == static_cast<int>(i)))
         {
             g_page = static_cast<int>(i);
+            s_focusRows = true;  // the list can't hold the cursor, so the keys carry on in the rows
         }
         if (g_page == static_cast<int>(i) && s_focusRows)
         {
@@ -718,6 +724,9 @@ void D3OverlayMenu(bool & open)
     if (s_focusRows)
     {
         ImGui::SetScrollY(0);
+        // Forget the item the cursor was on first: if it is one of the buttons below, drawing it
+        // later this frame would pull the cursor back out of the rows.
+        GImGui->NavId = 0;
         ImGui::SetKeyboardFocusHere();  // the page's first setting or button
         s_focusRows = false;
     }
@@ -737,10 +746,12 @@ void D3OverlayMenu(bool & open)
                                                 : g_help.c_str());
     ImGui::PopTextWrapPos();
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetFrameHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y * 0.5f);
+    s_onButtons = false;
     if (ImGui::Button("Reload menu files"))
     {
         Load();
     }
+    s_onButtons |= ImGui::IsItemFocused();
     ImGui::SameLine();
     const bool asking = g_restartAskedAt > 0 && ImGui::GetTime() - g_restartAskedAt < 5;
     if (ImGui::Button(asking ? "Press again to restart" : "Restart now"))
@@ -754,10 +765,12 @@ void D3OverlayMenu(bool & open)
             g_restartAskedAt = ImGui::GetTime();
         }
     }
+    s_onButtons |= ImGui::IsItemFocused();
     ImGui::SameLine();
     if (ImGui::Button("Close"))
     {
         open = false;
     }
+    s_onButtons |= ImGui::IsItemFocused();
     ImGui::End();
 }
