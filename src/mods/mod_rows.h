@@ -119,15 +119,16 @@ static inline int sSetIndex(const D3ModRow & tRow, const char * szCurrent)
 
 // The theme setting's items are season themes (src/mods/theme.cpp): the setting may also be a
 // season number or "Season", which stand for their themes' buffs, so its rows ask the theme
-// code what is on and change it through it.
-bool D3ModThemeHas(const char * szKeys);
-void D3ModThemeSet(const char * szKeys, bool bOn);
+// code what is on and change it through it. Weak: the platform layer includes this file too
+// (the overlay menu), also in builds without the game, where theme rows act as plain lists.
+__attribute__((weak)) bool D3ModThemeHas(const char * szKeys);
+__attribute__((weak)) void D3ModThemeSet(const char * szKeys, bool bOn);
 
 namespace D3ModRows {
 
 static inline bool sIsThemeRow(const D3ModRow & tRow)
 {
-    return strcmp(tRow.szKind, "item") == 0 && strcmp(tRow.szName, "theme") == 0;
+    return strcmp(tRow.szKind, "item") == 0 && strcmp(tRow.szName, "theme") == 0 && D3ModThemeHas && D3ModThemeSet;
 }
 
 // Turns an item row's item on or off.
