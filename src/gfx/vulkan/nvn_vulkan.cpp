@@ -309,6 +309,8 @@ bool g_gpl;     // VK_EXT_graphics_pipeline_library: shaders compiled on their o
 struct Image {
     VkImage image = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
+    int block = -1;                             // its memory is part of a shared block (ImageMemory), at:
+    VkDeviceSize blockOffset = 0, blockSize = 0;
     VkImageView view = VK_NULL_HANDLE;          // for sampling (swizzled; depth aspect only)
     VkImageView attachView = VK_NULL_HANDLE;    // for drawing into
     VkImageView arrayView = VK_NULL_HANDLE;     // a cube map's six faces as a 2D array (see ArrayViewOf)
@@ -502,6 +504,136 @@ void ImageToGeneral(VkCommandBuffer cb, const Image & im)
                          &b);
 }
 
+// Textures' memory, from shared blocks: a memory allocation of its own for each texture is a
+// call into the driver, slow and serialised, and so was freeing it: a new area made and freed
+// thousands of them, which held the render thread for hundreds of milliseconds (game start,
+// waypoints). Blocks hold only optimally tiled images, so no granularity rule applies between
+// them. Empty blocks beyond two are given back. Render targets keep allocations of their own.
+const VkDeviceSize kImageBlockSize = VkDeviceSize(128) << 20;
+const VkDeviceSize kImageBlockLargest = VkDeviceSize(16) << 20;   // bigger images get their own memory
+
+struct ImageBlock {
+    VkDeviceMemory memory;
+    uint32_t type;
+    std::map<VkDeviceSize, VkDeviceSize> free;     // offset -> size of each free range
+};
+std::mutex g_imageBlockLock;
+std::vector<ImageBlock> g_imageBlocks;
+
+// Memory for an image from a block of memory type <type>: its block, offset and the size taken,
+// or -1 when there is none (the caller then allocates as before).
+int ImageMemoryTake(uint32_t type, VkDeviceSize size, VkDeviceSize alignment, VkDeviceSize * offset, VkDeviceSize * taken)
+{
+    if (size > kImageBlockLargest || (getenv("D3_VULKAN_IMAGE_BLOCKS") && strcmp(getenv("D3_VULKAN_IMAGE_BLOCKS"), "0") == 0))
+    {
+        return -1;
+    }
+    alignment = alignment ? alignment : 1;
+    std::lock_guard<std::mutex> lock(g_imageBlockLock);
+    for (int pass = 0; pass < 2; pass++)
+    {
+        for (size_t b = 0; b < g_imageBlocks.size(); b++)
+        {
+            ImageBlock & block = g_imageBlocks[b];
+            if (block.type != type || !block.memory)
+            {
+                continue;
+            }
+            for (auto it = block.free.begin(); it != block.free.end(); ++it)
+            {
+                VkDeviceSize start = (it->first + alignment - 1) / alignment * alignment;
+                VkDeviceSize end = it->first + it->second;
+                if (start + size > end)
+                {
+                    continue;
+                }
+                VkDeviceSize rangeStart = it->first;
+                block.free.erase(it);
+                if (start > rangeStart)
+                {
+                    block.free[rangeStart] = start - rangeStart;
+                }
+                if (start + size < end)
+                {
+                    block.free[start + size] = end - (start + size);
+                }
+                *offset = start;
+                *taken = size;
+                return static_cast<int>(b);
+            }
+        }
+        if (pass == 0)
+        {
+            VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            ai.allocationSize = kImageBlockSize;
+            ai.memoryTypeIndex = type;
+            ImageBlock block;
+            block.type = type;
+            if (vkAllocateMemory(g_device, &ai, nullptr, &block.memory) != VK_SUCCESS)
+            {
+                return -1;
+            }
+            block.free[0] = kImageBlockSize;
+            size_t slot = 0;
+            while (slot < g_imageBlocks.size() && g_imageBlocks[slot].memory)
+            {
+                slot++;
+            }
+            if (slot == g_imageBlocks.size())
+            {
+                g_imageBlocks.push_back(block);
+            }
+            else
+            {
+                g_imageBlocks[slot] = block;
+            }
+        }
+    }
+    return -1;
+}
+
+void ImageMemoryFree(int b, VkDeviceSize offset, VkDeviceSize size)
+{
+    std::lock_guard<std::mutex> lock(g_imageBlockLock);
+    std::map<VkDeviceSize, VkDeviceSize> & free = g_imageBlocks[b].free;
+    auto next = free.lower_bound(offset);
+    if (next != free.end() && offset + size == next->first)
+    {
+        size += next->second;
+        next = free.erase(next);
+    }
+    bool joined = false;
+    if (next != free.begin())
+    {
+        auto prev = std::prev(next);
+        if (prev->first + prev->second == offset)
+        {
+            prev->second += size;
+            joined = true;
+        }
+    }
+    if (!joined)
+    {
+        free[offset] = size;
+    }
+    // A block left empty is given back, keeping two empty ones of its type for the next area.
+    if (free.size() == 1 && free.begin()->second == kImageBlockSize)
+    {
+        int empty = 0;
+        for (const ImageBlock & other : g_imageBlocks)
+        {
+            empty += other.memory && other.type == g_imageBlocks[b].type && other.free.size() == 1 &&
+                     other.free.begin()->second == kImageBlockSize;
+        }
+        if (empty > 2)
+        {
+            vkFreeMemory(g_device, g_imageBlocks[b].memory, nullptr);
+            g_imageBlocks[b].memory = VK_NULL_HANDLE;
+            g_imageBlocks[b].free.clear();
+        }
+    }
+}
+
 Image * MakeImage(VkFormat format, int w, int h, int d, int levels, int layers, VkImageViewType viewType, bool isDepth,
                   bool hasStencil, const VkComponentMapping & swizzle, bool renderable)
 {
@@ -541,13 +673,35 @@ Image * MakeImage(VkFormat format, int w, int h, int d, int levels, int layers, 
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.allocationSize = req.size;
     ai.memoryTypeIndex = MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(g_device, &ai, nullptr, &im->memory) != VK_SUCCESS)
+    if (ai.memoryTypeIndex == UINT32_MAX)
     {
         vkDestroyImage(g_device, im->image, nullptr);
         delete im;
         return nullptr;
     }
-    vkBindImageMemory(g_device, im->image, im->memory, 0);
+    if (!renderable)
+    {
+        im->block = ImageMemoryTake(ai.memoryTypeIndex, req.size, req.alignment, &im->blockOffset, &im->blockSize);
+    }
+    if (im->block >= 0)
+    {
+        VkDeviceMemory blockMemory;
+        {
+            std::lock_guard<std::mutex> lock(g_imageBlockLock);
+            blockMemory = g_imageBlocks[im->block].memory;
+        }
+        vkBindImageMemory(g_device, im->image, blockMemory, im->blockOffset);
+    }
+    else if (vkAllocateMemory(g_device, &ai, nullptr, &im->memory) != VK_SUCCESS)
+    {
+        vkDestroyImage(g_device, im->image, nullptr);
+        delete im;
+        return nullptr;
+    }
+    else
+    {
+        vkBindImageMemory(g_device, im->image, im->memory, 0);
+    }
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = im->image;
     vi.viewType = viewType;
@@ -595,7 +749,14 @@ void DestroyImage(Image * im)
     if (im->arrayView) vkDestroyImageView(g_device, im->arrayView, nullptr);
     if (im->view) vkDestroyImageView(g_device, im->view, nullptr);
     if (im->image) vkDestroyImage(g_device, im->image, nullptr);
-    if (im->memory) vkFreeMemory(g_device, im->memory, nullptr);
+    if (im->block >= 0)
+    {
+        ImageMemoryFree(im->block, im->blockOffset, im->blockSize);
+    }
+    else if (im->memory)
+    {
+        vkFreeMemory(g_device, im->memory, nullptr);
+    }
     delete im;
 }
 

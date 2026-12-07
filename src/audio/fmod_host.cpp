@@ -1805,9 +1805,12 @@ void Mix(float * out, int frames)
 {
     // The streams (music, ambience) are decoded first, without g_lock: decoding one that starts
     // part way in takes long, and the game's sound calls wait on g_lock (an 86-140 ms hitch).
+    // A stream that started meanwhile is caught by the next pass; the mix itself then finds
+    // every stream decoded (a few passes at most).
+    struct Fill { Stream * stream; unsigned from, to; };
+    Fill fills[kMaxChannels];
+    for (int pass = 0;; pass++)
     {
-        struct Fill { Stream * stream; unsigned from, to; };
-        Fill fills[kMaxChannels];
         int count = 0;
         std::unique_lock<std::mutex> decoding;
         {
@@ -1815,22 +1818,31 @@ void Mix(float * out, int frames)
             for (int i = 0; i < kMaxChannels; i++)
             {
                 const Channel & c = g_channels[i];
-                if (c.playing && !c.paused && c.sound && c.sound->stream && c.sound->frames && c.position >= 0)
+                if (!(c.playing && !c.paused && c.sound && c.sound->stream && c.sound->frames && c.position >= 0))
                 {
-                    double step = c.frequency * (c.pitch > 0 ? c.pitch : 1.0f) / kRate;
-                    unsigned from = static_cast<unsigned>(c.position);
-                    double ahead = (step > 0 ? step : 1.0) * frames * 2 + 64;
-                    unsigned to = from + static_cast<unsigned>(ahead < 1 << 20 ? ahead : 1 << 20);
-                    if (from < c.sound->frames)
-                    {
-                        fills[count++] = {c.sound->stream, from, to < c.sound->frames ? to : c.sound->frames - 1};
-                    }
+                    continue;
                 }
+                double step = c.frequency * (c.pitch > 0 ? c.pitch : 1.0f) / kRate;
+                unsigned from = static_cast<unsigned>(c.position);
+                double ahead = (step > 0 ? step : 1.0) * frames * 2 + 64;
+                unsigned to = from + static_cast<unsigned>(ahead < 1 << 20 ? ahead : 1 << 20);
+                const Stream * st = c.sound->stream;
+                if (from >= c.sound->frames)
+                {
+                    continue;
+                }
+                to = to < c.sound->frames ? to : c.sound->frames - 1;
+                if (from >= st->windowStart && to < st->windowStart + st->windowCount)
+                {
+                    continue;       // decoded already
+                }
+                fills[count++] = {c.sound->stream, from, to};
             }
-            if (count)
+            if (!count || pass >= 3)
             {
-                decoding = std::unique_lock<std::mutex>(g_decodeLock);    // before g_lock goes
+                break;
             }
+            decoding = std::unique_lock<std::mutex>(g_decodeLock);    // before g_lock goes
         }
         for (int i = 0; i < count; i++)
         {
