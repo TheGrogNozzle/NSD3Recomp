@@ -435,7 +435,7 @@
     "id": "D3_MOD_HIDEOUT",
     "title": "Player hideout",
     "group": "Extras",
-    "description": "A trial: a place of your own with the town's services (stash, artisans, vendors, Kanai's Cube, the rift obelisk, Tyrael for the bounties, a waypoint), made from your own game's data as the game starts. It has a place on every act's waypoint map, and the Mods menu (F8), Cheats, has Go to your hideout. The machine in its middle, or Hideout builder in that menu, opens the builder: add, swap and remove tiles from the game's dungeons, and place the stations where you like. The layout is a text file in the save folder's hideout folder. Needs the Loose Files mod.",
+    "description": "Beta: a place of your own with the town's services (stash, artisans, vendors, Kanai's Cube, the rift obelisk, Tyrael for the bounties, a waypoint), made from your own game's data as the game starts. It has a place on every act's waypoint map, and the Mods menu (F8), Cheats, has Go to your hideout. The machine in its middle, or Hideout builder in that menu, opens the builder: add, swap and remove tiles from the game's dungeons, and place the stations where you like. The layout is a text file in the save folder's hideout folder. Needs the Loose Files mod.",
     "type": "toggle",
     "default": "",
     "pattern": "^1$"
