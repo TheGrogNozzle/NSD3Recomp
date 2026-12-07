@@ -592,6 +592,15 @@ void D3ModLooseUpdate(BOOL bComplete)
     }
 }
 
+// The patch's declaration inside Prefetch::Update names this namespace's.
+namespace Prefetch
+{
+void D3ModLooseUpdate(BOOL bComplete)
+{
+    ::D3ModLooseUpdate(bComplete);
+}
+}
+
 // Whether a file of the folder is being read ahead, for the prefetcher's status (patched): it
 // is then reported as loading.
 BOOL D3ModSnoIsLooseReading(int32 snoGroup, uint32 uGuid)
