@@ -49,14 +49,34 @@ struct Spot
     float cx = 0, cy = 0;  // the middle of the cursor's cell: a piece there is replaced
 };
 
+// One of a town's services, with all that belongs to it.
+struct Station
+{
+    const char * szName = "";
+    bool bPlaced = false;
+    float x = 0, y = 0, z = 0, flAngle = 0;
+};
+
+// Where two pieces meet, or where one's floor ends at another's wall.
+struct Join
+{
+    float x = 0, y = 0, z = 0;
+    float flLength = 0;    // along the edge
+    bool bAlongX = false;  // how the edge runs
+    bool bOpen = false;    // a hero can walk across
+};
+
 struct Status
 {
     bool bHere = false;  // the hero is in the hideout
     float x = 0, y = 0, z = 0;  // and stands there
     unsigned uLayout = 0;  // goes up when the layout changes
     std::vector<Piece> aPieces;
+    std::vector<Station> aStations;  // always all of them, in the same order
+    std::vector<Join> aJoins;        // between the pieces
     bool bPreview = false;  // a tile that is not kept yet is shown
     Piece tPreview;
+    std::vector<Join> aPreviewJoins;  // and how it meets those beside it
     std::string sMessage;
     unsigned uMessage = 0;  // goes up with each message
 };
@@ -69,6 +89,10 @@ void Preview(const std::string & sTile, bool bFill, const Spot & tSpot);
 void Keep(const std::string & sTile, bool bFill, const Spot & tSpot);
 void Remove(float x, float y);
 void Clear();  // no preview
+bool AskedToOpen();  // since the last call: the hero used the machine in the hideout
+bool Ground(float x, float y, float & z);  // the floor's height there, or false
+void PlaceStation(int nStation, float x, float y, float flAngle);
+void RemoveStation(int nStation);
 
 // The layout's place in the world, which has room on every side: world = layout + this.
 const float kMargin = 1000.0f;

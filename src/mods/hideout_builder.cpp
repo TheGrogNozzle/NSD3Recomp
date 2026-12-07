@@ -16,6 +16,13 @@
 //   mouse                      a click on a row opens or keeps, one on the ground moves the
 //                              cursor, the wheel scrolls the list, the right button goes back
 //
+// "Stations" at the top of the list is the town's services. A picked one is put down with a cursor
+// of its own: either stick moves it, d-pad left and right turn it (the mouse: a click and the
+// wheel), A puts the station there and X takes it away.
+//
+// Where two tiles meet, a green line on the ground is a way through and an orange one is a floor
+// that ends at the other tile's wall.
+//
 // Tiles are not turned: a corner to the north-west is another tile than one to the south-east,
 // and both are in the list. Drawn by the game's debug drawing, each frame, over the game's HUD
 // (which is hidden meanwhile); D3ModHideoutBuilderUpdate is called once per input update and
@@ -92,6 +99,17 @@ enum Shape
 };
 const char * const kShapes[SHAPES] = {"Dead ends", "Corridors", "Corners", "T-junctions", "Crossings", "Rooms and set pieces", "Scenery, no way in"};
 const int kShapeIcon[SHAPES] = {EXIT_S, EXIT_N | EXIT_S, EXIT_S | EXIT_E, EXIT_N | EXIT_S | EXIT_E, 15, -1, 0};
+enum Level
+{
+    LEVEL_ACT,
+    LEVEL_TILESET,
+    LEVEL_SHAPE,
+    LEVEL_TILE,
+    LEVEL_STATIONS,  // the list of them
+    LEVEL_PLACING,   // the same list, with the cursor for the picked one
+    LEVELS
+};
+const int kStationsRow = 100;
 const char * const kActs[] = {"", "Act I", "Act II", "Act III", "Act IV", "Act V", "Later additions"};
 
 struct Row
@@ -118,9 +136,9 @@ struct Builder
     unsigned uLayoutSeen = 0, uMessageSeen = 0;
     double flMessage = 0;
     // the list
-    int nLevel = 0;       // act, tileset, shape, tile
-    int anPick[4] = {};   // the rows picked at each level
-    int anValue[4] = {};  // and what they stand for
+    int nLevel = 0;            // LEVEL_*
+    int anPick[LEVELS] = {};   // the rows picked at each level
+    int anValue[LEVELS] = {};  // and what they stand for
     std::vector<Row> aRows;
     int nTop = 0;
     bool bRowsOld = true;
@@ -133,6 +151,11 @@ struct Builder
     double flPreviewAt = 0;       // when to ask for the highlighted tile, 0 for not
     // the view
     float flX = 0, flY = 0, flZ = 0, flDist = 640;
+    // the stations' cursor
+    float flStationX = 0, flStationY = 0, flStationZ = 0, flTurn = 0, flNear = 260;
+    bool bFloor = false;
+    float flEye = 640;  // how far off the camera is, on its way to flDist or flNear
+    CameraState cms;
     LightID aidLights[2] = {(LightID)-1, (LightID)-1};
     // the controller
     unsigned long long uLast = ~0ull;
@@ -316,8 +339,30 @@ void MakeRows()
     st.bNoneFits = false;
     st.aRows.clear();
     char sz[96];
-    if (st.nLevel == 0)
+    if (st.nLevel >= LEVEL_STATIONS)
     {
+        for (size_t i = 0; i < st.tStatus.aStations.size(); i++)
+        {
+            Row r;
+            r.sText = st.tStatus.aStations[i].szName;
+            r.sNote = st.tStatus.aStations[i].bPlaced ? "placed" : "not placed";
+            r.nValue = (int)i;
+            st.aRows.push_back(r);
+        }
+    }
+    else if (st.nLevel == 0)
+    {
+        int nPlaced = 0;
+        for (const Station & t : st.tStatus.aStations)
+        {
+            nPlaced += t.bPlaced;
+        }
+        Row r;
+        r.sText = "Stations";
+        snprintf(sz, sizeof sz, "%d of %zu placed", nPlaced, st.tStatus.aStations.size());
+        r.sNote = sz;
+        r.nValue = kStationsRow;
+        st.aRows.push_back(r);
         for (int nAct = 1; nAct <= 6; nAct++)
         {
             int nSets = 0, nTiles = 0;
@@ -452,10 +497,61 @@ void GoTo(int nLevel)
     }
 }
 
+void MoveStation(float x, float y)
+{
+    // Not far from the tiles, where there is nothing to see.
+    const float kAround = 40;
+    float flX0 = x, flY0 = y, flX1 = x, flY1 = y;
+    for (size_t i = 0; i < st.tStatus.aPieces.size(); i++)
+    {
+        const Piece & t = st.tStatus.aPieces[i];
+        flX0 = i ? std::min(flX0, t.x - kAround) : t.x - kAround;
+        flY0 = i ? std::min(flY0, t.y - kAround) : t.y - kAround;
+        flX1 = i ? std::max(flX1, t.x + t.w + kAround) : t.x + t.w + kAround;
+        flY1 = i ? std::max(flY1, t.y + t.h + kAround) : t.y + t.h + kAround;
+    }
+    st.flStationX = std::max(flX0, std::min(flX1, x));
+    st.flStationY = std::max(flY0, std::min(flY1, y));
+    st.bFloor = Ground(st.flStationX, st.flStationY, st.flStationZ);
+}
+
+void PlaceHere()
+{
+    PlaceStation(st.anValue[LEVEL_STATIONS], st.flStationX, st.flStationY, st.flTurn);
+}
+
 void Accept()
 {
     if (st.aRows.empty())
     {
+        return;
+    }
+    if (st.nLevel == LEVEL_PLACING)
+    {
+        PlaceHere();
+        return;
+    }
+    if (st.nLevel == LEVEL_STATIONS)
+    {
+        const int nStation = st.aRows[st.anPick[LEVEL_STATIONS]].nValue;
+        st.anValue[LEVEL_STATIONS] = nStation;
+        const Station & t = st.tStatus.aStations[nStation];
+        if (t.bPlaced)
+        {
+            MoveStation(t.x, t.y);
+            st.flTurn = t.flAngle;
+        }
+        else
+        {
+            MoveStation(st.tStatus.x, st.tStatus.y);
+        }
+        st.anPick[LEVEL_PLACING] = st.anPick[LEVEL_STATIONS];
+        GoTo(LEVEL_PLACING);
+        return;
+    }
+    if (st.nLevel == 0 && st.aRows[st.anPick[0]].nValue == kStationsRow)
+    {
+        GoTo(LEVEL_STATIONS);
         return;
     }
     if (const Tile * pt = PickedTile())
@@ -478,6 +574,7 @@ void Start()
     st.bRowsOld = true;
     st.uLayoutSeen = 0;
     st.flZ = st.tStatus.z;
+    st.flEye = st.flDist;
     st.tCell = Cell();
     st.tCell.x = st.tStatus.x - 100;
     st.tCell.y = st.tStatus.y - 100;
@@ -486,10 +583,9 @@ void Start()
     d3_input_capture(1);
     AppRenderLayerHide(kUILayer, TRUE);
     AppDrawFlagSet(NO_FOG, TRUE);
-    CameraState cms = CameraManagerGetCameraState(CAMERA_CURRENT);
-    cms.bPerspective = TRUE;
-    cms.aFOV = 0.8f;
-    CinematographyStaticView(cms);
+    st.cms = CameraManagerGetCameraState(CAMERA_CURRENT);
+    st.cms.bPerspective = TRUE;
+    st.cms.aFOV = 0.8f;
     fprintf(stderr, "hideout builder: open\n");
 }
 
@@ -523,7 +619,7 @@ void Back()
         Stop(true);
         return;
     }
-    GoTo(st.nLevel - 1);
+    GoTo(st.nLevel == LEVEL_STATIONS ? 0 : st.nLevel - 1);
 }
 
 // The view: from the south and above, north up, with the cursor's cell in the middle of what the
@@ -533,16 +629,25 @@ void View(float flDt)
     const float flK = std::min(1.0f, flDt * 6);
     const Piece & p = st.tStatus.tPreview;
     const bool bShown = st.tStatus.bPreview;
-    const float flToX = bShown ? p.x + p.w / 2 : st.tCell.x + st.tCell.w / 2;
-    const float flToY = bShown ? p.y + p.h / 2 : st.tCell.y + st.tCell.h / 2;
+    float flToX = bShown ? p.x + p.w / 2 : st.tCell.x + st.tCell.w / 2;
+    float flToY = bShown ? p.y + p.h / 2 : st.tCell.y + st.tCell.h / 2;
+    float flDist = st.flDist;
+    if (st.nLevel == LEVEL_PLACING)
+    {
+        flToX = st.flStationX;
+        flToY = st.flStationY;
+        flDist = st.flNear;
+    }
+    st.flEye += (flDist - st.flEye) * flK;
     st.flX += (flToX - st.flX) * flK;
     st.flY += (flToY - st.flY) * flK;
     const float flPitch = -0.96f;  // 55 degrees down
     const Vector3D wvLook(-cosf(flPitch), 0.0f, sinf(flPitch));
     PRTransform t;
     t.q.FromViewVector(wvLook, cgwvZAxis, cgwvInitCameraForward, cgwvInitCameraRight, cgwvInitCameraUp);
-    const Vector3D wpAt(st.flX + kMargin, st.flY + kMargin - st.flDist * 0.22f, st.flZ);
-    t.wp = Vector3D(wpAt.x - wvLook.x * st.flDist, wpAt.y - wvLook.y * st.flDist, wpAt.z - wvLook.z * st.flDist);
+    const Vector3D wpAt(st.flX + kMargin, st.flY + kMargin - st.flEye * 0.22f, st.flZ);
+    t.wp = Vector3D(wpAt.x - wvLook.x * st.flEye, wpAt.y - wvLook.y * st.flEye, wpAt.z - wvLook.z * st.flEye);
+    CinematographyStaticView(st.cms);  // each time: a hero who is moved takes the camera back
     CinematographyCutTo(t);
     // The editor's sun lights, as src/mods/dev.cpp's full-bright has them.
     const PRTransform tLight(Quaternion(Vector3D(1.0f, 0.0f, 0.0f), 0.0f), Vector3D(st.flX + kMargin, st.flY + kMargin, st.flZ));
@@ -588,6 +693,45 @@ bool Step(int nDir, int & nHeld, double & flRepeat, double flFirst, double flNex
     return true;
 }
 
+// A stick's push, 0 to 1 with nothing near the middle, faster than it is far.
+float Push(int n)
+{
+    const float fl = std::min(1.0f, std::max(0.0f, (abs(n) - 6000) / 24000.0f));
+    return n < 0 ? -fl * fl : fl * fl;
+}
+
+void ReadPadPlacing(const d3_pad_state & pad, unsigned long long uPressed, float flDt)
+{
+    auto Down = [&](int n) { return ((pad.buttons >> n) & 1) != 0; };
+    auto Pressed = [&](int n) { return ((uPressed >> n) & 1) != 0; };
+    const float flRight = std::max(-1.0f, std::min(1.0f, Push(pad.leftX) + Push(pad.rightX)));
+    const float flUp = std::max(-1.0f, std::min(1.0f, Push(pad.leftY) + Push(pad.rightY)));
+    const float flFast = st.flNear * 0.55f * flDt;
+    MoveStation(st.flStationX - flUp * flFast, st.flStationY + flRight * flFast);
+    if (Step(Down(D3_PAD_RIGHT) ? EXIT_E : Down(D3_PAD_LEFT) ? EXIT_W : 0, st.nHeld, st.flRepeat, 0.35, 0.08))
+    {
+        st.flTurn = remainderf(st.flTurn + (st.nHeld == EXIT_E ? -15.0f : 15.0f), 360.0f);
+    }
+    const float flZoom = (Down(D3_PAD_L) || Down(D3_PAD_ZL) ? 1.0f : 0.0f) - (Down(D3_PAD_R) || Down(D3_PAD_ZR) ? 1.0f : 0.0f);
+    st.flNear = std::max(120.0f, std::min(700.0f, st.flNear * expf(flZoom * flDt)));
+    if (Pressed(D3_PAD_A))
+    {
+        PlaceHere();
+    }
+    else if (Pressed(D3_PAD_X))
+    {
+        RemoveStation(st.anValue[LEVEL_STATIONS]);
+    }
+    else if (Pressed(D3_PAD_PLUS))
+    {
+        Stop(true);
+    }
+    else if (Pressed(D3_PAD_B))
+    {
+        Back();
+    }
+}
+
 void ReadPad(float flDt)
 {
     d3_pad_state pad = {};
@@ -598,6 +742,11 @@ void ReadPad(float flDt)
     auto Pressed = [&](int n) { return ((uPressed >> n) & 1) != 0; };
     int nDir = StickDir(pad.leftX, pad.leftY);
     nDir = Down(D3_PAD_UP) ? EXIT_N : Down(D3_PAD_DOWN) ? EXIT_S : Down(D3_PAD_RIGHT) ? EXIT_E : Down(D3_PAD_LEFT) ? EXIT_W : nDir;
+    if (st.nLevel == LEVEL_PLACING)
+    {
+        ReadPadPlacing(pad, uPressed, flDt);
+        return;
+    }
     const bool bUpDown = nDir == EXIT_N || nDir == EXIT_S;
     if (Step(nDir, st.nHeld, st.flRepeat, bUpDown ? 0.35 : 1e9, 0.07))
     {
@@ -605,7 +754,7 @@ void ReadPad(float flDt)
         {
             Select(st.anPick[st.nLevel] + (nDir == EXIT_N ? -1 : 1));
         }
-        else if (nDir == EXIT_E && st.nLevel < 3)
+        else if (nDir == EXIT_E && st.nLevel != LEVEL_TILE)
         {
             Accept();
         }
@@ -615,7 +764,7 @@ void ReadPad(float flDt)
         }
     }
     const int nCursor = StickDir(pad.rightX, pad.rightY);
-    if (Step(nCursor, st.nHeldCursor, st.flRepeatCursor, 0.45, 0.25))
+    if (st.nLevel != LEVEL_STATIONS && Step(nCursor, st.nHeldCursor, st.flRepeatCursor, 0.45, 0.25))
     {
         MoveCursor(nCursor);
     }
@@ -624,6 +773,10 @@ void ReadPad(float flDt)
     if (Pressed(D3_PAD_A))
     {
         Accept();
+    }
+    else if (Pressed(D3_PAD_X) && st.nLevel == LEVEL_STATIONS)
+    {
+        RemoveStation(st.anPick[LEVEL_STATIONS]);
     }
     else if (Pressed(D3_PAD_X))
     {
@@ -711,33 +864,84 @@ void Icon(float x, float y, int nMask, const RGBAColor & rgba)
     }
 }
 
-// A dotted line on the ground; dots behind the camera or the panel are left out.
-void GroundLine(float x0, float y0, float x1, float y1, const RGBAColor & rgba)
+// Where a place in the layout is on the screen, or false behind the camera or the panel.
+bool OnScreen(float x, float y, float z, Vector2D & vec)
 {
-    const int kDots = 40;
+    Vector2D vecScreen;
+    if (!WorldPointToScreenPoint(Vector3D(x + kMargin, y + kMargin, z), vecScreen, -1))
+    {
+        return false;
+    }
+    ConvertPixelsToUIC(vecScreen, vec);
+    return vec.x > st.rectPanel.right + 4;
+}
+
+// A dotted line on the ground.
+void GroundLine(float x0, float y0, float x1, float y1, const RGBAColor & rgba, float z, int kDots = 40, float flDot = 1.6f)
+{
     for (int i = 0; i <= kDots; i++)
     {
         const float k = (float)i / kDots;
-        Vector2D vecScreen, vec;
-        if (!WorldPointToScreenPoint(Vector3D(x0 + (x1 - x0) * k + kMargin, y0 + (y1 - y0) * k + kMargin, st.flZ), vecScreen, -1))
+        Vector2D vec;
+        if (OnScreen(x0 + (x1 - x0) * k, y0 + (y1 - y0) * k, z, vec))
         {
-            continue;
+            Box(vec.x - flDot, vec.y - flDot, vec.x + flDot, vec.y + flDot, rgba, kZPanel);
         }
-        ConvertPixelsToUIC(vecScreen, vec);
-        if (vec.x > st.rectPanel.right + 4)
+    }
+}
+
+void DrawJoins(const std::vector<Join> & a)
+{
+    for (const Join & j : a)
+    {
+        GroundLine(j.x, j.y, j.bAlongX ? j.x + j.flLength : j.x, j.bAlongX ? j.y : j.y + j.flLength, j.bOpen ? kGreen : kAmber, j.z, std::max(3, (int)(j.flLength / 3)), 2.6f);
+    }
+}
+
+// The stations' names where they stand, and the cursor for the picked one.
+void DrawStations()
+{
+    const bool bPlacing = st.nLevel == LEVEL_PLACING;
+    const int nPicked = st.anPick[st.nLevel];
+    for (size_t i = 0; i < st.tStatus.aStations.size(); i++)
+    {
+        const Station & t = st.tStatus.aStations[i];
+        Vector2D vec;
+        if (t.bPlaced && OnScreen(t.x, t.y, t.z, vec))
         {
-            Box(vec.x - 1.6f, vec.y - 1.6f, vec.x + 1.6f, vec.y + 1.6f, rgba, kZPanel);
+            const RGBAColor rgba = (int)i == nPicked ? kGold : kWhite;
+            Box(vec.x - 3, vec.y - 3, vec.x + 3, vec.y + 3, rgba, kZMark);
+            Text(vec.x + 7, vec.y - 8, t.szName, rgba, 13);
         }
+    }
+    if (!bPlacing)
+    {
+        return;
+    }
+    const RGBAColor rgba = st.bFloor ? kGreen : kAmber;
+    const float kRound = 9;
+    const float x = st.flStationX, y = st.flStationY, z = st.bFloor ? st.flStationZ : st.flZ;
+    for (int i = 0; i < 24; i++)
+    {
+        const float a = i * 6.2831853f / 24, b = (i + 1) * 6.2831853f / 24;
+        GroundLine(x + kRound * cosf(a), y + kRound * sinf(a), x + kRound * cosf(b), y + kRound * sinf(b), rgba, z, 2);
+    }
+    const float flTurn = st.flTurn * 3.14159265f / 180;
+    const float tx = x + 2.4f * kRound * cosf(flTurn), ty = y + 2.4f * kRound * sinf(flTurn);
+    GroundLine(x, y, tx, ty, rgba, z, 12, 2.0f);
+    for (float a : {2.6f, -2.6f})
+    {
+        GroundLine(tx, ty, tx + 8 * cosf(flTurn + a), ty + 8 * sinf(flTurn + a), rgba, z, 6, 2.0f);
     }
 }
 
 template <class R> void GroundBox(const R & r, float flIn, const RGBAColor & rgba)
 {
     const float x0 = r.x + flIn, y0 = r.y + flIn, x1 = r.x + r.w - flIn, y1 = r.y + r.h - flIn;
-    GroundLine(x0, y0, x0, y1, rgba);
-    GroundLine(x1, y0, x1, y1, rgba);
-    GroundLine(x0, y0, x1, y0, rgba);
-    GroundLine(x0, y1, x1, y1, rgba);
+    GroundLine(x0, y0, x0, y1, rgba, st.flZ);
+    GroundLine(x1, y0, x1, y1, rgba, st.flZ);
+    GroundLine(x0, y0, x1, y0, rgba, st.flZ);
+    GroundLine(x0, y1, x1, y1, rgba, st.flZ);
 }
 
 void Draw()
@@ -752,15 +956,23 @@ void Draw()
 
     const std::vector<Tileset> * pa = Catalogue();
     std::string sPath = "All acts";
-    if (pa && st.nLevel >= 1)
+    if (st.nLevel >= LEVEL_STATIONS)
+    {
+        sPath = "Stations";
+        if (st.nLevel == LEVEL_PLACING && st.anPick[LEVEL_PLACING] < (int)st.aRows.size())
+        {
+            sPath += " > " + st.aRows[st.anPick[LEVEL_PLACING]].sText;
+        }
+    }
+    else if (pa && st.nLevel >= 1)
     {
         sPath = kActs[st.anValue[0]];
     }
-    if (pa && st.nLevel >= 2)
+    if (pa && st.nLevel >= 2 && st.nLevel <= LEVEL_TILE)
     {
         sPath += " > " + (*pa)[st.anValue[1]].sLabel;
     }
-    if (pa && st.nLevel >= 3)
+    if (pa && st.nLevel == LEVEL_TILE)
     {
         sPath += std::string(" > ") + kShapes[st.anValue[2]];
     }
@@ -814,6 +1026,19 @@ void Draw()
     float y = B - 168;
     Box(L + 16, y, R - 16, y + 1, RGBAColor(150, 112, 60, 160), kZMark);
     y += 8;
+    if (st.nLevel >= LEVEL_STATIONS)
+    {
+        const bool bPlacing = st.nLevel == LEVEL_PLACING;
+        Text(L + 16, y, !bPlacing ? "Pick a station to place or move" : st.bFloor ? "There is floor here" : "No floor here: move the cursor onto a tile", bPlacing && !st.bFloor ? kAmber : kWhite, 13);
+        Text(L + 16, y + 40, Now() - st.flMessage < 6 ? st.tStatus.sMessage : "", kGold, 13);
+        y += 64;
+        Text(L + 16, y, std::string("{icon:button1,1.8} ") + (bPlacing ? "Put it here" : "Place or move"), kWhite, 13);
+        Text(L + 220, y, "{icon:button2,1.8} Back", kWhite, 13);
+        Text(L + 16, y + 24, "{icon:button4,1.8} Take it away", kWhite, 13);
+        Text(L + 16, y + 50, bPlacing ? "Stick: move     D-pad left / right: turn     L / R: zoom" : "L / R: zoom", kDim, 12);
+        DrawStations();
+        return;
+    }
     const Piece * ptHere = PieceAt(st.tSpot.cx, st.tSpot.cy);
     Text(L + 16, y, ptHere ? "Here: " + ptHere->sName : "Here: an empty spot", kWhite, 13);
     y += 20;
@@ -838,7 +1063,8 @@ void Draw()
     y += 26;
     Text(L + 16, y, "Right stick: move the cursor     L / R: zoom", kDim, 12);
 
-    // The cursor on the ground.
+    // The cursor on the ground, and how the tiles meet.
+    DrawJoins(st.tStatus.bPreview ? st.tStatus.aPreviewJoins : st.tStatus.aJoins);
     if (st.tStatus.bPreview)
     {
         const Tile * pt = PickedTile();
@@ -894,6 +1120,10 @@ bool D3ModHideoutBuilderUpdate(bool bInGame)
             d3_input_capture(0);
         }
     }
+    if (AskedToOpen() && bInGame)
+    {
+        D3ModHideoutBuilderOpen();
+    }
     if (!st.bOn && !st.bWanted)
     {
         return false;
@@ -936,6 +1166,10 @@ bool D3ModHideoutBuilderUpdate(bool bInGame)
             st.tCell.bPiece = false;
         }
         LookAround(0);
+        if (st.nLevel == LEVEL_PLACING)
+        {
+            MoveStation(st.flStationX, st.flStationY);
+        }
     }
     if (st.bRowsOld)
     {
@@ -987,9 +1221,18 @@ bool D3ModHideoutBuilderMouse(int nType, int nButton, int nWheel, int nX, int nY
         nRow = st.nTop + (int)((vec.y - l.top) / st.flRow);
         nRow = nRow < (int)st.aRows.size() ? nRow : -1;
     }
-    if (nType == D3_MOUSE_WHEEL && nWheel)
+    const bool bPlacing = st.nLevel == LEVEL_PLACING;
+    if (bPlacing && nType == D3_MOUSE_WHEEL && nWheel)
+    {
+        st.flTurn = remainderf(st.flTurn + (nWheel > 0 ? 15.0f : -15.0f), 360.0f);
+    }
+    else if (nType == D3_MOUSE_WHEEL && nWheel)
     {
         Select(std::max(0, std::min((int)st.aRows.size() - 1, st.anPick[st.nLevel] + (nWheel > 0 ? -1 : 1))));
+    }
+    else if (bPlacing && nRow >= 0)
+    {
+        // The list waits until the station in hand is put down.
     }
     else if (nType == D3_MOUSE_MOVE && nRow >= 0)
     {
@@ -1014,8 +1257,27 @@ bool D3ModHideoutBuilderMouse(int nType, int nButton, int nWheel, int nX, int nY
         {
             return true;
         }
-        const float k = (st.flZ - a.z) / (b.z - a.z);
-        const float x = a.x + (b.x - a.x) * k - kMargin, y = a.y + (b.y - a.y) * k - kMargin;
+        float z = st.flZ, x = 0, y = 0;
+        for (int i = 0; i < (bPlacing ? 3 : 1); i++)  // again at the height of the floor found
+        {
+            const float k = (z - a.z) / (b.z - a.z);
+            x = a.x + (b.x - a.x) * k - kMargin;
+            y = a.y + (b.y - a.y) * k - kMargin;
+            if (bPlacing && !Ground(x, y, z))
+            {
+                break;
+            }
+        }
+        if (bPlacing)
+        {
+            MoveStation(x, y);
+            PlaceHere();
+            return true;
+        }
+        if (st.nLevel == LEVEL_STATIONS)
+        {
+            return true;
+        }
         if (const Piece * pt = PieceAt(x, y))
         {
             SetCell(*pt);

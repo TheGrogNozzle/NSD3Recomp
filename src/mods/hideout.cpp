@@ -23,7 +23,8 @@
 //
 //     world <name>                          whose sky, weather and music to use
 //     title <text>                          the area's name
-//     scene <name> <x> <y> [<z>] [fill]     a scene's corner; fill: scenery only
+//     scene <name> <x> <y> [<z>] [fill] [lit]   a scene's corner; fill: scenery only;
+//                                           lit: with lanterns over its floor (the builder's are)
 //     start <x> <y> <angle>                 where heroes arrive
 //     place <actor> <x> <y> <angle> [scale [z]]
 //
@@ -31,27 +32,35 @@
 // from the scene's walkable ground. A name the player's game lacks is skipped and reported.
 //
 // The builder (src/mods/hideout_builder.cpp, the Mods menu's "Hideout builder") changes the
-// layout's scenes from inside the game: the second half of this file reads the list of tiles
-// out of the game's random dungeons, adds and removes scenes in the running world, and writes
-// layout.txt. Tiles it adds use numbers set aside at the start (kSpareSlots).
+// layout's scenes and stations from inside the game: the second half of this file reads the list
+// of tiles out of the game's random dungeons, adds and removes scenes in the running world, moves
+// the services about, and writes layout.txt. Tiles it adds, and those whose services changed, use
+// numbers set aside at the start (kSpareSlots).
 //
-// Ways in: the Mods menu's "Go to your hideout", the Cheats mod's "hideout" command, and
+// Ways in: the waypoint map of every act, town portals when "Hideout is home" is on (setting
+// hideout_home), the Mods menu's "Go to your hideout", the Cheats mod's "hideout" command, and
 // D3_LOAD_WORLD=D3Mod_Hideout for tests.
 #include "hideout_builder.h"
 
 #include "X/Common/ActorCommonData.h"
+#include "X/Common/Definitions/ActDefinition.h"
 #include "X/Common/Definitions/Definitions.h"
 #include "X/Common/Definitions/GlobalDefinition.h"
 #include "X/Common/Definitions/WorldDefinition.h"
 #include "X/Common/GlobalSNO.h"
+#include "X/Common/InactiveMarker.h"
 #include "X/Common/SNO/SNOFiles.h"
 #include "X/Common/SNO/SNOGroups.h"
+#include "X/Common/Player.h"
 #include "X/Common/SceneCommon.h"
+#include "X/Common/Target.h"
 #include "X/Common/World.h"
 #include "X/Server/Actors/Actors.h"
 #include "X/Server/LuaScript/ScriptUtil.h"
+#include "X/Server/SPlayer.h"
 #include "X/Server/SScene.h"
 #include "X/Sigma/MemoryPools.h"
+#include "Contrib/Contrib/blz/include/blz/vector.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -84,6 +93,19 @@ SSceneID SSceneAdd(const SNO snoScene, const SceneSpecification & tSceneSpec, co
 BOOL SSceneDataArrayIterate(TDataArrayIterator<SScene> & tIterator);
 void SceneCommonDataActivate(const SSceneID idSScene);
 void WorldCacheSceneValues(SNO snoScene, SceneCachedValues & tCachedValues);
+BOOL SPlayerFindGoodSpawnLocation(const WorldPlace & placeStart, WorldPlace & placeResult, float flSearchRadius);  // X/Server/SPlayer.cpp
+BOOL ACDWarpToTarget(ActorCommonData & tACDToWarp, const Target & tWarpTarget, const PlayerWarpReason eReason, float flMinWarpRadius, BOOL bFailOnBadLocation);  // X/Server/AI/ActorAI.cpp
+void ServerQueueClientUpdate();                    // X/Server/Network/Server.cpp
+SNO ActGetLevelAreaByWaypointIndex(int32 nIndex);  // X/Common/Act.cpp
+struct CachedWaypoint  // X/Common/Act.cpp
+{
+    Act eSourceAct;
+    WaypointInfo tInfo;
+};
+typedef blz::vector<CachedWaypoint, blz::allocator<CachedWaypoint> > CachedWaypointArray;
+struct MarkerSetTranslation;
+void MarkersCreateInstancesFromMarkerSetSNO(SWorldID idSWorld, const PRTransform & transformSceneToWorld, SSceneID idSScene, SNO snoMarkerSet, const MarkerSetTranslation * ptTranslate, uint32 dwMarkersetCreateOptions, uint16 nAdventureParentIndex);  // X/Common/Marker/Marker.cpp
+void InactiveMarkerFree(InactiveBaseMarker * ptInactiveMarker);  // X/Common/InactiveMarker.cpp
 void D3ModLooseForget(int32 snoGroup, uint32 uGuid);  // src/mods/loose_files.cpp
 
 namespace
@@ -185,6 +207,7 @@ struct Scene
     std::string sName;
     float x = 0, y = 0, z = 0;
     bool bFill = false;
+    bool bLit = false;
     SNO snoSource = SNO_NONE;
     uint32 uScene = 0;       // the copy's number, or the source's for a fill
     uint32 uMarkers = 0;     // our marker set's
@@ -216,6 +239,7 @@ typedef std::vector<uint8> Bytes;
 const uint32 kHeader = 0x10;  // the file header; offsets in a file count from its end
 
 std::mutex gFilesMutex;                    // for the two maps, which the loading threads read
+std::set<uint32> gLit;                     // the scenes of ours that have lanterns (the server's thread)
 std::map<uint64, std::string> gFiles;      // (group, number) -> path in the d3hideout mount
 std::map<uint32, SNO> gSource;             // one of our numbers -> the game's file it was made from
 Layout gLayout;
@@ -335,6 +359,10 @@ bool Parse(std::istream & f, Layout & tLayout)
                 if (sFill == "fill")
                 {
                     t.bFill = true;
+                }
+                else if (sFill == "lit")
+                {
+                    t.bLit = true;
                 }
                 else
                 {
@@ -807,12 +835,65 @@ bool Inside(const Scene & t, float x, float y)
     return x >= t.x && y >= t.y && x < t.x + t.w && y < t.y + t.h;
 }
 
+const char * const kLantern = "trOut_OldTristram_Lantern_On";
+
+// Lanterns over a tile's floor, as far from each other as they can be: a dungeon's tiles have next
+// to no light of their own, as the hero's is enough there.
+void Light(const Scene & tScene, std::vector<Placed> & aOut)
+{
+    const float kApart = 50;
+    const size_t kMost = 10;
+    std::vector<Placed> aSpots;
+    for (float x = 15; x < tScene.w - 10; x += 10)
+    {
+        for (float y = 15; y < tScene.h - 10; y += 10)
+        {
+            Placed p;
+            if (Height(tScene, x, y, p.z))
+            {
+                p.sActor = kLantern;
+                p.x = tScene.x + x;
+                p.y = tScene.y + y;
+                p.z += 14;
+                p.bHasZ = true;
+                p.flScale = 1.3f;
+                aSpots.push_back(p);
+            }
+        }
+    }
+    // The first is the one nearest the middle.
+    std::vector<float> aFar(aSpots.size());
+    for (size_t i = 0; i < aSpots.size(); i++)
+    {
+        aFar[i] = 1e6f - hypotf(aSpots[i].x - tScene.x - tScene.w / 2, aSpots[i].y - tScene.y - tScene.h / 2);
+    }
+    for (size_t n = 0; n < kMost && !aSpots.empty(); n++)
+    {
+        const size_t uBest = std::max_element(aFar.begin(), aFar.end()) - aFar.begin();
+        if (aFar[uBest] < kApart)
+        {
+            break;
+        }
+        const Placed tBest = aSpots[uBest];
+        aOut.push_back(tBest);
+        for (size_t i = 0; i < aSpots.size(); i++)
+        {
+            aFar[i] = std::min(aFar[i], hypotf(aSpots[i].x - tBest.x, aSpots[i].y - tBest.y));
+        }
+    }
+}
+
 // The markers for the layout's things that stand on a scene.
 uint32 gNextHash = 0x48440000;
 std::vector<MarkerData> MarkersFor(const Layout & tLayout, const Scene & tScene)
 {
     std::vector<MarkerData> aOut;
-    for (const Placed & p : tLayout.aPlaced)
+    std::vector<Placed> aPlaced = tLayout.aPlaced;
+    if (tScene.bLit)
+    {
+        Light(tScene, aPlaced);
+    }
+    for (const Placed & p : aPlaced)
     {
         SNO snoActor = SNOFileLookupGUID(ACTOR_SNO, p.sActor.c_str());
         if (snoActor == SNO_NONE || !Inside(tScene, p.x, p.y))
@@ -950,6 +1031,10 @@ void Build()
             continue;
         }
         SetSource(t.uScene, t.snoSource);
+        if (t.bLit)
+        {
+            gLit.insert(t.uScene);
+        }
         bOk = bOk && Save(MARKERSET_SNO, t.uMarkers, BuildMarkerSet(t.uMarkers, MarkersFor(tLayout, t), t));
         bOk = bOk && Save(SCENE_SNO, t.uScene, CopyScene(t));
     }
@@ -1003,16 +1088,107 @@ SNO D3ModHideoutSource(SNO sno)
     return it == gSource.end() ? sno : it->second;
 }
 
-// The hideout's waypoint is on no map, and such a one opens nothing: it counts as the first,
-// the town's.
+// Adds the hideout to the waypoint maps as they are read: to the story's act, or to each act's in
+// adventure mode, at the emptiest place around the town's.
+void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
+{
+    if (!gReady)
+    {
+        return;
+    }
+    const int32 nCount = (int32)aWaypoints.size();
+    for (int32 i = 0; i < nCount; i++)
+    {
+        const CachedWaypoint tTown = aWaypoints[i];
+        if (i > 0 && aWaypoints[i - 1].eSourceAct == tTown.eSourceAct)
+        {
+            continue;  // an act's first is its town's
+        }
+        const float kAround = 260;
+        IVector2D pointBest = tTown.tInfo.pointMapLocation;
+        float flBest = 0;
+        for (int x = -400; x <= 400; x += 20)
+        {
+            for (int y = -400; y <= 400; y += 20)
+            {
+                IVector2D point = tTown.tInfo.pointMapLocation;
+                point.x += x;
+                point.y += y;
+                if (hypotf((float)x, (float)y) > kAround || point.x < 200 || point.x > 1000 || point.y < 200 || point.y > 800)
+                {
+                    continue;
+                }
+                float flNearest = 1e9f;
+                for (int32 k = 0; k < nCount; k++)
+                {
+                    const CachedWaypoint & t = aWaypoints[k];
+                    if (t.eSourceAct == tTown.eSourceAct)  // names are wide and below their places
+                    {
+                        flNearest = std::min(flNearest, hypotf((float)(t.tInfo.pointMapLocation.x - point.x), (float)(t.tInfo.pointMapLocation.y - point.y) * 1.3f));
+                    }
+                }
+                if (flNearest > flBest)
+                {
+                    flBest = flNearest;
+                    pointBest = point;
+                }
+            }
+        }
+        CachedWaypoint tMine = tTown;
+        tMine.tInfo.dwFlags |= 3;  // in the story and in adventure mode
+        tMine.tInfo.snoWorld = (SNO)kWorldSno;
+        tMine.tInfo.snoLevelArea = (SNO)kLevelAreaSno;
+        tMine.tInfo.snoQuestRange = SNO_NONE;
+        tMine.tInfo.pointMapLocation = pointBest;
+        fprintf(stderr, "hideout: act %d's map: town at %d, %d, the hideout at %d, %d\n", (int)tTown.eSourceAct, tTown.tInfo.pointMapLocation.x, tTown.tInfo.pointMapLocation.y, pointBest.x, pointBest.y);
+        aWaypoints.push_back(tMine);
+    }
+}
+
+bool D3ModHideoutIsWaypoint(int32 nWaypoint)
+{
+    return gReady && nWaypoint >= 0 && (uint32)ActGetLevelAreaByWaypointIndex(nWaypoint) == kLevelAreaSno;
+}
+
+// Where a town portal leads.
+SNO D3ModHideoutHome(SNO snoHub)
+{
+    return gReady && snoHub != SNO_NONE && d3_mod_on("hideout_home") ? (SNO)kWorldSno : snoHub;
+}
+
+// The waypoint of a level area: one that is on no map opens nothing, so the hideout's then counts
+// as the first, the town's.
 int32 D3ModHideoutWaypoint(SNO snoLevelArea, int32 nWaypoint)
 {
     return nWaypoint == -1 && (uint32)snoLevelArea == kLevelAreaSno && gReady ? 0 : nWaypoint;
 }
 
-// The area's name.
+namespace
+{
+// The machine in the middle of Kulle's court, a lock of his in the story.
+const char * const kMachine = "a2dun_Zolt_Centerpiece_A";
+std::atomic<bool> gHere, gAskedToOpen;
+}  // namespace
+
+// Something is used, on the server. True when that was all.
+bool D3ModHideoutOperate(ActorCommonData & tACDGizmo, ActorCommonData * ptACDOperator)
+{
+    if (!gReady || WorldCommonGetWorldSNO(tACDGizmo.GetPlace().idSWorld) != (SNO)kWorldSno || tACDGizmo.GetActorSNO() != SNOFileLookupGUID(ACTOR_SNO, kMachine))
+    {
+        return false;
+    }
+    const Player * ptPlayer = ptACDOperator ? PlayerGetByACD(ptACDOperator->id) : NULL;
+    gAskedToOpen = ptPlayer && SPlayerIsLocal(*ptPlayer);
+    return true;
+}
+
+// The area's name, and the machine's.
 const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
 {
+    if (gReady && szLabel && gHere && strcasecmp(szLabel, kMachine) == 0 && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_GIZMOS))
+    {
+        return "Hideout Builder";
+    }
     if (!gReady || !szLabel || strcmp(szLabel, kLevelArea) != 0 || snoStringList != GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
     {
         return NULL;
@@ -1055,9 +1231,13 @@ struct Request
         PREVIEW,
         KEEP,
         REMOVE,
-        CLEAR
+        CLEAR,
+        PLACE_STATION,
+        REMOVE_STATION
     } eKind = NONE;
     std::string sTile;
+    int nStation = 0;
+    float flAngle = 0;
     bool bFill = false;
     Spot tSpot;
 };
@@ -1065,6 +1245,7 @@ struct Request
 std::mutex gSharedMutex;
 std::vector<Request> gRequests;
 Status gStatus;
+std::vector<Scene> gGround;  // the scenes heroes walk on, for the screen
 bool gOpened;
 
 std::atomic<const std::vector<Tileset> *> gCatalogue;
@@ -1076,6 +1257,50 @@ bool gPreview;
 Scene gPreviewScene;
 std::set<uint32> gHidden;  // the layout's scenes the preview takes the place of, by index
 bool gDirty;
+
+// The services, each with what belongs to it: where the others stand from the first, which faces
+// "ahead" at its angle, and how far they are turned from it.
+struct StationPart
+{
+    const char * szActor;
+    float flAhead, flSide, flTurn;
+};
+struct StationKind
+{
+    const char * szName;
+    StationPart atParts[3];
+};
+const StationKind kStations[] = {
+    {"Stash", {{"Player_Shared_Stash"}}},
+    {"Waypoint", {{"Waypoint"}}},
+    {"Rift obelisk and Orek", {{"x1_OpenWorld_LootRunObelisk_B"}, {"X1_LR_Nephalem", 7, -22, 20}}},
+    {"Urshi", {{"P1_LR_TieredRift_Nephalem"}}},
+    {"Kanai's Cube", {{"KanaiCube_Stand"}}},
+    {"Armory", {{"EquipmentManagerTest"}}},
+    {"Blacksmith", {{"Blacksmith_Crafting_Backbone"}, {"PT_Blacksmith", 22, -3, 0}}},
+    {"Jeweler", {{"Jeweler_Crafting_Backbone"}, {"PT_Jeweler", 10, 12, 55}}},
+    {"Mystic", {{"Mystic_Crafting_Backbone_Keep"}, {"PT_Mystic", 4, 2, 0}}},
+    {"Merchant", {{"X1_A5_UniqueVendor_Collector"}}},
+    {"Kadala", {{"X1_RandomItemNPC"}}},
+    {"Followers", {{"Templar"}, {"Scoundrel", -10, 12, 20}, {"Enchantress", 6, -12, 45}}},
+};
+const int kStationCount = sizeof kStations / sizeof kStations[0];
+
+// Which station an actor of the layout's is a part of, or -1.
+int StationOf(const std::string & sActor)
+{
+    for (int i = 0; i < kStationCount; i++)
+    {
+        for (const StationPart & t : kStations[i].atParts)
+        {
+            if (t.szActor && strcasecmp(t.szActor, sActor.c_str()) == 0)
+            {
+                return i;
+            }
+        }
+    }
+    return -1;
+}
 
 struct TilesetName
 {
@@ -1264,9 +1489,141 @@ void ReadCatalogue()
     gCatalogue = paSets;
 }
 
+// The floor's height by a place on the edge two scenes share, in the world. Floors stop a little
+// short of it.
+bool FloorByEdge(const Scene & t, int nDir, float flAlong, float & z)
+{
+    const float kShort = 4;
+    for (const Scene::Cell & c : t.aCells)
+    {
+        const bool bNS = nDir == EXIT_N || nDir == EXIT_S;
+        const float flTo = nDir == EXIT_N ? c.x0 : nDir == EXIT_S ? t.w - c.x1 : nDir == EXIT_W ? c.y0 : t.h - c.y1;
+        const float flAt = flAlong - (bNS ? t.y : t.x);
+        if (flTo <= kShort && flAt >= (bNS ? c.y0 : c.x0) && flAt <= (bNS ? c.y1 : c.x1))
+        {
+            z = t.z + c.z1;
+            return true;
+        }
+    }
+    return false;
+}
+
+const float kStep = 2.5f;       // along an edge
+const float kLevel = 4;         // two floors no further apart than this are one
+const float kWayThrough = 7.5f;  // how wide a way through has to be
+
+// How two scenes meet along the edge on <a>'s <nDir> side.
+std::vector<Join> JoinsOf(const Scene & a, const Scene & b, int nDir)
+{
+    std::vector<Join> aOut;
+    const bool bNS = nDir == EXIT_N || nDir == EXIT_S;
+    const float flFrom = bNS ? std::max(a.y, b.y) : std::max(a.x, b.x);
+    const float flTo = bNS ? std::min(a.y + a.h, b.y + b.h) : std::min(a.x + a.w, b.x + b.w);
+    int nWas = 0;  // 1: floor on one side only, 2: on both
+    for (float fl = flFrom + kStep / 2;; fl += kStep)
+    {
+        int nNow = 0;
+        float za = 0, zb = 0;
+        if (fl < flTo)
+        {
+            const bool bA = FloorByEdge(a, nDir, fl, za), bB = FloorByEdge(b, nDir == EXIT_N ? EXIT_S : nDir == EXIT_S ? EXIT_N : nDir == EXIT_E ? EXIT_W : EXIT_E, fl, zb);
+            nNow = bA && bB && fabsf(za - zb) <= kLevel ? 2 : bA || bB ? 1 : 0;
+            za = bA ? za : zb;
+        }
+        if (nNow != nWas)
+        {
+            if (nWas && aOut.back().flLength < kWayThrough)
+            {
+                aOut.pop_back();
+            }
+            if (nNow)
+            {
+                Join j;
+                j.bAlongX = !bNS;
+                j.bOpen = nNow == 2;
+                j.x = bNS ? (nDir == EXIT_N ? a.x : a.x + a.w) : fl - kStep / 2;
+                j.y = bNS ? fl - kStep / 2 : (nDir == EXIT_W ? a.y : a.y + a.h);
+                j.z = za;
+                aOut.push_back(j);
+            }
+            nWas = nNow;
+        }
+        if (fl >= flTo)
+        {
+            break;
+        }
+        if (nNow)
+        {
+            aOut.back().flLength += kStep;
+        }
+    }
+    return aOut;
+}
+
+// <b>'s side of <a>, when the two lie against each other there, or 0.
+int SideOf(const Scene & a, const Scene & b)
+{
+    const bool bRows = a.y < b.y + b.h && b.y < a.y + a.h, bColumns = a.x < b.x + b.w && b.x < a.x + a.w;
+    return bRows && fabsf(b.x + b.w - a.x) < 1 ? EXIT_N : bRows && fabsf(a.x + a.w - b.x) < 1 ? EXIT_S :
+        bColumns && fabsf(a.y + a.h - b.y) < 1 ? EXIT_E : bColumns && fabsf(b.y + b.h - a.y) < 1 ? EXIT_W : 0;
+}
+
+void AddJoins(const Scene & a, const Scene & b, std::vector<Join> & aOut)
+{
+    const int nDir = a.bFill || b.bFill ? 0 : SideOf(a, b);
+    if (nDir)
+    {
+        for (const Join & j : JoinsOf(a, b, nDir))
+        {
+            aOut.push_back(j);
+        }
+    }
+}
+
+std::vector<Station> Stations()
+{
+    std::vector<Station> aOut(kStationCount);
+    for (int i = 0; i < kStationCount; i++)
+    {
+        Station & s = aOut[i];
+        s.szName = kStations[i].szName;
+        for (const Placed & p : gLayout.aPlaced)
+        {
+            const Scene * pt = s.bPlaced || strcasecmp(p.sActor.c_str(), kStations[i].atParts[0].szActor) != 0 ? NULL : SceneAt(gLayout, p.x, p.y);
+            if (pt)
+            {
+                s.bPlaced = true;
+                s.x = p.x;
+                s.y = p.y;
+                s.flAngle = p.flAngle;
+                float x = p.x - pt->x, y = p.y - pt->y;
+                if (Height(*pt, x, y, s.z) || NearestGround(*pt, x, y, s.z))
+                {
+                    s.z += pt->z;
+                }
+            }
+        }
+    }
+    return aOut;
+}
+
 void PublishLayout()
 {
     std::vector<Piece> aPieces;
+    std::vector<Station> aStations = Stations();
+    std::vector<Join> aJoins;
+    std::vector<Scene> aGround;
+    for (size_t i = 0; i < gLayout.aScenes.size(); i++)
+    {
+        for (size_t k = 0; k < i; k++)
+        {
+            AddJoins(gLayout.aScenes[i], gLayout.aScenes[k], aJoins);
+        }
+        if (!gLayout.aScenes[i].bFill)
+        {
+            aGround.push_back(gLayout.aScenes[i]);
+        }
+    }
     for (const Scene & t : gLayout.aScenes)
     {
         Piece p;
@@ -1281,11 +1638,22 @@ void PublishLayout()
     }
     std::lock_guard<std::mutex> tLock(gSharedMutex);
     gStatus.aPieces.swap(aPieces);
+    gStatus.aStations.swap(aStations);
+    gStatus.aJoins.swap(aJoins);
+    gGround.swap(aGround);
     gStatus.uLayout++;
 }
 
 void PublishPreview()
 {
+    std::vector<Join> aJoins;
+    for (size_t i = 0; gPreview && i < gLayout.aScenes.size(); i++)
+    {
+        if (!gHidden.count((uint32)i))
+        {
+            AddJoins(gPreviewScene, gLayout.aScenes[i], aJoins);
+        }
+    }
     std::lock_guard<std::mutex> tLock(gSharedMutex);
     gStatus.bPreview = gPreview;
     gStatus.tPreview = Piece();
@@ -1295,6 +1663,7 @@ void PublishPreview()
     gStatus.tPreview.w = gPreviewScene.w;
     gStatus.tPreview.h = gPreviewScene.h;
     gStatus.tPreview.bFill = gPreviewScene.bFill;
+    gStatus.aPreviewJoins.swap(aJoins);
 }
 
 bool Overlap(const Scene & a, const Scene & b)
@@ -1314,8 +1683,32 @@ bool HasStart(const Scene & t)
     return false;
 }
 
+// What a tile's files depend on: its scene and what stands on it, but not the numbers markers go by.
+std::string SlotKey(const Scene & t, const std::vector<MarkerData> & aMarkers)
+{
+    std::ostringstream s;
+    s << t.sName;
+    for (const Placed & p : gLayout.aPlaced)
+    {
+        if (Inside(t, p.x, p.y))
+        {
+            s << '@' << t.x << ',' << t.y;  // actors are known by the marker set they are from (Sync)
+            break;
+        }
+    }
+    for (const MarkerData & m : aMarkers)
+    {
+        s << '|' << m.snoActor << ' ' << m.x << ' ' << m.y << ' ' << m.z << ' ' << m.flAngle;
+        for (const Tag & g : m.aTags)
+        {
+            s << ' ' << g.uKey << '=' << g.uValue;
+        }
+    }
+    return s.str();
+}
+
 // Gives a tile its files: the game's own scene as it is for scenery, else a copy in a spare slot.
-// Tiles with nothing of the layout's on them share one.
+// Tiles with the same things on them share one.
 bool GiveSlot(Scene & t)
 {
     if (t.bFill)
@@ -1324,11 +1717,7 @@ bool GiveSlot(Scene & t)
         return true;
     }
     std::vector<MarkerData> aMarkers = MarkersFor(gLayout, t);
-    std::string sKey = t.sName;
-    if (!aMarkers.empty())
-    {
-        sKey += "@" + std::to_string((int)t.x) + "," + std::to_string((int)t.y);
-    }
+    const std::string sKey = SlotKey(t, aMarkers);
     auto it = gSlots.find(sKey);
     if (it != gSlots.end())
     {
@@ -1348,6 +1737,10 @@ bool GiveSlot(Scene & t)
     {
         Tell("Cannot write the tile's files");
         return false;
+    }
+    if (t.bLit)
+    {
+        gLit.insert(t.uScene);
     }
     gSpareNext += 2;
     gSlots[sKey] = t.uScene;
@@ -1374,6 +1767,57 @@ bool EdgeHeight(const Scene & t, int nDir, float & z)
     return bFound;
 }
 
+// Two tilesets' ways in are seldom at the same place along an edge: looks for where a tile meets
+// the one it is put against best, along that edge and in height. False when their floors cannot meet.
+bool Align(Scene & t, const Scene & o, int nDir, const std::set<uint32> & tHidden)
+{
+    const bool bNS = nDir == EXIT_N || nDir == EXIT_S;
+    const int nBack = nDir == EXIT_N ? EXIT_S : nDir == EXIT_S ? EXIT_N : nDir == EXIT_E ? EXIT_W : EXIT_E;
+    const Scene tAsked = t;
+    float flBest = 0;
+    for (int i = 0; i < 25; i++)
+    {
+        Scene c = tAsked;
+        const float flSlide = (i + 1) / 2 * (i % 2 ? 10.0f : -10.0f);
+        (bNS ? c.y : c.x) += flSlide;
+        bool bRoom = true;
+        for (size_t k = 0; k < gLayout.aScenes.size() && bRoom; k++)
+        {
+            bRoom = tHidden.count((uint32)k) || !Overlap(c, gLayout.aScenes[k]);
+        }
+        if (!bRoom)
+        {
+            continue;
+        }
+        // The heights that would bring floors together, and for how much of the edge.
+        c.z = 0;
+        std::map<int, float> tHeights;
+        const float flFrom = bNS ? std::max(c.y, o.y) : std::max(c.x, o.x);
+        const float flTo = bNS ? std::min(c.y + c.h, o.y + o.h) : std::min(c.x + c.w, o.x + o.w);
+        for (float fl = flFrom + kStep / 2; fl < flTo; fl += kStep)
+        {
+            float zo, zc;
+            if (FloorByEdge(o, nDir, fl, zo) && FloorByEdge(c, nBack, fl, zc))
+            {
+                // A step of less than 2 is the floor's own, and the game has whole numbers only.
+                tHeights[(int)(fabsf(zo - zc - o.z) < 2 ? o.z : roundf(zo - zc))] += kStep;
+            }
+        }
+        for (const auto & kv : tHeights)
+        {
+            // As wide as can be, up to a wide gate; then as little moved as can be.
+            const float flScore = kv.second < kWayThrough ? 0 : std::min(kv.second, 30.0f) - fabsf(flSlide) * 0.2f;
+            if (flScore > flBest)
+            {
+                flBest = flScore;
+                t = c;
+                t.z = (float)kv.first;
+            }
+        }
+    }
+    return flBest > 0;
+}
+
 int OppositeSide(int nDir)
 {
     return nDir == EXIT_N ? EXIT_S : nDir == EXIT_S ? EXIT_N : nDir == EXIT_E ? EXIT_W : EXIT_E;
@@ -1396,6 +1840,7 @@ bool MakePreview(const Request & q, float flHeroX, float flHeroY)
     }
     Scene t = it->second;
     t.bFill = q.bFill;
+    t.bLit = !q.bFill;
     const Spot & s = q.tSpot;
     t.x = s.x - (s.nDir == EXIT_N ? t.w : s.nDir == EXIT_S ? 0 : t.w / 2);
     t.y = s.y - (s.nDir == EXIT_W ? t.h : s.nDir == EXIT_E ? 0 : t.h / 2);
@@ -1439,13 +1884,16 @@ bool MakePreview(const Request & q, float flHeroX, float flHeroY)
     {
         const float flIn = 5;
         float flTheirs, flOurs;
-        if (!o.bFill && !t.bFill && s.nDir > 0 && Inside(o, s.x + (s.nDir == EXIT_N ? flIn : s.nDir == EXIT_S ? -flIn : 0), s.y + (s.nDir == EXIT_W ? flIn : s.nDir == EXIT_E ? -flIn : 0)) &&
-            EdgeHeight(o, s.nDir, flTheirs) && EdgeHeight(t, OppositeSide(s.nDir), flOurs))
+        if (o.bFill || t.bFill || s.nDir <= 0 || !Inside(o, s.x + (s.nDir == EXIT_N ? flIn : s.nDir == EXIT_S ? -flIn : 0), s.y + (s.nDir == EXIT_W ? flIn : s.nDir == EXIT_E ? -flIn : 0)))
         {
-            // A step of less than 2 is the floor's own, and the game has whole numbers only.
-            t.z = fabsf(flTheirs - flOurs - o.z) < 2 ? o.z : roundf(flTheirs - flOurs);
-            fprintf(stderr, "hideout builder: %s's floor %g, %s's %g: height %g\n", o.sName.c_str(), flTheirs, t.sName.c_str(), flOurs, t.z);
+            continue;
         }
+        if (!Align(t, o, s.nDir, tHidden) && EdgeHeight(o, s.nDir, flTheirs) && EdgeHeight(t, OppositeSide(s.nDir), flOurs))
+        {
+            t.z = fabsf(flTheirs - flOurs - o.z) < 2 ? o.z : roundf(flTheirs - flOurs);
+        }
+        fprintf(stderr, "hideout builder: %s at %g, %g, height %g beside %s\n", t.sName.c_str(), t.x, t.y, t.z, o.sName.c_str());
+        break;
     }
     if (!GiveSlot(t))
     {
@@ -1465,7 +1913,8 @@ void ClearPreview()
     gHidden.clear();
 }
 
-// Writes layout.txt: the text it was read from, with the scenes as they are now.
+// Writes layout.txt: the text it was read from, with the scenes and the placed things as they are
+// now. Lines that still hold stay as they were.
 void WriteLayout()
 {
     std::stringstream sIn;
@@ -1488,22 +1937,44 @@ void WriteLayout()
         {
             snprintf(szHeight, sizeof szHeight, " %g", t.z);
         }
-        snprintf(sz, sizeof sz, "scene %s %g %g%s%s\n", t.sName.c_str(), t.x, t.y, szHeight, t.bFill ? " fill" : "");
+        snprintf(sz, sizeof sz, "scene %s %g %g%s%s%s\n", t.sName.c_str(), t.x, t.y, szHeight, t.bFill ? " fill" : "", t.bLit ? " lit" : "");
         sScenes += sz;
     }
+    std::vector<Placed> aLeft = gLayout.aPlaced;
     while (std::getline(sIn, sLine))
     {
         std::istringstream s(sLine);
         std::string sWord;
-        if (s >> sWord && sWord == "scene")
+        s >> sWord;
+        if (sWord == "scene")
         {
             sOut += sScenes;
             sScenes.clear();
             continue;
         }
+        if (sWord == "place")
+        {
+            Placed p;
+            s >> p.sActor >> p.x >> p.y >> p.flAngle;
+            auto it = std::find_if(aLeft.begin(), aLeft.end(), [&](const Placed & t) { return !t.bStart && t.sActor == p.sActor && t.x == p.x && t.y == p.y && t.flAngle == p.flAngle; });
+            if (it == aLeft.end())
+            {
+                continue;
+            }
+            aLeft.erase(it);
+        }
         sOut += sLine + "\n";
     }
     sOut += sScenes;
+    for (const Placed & p : aLeft)
+    {
+        if (!p.bStart)
+        {
+            char sz[256];
+            snprintf(sz, sizeof sz, "place %s %g %g %g\n", p.sActor.c_str(), p.x, p.y, p.flAngle);
+            sOut += sz;
+        }
+    }
     const std::string sFile = Folder() + "/layout.txt";
     std::ofstream f(sFile + ".new", std::ios::binary | std::ios::trunc);
     f << sOut;
@@ -1564,17 +2035,111 @@ void RemoveAt(float x, float y, float flHeroX, float flHeroY)
     }
     for (const Placed & p : gLayout.aPlaced)
     {
-        if (!t.bFill && Inside(t, p.x, p.y))
+        if (t.bFill || !Inside(t, p.x, p.y))
         {
-            Tell("Services stand on this tile: put another in its place instead");
+            continue;
+        }
+        const int nStation = StationOf(p.sActor);
+        if (p.bStart || nStation >= 0 || strcasecmp(p.sActor.c_str(), "hearthPortal") == 0)
+        {
+            Tell(nStation >= 0 ? std::string(kStations[nStation].szName) + " is on this tile: move it first, or put another tile in its place" : "You arrive on this tile: it stays");
             return;
         }
+    }
+    if (!t.bFill)  // its furniture goes with it
+    {
+        std::vector<Placed> & a = gLayout.aPlaced;
+        a.erase(std::remove_if(a.begin(), a.end(), [&](const Placed & p) { return Inside(t, p.x, p.y); }), a.end());
     }
     gLayout.aScenes.erase(gLayout.aScenes.begin() + nFound);
     gDirty = true;
     Tell("Removed " + t.sName);
     WriteLayout();
     PublishLayout();
+}
+
+// Gives the scenes whose services changed new files. The world's own scenes stay, and only their
+// services are made again (Sync).
+void StationsChanged(const std::vector<Placed> & aWas)
+{
+    Layout tWas = gLayout;
+    tWas.aPlaced = aWas;
+    for (Scene & t : gLayout.aScenes)
+    {
+        if (!t.bFill && SlotKey(t, MarkersFor(tWas, t)) != SlotKey(t, MarkersFor(gLayout, t)) && !GiveSlot(t))
+        {
+            break;
+        }
+    }
+    gDirty = true;
+    WriteLayout();
+    PublishLayout();
+}
+
+void TakeStation(int nStation)
+{
+    std::vector<Placed> & a = gLayout.aPlaced;
+    a.erase(std::remove_if(a.begin(), a.end(), [&](const Placed & p) { return StationOf(p.sActor) == nStation; }), a.end());
+}
+
+bool SetStation(int nStation, float x, float y, float flAngle)
+{
+    const StationKind & tKind = kStations[nStation];
+    const Scene * pt = SceneAt(gLayout, x, y);
+    float z;
+    if (!pt || !Height(*pt, x - pt->x, y - pt->y, z))
+    {
+        Tell("There is no floor to stand on here");
+        return false;
+    }
+    const std::vector<Placed> aWas = gLayout.aPlaced;
+    TakeStation(nStation);
+    const float flCos = cosf(flAngle * 3.14159265f / 180), flSin = sinf(flAngle * 3.14159265f / 180);
+    for (const StationPart & t : tKind.atParts)
+    {
+        if (!t.szActor)
+        {
+            continue;
+        }
+        Placed p;
+        p.sActor = t.szActor;
+        p.x = x + t.flAhead * flCos - t.flSide * flSin;
+        p.y = y + t.flAhead * flSin + t.flSide * flCos;
+        p.flAngle = remainderf(flAngle + t.flTurn, 360);
+        const Scene * ptOn = SceneAt(gLayout, p.x, p.y);
+        if (!ptOn || !Height(*ptOn, p.x - ptOn->x, p.y - ptOn->y, z))
+        {
+            float flX = p.x - pt->x, flY = p.y - pt->y;
+            NearestGround(*pt, flX, flY, z);
+            p.x = pt->x + flX;
+            p.y = pt->y + flY;
+        }
+        p.x = roundf(p.x * 10) / 10;  // as layout.txt will have them
+        p.y = roundf(p.y * 10) / 10;
+        gLayout.aPlaced.push_back(p);
+    }
+    Tell(std::string(tKind.szName) + " placed");
+    StationsChanged(aWas);
+    return true;
+}
+
+void DropStation(int nStation)
+{
+    const std::vector<Placed> aWas = gLayout.aPlaced;
+    TakeStation(nStation);
+    if (gLayout.aPlaced.size() == aWas.size())
+    {
+        Tell(std::string(kStations[nStation].szName) + " is not placed");
+        return;
+    }
+    Tell(std::string(kStations[nStation].szName) + " removed");
+    StationsChanged(aWas);
+}
+
+// The services' actors, by the marker set they came from.
+bool OurMarkers(SNO sno)
+{
+    return (uint32)sno > kLevelAreaSno && (uint32)sno < gSpareEnd;
 }
 
 // Makes the world hold the layout's scenes and the preview, and nothing else. Called again and
@@ -1596,6 +2161,7 @@ void Sync(SWorldID idSWorld)
         aWant.push_back(&gPreviewScene);
     }
     std::vector<bool> aThere(aWant.size());
+    std::vector<std::pair<SSceneID, const Scene *>> aStay;
     std::vector<SSceneID> aGo;
     SceneSpecification tSpec;
     bool bSpec = false, bWait = false;
@@ -1617,10 +2183,15 @@ void Sync(SWorldID idSWorld)
         bool bKeep = false;
         for (size_t i = 0; i < aWant.size() && !bKeep; i++)
         {
-            if (!aThere[i] && (uint32)tSCD.snoScene == aWant[i]->uScene && fabsf(tSCD.transformWorld.wp.x - aWant[i]->x - kMargin) < 1 &&
+            const bool bSame = (uint32)tSCD.snoScene == aWant[i]->uScene;
+            if (!aThere[i] && (bSame || (!aWant[i]->bFill && D3ModHideoutSource(tSCD.snoScene) == aWant[i]->snoSource && (uint32)tSCD.snoScene >= kFirstSno && (gLit.count((uint32)tSCD.snoScene) != 0) == aWant[i]->bLit)) && fabsf(tSCD.transformWorld.wp.x - aWant[i]->x - kMargin) < 1 &&
                 fabsf(tSCD.transformWorld.wp.y - aWant[i]->y - kMargin) < 1 && fabsf(tSCD.transformWorld.wp.z - aWant[i]->z) < 1)
             {
                 aThere[i] = bKeep = true;
+                if (!aWant[i]->bFill && tSCD.dwSceneFlags & (1 << SCENE_ACTIVATED))
+                {
+                    aStay.push_back({tIt.ptElement->id, aWant[i]});
+                }
             }
         }
         if (!bKeep)
@@ -1632,28 +2203,90 @@ void Sync(SWorldID idSWorld)
     {
         return;  // the world is not made yet
     }
-    for (SSceneID id : aGo)
+    // The services do not leave with their scene, as most things do, and where only they changed
+    // the scene stays and they are made again. Those out of sight wait in their scene's lists.
+    std::set<SNO> tWanted, tPresent;
+    for (const Scene * pt : aWant)
     {
-        // The services do not leave with their scene, as most things do.
-        std::set<SNO> tActors;
-        for (const Placed & p : gLayout.aPlaced)
+        tWanted.insert((SNO)pt->uMarkers);
+    }
+    ActorIterator tActorIt;
+    while (Actor * ptActor = ActorDataArrayIterate(tActorIt))
+    {
+        const SNO snoSet = ptActor->tMarkerOwner.snoMarkerSet;
+        if (!OurMarkers(snoSet))
         {
-            tActors.insert(SNOFileLookupGUID(ACTOR_SNO, p.sActor.c_str()));
+            continue;
         }
-        ActorIterator tActorIt;
-        while (Actor * ptActor = ActorDataArrayIterate(tActorIt))
+        tPresent.insert(snoSet);
+        if (!tWanted.count(snoSet))
         {
-            if (ptActor->idCurrentScene == id && tActors.count(ptActor->snoActor))
+            ActorFlagForDeletion(ptActor->id);
+            bWait = true;
+        }
+    }
+    for (const auto & kv : aStay)
+    {
+        SceneCommonData * ptSCD = SceneCommonDataTryToGet(kv.first);
+        for (InactiveMarkerList * ptList : {ptSCD->ptMarkerScene, ptSCD->ptMarkersToBeActivated})
+        {
+            TInactiveMarkerList * pt = ptList ? ptList->ptInactiveMarkerList : NULL;
+            for (POS pos = pt ? pt->GetHeadPosition() : NULL; pos;)
             {
-                ActorFlagForDeletion(ptActor->id);
+                const POS posThis = pos;
+                InactiveBaseMarker * ptMarker = pt->GetNext(pos);
+                const SNO snoSet = ptMarker->tMarkerOwner.snoMarkerSet;
+                if (!OurMarkers(snoSet))
+                {
+                    continue;
+                }
+                tPresent.insert(snoSet);
+                if (!tWanted.count(snoSet))
+                {
+                    pt->RemoveAt(posThis);
+                    InactiveMarkerFree(ptMarker);
+                }
             }
         }
-        SSceneFlagForRemoval(id);
+    }
+    // The scenes inside a scene have to be asked for too.
+    for (size_t i = 0; i < aGo.size(); i++)
+    {
+        TDataArrayIterator<SScene> tChildIt;
+        while (SSceneDataArrayIterate(tChildIt))
+        {
+            if (tChildIt.ptElement->tSCD.idSSceneParent == aGo[i] && !(tChildIt.ptElement->tSCD.dwSceneFlags & (1 << SCENE_FLAGGED_FOR_DELETE)))
+            {
+                aGo.push_back(tChildIt.ptElement->id);
+            }
+        }
+    }
+    for (size_t i = aGo.size(); i-- > 0;)  // the innermost first
+    {
+        SSceneFlagForRemoval(aGo[i]);
         bWait = true;
+    }
+    if (!aGo.empty())
+    {
+        // The scenes are gone at the end of this update, and the clients have to hear of it first:
+        // what they know is gone over only every few updates otherwise, and then it has one that
+        // is no longer there.
+        for (Player * pt = PlayerGetFirstAll(); pt; pt = PlayerGetNextAll(pt))
+        {
+            pt->bForceKnownListUpdate = TRUE;
+        }
+        ServerQueueClientUpdate();
     }
     if (bWait)
     {
         return;
+    }
+    for (const auto & kv : aStay)
+    {
+        if (!tPresent.count((SNO)kv.second->uMarkers))
+        {
+            MarkersCreateInstancesFromMarkerSetSNO(idSWorld, SceneCommonDataTryToGet(kv.first)->transformWorld, kv.first, (SNO)kv.second->uMarkers, NULL, 0, 0xffff);
+        }
     }
     for (size_t i = 0; i < aWant.size(); i++)
     {
@@ -1695,6 +2328,7 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
     const WorldPlace & tPlace = tHero.GetPlace();
     const bool bHere = WorldCommonGetWorldSNO(tPlace.idSWorld) == (SNO)kWorldSno;
     const float x = tPlace.wp.x - kMargin, y = tPlace.wp.y - kMargin;
+    gHere = bHere;
     std::vector<Request> aRequests;
     bool bRead;
     {
@@ -1737,6 +2371,27 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
         case Request::REMOVE:
             ClearPreview();
             RemoveAt(q.tSpot.x, q.tSpot.y, x, y);
+            break;
+        case Request::PLACE_STATION:
+            ClearPreview();
+            if (SetStation(q.nStation, q.tSpot.x, q.tSpot.y, q.flAngle) && hypotf(q.tSpot.x - x, q.tSpot.y - y) > 60)
+            {
+                // The game only shows what is near the hero: along they come.
+                WorldPlace tWant = tPlace, tFree;
+                const float flTurn = q.flAngle * 3.14159265f / 180;
+                tWant.wp.x = q.tSpot.x + kMargin + 25 * cosf(flTurn);
+                tWant.wp.y = q.tSpot.y + kMargin + 25 * sinf(flTurn);
+                if (SPlayerFindGoodSpawnLocation(tWant, tFree, 40.0f))
+                {
+                    Target tTarget;
+                    tTarget.InitializeFromPlace(tFree);
+                    ACDWarpToTarget(tHero, tTarget, (PlayerWarpReason)10, 0.0f, FALSE);
+                }
+            }
+            break;
+        case Request::REMOVE_STATION:
+            ClearPreview();
+            DropStation(q.nStation);
             break;
         default:
             ClearPreview();
@@ -1795,6 +2450,26 @@ void GetStatus(Status & tStatus)
     tStatus.z = gStatus.z;
     tStatus.bPreview = gStatus.bPreview;
     tStatus.tPreview = gStatus.tPreview;
+    tStatus.aPreviewJoins = gStatus.aPreviewJoins;
+}
+
+bool AskedToOpen()
+{
+    return gAskedToOpen.exchange(false);
+}
+
+bool Ground(float x, float y, float & z)
+{
+    std::lock_guard<std::mutex> tLock(gSharedMutex);
+    for (const Scene & t : gGround)
+    {
+        if (Inside(t, x, y) && Height(t, x - t.x, y - t.y, z))
+        {
+            z += t.z;
+            return true;
+        }
+    }
+    return false;
 }
 
 const std::vector<Tileset> * Catalogue()
@@ -1840,5 +2515,30 @@ void Remove(float x, float y)
 void Clear()
 {
     sAsk(Request::CLEAR, "", false, Spot());
+}
+
+static void sAskStation(Request::Kind eKind, int nStation, float x, float y, float flAngle)
+{
+    Request q;
+    q.eKind = eKind;
+    q.nStation = nStation;
+    q.tSpot.x = x;
+    q.tSpot.y = y;
+    q.flAngle = flAngle;
+    std::lock_guard<std::mutex> tLock(gSharedMutex);
+    if (nStation >= 0 && nStation < kStationCount)
+    {
+        gRequests.push_back(q);
+    }
+}
+
+void PlaceStation(int nStation, float x, float y, float flAngle)
+{
+    sAskStation(Request::PLACE_STATION, nStation, x, y, flAngle);
+}
+
+void RemoveStation(int nStation)
+{
+    sAskStation(Request::REMOVE_STATION, nStation, 0, 0, 0);
 }
 }  // namespace D3Hideout

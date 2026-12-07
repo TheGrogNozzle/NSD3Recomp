@@ -1541,9 +1541,10 @@ endif()
 # town's services from the player's own data (src/mods/hideout.cpp). It is built in wherever the
 # Loose Files mod is, whose hooks open the files it makes. A scene it copies shows the map
 # picture of the scene it was made from, which the game finds by name, and needs the same files
-# loaded (the game keeps a list for each of its own), or its ground is not drawn. Its waypoint
-# counts as the first on the map, the town's: one on no map does not open.
+# loaded (the game keeps a list for each of its own), or its ground is not drawn. The waypoint maps
+# get a place for it. D3_MOD_HIDEOUT_HOME=1 (setting hideout_home) has town portals lead there.
 set(D3_MOD_HIDEOUT "" CACHE STRING "Mod: a hideout with a town's services; 1 to turn on, empty for off")
+set(D3_MOD_HIDEOUT_HOME "" CACHE STRING "Mod: town portals lead to the hideout; 1 to turn on, empty for off")
 if(D3_MOD_LOOSE_FILES)
     list(APPEND D3_SHARED_HOOKS HIDEOUT)  # strings: the area's name
     d3_patch_source("X/Common/Definitions/SceneDefinition.cpp"
@@ -1558,6 +1559,81 @@ if(D3_MOD_LOOSE_FILES)
     d3_patch_source("X/Common/Gizmo.cpp"
         --replace "            int32 nWaypointNumber = ActGetWaypointByLevelArea(snoLevelArea, 0)$<SEMICOLON>"
                   "            int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> int32 nWaypointNumber = D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, 0))$<SEMICOLON>")
+    # Its place on the waypoint maps is the last of each, and needs no finding in the story. It is
+    # not in a hero's saved list of them.
+    d3_patch_source_lines("X/Common/Act.cpp"
+        [=[            }
+        }
+    }
+}
+
+
+
+const CachedWaypointArray & ActGetCachedWaypointArray()]=]
+        [=[            }
+        }
+    }
+    void D3ModHideoutWaypoints(CachedWaypointArray &);
+    D3ModHideoutWaypoints(ptActGlobals->arWaypoints);
+}
+
+
+
+const CachedWaypointArray & ActGetCachedWaypointArray()]=])
+    d3_patch_source_lines("X/Common/Player.cpp"
+        [=[    if (nWaypointNumber >= 0 && nWaypointNumber < 32)
+]=]
+        [=[    bool D3ModHideoutIsWaypoint(int32);
+    if (D3ModHideoutIsWaypoint(nWaypointNumber))
+    {
+        return TRUE;
+    }
+    if (nWaypointNumber >= 0 && nWaypointNumber < 32)
+]=])
+    d3_patch_source_lines("X/Server/SGame.cpp"
+        [=[    int32 nActivatedWaypoints = CountSetBits(]=]
+        [=[    bool D3ModHideoutIsWaypoint(int32);
+    if (D3ModHideoutIsWaypoint(nWaypoint))
+        return TRUE;
+    int32 nActivatedWaypoints = CountSetBits(]=])
+    d3_patch_source_lines("X/Server/SGizmo.cpp"
+        [=[    return nWaypointNumber != -1;]=]
+        [=[    bool D3ModHideoutIsWaypoint(int32);
+    return nWaypointNumber != -1 && !D3ModHideoutIsWaypoint(nWaypointNumber);]=])
+    d3_patch_source_lines("X/Server/SWorld.cpp"
+        [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;]=]
+        [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;
+    bool D3ModHideoutIsWaypoint(int32);
+    bool D3ModHideoutGo(ACDID);
+    if (D3ModHideoutIsWaypoint(nWaypointNumber))
+        return D3ModHideoutGo(idACDPlayer);]=])
+    d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
+        [=[    if (snoHub == SNO_NONE)]=]
+        [=[    SNO D3ModHideoutHome(SNO);
+    snoHub = D3ModHideoutHome(snoHub);
+    if (snoHub == SNO_NONE)]=])
+    # The machine in the middle of the hideout opens the builder.
+    d3_patch_source_lines("X/Server/SGizmo.cpp"
+        [=[    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;]=]
+        [=[    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;
+    bool D3ModHideoutOperate(ActorCommonData &, ActorCommonData *);
+    if (D3ModHideoutOperate(tACDGizmo, ptACDOperator))
+    {
+        return;
+    }]=])
+    # A scene the builder takes away is not to come back for something that still stands on it:
+    # the clients would be told of it, and then told that a scene that is gone is gone.
+    d3_patch_source_lines("X/Common/SceneCommon.cpp"
+        [=[        SceneCommonDataActivate(ptSCDParent->idSScene);
+    }
+
+    if (ptSCD->dwSceneFlags & (1 << SCENE_ACTIVATED))
+]=]
+        [=[        SceneCommonDataActivate(ptSCDParent->idSScene);
+    }
+
+    if (ptSCD->dwSceneFlags & ((1 << SCENE_ACTIVATED) | (1 << SCENE_FLAGGED_FOR_DELETE)))
+]=])
     # The builder (src/mods/hideout_builder.cpp) needs room around the layout, and is drawn with
     # the game's own debug views.
     d3_patch_source("X/Common/DRLGWorld.cpp"
