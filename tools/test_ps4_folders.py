@@ -350,6 +350,26 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertFalse((pack / "voices.txt").exists())
         self.assertEqual(set(packfile.read_index(str(pack / packfile.NAME))), {"Texture/1.tex"})
         self.assertTrue(mods.check_pack(pack))
+        # What --drop left as dead space comes out at the next setup, once the drive has room;
+        # until then the player is told how much to free, and the archive is left as it is.
+        size = (pack / packfile.NAME).stat().st_size
+        old_at, old_usage = mods.COMPACT_AT, mods.shutil.disk_usage
+        mods.COMPACT_AT = 0
+        try:
+            full = old_usage(str(pack))._replace(free=10)
+            mods.shutil.disk_usage = lambda path: full
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                mods.compact_pack(pack)
+            self.assertIn("set up again", said.getvalue())
+            self.assertEqual((pack / packfile.NAME).stat().st_size, size)
+            mods.shutil.disk_usage = old_usage
+            with contextlib.redirect_stdout(io.StringIO()):
+                mods.compact_pack(pack)
+        finally:
+            mods.COMPACT_AT, mods.shutil.disk_usage = old_at, old_usage
+        self.assertLess((pack / packfile.NAME).stat().st_size, size)
+        self.assertEqual(set(packfile.read_index(str(pack / packfile.NAME))), {"Texture/1.tex"})
+        self.assertTrue(mods.check_pack(pack))
         # The stamp no longer names voices: a game set up with other languages' voices is set up
         # again, which deletes them.
         self.assertNotIn("voices", release.stamp(["game"]))

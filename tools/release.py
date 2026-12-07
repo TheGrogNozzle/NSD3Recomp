@@ -851,6 +851,8 @@ def prepare(args):
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
     if built.exists() and exe.exists() and built.read_text() == stamp(folders):
+        # Space an earlier setup could not give back (a drive too full to compact the pack).
+        mp.compact_pack(data / "pack")
         progress.stage(1.0, 1.0, "Already built")
         return
 

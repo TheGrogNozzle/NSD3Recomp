@@ -687,6 +687,37 @@ def pack_parts(pack):
     return {line.split("\t", 1)[0] for line in lines if "\t" in line and not line.startswith("#")}
 
 
+COMPACT_AT = 1 << 30   # dead space in the pack's archive worth a rewrite (and more than a tenth of it)
+
+
+def compact_pack(pack):
+    """Takes the dead space out of the pack's archive (data.d3pack) when there is much of it:
+    the converted sound an older release made, once dropped (update_pack), leaves 16 GB or more
+    behind. Rewriting the archive needs room for its live files, so on a drive without it the
+    player is told how much to free; each setup tries again, the game playing meanwhile."""
+    path = pathlib.Path(pack) / "data.d3pack"
+    if not path.is_file():
+        return
+    sys.path.insert(0, str(ROOT / "tools"))
+    import make_pack_archive as packfile
+    writer = packfile.ArchiveWriter(str(path))
+    try:
+        dead = writer.dead()
+        if dead <= COMPACT_AT or dead <= writer.live // 10:
+            return
+        need = writer.live + (1 << 30)
+        free = shutil.disk_usage(pack).free
+        if free < need:
+            say(f"Your converted copy ({path}) holds {dead / 1e9:.0f} GB of deleted files. Getting that space back "
+                f"needs {need / 1e9:.0f} GB free on its drive for a few minutes, and it has {free / 1e9:.0f} GB: free "
+                f"{(need - free) / 1e9 + 1:.0f} GB, then set up again. The game plays as it is meanwhile.")
+            return
+        say(f"PS4 files: taking {dead / 1e9:.0f} GB of deleted files out of {path} (a few minutes).")
+        writer.compact()
+    finally:
+        writer.f.close()
+
+
 def update_pack(pack, folders, archive, voices=None):
     """What a pack made by an older release needs now. True when it all worked.
 
@@ -703,6 +734,7 @@ def update_pack(pack, folders, archive, voices=None):
             "and 10 GB for each other voice language) from the pack (a few minutes).")
         if not run(copy + ["--drop", "soundbanks"]):
             say("The converted sound could not be deleted: see the messages above. The game still plays.")
+    compact_pack(pack)      # (--drop compacts when it can; a full drive leaves it to a later setup)
     if not (pack / "index.txt").exists():
         # A pack made before index.txt: name the files the game's list leaves out (quick).
         run(copy + ["--index"])
