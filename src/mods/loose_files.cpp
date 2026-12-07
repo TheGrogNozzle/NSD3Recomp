@@ -554,14 +554,16 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
 }
 
 // From Prefetch::Update (patched): loads the files read ahead whose bytes are in memory, for
-// at most 2 ms a call in play. nMode 1: the game wants everything finished. nMode 2: the game is
-// waiting on its loads (a loading screen, Prefetch::BeginActiveWait), and sleeps between calls:
-// files are loaded in order, a file not begun yet is read here, for up to 33 ms a call so the
-// screen still moves.
+// at most 2 ms a call in play. nMode 2: the game is waiting on its loads (a loading screen,
+// Prefetch::BeginActiveWait), and sleeps between calls: files are loaded in order, a file not
+// begun yet is read here, for up to 33 ms a call. nMode 1 (Prefetch::BlockUntilPriorityIdle,
+// on arriving after a warp) is the same: that loop waits only on the game's own archive reads,
+// and loading every file of the folder still waiting there at once froze an arrival for 0.8 s.
+// The game's waits on a file of the folder (its status reads LOADING) still finish it.
 void D3ModLooseUpdate(BOOL nMode)
 {
-    const bool bComplete = nMode == 1;
-    const bool bWaiting = nMode == 2;
+    const bool bWaiting = nMode == 1 || nMode == 2;
+    int nLoaded = 0;
     const auto tLimit = std::chrono::milliseconds(bWaiting ? 33 : 2);
     const auto tStart = std::chrono::steady_clock::now();
     for (;;)
@@ -573,7 +575,7 @@ void D3ModLooseUpdate(BOOL nMode)
             // (They are read in the order asked, so only the first few are looked at.)
             for (size_t i = 0; i < sLoosePending.size() && i < 8; i++)
             {
-                if (bComplete || (bWaiting && i == 0) || d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
+                if ((bWaiting && i == 0) || d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
                 {
                     tNext = sLoosePending[i];
                     sLoosePending.erase(sLoosePending.begin() + static_cast<ptrdiff_t>(i));
@@ -586,13 +588,22 @@ void D3ModLooseUpdate(BOOL nMode)
         {
             return;
         }
-        // (Finishing everything or waiting: a file a thread is reading is waited for; one not
+        // (Waiting: a file a thread is reading is waited for; one not
         // begun is read here.)
         d3_fs_preload_wait(tNext.sPath.c_str());
         sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
         d3_fs_preload_drop(tNext.sPath.c_str());
-        if (!bComplete && std::chrono::steady_clock::now() - tStart > tLimit)
+        nLoaded++;
+        const auto tTook = std::chrono::steady_clock::now() - tStart;
+        if (tTook > tLimit)
         {
+            if (tTook > std::chrono::milliseconds(50))
+            {
+                std::lock_guard<std::mutex> tLock(sLooseMutex);
+                fprintf(stderr, "loose: read-ahead update (mode %d) took %.0f ms for %d files, %zu still waiting\n",
+                        static_cast<int>(nMode), std::chrono::duration<double, std::milli>(tTook).count(), nLoaded,
+                        sLoosePending.size());
+            }
             return;
         }
     }
