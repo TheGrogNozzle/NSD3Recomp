@@ -377,7 +377,7 @@ static const char * const kD3ModWorldRows[][3] = {
      "Any legendary power fits any of Kanai's Cube slots."},
     {"Theme: Trials of the Tempests (21)", "item theme TrialsOfTempests",
      "Elemental bonuses cycle through the elements, as in season 21."},
-    {"Theme: shadow clones, 4th cube slot (22, 33)", "item theme ShadowClones,FourthKanaisCubeSlot",
+    {"Theme: shadow clones (22, 33)", "item theme ShadowClones,FourthKanaisCubeSlot",
      "Shadow clones fight beside you, and Kanai's Cube gets a fourth slot."},
     {"Theme: ethereal items (24, 32)", "item theme EtherealItems",
      "Ethereal weapons can drop."},
