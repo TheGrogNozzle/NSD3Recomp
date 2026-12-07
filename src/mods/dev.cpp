@@ -58,8 +58,14 @@
 #define D3_MOD_LOAD_WORLD d3_mod_start_str("load_world")
 #define D3_MOD_BLIZZCON d3_mod_start_on("blizzcon")
 
+void D3ModHideoutBuild() __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
+
 void D3ModDevStartup(CmdLineParams & tParams)
 {
+    if (D3ModHideoutBuild)
+    {
+        D3ModHideoutBuild();
+    }
     const char * szWorld = getenv("D3_LOAD_WORLD");
     if (!szWorld)
     {

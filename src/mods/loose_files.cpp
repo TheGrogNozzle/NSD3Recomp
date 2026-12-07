@@ -135,8 +135,17 @@ static bool sLooseFind(int32 snoGroup, uint32 uGuid, char * szFile, size_t nSize
     return sLooseHas(sFolder + "/" + szFile);
 }
 
+// The hideout's files (src/mods/hideout.cpp), which that mod makes as the game starts.
+const char * D3ModHideoutFile(int32 snoGroup, uint32 uGuid);
+void D3ModHideoutRegister();
+
 BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference & tRef)
 {
+    if (const char * szHideout = D3ModHideoutFile(snoGroup, uGuid))
+    {
+        FileReferenceInit(tRef, szHideout);
+        return TRUE;
+    }
     const std::string & sFolder = sLooseFolder();
     if (sFolder.empty())
     {
@@ -388,7 +397,7 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
         return it->second;
     }
     char szFile[512];
-    bool bLoose = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
+    bool bLoose = D3ModHideoutFile(snoGroup, uGuid) || sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
     return sLooseKnown[uKey] = LooseState{bLoose, false, false};
 }
 
@@ -553,6 +562,7 @@ BOOL D3ModLooseRegister(BOOL bRead)
     {
         sDumpTypes(szDump);
     }
+    D3ModHideoutRegister();
     const std::string & sFolder = sLooseFolder();
     if (sFolder.empty())
     {

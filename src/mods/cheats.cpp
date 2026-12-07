@@ -18,6 +18,7 @@
 //                          up in the Ruins of Sescheron)
 //       brawl              go where the brawler in New Tristram sends heroes: the dueling
 //                          world, or with the Loose Files mod one of the 1.0 arenas
+//       hideout            go to the Player hideout mod's hideout (src/mods/hideout.cpp)
 //       spawn <actor> [normal|champion|rare|boss [<dx> <dy> [calm]]]
 //                          add a monster (or any actor) near the hero, or <dx>, <dy> along
 //                          the world's x and y from it (calm: one that leaves the hero
@@ -105,6 +106,7 @@ extern XVarBool s_varGameDisableDOTAreaDamage;  // X/Server/SGame.cpp
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 extern "C" int d3_hotkeys_take(void);       // src/host/window.cpp
 extern "C" void d3_input_in_game(void);     // src/host/window.cpp
+bool D3ModHideoutGo(ACDID idACDPlayer) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
 
 namespace {
@@ -604,6 +606,10 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
         // reason the scripts' three-argument call passes.
         PlayerWarpToWorld(idACDPlayer, "PVP_Duel_Small", "DuelWorld_Entrance", 0.0f, (PlayerWarpReason)10);
         Say("sent to the dueling world");
+    }
+    else if (strcmp(szLine, "hideout") == 0)
+    {
+        Say(D3ModHideoutGo && D3ModHideoutGo(idACDPlayer) ? "sent to the hideout" : "there is no hideout: turn on the Player hideout mod and start again");
     }
     else if (strcmp(szLine, "goto") == 0)
     {

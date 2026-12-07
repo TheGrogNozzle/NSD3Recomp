@@ -298,6 +298,8 @@ static const char * const kD3ModGameplayRows[][3] = {
 
 // World and events.
 static const char * const kD3ModWorldRows[][3] = {
+    {"Player hideout", "on* hideout",
+     "A place of your own with the town's services. Go there from the Mods menu (F8)."},
     {"Season", "set* season 0=off|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37",
      "This season offline: Season Journey and seasonal heroes."},
     {"New season every", "set* season_rotate 0=off|15=15 days|30=30 days|60=60 days|90=90 days",
@@ -326,6 +328,9 @@ static const char * const kD3ModWorldRows[][3] = {
 // 8 FSR 3 (src/gfx/vulkan/nvn_vulkan.cpp). Headless builds draw none of them.
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 
+// The hideout is built in only with the Loose Files mod (src/mods/hideout.cpp).
+bool D3ModHideoutGo(ACDID idACDPlayer) __attribute__((weak));
+
 static inline bool sRowShown(const char * szCommand)
 {
     const int nDrawn = d3_renderer_filters ? d3_renderer_filters() : 0;
@@ -333,6 +338,10 @@ static inline bool sRowShown(const char * szCommand)
     if (!sParseRow(szCommand, tRow))
     {
         return true;
+    }
+    if (strcmp(tRow.szName, "hideout") == 0)
+    {
+        return D3ModHideoutGo != nullptr;
     }
     if (strcmp(tRow.szName, "graphics") == 0)
     {
