@@ -11,6 +11,25 @@ applies them.
 This page describes each mod in full, with the build option that sets its default. Players
 can ignore the build options: the in-game pages set the same things.
 
+**Looking for something?** Common asks and where they are (all in **Options**):
+
+| You want | Row | Page |
+|---|---|---|
+| Pick up legendaries, or every item, by walking over them | Pick up legendaries / Pick up everything | Mods: Gameplay |
+| A bigger stash, without buying tabs | Bigger stash (5 tabs free, or 13 tabs as on PC) | Mods: Gameplay |
+| Every wing, pet, portrait frame and pennant | Unlock all cosmetics | Mods: Gameplay |
+| Every transmog appearance | Unlock all transmog | Mods: Gameplay |
+| The Switch's and PS3's own wings, Cucco pet, Triforce frame, Ganondorf transmog | Other editions' cosmetics | Mods: Gameplay |
+| Pre-order, promo and collector's edition rewards, and 17 hero slots | Console bonus items | Mods: Gameplay |
+| Nephalem Glory without picking up its globes | Nephalem Glory always on | Mods: Gameplay |
+| God mode, one-hit kills, no resource cost, faster levels | Hero takes no damage / One-hit kills / Unlimited resource / Experience | Mods: Gameplay |
+| Run faster, see further | Run speed / Camera distance | Mods: Gameplay |
+| Level 70, paragon, gold, any item, Kanai's Cube | the Cheats page | pause menu > Mods (F8) |
+| Season themes, seasons offline, events | Season / Season themes | Mods: World and events |
+| Change controller buttons or keys | Mods: Controls / Mods: Keyboard and mouse | |
+
+Not there yet: a bigger backpack (#103) and more than one follower at a time (#107).
+
 - [Showcase](#showcase)
 - [The mods](#the-mods)
 - [1.0 arenas](#10-arenas)
@@ -61,7 +80,8 @@ The pages:
 
 - **Gameplay**: run speed, experience, one-hit kills, unlimited resource, hero takes no damage, Switch cheat codes, camera distance, the chase camera, the mouse, the quality-of-life
   changes one by one, how ancients roll, the level world drops roll at, the loot rules,
-  Challenge Rifts, the PlayStation exclusives, the other editions' cosmetics, the console bonus items, PvP, Deckard Cain's gems, Kanai's Cube
+  Challenge Rifts, the PlayStation exclusives, the other editions' cosmetics, the console bonus items,
+  the unlocks (all cosmetics, all transmog, a bigger stash, Nephalem Glory always on), PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
 - **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
   counter, the frame pacing log, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
@@ -324,6 +344,9 @@ the stash. Choose mods in the game.
   - `NoUniqueEquip`: wear two of a unique-equipped legendary, such as a ring.
   - `AutoPickup`: walking over a legendary or set item picks it up, like gold. Items
     the hero drops stay on the ground.
+  - `AutoPickupAll`: walking over any item picks it up, like gold (issue #100). Items the
+    hero drops stay on the ground. With a full bag, only legendary and set items (and the
+    game's own gold and globes) say so; the rest stay where they are.
   - `NoAchievementPopups`: the banner the game shows for each achievement earned is not
     shown, so a new game or world starts without a row of them. Achievements are still
     earned and their rewards given.
@@ -531,6 +554,21 @@ the stash. Choose mods in the game.
   off keeps them. `D3_DUMP_COSMETICS=1` logs every cosmetic item in the data and the
   treasure classes that give it (by name hash). `src/mods/edition_cosmetics.cpp`; turn it
   off with `-DD3_MOD_EDITION_COSMETICS=`.
+- **Unlocks** (Options > Mods: Gameplay; issue #100). What they give is saved with the
+  account, so turning them off keeps it. They apply when a hero joins a game, and at once
+  when turned on in one. `src/mods/unlocks.cpp`.
+  - **Unlock all cosmetics** (setting `all_cosmetics`): every wing, pet, portrait frame and
+    pennant in the data is learned, as using its item would; the cosmetics page then offers
+    them all. One whose effect, pet or picture the data lacks is skipped.
+  - **Unlock all transmog** (setting `all_transmog`): every appearance the Mystic can show
+    is unlocked, as picking up its item would. The game's limits stay (1,536 per season
+    partition, 64 account-wide).
+  - **Bigger stash** (setting `stash_tabs`): `5` opens the console stash's five tabs (350
+    slots) without buying them; `13` gives thirteen tabs (910 slots), the whole grid the stash
+    is saved in, as on PC. The stash never shrinks.
+  - **Nephalem Glory always on** (setting `glory`): the console's Nephalem Glory bonus (the
+    globes elites drop) is started on every hero in the host's game that lacks it, and
+    refreshed before it runs out.
 - `-DD3_MOD_BONUS_ITEMS=1`: the console rewards the port cannot check a licence for. The
   game pairs each console licence with a treasure class (`ConsoleLicenses.cpp`) and gives it
   once per hero when the hero joins a game. The port has no add-on content or PlayStation

@@ -1578,6 +1578,25 @@ list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/exclusives.cpp")
 set(D3_MOD_EDITION_COSMETICS "" CACHE STRING "Mod: other editions' wings, pets and portrait frames; 1 to turn on, empty for off")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/edition_cosmetics.cpp")
 
+# Unlocks (always built; issue #100, src/mods/unlocks.cpp), switched in the game:
+#   all_cosmetics  every wing, pet, portrait frame and pennant in the data is learned;
+#   all_transmog   every appearance the transmog list can hold is unlocked;
+#   stash_tabs     5: the console stash's five tabs without buying them; 13: thirteen tabs
+#                  (910 slots, the stash's whole grid, as on PC);
+#   glory          Nephalem Glory stays on: started when missing, refreshed before it runs out.
+# The first three happen when a hero joins a game, and at once when turned on in one; the call is
+# in the SHero.cpp patch above, the update in D3ModCheatsUpdate (src/mods/cheats.cpp).
+d3_patch_source("X/Server/SHero.cpp"
+    --replace "D3ModEditionCosmeticsOnJoin(tPlayer)$<SEMICOLON> }"
+              "D3ModEditionCosmeticsOnJoin(tPlayer)$<SEMICOLON> void D3ModUnlocksOnJoin(Player &)$<SEMICOLON> D3ModUnlocksOnJoin(tPlayer)$<SEMICOLON> }")
+d3_patch_source_lines("X/Common/ActorInventory.cpp" [=[int32 ACDInventoryGetNumUnlockedStashTabs(ActorCommonData & tACDPlayer)
+{
+    return MAX_STASH_TABS_CONSOLE;]=] [=[int32 ACDInventoryGetNumUnlockedStashTabs(ActorCommonData & tACDPlayer)
+{
+    if (d3_mod_int("stash_tabs", 0) > MAX_STASH_TABS_CONSOLE) return MAX_STASH_TABS;
+    return MAX_STASH_TABS_CONSOLE;]=])
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/unlocks.cpp")
+
 # Local co-op saves (always built; setting coop_saves): SignIn names the player before it asks
 # the user picker for an account, so src/nn/account/account.cpp can answer with the profile
 # bound to that player's controller, each with a save folder of its own, rather than player 1's.
@@ -1735,6 +1754,8 @@ d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
 #   AnySlot        armour and jewellery go in any armour or jewellery slot;
 #   NoUniqueEquip  wear two of a unique-equipped legendary, such as a ring;
 #   AutoPickup     walking over a legendary or set item picks it up;
+#   AutoPickupAll  walking over any item picks it up (issue #100); a full bag only says so
+#                  for the items the game or AutoPickup would pick up;
 #   NoAchievementPopups  achievements are still earned (and their rewards given), but the
 #                  banner the game shows for each is not, so a new game or world starts
 #                  without a row of them;
@@ -1753,17 +1774,17 @@ d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
 #   MysticStoryOrder  in the story (not adventure mode) the Mystic stays away until Act V,
 #                  where she joins after her rescue, as before 2.x made her account-wide
 #                  and put her in every act's town from Act I.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
 string(REPLACE "," ";" _options "${D3_MOD_QOL}")
 foreach(_option IN LISTS _options)
-    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)$")
-        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder)")
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|AutoPickupAll|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder)")
     endif()
 endforeach()
 set(_ui "X/Client/UserInterface/Console")
 set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 # Each tweak's test, as patched-in C++.
-foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD CoopEffects MysticStoryOrder)
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup AutoPickupAll NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD CoopEffects MysticStoryOrder)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
 # InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
@@ -1908,8 +1929,8 @@ d3_patch_source("${_ui}/UIConsoleStartupFlow.cpp"
               "    if (${_qol_NoAutosaveNotice} && sgtStartupFlowData.eStartupFlowScreen == AUTOSAVEWARNING_SCREEN) { dwDelay = 0$<SEMICOLON> } if (CGameGetRealTicks() - sgtStartupFlowData.dwStartupScreenStartTicks > dwDelay &&")
 # AnySlot: armour and jewellery in any armour or jewellery slot (not the hands).
 # NoUniqueEquip: wear more than one of a unique-equipped legendary, such as two of a ring.
-# AutoPickup: walking over legendary and set items picks them up, like gold. Items the hero
-# drops are marked so they stay on the ground.
+# AutoPickup: walking over legendary and set items picks them up, like gold; AutoPickupAll: any
+# item. Items the hero drops are marked so they stay on the ground.
 d3_patch_source("X/Common/ActorInventory.cpp"
     --replace "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef))"
               "    if (!ItemIsAllowedInSlot(tInvLoc.eSlot, pItemTypeDef) && !(${_qol_AnySlot} && tInvLoc.eSlot >= SLOT_PLAYER_BODYSLOT_START && tInvLoc.eSlot < SLOT_PLAYER_BODYSLOT_END && tInvLoc.eSlot != SLOT_PLAYER_RIGHT_HAND && tInvLoc.eSlot != SLOT_PLAYER_LEFT_HAND && pItemTypeDef->eBodySlot1 >= SLOT_PLAYER_BODYSLOT_START && pItemTypeDef->eBodySlot1 < SLOT_PLAYER_BODYSLOT_END && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_RIGHT_HAND && pItemTypeDef->eBodySlot1 != SLOT_PLAYER_LEFT_HAND))"
@@ -1920,13 +1941,17 @@ d3_patch_source("X/Common/ActorInventory.cpp"
     --replace "                (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
               "                !${_qol_NoUniqueEquip} && (gbidLinkedPowerOutter != GBID_NONE || gbidLinkedPowerInner != GBID_NONE))"
     --replace "        if (ItemIsAutoPickup(tACDItem))"
-              "        if (ItemIsAutoPickup(tACDItem) || (${_qol_AutoPickup} && (ItemIsLegendary(tACDItem.hGB.gbid) || ItemIsSetItem(tACDItem.hGB.gbid))))")
+              "        if (ItemIsAutoPickup(tACDItem) || ${_qol_AutoPickupAll} || (${_qol_AutoPickup} && (ItemIsLegendary(tACDItem.hGB.gbid) || ItemIsSetItem(tACDItem.hGB.gbid))))")
 d3_patch_source("${_ui}/UIConsoleInventoryFilters.cpp"
     --replace "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot)) return FALSE$<SEMICOLON>"
               "    if (!ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, eSlot) && !(${_qol_AnySlot} && eSlot >= SLOT_PLAYER_BODYSLOT_START && eSlot < SLOT_PLAYER_BODYSLOT_END && eSlot != SLOT_PLAYER_RIGHT_HAND && eSlot != SLOT_PLAYER_LEFT_HAND && [&]() { for (int32 s = SLOT_PLAYER_BODYSLOT_START$<SEMICOLON> s < SLOT_PLAYER_BODYSLOT_END$<SEMICOLON> s++) { if (s != SLOT_PLAYER_RIGHT_HAND && s != SLOT_PLAYER_LEFT_HAND && ACDInventoryItemAllowedInThisSlotType(ptACDItem->hGB.gbid, (InventorySlotType)s)) { return true$<SEMICOLON> } } return false$<SEMICOLON> }())) return FALSE$<SEMICOLON>")
 d3_patch_source("X/Common/ActorCommonData.cpp"
     --replace "            ItemIsAutoPickup(*ptACDItem) &&"
-              "            (ItemIsAutoPickup(*ptACDItem) || (${_qol_AutoPickup} && !ptACDItem->AttributesGetInt(ATTRIBUTE_NO_AUTO_PICKUP) && (ItemIsLegendary(ptACDItem->hGB.gbid) || ItemIsSetItem(ptACDItem->hGB.gbid)))) &&")
+              "            (ItemIsAutoPickup(*ptACDItem) || (!ptACDItem->AttributesGetInt(ATTRIBUTE_NO_AUTO_PICKUP) && (${_qol_AutoPickupAll} || (${_qol_AutoPickup} && (ItemIsLegendary(ptACDItem->hGB.gbid) || ItemIsSetItem(ptACDItem->hGB.gbid)))))) &&"
+    # AutoPickupAll: standing on common items with a full bag says nothing; legendary, set and
+    # the game's own auto-pickup items (gold, globes) still say the bag is full.
+    --replace "                if (eResponse != PICKUP_RESPONSE_OK && eResponse != PICKUP_RESPONSE_OWNED_BY_OTHER)"
+              "                if (eResponse != PICKUP_RESPONSE_OK && eResponse != PICKUP_RESPONSE_OWNED_BY_OTHER && (ItemIsAutoPickup(*ptACDItem) || ItemIsLegendary(ptACDItem->hGB.gbid) || ItemIsSetItem(ptACDItem->hGB.gbid)))")
 
 # D3_MOD_ANCIENTS (setting ancients) changes how legendary and set items roll ancient. All of
 # the game's rolls (drops, Kadala, crafting, the cube) go through LootRollForAncientLegendary:
