@@ -559,9 +559,11 @@ the stash. Choose mods in the game.
   when turned on in one. `src/mods/unlocks.cpp`.
   - **Unlock all cosmetics** (setting `all_cosmetics`): every wing, pet, portrait frame and
     pennant in the data is learned, as using its item would; the cosmetics page then offers
-    them all. One whose effect, pet or picture the data lacks is skipped.
+    them all. One whose effect, pet or picture the data lacks is skipped, as are the
+    developers' test items (`Art_Test_...`), which have no name in the game.
   - **Unlock all transmog** (setting `all_transmog`): every appearance the Mystic can show
-    is unlocked, as picking up its item would. The game's limits stay (1,536 per season
+    is unlocked, as picking up its item would, except items with no name in the game (the
+    developers' test items). The game's limits stay (1,536 per season
     partition, 64 account-wide).
   - **Bigger stash** (setting `stash_tabs`): `5` opens the console stash's five tabs (350
     slots) without buying them; `13` gives thirteen tabs (910 slots), the whole grid the stash

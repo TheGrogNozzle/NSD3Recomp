@@ -33,6 +33,8 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <strings.h>
 
 BOOL SItemCrafting_TryUnlockTransmog(GBID gbidTransmog, Player & tPlayer, BOOL bMustBeInInventory, BOOL bSendFullUpdate);  // X/Server/Crafting/SItemCrafting.cpp
 void SItemCrafting_SendPlayerTransmogInfo(const Player & tPlayer, const BOOL bInitialInfo);  // X/Server/Crafting/SItemCrafting.cpp
@@ -40,6 +42,20 @@ uint32 GameGetServerTime();  // X/Common/GameCommonData.cpp
 void PowerAPI_BuffRefreshDuration(BuffID idBuff);  // X/Server/Powers/PowerAPI.cpp
 
 namespace {
+
+// Items the developers left in the data for testing (Art_Test_..., ThorTest_...) have no name a
+// player sees; a pink square in the lists. Only items with a display name are unlocked.
+bool sIsRealItem(GBID gbid)
+{
+    const CRefString strName = GBIDToString(gbid, GB_ITEMS, FALSE);
+    const char * szName = strName.str();
+    if (szName && (strncasecmp(szName, "Art_Test", 8) == 0 || strstr(szName, "Test_") != NULL))
+    {
+        return false;
+    }
+    const CRefString strDisplay = ItemGetDisplayName(gbid);
+    return strDisplay.str() && strDisplay.str()[0] != 0;
+}
 
 // Learns every cosmetic in the data the account doesn't know yet; returns how many.
 int sLearnAllCosmetics(Player & tPlayer)
@@ -51,7 +67,8 @@ int sLearnAllCosmetics(Player & tPlayer)
     {
         const GBID gbid = listItems.GetNext(pos).gbid;
         const CosmeticItemType eType = CosmeticItems_GetCosmeticItemTypeFromGBID(gbid);
-        if (eType <= COSMETIC_ITEM_INVALID || eType >= COSMETIC_ITEM_COUNT || CosmeticItems_KnownByPlayer(tPlayer, gbid))
+        if (eType <= COSMETIC_ITEM_INVALID || eType >= COSMETIC_ITEM_COUNT || CosmeticItems_KnownByPlayer(tPlayer, gbid) ||
+            !sIsRealItem(gbid))
         {
             continue;
         }
@@ -75,7 +92,7 @@ int sUnlockAllTransmogs(Player & tPlayer)
     for (POS pos = listItems.GetHeadPosition(); pos;)
     {
         const GBID gbid = listItems.GetNext(pos).gbid;
-        if (SItemCrafting_TryUnlockTransmog(gbid, tPlayer, FALSE, FALSE))
+        if (sIsRealItem(gbid) && SItemCrafting_TryUnlockTransmog(gbid, tPlayer, FALSE, FALSE))
         {
             ++nUnlocked;
         }
@@ -156,13 +173,13 @@ void sGlory(Player & tPlayer)
         tStart.snoPower = snoGlory;
         tStart.ptExtraPowerStartData = (void *)(intptr_t)ACDID_INVALID;
         tStart.tTarget.Clear();
-        const PowerID idPower = PowerStartEx(tStart, -1, FALSE, FALSE);
+        // While the hero is still joining the power doesn't start yet; the next try does.
+        PowerStartEx(tStart, -1, FALSE, FALSE);
         static int s_nLogged;
-        if (s_nLogged < 5)
+        if (s_nLogged < 5 && PowerAPI_BuffFindOnACD(snoGlory, ptACD, ACDID_INVALID) != BUFFID_INVALID)
         {
             ++s_nLogged;
-            fprintf(stderr, "unlocks: Nephalem Glory started (power %d, buff %s)\n", (int)idPower,
-                    PowerAPI_BuffFindOnACD(snoGlory, ptACD, ACDID_INVALID) == BUFFID_INVALID ? "missing" : "on");
+            fprintf(stderr, "unlocks: Nephalem Glory started\n");
         }
         return;
     }
