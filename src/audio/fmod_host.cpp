@@ -34,6 +34,7 @@
 #include "sound_effects.h"
 #include "atrac9_bank.h"
 #include <math.h>
+#include <atomic>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1805,6 +1806,8 @@ void Mix(float * out, int frames)
     g_statMixed += static_cast<unsigned long long>(frames) * 2;
 }
 
+extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
+
 void PrintStats()
 {
     fprintf(stderr, "sound: made %u from Ogg Vorbis files, %u from bank Vorbis, %u from bank ADPCM, %u from bank ATRAC9, %u other bank samples, %u raw, %u WAV, "
@@ -1820,6 +1823,16 @@ void PrintStats()
     g_statReverbEnergy = 0;
     g_statMixed = 0;
     g_statVoices = 0;
+}
+
+// The last statistics line, as the game closes: registered with both d3_at_quit and atexit.
+void PrintStatsAtExit()
+{
+    static std::atomic<bool> printed;
+    if (!printed.exchange(true))
+    {
+        PrintStats();
+    }
 }
 
 }  // namespace
@@ -1910,7 +1923,8 @@ FMOD_RESULT FMOD_System_Init(FMOD_SYSTEM *, int maxchannels, FMOD_INITFLAGS, voi
         d3_audio_start(kRate, Mix);
         if (getenv("D3_SOUND_STATS"))
         {
-            atexit(PrintStats);
+            d3_at_quit(PrintStatsAtExit);   // the game's own close skips atexit
+            atexit(PrintStatsAtExit);
         }
     }
     return FMOD_OK;

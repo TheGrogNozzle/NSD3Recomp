@@ -12,6 +12,7 @@ extern "C" int d3_audio_start(int, void (*mix)(float *, int))
     mix_for_test = mix;
     return 1;
 }
+extern "C" void d3_at_quit(void (*)(void)) {}   // the game's close (src/nn/oe/oe.cpp); none here
 
 static void put(std::uint8_t * out, std::uint32_t value)
 {

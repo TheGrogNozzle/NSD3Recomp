@@ -48,9 +48,14 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <map>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -96,7 +101,8 @@
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable)              \
     X(vkCmdSetDepthCompareOp) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) X(vkCmdSetStencilCompareMask)    \
     X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdPushConstants) \
-    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults)
+    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults) \
+    X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyShaderModule) X(vkDestroyPipeline)
 
 #define D3_VK_DECLARE(name) static PFN_##name name;
 D3_VK_GLOBAL(D3_VK_DECLARE)
@@ -298,6 +304,7 @@ VkCommandBuffer g_frameCmd, g_uploadCmd;
 bool g_frameOpen, g_uploadOpen;
 VkDescriptorPool g_descriptors;
 bool g_fillNonSolid;
+bool g_gpl;     // VK_EXT_graphics_pipeline_library: shaders compiled on their own, ahead (below)
 
 struct Image {
     VkImage image = VK_NULL_HANDLE;
@@ -1664,10 +1671,18 @@ struct Shader {
     uint16_t stubs = 0;                         // bit U: texture unit U gets a stand-in
     uint8_t stubKind[16] = {};                  // its kind, a StubKind
     std::vector<uint8_t> data;                  // the bytes of c[kPs4DataBuffer], if it reads it
+    // Its descriptor set: set 0 for a vertex shader, set 1 for a fragment shader (MakeShader).
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    // Its pipeline library (g_gpl, ShaderLibrary): the shader compiled on its own; a vertex
+    // shader's second one draws lines instead of filled triangles.
+    std::mutex libLock;
+    VkPipeline lib[2] = {};
+    bool libTried[2] = {};
 };
 
 std::unordered_map<uint64_t, Shader *> g_shaders;   // null when there is no translation
 unsigned g_missingShaders;
+std::mutex g_shaderMapLock;     // g_shaders and g_ps4Shaders: the render, warm-up and library threads look shaders up
 
 std::string CacheFolder()
 {
@@ -1715,14 +1730,20 @@ VkResult MakeShaderModule(const VkShaderModuleCreateInfo * ci, VkShaderModule * 
     return r;
 }
 
+// The pipelines' cache (pipeline_cache.cpp's part, below): what the driver compiled, kept
+// between runs. Null when the driver gives none.
+VkPipelineCache g_pipelineCache = VK_NULL_HANDLE;
+
 VkResult MakePipeline(const VkGraphicsPipelineCreateInfo * gp, VkPipeline * out)
 {
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
-    VkResult r = vkCreateGraphicsPipelines(g_device, VK_NULL_HANDLE, 1, gp, nullptr, out);
+    VkResult r = vkCreateGraphicsPipelines(g_device, g_pipelineCache, 1, gp, nullptr, out);
     d3_startup_add(D3_STARTUP_PIPELINES, SecondsSince(began), 0);
     return r;
 }
+
+void ParsePs4(const std::vector<char> & vk, Shader * s);
 
 // "// d3: stage=v inputs=0f,1i cbufs=1,3 textures=0:2d" (tools/shader_translate.py)
 void ParseInterface(const std::vector<char> & glsl, Shader * s)
@@ -1784,6 +1805,88 @@ void ParseInterface(const std::vector<char> & glsl, Shader * s)
     }
 }
 
+// A shader's resources go in descriptor set 0 for a vertex shader and set 1 for a fragment one, so
+// that each can be compiled without knowing the other (pipeline libraries, below). The
+// translations (tools/shader_translate.py, tools/ps4shader) all use set 0: a fragment shader's
+// SPIR-V is changed to set 1 as it loads.
+void FragmentSet(std::vector<char> & spv)
+{
+    size_t words = spv.size() / 4;
+    std::vector<uint32_t> w(words);
+    memcpy(w.data(), spv.data(), words * 4);
+    if (words < 5 || w[0] != 0x07230203u)
+    {
+        return;
+    }
+    for (size_t i = 5; i < words;)
+    {
+        uint32_t op = w[i] & 0xffff, length = w[i] >> 16;
+        if (!length || i + length > words)
+        {
+            break;
+        }
+        if (op == 71 && length == 4 && w[i + 2] == 34)     // OpDecorate <id> DescriptorSet <n>
+        {
+            w[i + 3] = 1;
+        }
+        i += length;
+    }
+    memcpy(spv.data(), w.data(), words * 4);
+}
+
+void MakeSetLayout(Shader * s);
+
+// A shader from its translation: `meta` is its .glsl (Switch) or .vk (PS4). `timed` counts the
+// work in the startup totals (the render thread's loads).
+Shader * MakeShader(std::vector<char> & spv, const std::vector<char> & meta, uint64_t hash, int stage, bool ps4, bool timed)
+{
+    Shader * s = new Shader;
+    s->stage = stage;
+    s->hash = hash;
+    s->ps4 = ps4;
+    if (ps4)
+    {
+        ParsePs4(meta, s);
+    }
+    else
+    {
+        ParseInterface(meta, s);
+    }
+    if (stage == 1)
+    {
+        FragmentSet(spv);
+    }
+    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    ci.codeSize = spv.size();
+    ci.pCode = reinterpret_cast<const uint32_t *>(spv.data());
+    VkResult r = timed ? MakeShaderModule(&ci, &s->module) : vkCreateShaderModule(g_device, &ci, nullptr, &s->module);
+    if (r != VK_SUCCESS)
+    {
+        delete s;
+        return nullptr;
+    }
+    MakeSetLayout(s);
+    return s;
+}
+
+// Keeps a shader just loaded in its map, unless another thread loaded the same one meanwhile.
+Shader * Remember(std::unordered_map<uint64_t, Shader *> & map, uint64_t hash, Shader * s)
+{
+    std::lock_guard<std::mutex> lock(g_shaderMapLock);
+    auto known = map.find(hash);
+    if (known != map.end() && known->second)
+    {
+        if (s)
+        {
+            vkDestroyShaderModule(g_device, s->module, nullptr);
+            delete s;       // (its set layout stays: this is rare)
+        }
+        return known->second;
+    }
+    map[hash] = s;
+    return s;
+}
+
 Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int * stage, uint64_t * hashOut)
 {
     uint64_t hash = 0xcbf29ce484222325ull;
@@ -1795,10 +1898,13 @@ Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int 
     uint32_t word0;
     memcpy(&word0, static_cast<const uint8_t *>(code) + 0x30, 4);
     *stage = ((word0 >> 10) & 15) == 5 ? 1 : 0;
-    auto known = g_shaders.find(hash);
-    if (known != g_shaders.end())
     {
-        return known->second;
+        std::lock_guard<std::mutex> lock(g_shaderMapLock);
+        auto known = g_shaders.find(hash);
+        if (known != g_shaders.end())
+        {
+            return known->second;
+        }
     }
     char name[32];
     snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
@@ -1808,18 +1914,10 @@ Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int 
     std::vector<char> spv, glsl;
     if (!(skip && strstr(skip, name)) && ReadFile(base + ".spv", spv) && spv.size() >= 4 && ReadFile(base + ".glsl", glsl))
     {
-        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        ci.codeSize = spv.size();
-        ci.pCode = reinterpret_cast<const uint32_t *>(spv.data());
-        s = new Shader;
-        s->stage = *stage;
-        s->hash = hash;
-        ParseInterface(glsl, s);
-        if (MakeShaderModule(&ci, &s->module) != VK_SUCCESS)
+        s = MakeShader(spv, glsl, hash, *stage, false, true);
+        if (!s)
         {
             fprintf(stderr, "vulkan: shader %s does not load\n", name);
-            delete s;
-            s = nullptr;
         }
     }
     else if (!(skip && strstr(skip, name)))
@@ -1836,8 +1934,7 @@ Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int 
         }
         g_missingShaders++;
     }
-    g_shaders[hash] = s;
-    return s;
+    return Remember(g_shaders, hash, s);
 }
 
 // PS4 shaders (tools/ps4shader, as in the Metal driver): the PS4 version of a Switch shader, or
@@ -1914,7 +2011,8 @@ void ParsePs4(const std::vector<char> & vk, Shader * s)
     }
 }
 
-Shader * Ps4ShaderFor(uint64_t hash, int stage)
+// Where the PS4 shaders' translations are (D3_PS4_SHADERS), or empty.
+const std::string & Ps4Folder()
 {
     static std::string folder;
     static bool looked;
@@ -1928,14 +2026,23 @@ Shader * Ps4ShaderFor(uint64_t hash, int stage)
             fprintf(stderr, "vulkan: PS4 shaders from %s\n", folder.c_str());
         }
     }
+    return folder;
+}
+
+Shader * Ps4ShaderFor(uint64_t hash, int stage)
+{
+    const std::string & folder = Ps4Folder();
     if (folder.empty())
     {
         return nullptr;
     }
-    auto known = g_ps4Shaders.find(hash);
-    if (known != g_ps4Shaders.end())
     {
-        return known->second;
+        std::lock_guard<std::mutex> lock(g_shaderMapLock);
+        auto known = g_ps4Shaders.find(hash);
+        if (known != g_ps4Shaders.end())
+        {
+            return known->second;
+        }
     }
     char name[32];
     snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
@@ -1950,23 +2057,13 @@ Shader * Ps4ShaderFor(uint64_t hash, int stage)
     }
     else
     {
-        s = new Shader;
-        s->stage = stage;
-        s->hash = hash;
-        s->ps4 = true;
-        ParsePs4(vk, s);
-        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-        ci.codeSize = spv.size();
-        ci.pCode = reinterpret_cast<const uint32_t *>(spv.data());
-        if (MakeShaderModule(&ci, &s->module) != VK_SUCCESS)
+        s = MakeShader(spv, vk, hash, stage, true, true);
+        if (!s)
         {
             fprintf(stderr, "vulkan: PS4 shader %s does not load\n", name);
-            delete s;
-            s = nullptr;
         }
     }
-    g_ps4Shaders[hash] = s;
-    return s;
+    return Remember(g_ps4Shaders, hash, s);
 }
 
 // Loaded on the first draw that could use it, as in the Metal driver.
@@ -2026,6 +2123,8 @@ int ProgramInitialize(ProgramState * p, void * device)
     return 1;
 }
 
+void QueueLibraries(uint64_t hash, int stage, bool ps4Only);   // the library thread, below
+
 int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
 {
     d3_nvn_called("nvnProgramSetShaders");
@@ -2055,6 +2154,7 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
         memcpy(&p->hash, static_cast<const uint8_t *>(code) + 16, 8);
         p->stage = stage ? 1 : 0;
         p->shader = nullptr;
+        QueueLibraries(p->hash, p->stage, true);
         return 1;
     }
     size_t instructionBytes = size;
@@ -2068,6 +2168,7 @@ int ProgramSetShaders(ProgramState * p, int count, const ShaderData * shaders)
         }
     }
     p->shader = ShaderFor(code, size, instructionBytes, &p->stage, &p->hash);
+    QueueLibraries(p->hash, p->stage, false);
     if (shaders[0].control)
     {
         uint32_t poolSize, poolOffset;
@@ -2215,9 +2316,77 @@ int SamplerBindingOf(int stage, int u) { return 80 + stage * 16 + u; }
 struct Pipeline {
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayouts[2] = {};   // the vertex shader's (set 0) and the fragment shader's (set 1)
     uint32_t push = 0;                  // the push constants' size (PS4 shaders)
 };
+
+// A shader's descriptor set (set 0 or 1, by its stage): its constant blocks (c[1] is the
+// literal pool, c[3..16] the game's) and textures; a PS4 shader's samplers apart from its textures.
+void MakeSetLayout(Shader * s)
+{
+    std::vector<VkDescriptorSetLayoutBinding> binds;
+    int stage = s->stage;
+    VkShaderStageFlags flag = stage ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
+    for (int n = 0; n < 24; n++)
+    {
+        if (s->cbufs & (1u << n))
+        {
+            VkDescriptorType type = (s->ubufs >> n) & 1 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            binds.push_back({static_cast<uint32_t>(CbufBinding(stage, n)), type, 1, flag, nullptr});
+        }
+    }
+    for (int b = 0; b < 16; b++)
+    {
+        if (s->textures & (1u << b))
+        {
+            VkDescriptorType type = s->ps4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            binds.push_back({static_cast<uint32_t>(TextureBindingOf(stage, b)), type, 1, flag, nullptr});
+        }
+        if (s->samplers & (1u << b))
+        {
+            binds.push_back({static_cast<uint32_t>(SamplerBindingOf(stage, b)), VK_DESCRIPTOR_TYPE_SAMPLER, 1, flag, nullptr});
+        }
+    }
+    VkDescriptorSetLayoutCreateInfo sl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    sl.bindingCount = static_cast<uint32_t>(binds.size());
+    sl.pBindings = binds.data();
+    vkCreateDescriptorSetLayout(g_device, &sl, nullptr, &s->setLayout);
+}
+
+// Every layout has the same push constants: a PS4 shader declares some (shadPS4's), which these
+// programs never read, and they are filled with zeros at each draw. One size for all lets a
+// shader be compiled without knowing the other.
+uint32_t PushBytes()
+{
+    uint32_t limit = g_gpuProps.limits.maxPushConstantsSize;
+    return limit < 256 ? limit : 256;
+}
+
+// The layout for two descriptor sets (either may be null for a library); `independent` for the
+// pipeline libraries (VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT).
+VkPipelineLayout LayoutOf(VkDescriptorSetLayout vertexSet, VkDescriptorSetLayout fragmentSet, bool independent)
+{
+    static std::mutex lock;
+    static std::map<std::tuple<VkDescriptorSetLayout, VkDescriptorSetLayout, bool>, VkPipelineLayout> made;
+    std::lock_guard<std::mutex> hold(lock);
+    auto key = std::make_tuple(vertexSet, fragmentSet, independent);
+    auto known = made.find(key);
+    if (known != made.end())
+    {
+        return known->second;
+    }
+    VkDescriptorSetLayout sets[2] = {vertexSet, fragmentSet};
+    VkPushConstantRange range = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, PushBytes()};
+    VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pl.flags = independent ? VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT : 0;
+    pl.setLayoutCount = 2;
+    pl.pSetLayouts = sets;
+    pl.pushConstantRangeCount = 1;
+    pl.pPushConstantRanges = &range;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    vkCreatePipelineLayout(g_device, &pl, nullptr, &layout);
+    return made[key] = layout;
+}
 
 struct PipelineKey {
     Shader * vertex;
@@ -2229,7 +2398,56 @@ struct PipelineKey {
     uint32_t colorFormat, depthFormat;
     uint32_t topology, polygonMode;
     uint32_t samples;
+    uint32_t stencilFormat;
 };
+
+// A pipeline as it is kept between runs (pipelines.bin, below): the key with each shader named
+// by its hash and whether it is a PS4 one, instead of by its address.
+struct SavedPipeline {
+    uint64_t vertex, fragment;
+    uint32_t ps4;                       // bit 0: the vertex shader is a PS4 one, bit 1: the fragment
+    AttribState attribs[16];
+    int32_t strides[16];
+    BlendDesc blend;
+    uint32_t blendEnable, mask;
+    uint32_t colorFormat, depthFormat;
+    uint32_t topology, polygonMode;
+    uint32_t samples;
+    uint32_t stencilFormat;
+};
+
+SavedPipeline Saved(const PipelineKey & key)
+{
+    SavedPipeline s;
+    memset(&s, 0, sizeof s);
+    s.vertex = key.vertex->hash;
+    s.fragment = key.fragment->hash;
+    s.ps4 = (key.vertex->ps4 ? 1u : 0u) | (key.fragment->ps4 ? 2u : 0u);
+    memcpy(s.attribs, key.attribs, sizeof s.attribs);
+    memcpy(s.strides, key.strides, sizeof s.strides);
+    s.blend = key.blend;
+    s.blendEnable = key.blendEnable;
+    s.mask = key.mask;
+    s.colorFormat = key.colorFormat;
+    s.depthFormat = key.depthFormat;
+    s.topology = key.topology;
+    s.polygonMode = key.polygonMode;
+    s.samples = key.samples;
+    s.stencilFormat = key.stencilFormat;
+    return s;
+}
+
+std::string Bytes(const SavedPipeline & s) { return std::string(reinterpret_cast<const char *>(&s), sizeof s); }
+
+// The pipelines made ahead (the warm-up thread, below), by Bytes(SavedPipeline), for the first
+// draw that needs each; and the pipelines made since this run started, for pipelines.bin.
+std::mutex g_warmLock;
+std::unordered_map<std::string, Pipeline *> g_warm;
+std::vector<SavedPipeline> g_madeSince;
+std::unordered_map<std::string, bool> g_madeHere;          // every pipeline a draw made itself
+std::atomic<int> g_warmedUsed{0};
+
+Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead);
 
 struct KeyHash {
     size_t operator()(const std::string & k) const { return std::hash<std::string>()(k); }
@@ -2275,11 +2493,313 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     key.topology = topology;
     key.polygonMode = g_draw.polygon.mode == 1 && g_fillNonSolid ? 1 : 0;
     key.samples = PassSamples();
+    key.stencilFormat = depth && depth->attachView && depth->hasStencil ? depth->format : VK_FORMAT_UNDEFINED;
     std::string k(reinterpret_cast<const char *>(&key), sizeof(key));
     auto known = g_pipelines.find(k);
     if (known != g_pipelines.end())
     {
         return known->second;
+    }
+    // Made ahead by the warm-up thread, from an earlier run's list?
+    SavedPipeline saved = Saved(key);
+    Pipeline * p = nullptr;
+    bool warmed = false;
+    {
+        std::lock_guard<std::mutex> lock(g_warmLock);
+        auto ahead = g_warm.find(Bytes(saved));
+        if (ahead != g_warm.end())
+        {
+            p = ahead->second;
+            g_warm.erase(ahead);
+            warmed = true;
+            g_warmedUsed++;
+        }
+    }
+    if (!warmed)
+    {
+        p = MakePipelineFor(key, false);
+        if (p)
+        {
+            std::lock_guard<std::mutex> lock(g_warmLock);
+            g_madeSince.push_back(saved);
+            g_madeHere[Bytes(saved)] = true;
+        }
+        if (getenv("D3_VULKAN_PIPELINES"))
+        {
+            fprintf(stderr, "vulkan: pipeline vs %016llx fs %016llx -> %dx%d format %d blend %d%s\n",
+                    static_cast<unsigned long long>(vs->hash), static_cast<unsigned long long>(fs->hash), color ? color->width : 0,
+                    color ? color->height : 0, g_color ? g_color->desc.format : 0, static_cast<int>(key.blendEnable),
+                    p ? "" : "  REJECTED");
+        }
+    }
+    g_pipelines[k] = p;
+    return p;
+}
+
+// ---- pipeline parts and libraries ----
+// The state of a pipeline other than its shaders, from its key (the vertex input already worked
+// out): for a whole pipeline, or split among the four libraries.
+const VkDynamicState kDynamicStates[] = {
+    VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
+    VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK, VK_DYNAMIC_STATE_STENCIL_WRITE_MASK,
+    VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE, VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE,
+    VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE, VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE,
+    VK_DYNAMIC_STATE_STENCIL_OP};
+
+struct PipelineParts {
+    VkPipelineVertexInputStateCreateInfo vertexInput = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo assembly = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    VkPipelineViewportStateCreateInfo viewport = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    VkPipelineRasterizationStateCreateInfo raster = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    VkPipelineMultisampleStateCreateInfo multisample = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    VkPipelineDepthStencilStateCreateInfo depthStencil = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState attachment = {};
+    VkPipelineColorBlendStateCreateInfo blend = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    VkPipelineDynamicStateCreateInfo dynamic = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    VkFormat colorFormat = VK_FORMAT_UNDEFINED;
+    VkPipelineRenderingCreateInfo rendering = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+
+    PipelineParts(const PipelineKey & key, const VkVertexInputBindingDescription * binds, uint32_t nBinds,
+                  const VkVertexInputAttributeDescription * attrs, uint32_t nAttrs)
+    {
+        vertexInput.vertexBindingDescriptionCount = nBinds;
+        vertexInput.pVertexBindingDescriptions = binds;
+        vertexInput.vertexAttributeDescriptionCount = nAttrs;
+        vertexInput.pVertexAttributeDescriptions = attrs;
+        assembly.topology = static_cast<VkPrimitiveTopology>(key.topology);
+        viewport.viewportCount = 1;
+        viewport.scissorCount = 1;
+        raster.polygonMode = key.polygonMode ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
+        raster.lineWidth = 1.0f;
+        multisample.rasterizationSamples = static_cast<VkSampleCountFlagBits>(key.samples ? key.samples : 1);
+        attachment.blendEnable = key.blendEnable ? VK_TRUE : VK_FALSE;
+        attachment.srcColorBlendFactor = BlendFactor(key.blend.srcColor);
+        attachment.dstColorBlendFactor = BlendFactor(key.blend.dstColor);
+        attachment.srcAlphaBlendFactor = BlendFactor(key.blend.srcAlpha);
+        attachment.dstAlphaBlendFactor = BlendFactor(key.blend.dstAlpha);
+        attachment.colorBlendOp = BlendOp(key.blend.opColor);
+        attachment.alphaBlendOp = BlendOp(key.blend.opAlpha);
+        attachment.colorWriteMask = key.mask;
+        blend.attachmentCount = key.colorFormat ? 1 : 0;
+        blend.pAttachments = &attachment;
+        dynamic.dynamicStateCount = sizeof(kDynamicStates) / sizeof(kDynamicStates[0]);
+        dynamic.pDynamicStates = kDynamicStates;
+        colorFormat = static_cast<VkFormat>(key.colorFormat);
+        rendering.colorAttachmentCount = key.colorFormat ? 1 : 0;
+        rendering.pColorAttachmentFormats = &colorFormat;
+        rendering.depthAttachmentFormat = static_cast<VkFormat>(key.depthFormat);
+        rendering.stencilAttachmentFormat = static_cast<VkFormat>(key.stencilFormat);
+    }
+};
+
+// Pipelines are made on the render thread for a draw (timed for the startup totals, MakePipeline)
+// or ahead on another thread.
+VkResult CreatePipeline(const VkGraphicsPipelineCreateInfo * gp, VkPipeline * out, bool ahead)
+{
+    return ahead ? vkCreateGraphicsPipelines(g_device, g_pipelineCache, 1, gp, nullptr, out) : MakePipeline(gp, out);
+}
+
+// Pipeline libraries (VK_EXT_graphics_pipeline_library), where the driver has them. A Vulkan
+// pipeline bakes the two shaders together with the draw's settings, and the game only shows
+// which go together when it draws, so the driver compiled the shaders then: the hitch the first
+// time an area or an effect is seen. With libraries, each shader is compiled on its own, on the
+// library thread, as the game loads it (ProgramSetShaders, in loading screens), into a library
+// that needs nothing of the other shader: set 0 for a vertex shader, set 1 for a fragment one,
+// and the same push constants everywhere. A draw then joins four libraries, which compiles
+// nothing: its two shaders', and two small ones for its vertex layout and its blending and
+// formats (made on the spot, and kept). D3_VULKAN_GPL=0 turns this off.
+std::atomic<int> g_linked{0}, g_unlinked{0}, g_libraries{0}, g_libraryFailures{0};
+std::atomic<int> g_shaderLibraries{0};
+std::atomic<long long> g_shaderLibraryMicros{0}, g_linkMicros{0};
+std::atomic<int> g_linkedInPlay{0};
+
+VkResult MakeLibrary(VkGraphicsPipelineCreateInfo & gp, VkGraphicsPipelineLibraryFlagsEXT part, VkPipeline * out, bool timed)
+{
+    VkGraphicsPipelineLibraryCreateInfoEXT li = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT};
+    li.pNext = gp.pNext;
+    li.flags = part;
+    gp.pNext = &li;
+    gp.flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
+    VkResult r = CreatePipeline(&gp, out, !timed);
+    if (r == VK_SUCCESS)
+    {
+        g_libraries++;
+    }
+    else
+    {
+        *out = VK_NULL_HANDLE;
+        g_libraryFailures++;
+    }
+    return r;
+}
+
+// A shader's library: its vertex shader with the rasterizer's settings (variant 1 draws lines),
+// or its fragment shader with the depth and stencil tests (all dynamic). Made once.
+VkPipeline ShaderLibrary(Shader * s, int variant, bool timed)
+{
+    std::lock_guard<std::mutex> lock(s->libLock);
+    if (s->libTried[variant])
+    {
+        return s->lib[variant];
+    }
+    s->libTried[variant] = true;
+    const auto began = std::chrono::steady_clock::now();
+    VkPipelineShaderStageCreateInfo stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    stage.stage = s->stage ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
+    stage.module = s->module;
+    stage.pName = "main";
+    PipelineKey key;
+    memset(&key, 0, sizeof key);
+    key.polygonMode = static_cast<uint32_t>(variant);
+    PipelineParts parts(key, nullptr, 0, nullptr, 0);
+    VkPipelineRenderingCreateInfo rendering = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};   // (only its view mask)
+    VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gp.pNext = &rendering;
+    gp.stageCount = 1;
+    gp.pStages = &stage;
+    gp.pDynamicState = &parts.dynamic;
+    if (s->stage == 0)
+    {
+        gp.pViewportState = &parts.viewport;
+        gp.pRasterizationState = &parts.raster;
+        gp.layout = LayoutOf(s->setLayout, VK_NULL_HANDLE, true);
+        MakeLibrary(gp, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT, &s->lib[variant], timed);
+    }
+    else
+    {
+        gp.pDepthStencilState = &parts.depthStencil;
+        gp.layout = LayoutOf(VK_NULL_HANDLE, s->setLayout, true);
+        MakeLibrary(gp, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT, &s->lib[variant], timed);
+    }
+    if (s->lib[variant])
+    {
+        g_shaderLibraries++;
+        g_shaderLibraryMicros += static_cast<long long>(SecondsSince(began) * 1e6);
+    }
+    return s->lib[variant];
+}
+
+struct PipelineLibraries {
+    VkPipeline all[4];      // vertex input, vertex shader, fragment shader, fragment output
+};
+
+// The four libraries of a pipeline: false when one could not be made (the pipeline is then
+// made whole, as without libraries).
+bool Libraries(const PipelineKey & key, const VkVertexInputBindingDescription * binds, uint32_t nBinds,
+               const VkVertexInputAttributeDescription * attrs, uint32_t nAttrs, PipelineLibraries & out)
+{
+    static std::mutex lock;
+    static std::unordered_map<std::string, VkPipeline> inputs, outputs;
+    PipelineParts parts(key, binds, nBinds, attrs, nAttrs);
+    std::string inputKey(reinterpret_cast<const char *>(&key.topology), sizeof key.topology);
+    inputKey.append(reinterpret_cast<const char *>(binds), nBinds * sizeof *binds);
+    inputKey.append(reinterpret_cast<const char *>(attrs), nAttrs * sizeof *attrs);
+    std::string outputKey(reinterpret_cast<const char *>(&key.blend), sizeof key.blend);
+    for (uint32_t v : {key.blendEnable, key.mask, key.colorFormat, key.depthFormat, key.stencilFormat, key.samples})
+    {
+        outputKey.append(reinterpret_cast<const char *>(&v), sizeof v);
+    }
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        auto in = inputs.find(inputKey);
+        if (in == inputs.end())
+        {
+            VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            gp.pVertexInputState = &parts.vertexInput;
+            gp.pInputAssemblyState = &parts.assembly;
+            gp.pDynamicState = &parts.dynamic;
+            VkPipeline made = VK_NULL_HANDLE;
+            MakeLibrary(gp, VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, &made, false);
+            in = inputs.emplace(inputKey, made).first;
+        }
+        auto outLib = outputs.find(outputKey);
+        if (outLib == outputs.end())
+        {
+            VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            gp.pNext = &parts.rendering;
+            gp.pColorBlendState = &parts.blend;
+            gp.pMultisampleState = &parts.multisample;
+            gp.pDynamicState = &parts.dynamic;
+            VkPipeline made = VK_NULL_HANDLE;
+            MakeLibrary(gp, VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT, &made, false);
+            outLib = outputs.emplace(outputKey, made).first;
+        }
+        out.all[0] = in->second;
+        out.all[3] = outLib->second;
+    }
+    out.all[1] = ShaderLibrary(key.vertex, key.polygonMode ? 1 : 0, false);
+    out.all[2] = ShaderLibrary(key.fragment, 0, false);
+    return out.all[0] && out.all[1] && out.all[2] && out.all[3];
+}
+
+// ---- the library thread ----
+// Shaders the game loaded, waiting to be compiled into their libraries.
+struct LibraryWork { uint64_t hash; int stage; bool ps4; };
+std::mutex g_libraryLock;
+std::condition_variable g_libraryWake;
+std::deque<LibraryWork> g_libraryQueue;
+std::thread * g_libraryThread;
+bool g_libraryStop;
+
+Shader * WarmShader(uint64_t hash, bool ps4, int stage);
+
+void LibraryThread()
+{
+    int reported = 0;
+    for (;;)
+    {
+        LibraryWork work;
+        {
+            std::unique_lock<std::mutex> lock(g_libraryLock);
+            if (g_libraryQueue.empty() && g_shaderLibraries > reported)
+            {
+                reported = g_shaderLibraries;
+                fprintf(stderr, "vulkan: pipelines: %d shaders compiled ahead so far (%.1f s of compiling)\n", reported,
+                        g_shaderLibraryMicros.load() / 1e6);
+            }
+            g_libraryWake.wait(lock, [] { return g_libraryStop || !g_libraryQueue.empty(); });
+            if (g_libraryStop)
+            {
+                return;
+            }
+            work = g_libraryQueue.front();
+            g_libraryQueue.pop_front();
+        }
+        if (Shader * s = WarmShader(work.hash, work.ps4, work.stage))
+        {
+            ShaderLibrary(s, 0, false);
+        }
+    }
+}
+
+// A program the game loaded (ProgramSetShaders): its shader, and its PS4 version if there is one.
+void QueueLibraries(uint64_t hash, int stage, bool ps4Only)
+{
+    if (!g_gpl || !g_libraryThread)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_libraryLock);
+    if (!ps4Only)
+    {
+        g_libraryQueue.push_back({hash, stage, false});
+    }
+    if (!Ps4Folder().empty())
+    {
+        g_libraryQueue.push_back({hash, stage, true});
+    }
+    g_libraryWake.notify_one();
+}
+
+// The pipeline for a key, made from the key alone (and its shaders): on the render thread for a
+// draw, or ahead on the warm-up thread (`ahead`), which counts nothing in the startup totals.
+Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
+{
+    Shader * vs = key.vertex;
+    Shader * fs = key.fragment;
+    if (!vs->setLayout || !fs->setLayout)
+    {
+        return nullptr;
     }
 
     // Vertex inputs.
@@ -2307,78 +2827,66 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
             }
             continue;
         }
-        if (i >= 16 || i >= g_draw.attribCount || !g_draw.attribs[i].set)
+        // (key.attribs holds the draw's description of each input the shader reads, and
+        // nothing past the ones the game described.)
+        if (i >= 16 || !key.attribs[i].set)
         {
             ok = false;     // the shader reads an input the game did not describe
             break;
         }
         bool integer = (vs->integerInputs >> i) & 1;
-        VkFormat format = vs->ps4 && integer ? Ps4IntegerFormat(g_draw.attribs[i].format, (vs->signedInputs >> i) & 1)
-                                             : VertexFormat(g_draw.attribs[i].format, integer);
+        VkFormat format = vs->ps4 && integer ? Ps4IntegerFormat(key.attribs[i].format, (vs->signedInputs >> i) & 1)
+                                             : VertexFormat(key.attribs[i].format, integer);
         if (format == VK_FORMAT_UNDEFINED)
         {
-            fprintf(stderr, "vulkan: vertex format %d is not mapped yet\n", g_draw.attribs[i].format);
+            fprintf(stderr, "vulkan: vertex format %d is not mapped yet\n", key.attribs[i].format);
             ok = false;
             break;
         }
-        int stream = g_draw.attribs[i].stream;
-        attrs[nAttrs++] = {static_cast<uint32_t>(i), static_cast<uint32_t>(stream), format, g_draw.attribs[i].offset};
+        int stream = key.attribs[i].stream;
+        attrs[nAttrs++] = {static_cast<uint32_t>(i), static_cast<uint32_t>(stream), format, key.attribs[i].offset};
         if (!(streamsUsed & (1u << stream)))
         {
             streamsUsed |= 1u << stream;
-            binds[nBinds++] = {static_cast<uint32_t>(stream), static_cast<uint32_t>(g_draw.streams[stream].stride),
+            binds[nBinds++] = {static_cast<uint32_t>(stream), static_cast<uint32_t>(key.strides[stream]),
                                VK_VERTEX_INPUT_RATE_VERTEX};
         }
     }
     if (!ok)
     {
-        g_pipelines[k] = nullptr;
         return nullptr;
     }
 
-    // Descriptor set: constant blocks (c[1] is the literal pool, c[3..16] the game's) and
-    // textures, for both stages; a PS4 shader's samplers apart from its textures.
-    std::vector<VkDescriptorSetLayoutBinding> layoutBinds;
-    for (int stage = 0; stage < 2; stage++)
-    {
-        Shader * s = stage ? fs : vs;
-        VkShaderStageFlags flag = stage ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_VERTEX_BIT;
-        for (int n = 0; n < 24; n++)
-        {
-            if (s->cbufs & (1u << n))
-            {
-                VkDescriptorType type = (s->ubufs >> n) & 1 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                layoutBinds.push_back({static_cast<uint32_t>(CbufBinding(stage, n)), type, 1, flag, nullptr});
-            }
-        }
-        for (int b = 0; b < 16; b++)
-        {
-            if (s->textures & (1u << b))
-            {
-                VkDescriptorType type = s->ps4 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-                layoutBinds.push_back({static_cast<uint32_t>(TextureBindingOf(stage, b)), type, 1, flag, nullptr});
-            }
-            if (s->samplers & (1u << b))
-            {
-                layoutBinds.push_back({static_cast<uint32_t>(SamplerBindingOf(stage, b)), VK_DESCRIPTOR_TYPE_SAMPLER, 1, flag, nullptr});
-            }
-        }
-    }
     Pipeline * p = new Pipeline;
-    VkDescriptorSetLayoutCreateInfo sl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    sl.bindingCount = static_cast<uint32_t>(layoutBinds.size());
-    sl.pBindings = layoutBinds.data();
-    vkCreateDescriptorSetLayout(g_device, &sl, nullptr, &p->setLayout);
-    VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pl.setLayoutCount = 1;
-    pl.pSetLayouts = &p->setLayout;
-    // A PS4 shader declares push constants (shadPS4's), which these programs never read; a
-    // range is given all the same, and filled with zeros at each draw.
-    p->push = ((vs->push > fs->push ? vs->push : fs->push) + 3) / 4 * 4;
-    VkPushConstantRange range = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, p->push};
-    pl.pushConstantRangeCount = p->push ? 1 : 0;
-    pl.pPushConstantRanges = &range;
-    vkCreatePipelineLayout(g_device, &pl, nullptr, &p->layout);
+    p->setLayouts[0] = vs->setLayout;
+    p->setLayouts[1] = fs->setLayout;
+    p->push = PushBytes();
+    if (g_gpl)
+    {
+        // From the shaders' libraries, compiled ahead: joining them takes well under a millisecond.
+        PipelineLibraries libs = {};
+        if (Libraries(key, binds, nBinds, attrs, nAttrs, libs))
+        {
+            VkPipelineLibraryCreateInfoKHR link = {VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR};
+            link.libraryCount = 4;
+            link.pLibraries = libs.all;
+            VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            gp.pNext = &link;
+            gp.layout = p->layout = LayoutOf(vs->setLayout, fs->setLayout, true);
+            const auto began = std::chrono::steady_clock::now();
+            if (CreatePipeline(&gp, &p->pipeline, ahead) == VK_SUCCESS)
+            {
+                g_linked++;
+                if (!ahead)
+                {
+                    g_linkedInPlay++;
+                    g_linkMicros += static_cast<long long>(SecondsSince(began) * 1e6);
+                }
+                return p;
+            }
+        }
+        g_unlinked++;
+    }
 
     VkPipelineShaderStageCreateInfo stages[2] = {{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO},
                                                  {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO}};
@@ -2388,65 +2896,23 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
     stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     stages[1].module = fs->module;
     stages[1].pName = "main";
-
-    VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    vi.vertexBindingDescriptionCount = nBinds;
-    vi.pVertexBindingDescriptions = binds;
-    vi.vertexAttributeDescriptionCount = nAttrs;
-    vi.pVertexAttributeDescriptions = attrs;
-    VkPipelineInputAssemblyStateCreateInfo ia = {VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    ia.topology = topology;
-    VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
-    vp.viewportCount = 1;
-    vp.scissorCount = 1;
-    VkPipelineRasterizationStateCreateInfo rs = {VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
-    rs.polygonMode = key.polygonMode ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
-    rs.lineWidth = 1.0f;
-    VkPipelineMultisampleStateCreateInfo ms = {VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
-    ms.rasterizationSamples = static_cast<VkSampleCountFlagBits>(key.samples);
-    VkPipelineDepthStencilStateCreateInfo ds = {VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
-    VkPipelineColorBlendAttachmentState ba = {};
-    ba.blendEnable = key.blendEnable ? VK_TRUE : VK_FALSE;
-    ba.srcColorBlendFactor = BlendFactor(g_draw.blend.srcColor);
-    ba.dstColorBlendFactor = BlendFactor(g_draw.blend.dstColor);
-    ba.srcAlphaBlendFactor = BlendFactor(g_draw.blend.srcAlpha);
-    ba.dstAlphaBlendFactor = BlendFactor(g_draw.blend.dstAlpha);
-    ba.colorBlendOp = BlendOp(g_draw.blend.opColor);
-    ba.alphaBlendOp = BlendOp(g_draw.blend.opAlpha);
-    ba.colorWriteMask = key.mask;
-    VkPipelineColorBlendStateCreateInfo cbs = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
-    cbs.attachmentCount = key.colorFormat ? 1 : 0;
-    cbs.pAttachments = &ba;
-    VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
-                            VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
-                            VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_CULL_MODE, VK_DYNAMIC_STATE_FRONT_FACE,
-                            VK_DYNAMIC_STATE_DEPTH_TEST_ENABLE, VK_DYNAMIC_STATE_DEPTH_WRITE_ENABLE,
-                            VK_DYNAMIC_STATE_DEPTH_COMPARE_OP, VK_DYNAMIC_STATE_STENCIL_TEST_ENABLE, VK_DYNAMIC_STATE_STENCIL_OP};
-    VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dy.dynamicStateCount = sizeof(dyn) / sizeof(dyn[0]);
-    dy.pDynamicStates = dyn;
-    VkFormat colorFormat = static_cast<VkFormat>(key.colorFormat);
-    VkPipelineRenderingCreateInfo rinfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
-    rinfo.colorAttachmentCount = key.colorFormat ? 1 : 0;
-    rinfo.pColorAttachmentFormats = &colorFormat;
-    rinfo.depthAttachmentFormat = static_cast<VkFormat>(key.depthFormat);
-    rinfo.stencilAttachmentFormat = depth && depth->attachView && depth->hasStencil ? depth->format : VK_FORMAT_UNDEFINED;
+    PipelineParts parts(key, binds, nBinds, attrs, nAttrs);
     VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
-    gp.pNext = &rinfo;
+    gp.pNext = &parts.rendering;
     gp.stageCount = 2;
     gp.pStages = stages;
-    gp.pVertexInputState = &vi;
-    gp.pInputAssemblyState = &ia;
-    gp.pViewportState = &vp;
-    gp.pRasterizationState = &rs;
-    gp.pMultisampleState = &ms;
-    gp.pDepthStencilState = &ds;
-    gp.pColorBlendState = &cbs;
-    gp.pDynamicState = &dy;
-    gp.layout = p->layout;
-    if (MakePipeline(&gp, &p->pipeline) != VK_SUCCESS)
+    gp.pVertexInputState = &parts.vertexInput;
+    gp.pInputAssemblyState = &parts.assembly;
+    gp.pViewportState = &parts.viewport;
+    gp.pRasterizationState = &parts.raster;
+    gp.pMultisampleState = &parts.multisample;
+    gp.pDepthStencilState = &parts.depthStencil;
+    gp.pColorBlendState = &parts.blend;
+    gp.pDynamicState = &parts.dynamic;
+    gp.layout = p->layout = LayoutOf(vs->setLayout, fs->setLayout, false);
+    if (CreatePipeline(&gp, &p->pipeline, ahead) != VK_SUCCESS)
     {
-        static int shown;
+        static std::atomic<int> shown{0};
         if (shown++ < 12)
         {
             fprintf(stderr, "vulkan: pipeline rejected: vs %016llx fs %016llx\n", static_cast<unsigned long long>(vs->hash),
@@ -2455,14 +2921,341 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
         delete p;
         p = nullptr;
     }
-    if (getenv("D3_VULKAN_PIPELINES"))
-    {
-        fprintf(stderr, "vulkan: pipeline vs %016llx fs %016llx -> %dx%d format %d blend %d%s\n",
-                static_cast<unsigned long long>(vs->hash), static_cast<unsigned long long>(fs->hash), color ? color->width : 0,
-                color ? color->height : 0, g_color ? g_color->desc.format : 0, static_cast<int>(key.blendEnable), p ? "" : "  REJECTED");
-    }
-    g_pipelines[k] = p;
     return p;
+}
+
+// ---- pipelines kept between runs ----
+// A pipeline is made on the first draw that needs it (PipelineFor), and the driver compiles its
+// shaders then: tens of milliseconds, which shows as a hitch the first time an area, a monster
+// or an effect is seen, again in every run. Two files in the shader cache folder keep that work:
+//
+//   pipeline-cache.bin   the driver's compiled pipelines (a VkPipelineCache), read as the device
+//                        opens and written when pipelines were made: at most every 30 s, and
+//                        at exit;
+//   pipelines.bin        every pipeline made (SavedPipeline records), so that the next run makes
+//                        them all ahead, on the warm-up thread, as the game starts: a draw then
+//                        finds its pipeline made, and the driver's work comes from its cache.
+//
+// D3_VULKAN_WARM=0 makes none ahead (the files are still kept). The log says how many were made
+// ahead and how many of those draws used ("vulkan: pipelines: ...").
+
+const uint32_t kSavedMagic = 0x4c503344;      // "D3PL"
+const uint32_t kSavedVersion = 1;
+
+std::thread * g_warmThread;
+std::atomic<bool> g_warmStop{false};
+std::atomic<int> g_warmMade{0};
+std::unordered_map<std::string, bool> g_savedKnown;     // the records pipelines.bin holds (warm-up thread only)
+
+std::string PipelineListPath() { return CacheFolder() + "/pipelines.bin"; }
+std::string PipelineCachePath() { return CacheFolder() + "/pipeline-cache.bin"; }
+
+// The cache's data from an earlier run, when its header says this GPU and driver wrote it
+// (drivers should refuse other data themselves, but not all do).
+std::vector<char> ReadPipelineCache()
+{
+    std::vector<char> data;
+    if (!ReadFile(PipelineCachePath(), data) || data.size() < 32)
+    {
+        return {};
+    }
+    uint32_t length, version, vendor, device;
+    memcpy(&length, data.data(), 4);
+    memcpy(&version, data.data() + 4, 4);
+    memcpy(&vendor, data.data() + 8, 4);
+    memcpy(&device, data.data() + 12, 4);
+    if (length < 32 || version != VK_PIPELINE_CACHE_HEADER_VERSION_ONE || vendor != g_gpuProps.vendorID ||
+        device != g_gpuProps.deviceID || memcmp(data.data() + 16, g_gpuProps.pipelineCacheUUID, VK_UUID_SIZE) != 0)
+    {
+        fprintf(stderr, "vulkan: the saved pipeline cache is from another GPU or driver; starting a new one\n");
+        return {};
+    }
+    return data;
+}
+
+void WritePipelineCache()
+{
+    if (!g_pipelineCache)
+    {
+        return;
+    }
+    size_t size = 0;
+    if (vkGetPipelineCacheData(g_device, g_pipelineCache, &size, nullptr) != VK_SUCCESS || !size)
+    {
+        return;
+    }
+    std::vector<char> data(size);
+    if (vkGetPipelineCacheData(g_device, g_pipelineCache, &size, data.data()) != VK_SUCCESS)
+    {
+        return;
+    }
+    std::string path = PipelineCachePath(), part = path + ".part";
+    FILE * f = fopen(part.c_str(), "wb");
+    if (!f)
+    {
+        return;
+    }
+    bool ok = fwrite(data.data(), 1, size, f) == size;
+    ok = fclose(f) == 0 && ok;
+    std::error_code ignored;
+    if (ok)
+    {
+        std::filesystem::rename(part, path, ignored);
+    }
+    else
+    {
+        std::filesystem::remove(part, ignored);
+    }
+}
+
+// The records of pipelines.bin, each once; none when it is missing or from another layout.
+std::vector<SavedPipeline> ReadPipelineList()
+{
+    std::vector<char> data;
+    std::vector<SavedPipeline> out;
+    if (!ReadFile(PipelineListPath(), data) || data.size() < 12)
+    {
+        return out;
+    }
+    uint32_t head[3];
+    memcpy(head, data.data(), sizeof head);
+    if (head[0] != kSavedMagic || head[1] != kSavedVersion || head[2] != sizeof(SavedPipeline))
+    {
+        return out;
+    }
+    for (size_t at = 12; at + sizeof(SavedPipeline) <= data.size(); at += sizeof(SavedPipeline))
+    {
+        SavedPipeline s;
+        memcpy(&s, data.data() + at, sizeof s);
+        if (g_savedKnown.emplace(Bytes(s), true).second)
+        {
+            out.push_back(s);
+        }
+    }
+    return out;
+}
+
+// The pipelines made since the last call, added to pipelines.bin (each once). True if any were.
+bool AppendPipelineList()
+{
+    std::vector<SavedPipeline> made;
+    {
+        std::lock_guard<std::mutex> lock(g_warmLock);
+        made.swap(g_madeSince);
+    }
+    std::vector<SavedPipeline> fresh;
+    for (const SavedPipeline & s : made)
+    {
+        if (g_savedKnown.emplace(Bytes(s), true).second)
+        {
+            fresh.push_back(s);
+        }
+    }
+    if (fresh.empty())
+    {
+        return false;
+    }
+    std::string path = PipelineListPath();
+    struct stat st;
+    bool start = stat(path.c_str(), &st) != 0 || st.st_size < 12;
+    FILE * f = fopen(path.c_str(), start ? "wb" : "ab");
+    if (!f)
+    {
+        return false;
+    }
+    if (start)
+    {
+        uint32_t head[3] = {kSavedMagic, kSavedVersion, sizeof(SavedPipeline)};
+        fwrite(head, sizeof head, 1, f);
+    }
+    fwrite(fresh.data(), sizeof(SavedPipeline), fresh.size(), f);
+    fclose(f);
+    return true;
+}
+
+// A shader for the warm-up thread, from the translation PipelineFor's draw would load
+// (ShaderFor, Ps4ShaderFor), without touching their tables. Null when it is not there.
+// A shader for the warm-up and library threads: the one the game's draws use (g_shaders,
+// g_ps4Shaders), loaded now when no draw has needed it yet. Null when it has no translation.
+Shader * WarmShader(uint64_t hash, bool ps4, int stage)
+{
+    std::unordered_map<uint64_t, Shader *> & map = ps4 ? g_ps4Shaders : g_shaders;
+    {
+        std::lock_guard<std::mutex> lock(g_shaderMapLock);
+        auto known = map.find(hash);
+        if (known != map.end())
+        {
+            return known->second;
+        }
+    }
+    char name[32];
+    snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
+    std::string base = (ps4 ? Ps4Folder() : CacheFolder()) + "/" + name;
+    std::vector<char> spv, meta;
+    if (!ReadFile(base + ".spv", spv) || spv.size() < 4 || !ReadFile(base + (ps4 ? ".vk" : ".glsl"), meta))
+    {
+        return nullptr;     // (left for the draw that needs it to say so)
+    }
+    Shader * s = MakeShader(spv, meta, hash, stage, ps4, false);
+    return s ? Remember(map, hash, s) : nullptr;
+}
+
+void WarmUp(std::vector<SavedPipeline> list)
+{
+    const auto began = std::chrono::steady_clock::now();
+    std::unordered_map<std::string, Shader *> shaders;
+    auto shader = [&](uint64_t hash, bool ps4, int stage) {
+        std::string k = std::to_string(hash) + (ps4 ? "p" : "s") + std::to_string(stage);
+        auto known = shaders.find(k);
+        if (known != shaders.end())
+        {
+            return known->second;
+        }
+        return shaders[k] = WarmShader(hash, ps4, stage);
+    };
+    int skipped = 0;
+    for (const SavedPipeline & saved : list)
+    {
+        if (g_warmStop)
+        {
+            break;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_warmLock);
+            if (g_madeHere.count(Bytes(saved)))
+            {
+                continue;       // a draw needed it before the thread came to it
+            }
+        }
+        PipelineKey key;
+        memset(&key, 0, sizeof key);
+        key.vertex = shader(saved.vertex, saved.ps4 & 1, 0);
+        key.fragment = shader(saved.fragment, (saved.ps4 & 2) != 0, 1);
+        if (!key.vertex || !key.fragment)
+        {
+            skipped++;      // a translation gone since (a new release's)
+            continue;
+        }
+        memcpy(key.attribs, saved.attribs, sizeof key.attribs);
+        memcpy(key.strides, saved.strides, sizeof key.strides);
+        key.blend = saved.blend;
+        key.blendEnable = saved.blendEnable;
+        key.mask = saved.mask;
+        key.colorFormat = saved.colorFormat;
+        key.depthFormat = saved.depthFormat;
+        key.topology = saved.topology;
+        key.polygonMode = saved.polygonMode;
+        key.samples = saved.samples;
+        key.stencilFormat = saved.stencilFormat;
+        Pipeline * p = MakePipelineFor(key, true);
+        if (!p)
+        {
+            skipped++;
+            continue;
+        }
+        std::lock_guard<std::mutex> lock(g_warmLock);
+        g_warm.emplace(Bytes(saved), p);
+        g_warmMade++;
+    }
+    // (The shaders are the draws' own, kept.)
+    fprintf(stderr, "vulkan: pipelines: %d of %zu made ahead in %.1f s%s\n", g_warmMade.load(), list.size(),
+            SecondsSince(began), skipped ? " (some had no translation any more)" : "");
+}
+
+// The warm-up thread: the saved pipelines made ahead, then the new ones written down (with the
+// cache) every 30 s while there are any.
+void WarmThread(std::vector<SavedPipeline> list)
+{
+    if (!list.empty())
+    {
+        WarmUp(std::move(list));
+        WritePipelineCache();
+    }
+    auto last = std::chrono::steady_clock::now();
+    while (!g_warmStop)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (SecondsSince(last) >= 30)
+        {
+            last = std::chrono::steady_clock::now();
+            if (AppendPipelineList())
+            {
+                WritePipelineCache();
+            }
+        }
+    }
+}
+
+extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
+
+void StopWarmThread()
+{
+    if (g_libraryThread)
+    {
+        {
+            std::lock_guard<std::mutex> lock(g_libraryLock);
+            g_libraryStop = true;
+        }
+        g_libraryWake.notify_one();
+        g_libraryThread->join();
+        g_libraryThread = nullptr;
+        fprintf(stderr, "vulkan: pipelines: libraries: %d shaders compiled ahead (%.1f s), %d pipelines joined while playing "
+                        "(%.1f ms in all), %d made whole instead, %d libraries failed\n",
+                g_shaderLibraries.load(), g_shaderLibraryMicros.load() / 1e6, g_linkedInPlay.load(), g_linkMicros.load() / 1e3,
+                g_unlinked.load(), g_libraryFailures.load());
+    }
+    if (!g_warmThread)
+    {
+        return;
+    }
+    g_warmStop = true;
+    g_warmThread->join();
+    g_warmThread = nullptr;     // (not deleted: this runs as the program exits)
+    if (AppendPipelineList())
+    {
+        WritePipelineCache();
+    }
+    fprintf(stderr, "vulkan: pipelines: %d made ahead were used\n", g_warmedUsed.load());
+}
+
+// As the device opens: the cache from the last run, and the warm-up thread.
+void StartPipelineCache()
+{
+    std::vector<char> data = ReadPipelineCache();
+    VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    ci.initialDataSize = data.size();
+    ci.pInitialData = data.empty() ? nullptr : data.data();
+    if (vkCreatePipelineCache(g_device, &ci, nullptr, &g_pipelineCache) != VK_SUCCESS)
+    {
+        ci.initialDataSize = 0;
+        ci.pInitialData = nullptr;
+        if (vkCreatePipelineCache(g_device, &ci, nullptr, &g_pipelineCache) != VK_SUCCESS)
+        {
+            g_pipelineCache = VK_NULL_HANDLE;
+        }
+    }
+    Ps4Folder();        // both folders are found here, before the thread reads them
+    CacheFolder();
+    const char * warm = getenv("D3_VULKAN_WARM");
+    std::vector<SavedPipeline> list = ReadPipelineList();
+    if (warm && strcmp(warm, "0") == 0)
+    {
+        list.clear();
+    }
+    fprintf(stderr, "vulkan: pipelines: cache %s (%zu KB), %zu saved to make ahead\n",
+            g_pipelineCache ? (data.empty() ? "new" : "read") : "not available", data.size() / 1024, list.size());
+    fprintf(stderr, "vulkan: pipelines: libraries %s\n",
+            g_gpl ? "on: each shader is compiled ahead as the game loads it"
+                  : getenv("D3_VULKAN_GPL") && strcmp(getenv("D3_VULKAN_GPL"), "0") == 0
+                      ? "off (D3_VULKAN_GPL=0)"
+                      : "off (the driver has no VK_EXT_graphics_pipeline_library)");
+    if (g_gpl)
+    {
+        g_libraryThread = new std::thread(LibraryThread);
+    }
+    g_warmThread = new std::thread(WarmThread, std::move(list));
+    d3_at_quit(StopWarmThread);     // the game's own close (src/nn/oe/oe.cpp) skips atexit
+    atexit(StopWarmThread);
 }
 
 // ---- drawing ----
@@ -2692,13 +3485,13 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         }
     }
 
-    // The descriptor set: constant blocks (copied), literal pools, textures.
-    VkDescriptorSet set;
+    // The descriptor sets, one for each shader: constant blocks (copied), literal pools, textures.
+    VkDescriptorSet sets[2];
     VkDescriptorSetAllocateInfo dai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     dai.descriptorPool = g_descriptors;
-    dai.descriptorSetCount = 1;
-    dai.pSetLayouts = &pipeline->setLayout;
-    if (vkAllocateDescriptorSets(g_device, &dai, &set) != VK_SUCCESS)
+    dai.descriptorSetCount = 2;
+    dai.pSetLayouts = pipeline->setLayouts;
+    if (vkAllocateDescriptorSets(g_device, &dai, sets) != VK_SUCCESS)
     {
         g_stats[kNoDescriptor]++;
         return;
@@ -2712,6 +3505,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     {
         Shader * s = ActiveShader(stage);
         const ProgramState * p = g_draw.program[stage];
+        VkDescriptorSet set = sets[stage];
         for (int n = 0; n < 24; n++)
         {
             if (!(s->cbufs & (1u << n)))
@@ -2836,10 +3630,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     }
     VkCommandBuffer cmd = g_frameCmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 1, &set, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 2, sets, 0, nullptr);
     if (pipeline->push)
     {
-        static const uint8_t noPush[128] = {};
+        static const uint8_t noPush[256] = {};
         vkCmdPushConstants(cmd, pipeline->layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
                            pipeline->push < sizeof(noPush) ? pipeline->push : sizeof(noPush), noPush);
     }
@@ -4151,7 +4945,21 @@ bool Start()
     has2.pNext = &has11;
     has11.pNext = &has12;
     has12.pNext = &has13;
+    // Pipeline libraries (g_gpl), where the driver has them.
+    uint32_t deviceAvailable = 0;
+    vkEnumerateDeviceExtensionProperties(g_gpu, nullptr, &deviceAvailable, nullptr);
+    std::vector<VkExtensionProperties> deviceList(deviceAvailable);
+    vkEnumerateDeviceExtensionProperties(g_gpu, nullptr, &deviceAvailable, deviceList.data());
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT hasGpl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+    bool gplListed = HasExtension(deviceList, VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME) &&
+                     HasExtension(deviceList, VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+    if (gplListed)
+    {
+        has13.pNext = &hasGpl;
+    }
     vkGetPhysicalDeviceFeatures2(g_gpu, &has2);
+    const char * gplSetting = getenv("D3_VULKAN_GPL");
+    g_gpl = gplListed && hasGpl.graphicsPipelineLibrary && !(gplSetting && strcmp(gplSetting, "0") == 0);
     want.shaderInt16 = have.shaderInt16;
     want.shaderInt64 = have.shaderInt64;
     want.shaderImageGatherExtended = have.shaderImageGatherExtended;
@@ -4172,26 +4980,36 @@ bool Start()
     qci.queueCount = 1;
     qci.pQueuePriorities = &priority;
     // Such a driver's device must have its portability subset enabled.
-    uint32_t deviceAvailable = 0;
-    vkEnumerateDeviceExtensionProperties(g_gpu, nullptr, &deviceAvailable, nullptr);
-    std::vector<VkExtensionProperties> deviceList(deviceAvailable);
-    vkEnumerateDeviceExtensionProperties(g_gpu, nullptr, &deviceAvailable, deviceList.data());
-    const char * deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_portability_subset"};
+    std::vector<const char *> deviceExtensions = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
+    bool portabilitySubset = HasExtension(deviceList, "VK_KHR_portability_subset");
+    if (portabilitySubset)
+    {
+        deviceExtensions.push_back("VK_KHR_portability_subset");
+    }
+    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
+    if (g_gpl)
+    {
+        deviceExtensions.push_back(VK_KHR_PIPELINE_LIBRARY_EXTENSION_NAME);
+        deviceExtensions.push_back(VK_EXT_GRAPHICS_PIPELINE_LIBRARY_EXTENSION_NAME);
+        gpl.graphicsPipelineLibrary = VK_TRUE;
+        v13.pNext = &gpl;
+    }
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &v11;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = HasExtension(deviceList, "VK_KHR_portability_subset") ? 2 : 1;
+    dci.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size());
 #ifdef __APPLE__
     // MoltenVK: the game's formats need image views' channel swizzles.
     VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PORTABILITY_SUBSET_FEATURES_KHR};
-    if (dci.enabledExtensionCount == 2)
+    if (portabilitySubset)
     {
         portabilityFeatures.imageViewFormatSwizzle = VK_TRUE;
+        portabilityFeatures.pNext = v13.pNext;
         v13.pNext = &portabilityFeatures;
     }
 #endif
-    dci.ppEnabledExtensionNames = deviceExtensions;
+    dci.ppEnabledExtensionNames = deviceExtensions.data();
     dci.pEnabledFeatures = &want;
     if (vkCreateDevice(g_gpu, &dci, nullptr, &g_device) != VK_SUCCESS)
     {
@@ -4214,6 +5032,7 @@ bool Start()
 
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     cpi.queueFamilyIndex = g_queueFamily;
+    cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;   // command buffers are begun again without a pool reset
     vkCreateCommandPool(g_device, &cpi, nullptr, &g_pool);
     g_frameCmd = NewCommandBuffer();
     g_uploadCmd = NewCommandBuffer();
@@ -4228,7 +5047,7 @@ bool Start()
                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 65536},
                                     {VK_DESCRIPTOR_TYPE_SAMPLER, 65536}};
     VkDescriptorPoolCreateInfo dpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    dpi.maxSets = 16384;
+    dpi.maxSets = 32768;        // two for each draw (a set for each shader)
     dpi.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]);
     dpi.pPoolSizes = sizes;
     vkCreateDescriptorPool(g_device, &dpi, nullptr, &g_descriptors);
@@ -4268,6 +5087,7 @@ bool Start()
     fprintf(stderr, "vulkan: %s (Vulkan %u.%u), vsync %s, shader cache %s\n", g_gpuProps.deviceName,
             VK_API_VERSION_MAJOR(g_gpuProps.apiVersion), VK_API_VERSION_MINOR(g_gpuProps.apiVersion), d3_vsync() ? "on" : "off",
             CacheFolder().c_str());
+    StartPipelineCache();
     d3_startup_mark("the Vulkan device is ready");
     return true;
 }

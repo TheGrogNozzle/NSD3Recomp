@@ -19,6 +19,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <thread>
 
 
@@ -120,6 +121,31 @@ static const std::chrono::seconds kExitTimeout(10);
 
 extern "C" int d3_restart_exit_code(void);
 extern "C" void d3_frame_log_end(void);
+
+// Work to do as the game closes. The game closes with _exit (below), which skips atexit handlers,
+// so code that must save something at the end (the Vulkan pipeline list, the sound statistics)
+// registers here too. Handlers also registered with atexit must cope with running twice.
+static std::mutex g_quitLock;
+static void (*g_quitHandlers[8])(void);
+static int g_quitCount;
+extern "C" void d3_at_quit(void (*handler)(void))
+{
+    std::lock_guard<std::mutex> lock(g_quitLock);
+    if (g_quitCount < 8)
+    {
+        g_quitHandlers[g_quitCount++] = handler;
+    }
+}
+
+static void sRunQuitHandlers()
+{
+    std::lock_guard<std::mutex> lock(g_quitLock);
+    while (g_quitCount > 0)
+    {
+        g_quitHandlers[--g_quitCount]();
+    }
+}
+
 static void sExitWhenSaved()
 {
     const auto start = std::chrono::steady_clock::now();
@@ -133,6 +159,7 @@ static void sExitWhenSaved()
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
+    sRunQuitHandlers();     // d3_at_quit above
     d3_frame_log_end();     // the frame-pacing log's summary, when it is on (src/host/frame_log.cpp)
     fprintf(stderr, "exit: closing after %d ms\n", static_cast<int>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()));

@@ -193,6 +193,23 @@ Things that only showed up once translated shaders were drawing (2026-11-22):
   and the 16-bit multiply pairs all produce a correct picture. Still unconfirmed:
   depth-only shaders, `fmnmx`, and gather.
 
+## Pipelines without hitches (Vulkan)
+
+The game only shows which two shaders go together, and with what blending and vertex layout,
+when it draws, and a Vulkan pipeline bakes all of that together. Making each one on its first
+draw hitched the first time an area or effect was seen. Now:
+
+- Where the driver has `VK_EXT_graphics_pipeline_library`, each shader is compiled on its own on
+  a background thread as the game loads it (in loading screens); a draw joins ready-made parts,
+  which compiles nothing. `D3_VULKAN_GPL=0` turns it off.
+- The driver's work is kept between runs (`pipeline-cache.bin`), and the pipelines made are
+  listed (`pipelines.bin`) and made ahead at the next start. `D3_VULKAN_WARM=0` turns that off.
+- The log's "vulkan: pipelines:" lines say what was used.
+
+**Tested on NVIDIA only for now** (first play on our test route: 39 stutters before, 13 after,
+none of them pipeline builds). AMD, Intel and Linux drivers are untested; report problems with
+the log, and try `D3_VULKAN_GPL=0`.
+
 ## Open questions
 
 - The program header has not been decoded beyond the shader kind, and the control
