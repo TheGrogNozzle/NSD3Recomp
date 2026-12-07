@@ -20,6 +20,7 @@
 // D3_EXTRA_PADS=<n> also shows players 2 to n+1 as connected controllers that press nothing,
 // so a game with more local heroes (D3_PLAYERS) can be tried with one controller.
 #include "window.h"
+#include "overlay.h"
 #include "keys.h"
 #include "compat/d3_mod_settings.h"
 
@@ -636,7 +637,9 @@ void Sample()
         keys[k] = (k < keyCount && sdlKeys[k]) || g_fileKeys[k];
     }
     // Choosing a key on the Options page is like typing: the key chosen doesn't also play.
-    if (g_typing || KeysChoosing())
+    // The overlay menu (src/host/overlay.cpp) takes the keys while it is open, and after it
+    // closes they wait to be let go, so the Escape that closed it does not also play.
+    if (g_typing || KeysChoosing() || d3_overlay_is_open())
     {
         waitForRelease = true;
     }
@@ -650,10 +653,10 @@ void Sample()
     }
 
     bool padUsed = false;
+    d3_pad_state c;
+    memset(&c, 0, sizeof c);
     if (g_controller)
     {
-        d3_pad_state c;
-        memset(&c, 0, sizeof c);
         AddController(g_controller, c);
         padUsed = c.buttons || abs(c.leftX) > 12000 || abs(c.leftY) > 12000 || abs(c.rightX) > 12000 || abs(c.rightY) > 12000;
         s.buttons |= c.buttons;
@@ -684,8 +687,40 @@ void Sample()
         }
     }
 
-    s.buttons |= ScriptedButtons();
+    const uint64_t scripted = ScriptedButtons();
+    s.buttons |= scripted;
     ScriptedMouse();
+
+    // The overlay menu: the two middle buttons together (Back + Start, View + Menu, Minus +
+    // Plus; with the PS4's data the touchpad + Options) open or close it. While it is open it
+    // has player one's controller and the game gets an idle one; after it closes the
+    // controller's buttons wait to be let go, so the B that closed it does not also play.
+    // D3_INPUT_SCRIPT's and the buttons file's presses count as the controller's, for tests.
+    {
+        static bool s_chord, s_release;
+        const uint64_t middle = (1ull << D3_PAD_MINUS) | (1ull << D3_PAD_PLUS);
+        const uint64_t pad = c.buttons | scripted;
+        const bool both = (pad & middle) == middle;
+        if (both && !s_chord)
+        {
+            d3_overlay_toggle();
+        }
+        s_chord = both;
+        d3_overlay_pad(both ? 0 : pad, c.leftX, c.leftY, c.rightX, c.rightY);
+        if (d3_overlay_is_open() || both)
+        {
+            s_release = true;
+        }
+        else if (s_release && !pad)
+        {
+            s_release = false;
+        }
+        if (s_release)
+        {
+            s.buttons = 0;
+            s.leftX = s.leftY = s.rightX = s.rightY = 0;
+        }
+    }
     pthread_mutex_lock(&g_lock);
     for (int b = 0; b < 64; b++)
     {
@@ -940,6 +975,22 @@ void KeepFullScreen()
 }
 #endif
 
+// The pointer, for the overlay menu while it is open (as a fraction of the window, which the
+// menu fills); returns whether the menu took it.
+bool OverlayMouseMove(int x, int y)
+{
+    if (!d3_overlay_is_open())
+    {
+        return false;
+    }
+    int width = 1, height = 1;
+    if (g_window)
+    {
+        SDL_GetWindowSize(g_window, &width, &height);
+    }
+    return d3_overlay_mouse_move(static_cast<float>(x) / (width > 0 ? width : 1), static_cast<float>(y) / (height > 0 ? height : 1)) != 0;
+}
+
 // A key went down: choosing a key on the Options page, full screen, or a hotkey.
 void OnKeyDown(SDL_Scancode key, Uint16 mod, bool repeat)
 {
@@ -1093,6 +1144,17 @@ int d3_window_pump(void)
             g_quit = true;
             break;
         case SDL_KEYDOWN:
+            // F10 opens or closes the overlay menu, which has the keyboard while it is open
+            // (F11, full screen, still works).
+            if (!e.key.repeat && e.key.keysym.scancode == SDL_SCANCODE_F10)
+            {
+                d3_overlay_toggle();
+                break;
+            }
+            if (e.key.keysym.scancode != SDL_SCANCODE_F11 && d3_overlay_key(e.key.keysym.scancode, 1, e.key.keysym.mod))
+            {
+                break;
+            }
             if (g_typing)
             {
                 int key = TypingKey(e.key.keysym.scancode);
@@ -1106,7 +1168,14 @@ int d3_window_pump(void)
             }
             OnKeyDown(e.key.keysym.scancode, e.key.keysym.mod, e.key.repeat != 0);
             break;
+        case SDL_KEYUP:
+            d3_overlay_key(e.key.keysym.scancode, 0, e.key.keysym.mod);
+            break;
         case SDL_TEXTINPUT:
+            if (d3_overlay_text(e.text.text))
+            {
+                break;
+            }
             if (g_typing)
             {
                 d3_text_event t = {};
@@ -1121,10 +1190,23 @@ int d3_window_pump(void)
             d3_touch_finger(static_cast<int>(e.type), static_cast<long long>(e.tfinger.fingerId), e.tfinger.x, e.tfinger.y);
             break;
         case SDL_MOUSEMOTION:
+            if (OverlayMouseMove(e.motion.x, e.motion.y))
+            {
+                break;
+            }
             QueueMouse(D3_MOUSE_MOVE, 0, 0, e.motion.x, e.motion.y);
             break;
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEBUTTONUP:
+            if (d3_overlay_is_open())
+            {
+                OverlayMouseMove(e.button.x, e.button.y);
+                d3_overlay_mouse_button(e.button.button == SDL_BUTTON_RIGHT    ? D3_OVERLAY_MOUSE_RIGHT
+                                        : e.button.button == SDL_BUTTON_MIDDLE ? D3_OVERLAY_MOUSE_MIDDLE
+                                                                               : D3_OVERLAY_MOUSE_LEFT,
+                                        e.type == SDL_MOUSEBUTTONDOWN);
+                break;
+            }
             if (e.button.button == SDL_BUTTON_LEFT || e.button.button == SDL_BUTTON_RIGHT || e.button.button == SDL_BUTTON_MIDDLE ||
                 e.button.button == SDL_BUTTON_X1 || e.button.button == SDL_BUTTON_X2)
             {
@@ -1133,6 +1215,11 @@ int d3_window_pump(void)
             }
             break;
         case SDL_MOUSEWHEEL:
+            if (d3_overlay_mouse_wheel(static_cast<float>(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.x : e.wheel.x),
+                                       static_cast<float>(e.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y)))
+            {
+                break;
+            }
             if (e.wheel.y)
             {
                 int x = 0, y = 0;

@@ -265,6 +265,7 @@ def main():
             untar(archive, target)
         notices.append((tool, url.rsplit("/", 1)[1].replace("%2B", "+"), sha, license, source))
     mr.add_zstd(toolchain, cache, notices)
+    mr.add_imgui(toolchain, cache, notices)
 
     env = env_min()
     env["PATH"] = os.pathsep.join(str(toolchain / p) for p in ("cmake/bin", "ninja", "python/bin")) + \

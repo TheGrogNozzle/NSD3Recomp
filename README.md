@@ -156,7 +156,9 @@ resize in a layout editor.
 - A safe start: settings that keep the game from starting are undone at the next start.
 
 Every mod is off until you switch it on in the game's **Options > Mods** pages, and most
-change at once. [docs/MODS.md](docs/MODS.md) describes each one.
+change at once. [docs/MODS.md](docs/MODS.md) describes each one. On a computer, `F10` (or Back +
+Start on a controller) also opens an overlay menu with the same settings and pages you can write
+yourself: [docs/OVERLAY.md](docs/OVERLAY.md).
 
 ## Status
 

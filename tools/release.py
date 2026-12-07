@@ -223,6 +223,9 @@ def cmake_values():
     # downloads it.
     if (TOOLCHAIN / "zstd" / "lib" / "zstd.h").is_file():
         values["D3_ZSTD_DIR"] = str(TOOLCHAIN / "zstd")
+    # Dear ImGui's source, for the overlay menu (make_release*.py); a checkout's build downloads it.
+    if (TOOLCHAIN / "imgui" / "imgui.h").is_file():
+        values["D3_IMGUI_DIR"] = str(TOOLCHAIN / "imgui")
     return values
 
 
