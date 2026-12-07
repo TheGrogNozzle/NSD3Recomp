@@ -9,7 +9,8 @@ at9_decode_many). It reads banks from your own PS4 copy; nothing of it is kept.
 The tool is tools/test_atrac9_bank.cpp, built as its comment says. For each bank chosen (evenly
 spread over all of them, voices and effects), every sample is decoded both ways and compared:
 the frame count must be the same, and the samples within a few steps of each other (the two
-decoders round differently). Prints the worst difference and exits 1 on any mismatch."""
+decoders round differently). LibAtrac9's sound has the opposite polarity to ffmpeg's (every
+sample negated), which cannot be heard; that is allowed and counted. Prints the worst difference and exits 1 on any mismatch."""
 import argparse
 import os
 import shutil
@@ -43,7 +44,7 @@ def main():
     step = max(1, len(keys) // max(1, a.count))
     chosen = keys[::step][:a.count]
     print('%d bank files in the copy; checking %d' % (len(keys), len(chosen)), flush=True)
-    worst, mismatched, samples, frames_total, skipped = 0, 0, 0, 0, 0
+    worst, mismatched, samples, frames_total, skipped, inverted = 0, 0, 0, 0, 0, 0
     banks = []
     for k in chosen:
         bank = ps4pack.fsb_parse(arc.read(*ps[k]))
@@ -84,15 +85,23 @@ def main():
                         print('%s sample %d: %d values, ffmpeg %d' % (ps[k][1], i, mine.size, theirs.size))
                         mismatched += 1
                         continue
-                    diff = int(np.abs(mine.astype(np.int32) - theirs.astype(np.int32)).max()) if mine.size else 0
+                    # LibAtrac9's output has the opposite polarity to ffmpeg's (each sample negated), which
+                    # no one can hear; the closer of the two is taken.
+                    m, t = mine.astype(np.int32), theirs.astype(np.int32)
+                    same = int(np.abs(m - t).max()) if mine.size else 0
+                    flipped = int(np.abs(m + t).max()) if mine.size else 0
+                    if flipped < same:
+                        inverted += 1
+                    diff = min(same, flipped)
                     frames_total += mine.size // s['channels']
                     worst = max(worst, diff)
                     if diff > a.tolerance:
                         print('%s sample %d: differs by up to %d' % (ps[k][1], i, diff))
                         mismatched += 1
             print('[%d/%d] banks compared' % (min(at + 50, len(banks)), len(banks)), flush=True)
-    print('%d samples (%.0f s of sound) in %d banks: %d mismatched, worst difference %d; %d banks not ATRAC9' % (
-        samples, frames_total / 48000.0, len(banks), mismatched, worst, skipped))
+    print('%d samples (%.0f s of sound) in %d banks: %d mismatched, worst difference %d; %d of opposite polarity '
+          'to ffmpeg\'s; %d banks not ATRAC9' % (samples, frames_total / 48000.0, len(banks), mismatched, worst,
+                                                inverted, skipped))
     return 1 if mismatched else 0
 
 
