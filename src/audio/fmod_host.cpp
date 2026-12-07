@@ -6,7 +6,7 @@
 // (src/host/audio.cpp).
 //
 // What is real: sounds from Ogg Vorbis files, FMOD sample banks (FSB5, holding
-// Vorbis or FMOD's ADPCM), raw PCM and WAV, and "user" streams that the game fills
+// Vorbis, FMOD's ADPCM, 16-bit PCM or the PS4's ATRAC9), raw PCM and WAV, and "user" streams that the game fills
 // itself (video soundtracks); playing, pausing, stopping,
 // looping, volume, pitch, channel groups, delays on the mixer clock, distance
 // attenuation and left/right placement for 3D sounds, spread, doppler and occlusion;
@@ -32,6 +32,7 @@
 #include "../compat/d3_host_malloc.h"
 #include "../host/pack.h"
 #include "sound_effects.h"
+#include "atrac9_bank.h"
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -168,7 +169,7 @@ double g_statEnergy, g_statReverbEnergy;
 unsigned long long g_statMixed;
 int g_statVoices;
 unsigned g_statEffects, g_statOccluded, g_statDoppler;
-unsigned g_statVorbis, g_statRaw, g_statWav, g_statUser, g_statBankVorbis, g_statBankAdpcm, g_statBankOther, g_statUnknown, g_statFailed, g_statPlayed;
+unsigned g_statVorbis, g_statRaw, g_statWav, g_statUser, g_statBankVorbis, g_statBankAdpcm, g_statBankAtrac9, g_statBankOther, g_statUnknown, g_statFailed, g_statPlayed;
 
 struct Lock {
     Lock() { pthread_mutex_lock(&g_lock); }
@@ -691,6 +692,23 @@ bool DecodeBankAdpcm(const uint8_t * data, unsigned size, int channels, int rate
     return true;
 }
 
+// The PS4's sound banks (codec 13): ATRAC9, decoded by src/audio/atrac9_bank.cpp.
+bool DecodeBankAtrac9(const uint8_t * data, unsigned size, int channels, int rate, const unsigned char config[4],
+                      unsigned frames, Sound * s)
+{
+    int16_t * pcm = nullptr;
+    unsigned made = 0;
+    if (!d3_atrac9_decode(data, size, channels, config, frames, HostAlloc, HostFree, &pcm, &made))
+    {
+        return false;
+    }
+    s->pcm = pcm;
+    s->channels = channels;
+    s->rate = rate;
+    s->frames = made;
+    return true;
+}
+
 // D3_SOUND_DUMP=<directory>: write the first few decoded sounds of each kind as WAV.
 void Dump(const char * kind, unsigned * counter, const Sound * s)
 {
@@ -738,6 +756,8 @@ unsigned U32(const uint8_t * p)
 struct BankEntry {
     unsigned offset, frames, setup, loopStart, loopEnd;
     int channels, rate;
+    bool hasAtrac9;                 // an ATRAC9 sample's configuration (chunk 9) was found
+    unsigned char atrac9[4];        // ...its four bytes, as the decoder takes them
 };
 
 struct Bank {
@@ -797,6 +817,7 @@ bool ParseBank(const uint8_t * d, unsigned size, Bank * bank)
             if (kind == 2 && length >= 4) e.rate = static_cast<int>(U32(d + at));
             if (kind == 3 && length >= 8) { e.loopStart = U32(d + at); e.loopEnd = U32(d + at + 4); }
             if (kind == 11 && length >= 4) e.setup = U32(d + at);
+            if (kind == 9 && length >= 8) { e.hasAtrac9 = true; memcpy(e.atrac9, d + at + 4, 4); }   // after the block size
             at += length;
         }
     }
@@ -853,6 +874,11 @@ bool DecodeBank(const uint8_t * d, unsigned size, Sound * s)
                 g_statBankAdpcm++;
                 made = DecodeBankAdpcm(body, length, e.channels, e.rate, e.frames, child);
             }
+            else if (codec == 13)
+            {
+                g_statBankAtrac9++;
+                made = e.hasAtrac9 && DecodeBankAtrac9(body, length, e.channels, e.rate, e.atrac9, e.frames, child);
+            }
             else if (codec == 2)
             {
                 g_statBankOther++;
@@ -869,8 +895,9 @@ bool DecodeBank(const uint8_t * d, unsigned size, Sound * s)
                 continue;
             }
             any = true;
-            static unsigned dumpedVorbis, dumpedAdpcm;
-            Dump(codec == 15 ? "bank_vorbis" : "bank_adpcm", codec == 15 ? &dumpedVorbis : &dumpedAdpcm, child);
+            static unsigned dumpedVorbis, dumpedAdpcm, dumpedAtrac9;
+            Dump(codec == 15 ? "bank_vorbis" : codec == 13 ? "bank_atrac9" : "bank_adpcm",
+                 codec == 15 ? &dumpedVorbis : codec == 13 ? &dumpedAtrac9 : &dumpedAdpcm, child);
             child->defaultFrequency = static_cast<float>(child->rate);
             child->loopStart = e.loopStart;
             child->loopEnd = e.loopEnd;
@@ -1780,9 +1807,9 @@ void Mix(float * out, int frames)
 
 void PrintStats()
 {
-    fprintf(stderr, "sound: made %u from Ogg Vorbis files, %u from bank Vorbis, %u from bank ADPCM, %u other bank samples, %u raw, %u WAV, "
+    fprintf(stderr, "sound: made %u from Ogg Vorbis files, %u from bank Vorbis, %u from bank ADPCM, %u from bank ATRAC9, %u other bank samples, %u raw, %u WAV, "
                     "%u game-filled streams, %u of unknown kind; %u could not be decoded; %u plays\n",
-            g_statVorbis, g_statBankVorbis, g_statBankAdpcm, g_statBankOther, g_statRaw, g_statWav, g_statUser, g_statUnknown, g_statFailed, g_statPlayed);
+            g_statVorbis, g_statBankVorbis, g_statBankAdpcm, g_statBankAtrac9, g_statBankOther, g_statRaw, g_statWav, g_statUser, g_statUnknown, g_statFailed, g_statPlayed);
     // Since the last line: how loud the mix was (1.0 is full scale) and the most sounds playing at once.
     fprintf(stderr, "sound: output peak %.2f, average level %.3f (room reverb %.3f), up to %d at once\n", g_statPeak,
             g_statMixed ? sqrt(g_statEnergy / static_cast<double>(g_statMixed)) : 0.0,

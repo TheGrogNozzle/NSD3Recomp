@@ -16,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "ps4"))
 import release  # noqa: E402
+import mods  # noqa: E402
 from ps4game import list_in_place  # noqa: E402
 from ps4pack import game_folders, read_sfo  # noqa: E402
 
@@ -323,31 +324,35 @@ class PS4FoldersTest(unittest.TestCase):
         self.assertEqual(ps4pack.font_locales([game, upd]), ["deDE", "enGB", "esES", "frFR", "itIT"])
         self.assertEqual(sdm.game_locale([Path(game), Path(upd)]), "enGB")
 
-    def test_voice_languages(self):
-        # Setup converts the voices of the languages the player chose (mods.txt voices_<code> = 1),
-        # besides the copy's English; languages the copy lacks are named and left out.
-        game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "enGB", "frFR", "itIT"))
-        data = Path(self.root) / "data"
-        release.choose_voices(data, "itIT, ruRU")
-        text = (data / "saves" / "mods.txt").read_text()
-        self.assertIn("voices_itIT = 1", text)
-        self.assertIn("voices_frFR = 0", text)
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            self.assertEqual(release.wanted_voices(data, [game]), ["itIT"])
-        self.assertIn("no voices in Russian", out.getvalue())
-        (data / "saves" / "mods.txt").write_text("fps = 1\nvoices_enGB = 1\nvoices_deDE = 1\nvoices_frFR 1\n")
-        self.assertEqual(release.wanted_voices(data, [game]), ["deDE", "frFR"])
-        release.choose_voices(data, "")
-        text = (data / "saves" / "mods.txt").read_text()
-        self.assertIn("fps = 1", text)
-        self.assertEqual(release.wanted_voices(data, [game]), [])
-        self.assertNotEqual(release.stamp([game], ["itIT"]), release.stamp([game]))
-        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
-        import ps4pack
-        self.assertEqual(ps4pack.voice_list("all", [game]), ["deDE", "enGB", "frFR", "itIT"])
-        with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(ps4pack.voice_list("itIT,xxXX", [game]), ["itIT"])
-        self.assertEqual(ps4pack.voice_list("", [game]), [])
+    def test_drop_sound_banks(self):
+        # A pack from before the game read the PS4's sound banks itself: setup deletes its
+        # converted banks (and voices.txt) from the archive, and the pack stays complete.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import make_pack_archive as packfile
+        pack = Path(self.root) / "pack"
+        pack.mkdir()
+        writer = packfile.ArchiveWriter(str(pack / packfile.NAME))
+        writer.add("Texture/1.tex", b"t" * 100)
+        writer.add("SoundBank/x/0000.fsb", b"s" * 5000)
+        writer.add("SoundBank/x.sbk", b"d" * 50)
+        writer.close()
+        (pack / "voices.txt").write_text("enUS\n")
+        (pack / "ps4pack.txt").write_text(
+            "# test\n#pack\tno-switch\n#no-switch-part\tsoundbanks\n#no-switch-part\ttextures\n"
+            "soundbanks\tSoundBank/x/0000.fsb\nsoundbanks\tSoundBank/x.sbk\nsoundbanks\tvoices.txt\n"
+            "textures\tTexture/1.tex\n")
+        self.assertEqual(mods.pack_parts(pack), {"soundbanks", "textures"})
+        script = Path(__file__).resolve().parent / "ps4" / "ps4pack.py"
+        done = subprocess.run([sys.executable, str(script), "--out", str(pack), "--drop", "soundbanks"],
+                              capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(mods.pack_parts(pack), {"textures"})
+        self.assertFalse((pack / "voices.txt").exists())
+        self.assertEqual(set(packfile.read_index(str(pack / packfile.NAME))), {"Texture/1.tex"})
+        self.assertTrue(mods.check_pack(pack))
+        # The stamp no longer names voices: a game set up with other languages' voices is set up
+        # again, which deletes them.
+        self.assertNotIn("voices", release.stamp(["game"]))
 
     def test_no_english_archives(self):
         game = self.folder("CUSA00433", "gd", title="CUSA00433", langs=("deDE", "frFR"))

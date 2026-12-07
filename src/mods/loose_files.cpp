@@ -183,7 +183,9 @@ BOOL D3ModSnoOverride(int32 snoGroup, uint32 uGuid, LPCSTR szName, FileReference
 // file whose version is below its group's as missing and uses fallback data
 // (Definitions.cpp), so a PS4 file in the folder, <Group>/<sno><ext>, is given the Switch's
 // version as it is opened (the file itself is not changed). Groups whose bodies differ on the
-// PS4 are left alone; they need converting first.
+// PS4 are left alone; they need converting first. Sound banks are not among them: a bank's
+// definition (.sbk) has the Switch's layout, and its samples (.fsb, ATRAC9 on the PS4) are read
+// by path and decoded by the sound host itself (src/audio/atrac9_bank.cpp).
 // Gives a PS4 header (adwHeader, as on disk) the version the game reads for its group, or
 // returns false when it is not a PS4 header of a group whose bodies are the same as the
 // Switch's. bConverted: the file is the PS4 pack's (the folder's), already in the layout the
@@ -200,7 +202,6 @@ static bool sPs4Version(SNOGroup snoGroup, uint32 adwHeader[4], const char * szW
     case APPEARANCE_SNO:  // models
     case PARTICLE_SNO:
     case SHADER_SNO:
-    case SOUNDBANK_SNO:   // ATRAC9
     case TEXTURE_SNO:
     case MATERIAL_SNO:
     case FONT_SNO:

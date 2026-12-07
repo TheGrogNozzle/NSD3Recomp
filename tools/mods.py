@@ -678,35 +678,31 @@ def warm_pack(pack):
     say(f"PS4 files: done in {time.monotonic() - started:.0f} s.")
 
 
-def pack_voices(pack):
-    """The languages whose voices the pack has (voices.txt: the game's language, then the others
-    setup converted), or None for a pack made before voices.txt."""
+def pack_parts(pack):
+    """The parts the pack's files come from (its ps4pack.txt: textures, models, soundbanks ...)."""
     try:
-        lines = (pathlib.Path(pack) / "voices.txt").read_text().splitlines()
+        lines = (pathlib.Path(pack) / "ps4pack.txt").read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
-        return None
-    return [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+        return set()
+    return {line.split("\t", 1)[0] for line in lines if "\t" in line and not line.startswith("#")}
 
 
 def update_pack(pack, folders, archive, voices=None):
-    """The parts a pack made by an older release lacks, and the voices chosen since, each made
-    again on its own. True when they all worked. voices: the other languages whose voices are
-    wanted (None: keep the pack's)."""
+    """What a pack made by an older release needs now. True when it all worked.
+
+    Its sound banks (and any other languages' voices) were the PS4's decoded to PCM, about 16 GB
+    and 10 GB a language: the game now reads the banks from the PS4's own archives and decodes
+    them itself (src/audio/atrac9_bank.cpp), so they are deleted and the archive compacted.
+    `voices` is no longer used: every language's voices come from the copy."""
     copy = [sys.executable, ROOT / "tools" / "ps4" / "ps4pack.py", "--no-switch"]
     for folder in folders:
         copy += ["--ps4", folder]
     copy += ["--out", pack]
-    have = pack_voices(pack)
-    if voices is None:
-        voices = have[1:] if have else []
-    # Made before voices.txt, its sound banks lack what the game reads them with now; or the
-    # voice languages chosen have changed: the sound banks again, for those.
-    if have is None or sorted(have[1:]) != sorted(voices):
-        say("PS4 files: converting the voices%s (a few minutes%s)." % (
-            " in " + ", ".join(voices) + " too" if voices else "", ", and about 10 GB a language" if voices else ""))
-        if not run(copy + ["--soundbanks", "--voices", ",".join(voices)] + (["--archive"] if archive else [])):
-            say("The voices could not be converted: see the messages above.")
-            return False
+    if "soundbanks" in pack_parts(pack):
+        say("PS4 files: the game now reads the sound from your copy; deleting the converted sound (about 16 GB, "
+            "and 10 GB for each other voice language) from the pack (a few minutes).")
+        if not run(copy + ["--drop", "soundbanks"]):
+            say("The converted sound could not be deleted: see the messages above. The game still plays.")
     if not (pack / "index.txt").exists():
         # A pack made before index.txt: name the files the game's list leaves out (quick).
         run(copy + ["--index"])
@@ -734,20 +730,15 @@ def finish_ps4(values, folders, archive=False, voices=None):
                 return False
         if not build_ps4shader():
             return False
-        if not shutil.which("ffmpeg", path=tool_env().get("PATH")):
-            say("The pack needs ffmpeg (with its ATRAC9 decoder) for the PS4's sound effects: install it "
-                "(macOS: brew install ffmpeg; Windows: winget install Gyan.FFmpeg, then restart Mods.bat) "
-                "and build again.")
-            return False
-        say(f"PS4 files: converting your PS4 copy into {pack} (about 30 GB; this takes a while).")
+        say(f"PS4 files: converting your PS4 copy into {pack} (about 16 GB; this takes a while).")
         pack.mkdir(parents=True, exist_ok=True)
         command = [sys.executable, ROOT / "tools" / "ps4" / "ps4pack.py", "--no-switch"]
         for folder in folders:
             command += ["--ps4", folder]
+        # Not the sound banks: the game reads the PS4's from its archives and decodes their ATRAC9
+        # itself (src/audio/atrac9_bank.cpp), in every language the copy has.
         command += ["--out", pack, "--all-textures", "--fonts", "--strings", "--ui", "--materials", "--particles",
-                    "--models", "--soundbanks", "--shaders", programs, "--types", types]
-        if voices:
-            command += ["--voices", ",".join(voices)]
+                    "--models", "--shaders", programs, "--types", types]
         if archive:
             command.append("--archive")
         if not run(command) or not check_pack(pack):
