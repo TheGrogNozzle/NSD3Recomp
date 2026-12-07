@@ -65,6 +65,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 extern "C" const char * d3_save_dir(void);                             // src/nn/fs/fs.cpp
@@ -73,6 +74,7 @@ extern "C" void d3_sound_set_loose_lookup(const char * (*lookup)(const char *));
 extern "C" const char * d3_loose_sound_path(const char * szPath);
 extern "C" void d3_fs_set_header_fixup(bool (*fixup)(const char *, unsigned char[16]));  // src/nn/fs/fs.cpp
 static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16]);
+extern "C" int d3_fs_list_files(const char * folder, void (*found)(const char * relative, void * context), void * context);  // src/nn/fs/fs.cpp
 extern "C" int d3_pack_find(const char * path, int * fd, long long * offset, long long * size);  // src/host/pack.h
 LPCSTR SNOGroupGetName(const SNOGroup snoGroup);                      // X/Common/SNO/SNOGroups.cpp
 LPCSTR SNOGetGroupExtension(SNOGroup snoGroup);                       // X/Common/SNO/SNOGroups.cpp
@@ -103,6 +105,50 @@ static const std::string & sLooseFolder()
     return *spFolder;
 }
 
+// A path in the folder as sLooseHas keys it: '/' between names, and without case on Windows and
+// macOS, whose drives usually ignore it.
+static std::string sLooseKey(std::string sPath)
+{
+    for (char & c : sPath)
+    {
+        if (c == '\\')
+        {
+            c = '/';
+        }
+#if defined(_WIN32) || defined(__APPLE__)
+        else if (c >= 'A' && c <= 'Z')
+        {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+#endif
+    }
+    return sPath;
+}
+
+// The files on disk in the folder, listed once: the game asks about thousands of files that the
+// folder does not have, and asking the system each time (stat) cost tens of milliseconds at
+// each new area on Windows. The folder does not change while the game runs.
+static void sLooseListed(const char * szRelative, void * pContext)
+{
+    static_cast<std::unordered_set<std::string> *>(pContext)->insert(sLooseKey(szRelative));
+}
+
+static const std::unordered_set<std::string> & sLooseDiskFiles()
+{
+    static std::unordered_set<std::string> * spFiles;
+    static std::once_flag tOnce;
+    std::call_once(tOnce, [] {
+        std::unordered_set<std::string> * pFiles = new std::unordered_set<std::string>;
+        const std::string & sFolder = sLooseFolder();
+        if (!sFolder.empty())
+        {
+            d3_fs_list_files(sFolder.c_str(), sLooseListed, pFiles);
+        }
+        spFiles = pFiles;
+    });
+    return *spFiles;
+}
+
 // Whether the folder has a file, in its archive (data.d3pack, src/host/pack.h) or on disk.
 static bool sLooseHas(const std::string & sFull)
 {
@@ -111,6 +157,12 @@ static bool sLooseHas(const std::string & sFull)
     if (d3_pack_find(sFull.c_str(), &fd, &llOffset, &llSize))
     {
         return true;
+    }
+    const std::string & sFolder = sLooseFolder();
+    if (!sFolder.empty() && sFull.size() > sFolder.size() + 1 && sFull.compare(0, sFolder.size(), sFolder) == 0 &&
+        sFull[sFolder.size()] == '/')
+    {
+        return sLooseDiskFiles().count(sLooseKey(sFull.substr(sFolder.size() + 1))) != 0;
     }
     struct stat st;
     return stat(sFull.c_str(), &st) == 0 && S_ISREG(st.st_mode);

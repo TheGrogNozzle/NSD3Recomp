@@ -35,6 +35,7 @@
 #include "atrac9_bank.h"
 #include <math.h>
 #include <atomic>
+#include <mutex>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1000,12 +1001,17 @@ bool StreamRestart(Stream * st)
     return true;
 }
 
+// Held while the mixer decodes streams outside g_lock (Mix, below); taken after g_lock, so a
+// stream is never freed while it is being decoded.
+std::mutex g_decodeLock;
+
 void StreamFree(Stream * st)
 {
     if (!st)
     {
         return;
     }
+    std::lock_guard<std::mutex> decoding(g_decodeLock);
     StreamClose(st);
     HostFree(st->window);
     HostFree(st->data);
@@ -1783,8 +1789,54 @@ void MixBlock(float * out, int frames)
     g_clock += frames;
 }
 
+// Decodes a stream far enough for the next mix, from frame <from> to <to>, keeping <from>.
+void StreamFill(Stream * st, unsigned from, unsigned to)
+{
+    if (!StreamFrame(st, from))
+    {
+        return;
+    }
+    while (to >= st->windowStart + st->windowCount && StreamPull(st))
+    {
+    }
+}
+
 void Mix(float * out, int frames)
 {
+    // The streams (music, ambience) are decoded first, without g_lock: decoding one that starts
+    // part way in takes long, and the game's sound calls wait on g_lock (an 86-140 ms hitch).
+    {
+        struct Fill { Stream * stream; unsigned from, to; };
+        Fill fills[kMaxChannels];
+        int count = 0;
+        std::unique_lock<std::mutex> decoding;
+        {
+            Lock lock;
+            for (int i = 0; i < kMaxChannels; i++)
+            {
+                const Channel & c = g_channels[i];
+                if (c.playing && !c.paused && c.sound && c.sound->stream && c.sound->frames && c.position >= 0)
+                {
+                    double step = c.frequency * (c.pitch > 0 ? c.pitch : 1.0f) / kRate;
+                    unsigned from = static_cast<unsigned>(c.position);
+                    double ahead = (step > 0 ? step : 1.0) * frames * 2 + 64;
+                    unsigned to = from + static_cast<unsigned>(ahead < 1 << 20 ? ahead : 1 << 20);
+                    if (from < c.sound->frames)
+                    {
+                        fills[count++] = {c.sound->stream, from, to < c.sound->frames ? to : c.sound->frames - 1};
+                    }
+                }
+            }
+            if (count)
+            {
+                decoding = std::unique_lock<std::mutex>(g_decodeLock);    // before g_lock goes
+            }
+        }
+        for (int i = 0; i < count; i++)
+        {
+            StreamFill(fills[i].stream, fills[i].from, fills[i].to);
+        }
+    }
     Lock lock;
     for (int done = 0; done < frames; done += kBlock)
     {

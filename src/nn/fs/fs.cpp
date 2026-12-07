@@ -20,6 +20,7 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <filesystem>
 #include <map>
 #include <mutex>
 #include <string>
@@ -234,6 +235,31 @@ extern "C" void d3_fs_mount(const char * name, const char * folder)
 {
     Mount(name, folder);
     d3_pack_add_folder(folder);
+}
+
+// Every file under a host folder, by its path relative to the folder ('/' between names), for
+// a mod that would otherwise ask the system about each file one at a time (the Loose Files
+// mod, src/mods/loose_files.cpp). Returns the number listed.
+extern "C" int d3_fs_list_files(const char * folder, void (*found)(const char * relative, void * context), void * context)
+{
+    std::error_code error;
+    std::filesystem::path root = std::filesystem::u8path(folder);
+    int count = 0;
+    // Linked folders are followed (as asking for each file did), and an unreadable folder is
+    // skipped rather than ending the list.
+    const auto options = std::filesystem::directory_options::follow_directory_symlink |
+                         std::filesystem::directory_options::skip_permission_denied;
+    for (std::filesystem::recursive_directory_iterator it(root, options, error), end; !error && it != end; it.increment(error))
+    {
+        std::error_code typeError;
+        if (it->is_regular_file(typeError))
+        {
+            std::string relative = it->path().lexically_relative(root).generic_u8string();
+            found(relative.c_str(), context);
+            count++;
+        }
+    }
+    return count;
 }
 
 // A mod may change the first 16 bytes of a file the game opens without changing the file:
