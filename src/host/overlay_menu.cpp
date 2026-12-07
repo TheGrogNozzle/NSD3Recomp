@@ -664,19 +664,10 @@ void D3OverlayMenu(bool & open)
     }
     s_lastFrame = ImGui::GetFrameCount();
 
-    // The controller's buttons by the names the game shows for them.
-    const int scheme = d3_controller_scheme();
-    const char * const middle = scheme == D3_SCHEME_PLAYSTATION ? "touch pad + Options" : scheme == D3_SCHEME_SWITCH ? "Minus + Plus" : "Back + Start";
-    const char * const shoulders = scheme == D3_SCHEME_PLAYSTATION ? "L1 / R1" : scheme == D3_SCHEME_SWITCH ? "L / R" : "LB / RB";
-    const char * const confirm = scheme == D3_SCHEME_PLAYSTATION ? "Cross" : "A";
-    const char * const back = scheme == D3_SCHEME_PLAYSTATION ? "Circle" : "B";
-
     const ImGuiIO & io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(io.DisplaySize.x * 0.6f, io.DisplaySize.y * 0.72f), ImGuiCond_FirstUseEver);
-    char title[96];
-    snprintf(title, sizeof title, "Mods  (F10 or %s closes)###overlay", middle);
-    if (!ImGui::Begin(title, nullptr, ImGuiWindowFlags_NoCollapse))
+    if (!ImGui::Begin("Mods  (F10, or the controller's two middle buttons, closes)###overlay", nullptr, ImGuiWindowFlags_NoCollapse))
     {
         ImGui::End();
         return;
@@ -684,54 +675,49 @@ void D3OverlayMenu(bool & open)
     g_help.clear();
     const float footer = ImGui::GetFrameHeightWithSpacing() + ImGui::GetTextLineHeightWithSpacing() * 3.2f;
 
-    // The pages down the left; the chosen page's rows on the right. With the keys or a
-    // controller the page follows the cursor down the list, and Right or A on it moves the
-    // cursor into the page (ImGui's own move across did not always find it). L1/R1 step
-    // through pages, the cursor going with them.
-    static bool s_focusPage, s_focusRows;
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadL1) && g_page > 0)
+    // The pages down the left; the chosen page's rows on the right. The keys and the controller
+    // move only through the rows: Left / Right (or L1 / R1) change the page and put the cursor on
+    // its first row. The list is for the mouse. (ImGui's own move between the two lists lost
+    // the cursor at the list's edge, so the list takes no part in it.)
+    static bool s_focusRows;
+    const bool listOpen = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) || ImGui::IsAnyItemActive();
+    const int pages = static_cast<int>(g_pages.size());
+    if (!listOpen && pages > 0)
     {
-        g_page--;
-        s_focusPage = true;
+        const bool previous = ImGui::IsKeyPressed(ImGuiKey_GamepadL1) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadLeft) ||
+                              ImGui::IsKeyPressed(ImGuiKey_GamepadLStickLeft) || ImGui::IsKeyPressed(ImGuiKey_LeftArrow);
+        const bool next = ImGui::IsKeyPressed(ImGuiKey_GamepadR1) || ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) ||
+                          ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow);
+        if (previous || next)
+        {
+            g_page = (g_page + (next ? 1 : pages - 1)) % pages;
+            s_focusRows = true;
+        }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadR1) && g_page + 1 < static_cast<int>(g_pages.size()))
-    {
-        g_page++;
-        s_focusPage = true;
-    }
-    const bool rightPressed = ImGui::IsKeyPressed(ImGuiKey_GamepadDpadRight) || ImGui::IsKeyPressed(ImGuiKey_RightArrow) ||
-                              ImGui::IsKeyPressed(ImGuiKey_GamepadLStickRight);
-    ImGui::BeginChild("pages", ImVec2(ImGui::GetContentRegionAvail().x * 0.24f, -footer), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
+    ImGui::BeginChild("pages", ImVec2(ImGui::GetContentRegionAvail().x * 0.24f, -footer), ImGuiChildFlags_Borders);
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
     for (size_t i = 0; i < g_pages.size(); i++)
     {
         if (i == g_builtIn && i > 0)
         {
             ImGui::SeparatorText("Menu files");
         }
-        if (s_focusPage && g_page == static_cast<int>(i))
-        {
-            ImGui::SetKeyboardFocusHere();
-            s_focusPage = false;
-        }
         if (ImGui::Selectable((g_pages[i].name + "##" + std::to_string(i)).c_str(), g_page == static_cast<int>(i)))
         {
             g_page = static_cast<int>(i);
-            s_focusRows = io.NavVisible;  // chosen with the keys or a controller
         }
-        if (ImGui::IsItemFocused() && io.NavVisible)
+        if (g_page == static_cast<int>(i) && s_focusRows)
         {
-            g_page = static_cast<int>(i);
-            if (rightPressed)
-            {
-                s_focusRows = true;
-            }
+            ImGui::SetScrollHereY();
         }
     }
+    ImGui::PopItemFlag();
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("rows", ImVec2(0, -footer), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened);
     if (s_focusRows)
     {
+        ImGui::SetScrollY(0);
         ImGui::SetKeyboardFocusHere();  // the page's first setting or button
         s_focusRows = false;
     }
@@ -747,14 +733,8 @@ void D3OverlayMenu(bool & open)
 
     // The help line, then the buttons.
     ImGui::PushTextWrapPos(0);
-    if (g_help.empty())
-    {
-        ImGui::TextDisabled("%s change page. %s chooses, %s goes back and closes.", shoulders, confirm, back);
-    }
-    else
-    {
-        ImGui::TextDisabled("%s", g_help.c_str());
-    }
+    ImGui::TextDisabled("%s", g_help.empty() ? "Left and Right (or L1 and R1) change page. The confirm button chooses, back closes."
+                                                : g_help.c_str());
     ImGui::PopTextWrapPos();
     ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetFrameHeightWithSpacing() - ImGui::GetStyle().WindowPadding.y * 0.5f);
     if (ImGui::Button("Reload menu files"))

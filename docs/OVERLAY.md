@@ -7,7 +7,8 @@ simple text file.
 - **Open or close it:** `F10`, or a controller's two middle buttons pressed together (Back +
   Start, View + Menu, Minus + Plus; with the PS4's data the touch pad + Options).
 - **Use it:** the mouse, the keyboard (arrow keys, Space or Enter, Escape) or the controller
-  (d-pad or left stick, A to choose, B to go back or close, L1 and R1 to change page).
+  (d-pad or left stick; the confirm button chooses, the back button goes back or closes).
+  Up and down move through a page's rows; left and right, or L1 and R1, change page.
 - While it is open the game gets no keys, mouse or controller input. The game keeps running.
 
 Changes take effect as they do on the Options pages: most at once, a few (marked "takes
