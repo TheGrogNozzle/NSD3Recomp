@@ -5,6 +5,7 @@
 //   MountSaveData  -> the save folder       (see SaveRoot below)
 // Mount names the game invents map to whatever folder they were mounted on.
 // A mounted folder holding data.d3pack is read from that archive first (src/host/pack.h).
+#include "compat/d3_host_malloc.h"
 #include "host/pack.h"
 #include "host/startup.h"
 #include "host/zar.h"
@@ -20,6 +21,12 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <new>
+#include <atomic>
+#include <thread>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -370,7 +377,188 @@ struct HostFile {
     bool packed;        // fd is the archive's: not closed here, and only [base, base + size) is read
     long long base, size;
     void * zar;         // a file in a .zar (fd unused); size is its size
+    struct PreloadBytes * memory;     // read ahead (d3_fs_preload): its bytes (held); size is theirs
 };
+
+// ---- reading ahead ----
+// A mod can ask for a file to be read on a thread of its own, so that the game's thread that
+// opens it later finds its bytes in memory instead of waiting on the drive (the Loose Files
+// mod's files, src/mods/loose_files.cpp, which the game would otherwise read as it needs
+// them). The bytes are kept until the mod lets them go (d3_fs_preload_drop).
+//
+// The bytes live on the host's heap (d3_host_malloc), not the game's: the game's heap is
+// sized for the game and runs out if hundreds of megabytes of read-ahead land on it. At most
+// kPreloadMax bytes are held at once; the reading threads wait for the mod to let some go.
+// A file the game needs at once and not yet begun is read by the game's own thread
+// (d3_fs_preload_wait).
+struct PreloadBytes {
+    std::atomic<int> refs;
+    long long size;
+    char * data;
+};
+
+static PreloadBytes * PreloadBytesNew(long long size)
+{
+    void * p = d3_host_malloc(sizeof(PreloadBytes));
+    char * data = static_cast<char *>(d3_host_malloc(size > 0 ? static_cast<size_t>(size) : 1));
+    if (!p || !data)
+    {
+        d3_host_free(p);
+        d3_host_free(data);
+        return nullptr;
+    }
+    PreloadBytes * b = new (p) PreloadBytes;
+    b->refs.store(1);
+    b->size = size;
+    b->data = data;
+    return b;
+}
+
+static PreloadBytes * PreloadBytesHold(PreloadBytes * b)
+{
+    if (b)
+    {
+        b->refs.fetch_add(1);
+    }
+    return b;
+}
+
+static void PreloadBytesLetGo(PreloadBytes * b)
+{
+    if (b && b->refs.fetch_sub(1) == 1)
+    {
+        d3_host_free(b->data);
+        b->~PreloadBytes();
+        d3_host_free(b);
+    }
+}
+
+struct Preload {
+    bool started = false;
+    bool done = false;
+    long long counted = 0;          // bytes it adds to g_preloadHeld
+    PreloadBytes * bytes = nullptr;   // null when the file could not be read
+};
+static const long long kPreloadMax = 256ll << 20;
+static std::mutex g_preloadLock;
+static std::condition_variable g_preloadWake;      // reading threads: more to read, or room
+static std::condition_variable g_preloadDone;      // waiters: a file was read
+static std::map<std::string, Preload> g_preloads;    // by host path
+static std::deque<std::string> g_preloadQueue;
+static long long g_preloadHeld = 0;
+
+static bool PreloadMayRead()
+{
+    if (g_preloadQueue.empty())
+    {
+        return false;
+    }
+    return g_preloadHeld < kPreloadMax;
+}
+
+static void PreloadForget(std::map<std::string, Preload>::iterator it)
+{
+    g_preloadHeld -= it->second.counted;
+    PreloadBytesLetGo(it->second.bytes);
+    g_preloads.erase(it);
+    g_preloadWake.notify_all();
+}
+
+static void PreloadThread()
+{
+    for (;;)
+    {
+        std::string host;
+        {
+            std::unique_lock<std::mutex> lock(g_preloadLock);
+            g_preloadWake.wait(lock, PreloadMayRead);
+            host = g_preloadQueue.front();
+            g_preloadQueue.pop_front();
+            auto it = g_preloads.find(host);
+            if (it == g_preloads.end())
+            {
+                continue;
+            }
+            it->second.started = true;
+        }
+        HostFile file = {-1, false, 0, 0, nullptr, nullptr};
+        bool packed = d3_pack_find(host.c_str(), &file.fd, &file.base, &file.size) != 0;
+        file.packed = packed;
+        if (!packed)
+        {
+            file.fd = open(host.c_str(), O_RDONLY | O_BINARY);
+            struct stat st;
+            file.size = file.fd >= 0 && fstat(file.fd, &st) == 0 ? st.st_size : -1;
+        }
+        PreloadBytes * bytes = nullptr;
+        if (file.fd >= 0 && file.size >= 0)
+        {
+            {
+                std::lock_guard<std::mutex> lock(g_preloadLock);
+                auto it = g_preloads.find(host);
+                if (it != g_preloads.end())
+                {
+                    it->second.counted = file.size;
+                    g_preloadHeld += file.size;
+                }
+            }
+            const auto began = std::chrono::steady_clock::now();
+            bytes = PreloadBytesNew(file.size);
+            long long done = 0;
+            while (bytes && done < file.size)
+            {
+                unsigned long want = static_cast<unsigned long>(file.size - done);
+                long long n = packed ? d3_pack_read(file.fd, file.base, file.size, done, bytes->data + done, want)
+                                     : pread(file.fd, bytes->data + done, want, done);
+                if (n <= 0)
+                {
+                    break;
+                }
+                done += n;
+            }
+            if (bytes && done != file.size)
+            {
+                PreloadBytesLetGo(bytes);
+                bytes = nullptr;
+            }
+            d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                           bytes ? file.size : 0);
+        }
+        if (!packed && file.fd >= 0)
+        {
+            close(file.fd);
+        }
+        std::lock_guard<std::mutex> lock(g_preloadLock);
+        auto it = g_preloads.find(host);
+        if (it != g_preloads.end())
+        {
+            it->second.done = true;
+            it->second.bytes = bytes;
+            if (!bytes)
+            {
+                g_preloadHeld -= it->second.counted;
+                it->second.counted = 0;
+            }
+        }
+        else
+        {
+            PreloadBytesLetGo(bytes);
+        }
+        g_preloadDone.notify_all();
+        g_preloadWake.notify_all();
+    }
+}
+
+// Starts reading a file the game will open (its game path, such as d3loose:/Appearance/1.app).
+extern "C" void d3_fs_preload(const char * path);
+// 1 when its bytes are in memory (or it could not be read), 0 while it is being read, -1 when
+// it was not asked for.
+extern "C" int d3_fs_preloaded(const char * path);
+// For a file about to be opened: waits while a reading thread has it; one not begun yet is
+// taken off the list, so that opening it reads it from the drive at once.
+extern "C" void d3_fs_preload_wait(const char * path);
+// Lets its bytes go.
+extern "C" void d3_fs_preload_drop(const char * path);
 
 namespace nn { namespace fs {
 
@@ -381,6 +569,16 @@ static HostFile * File(FileHandle file)
 
 static long long ReadAt(const HostFile * f, void * buffer, unsigned long size, long long at)
 {
+    if (f->memory)
+    {
+        if (at >= f->size)
+        {
+            return 0;
+        }
+        long long n = f->size - at < static_cast<long long>(size) ? f->size - at : static_cast<long long>(size);
+        memcpy(buffer, f->memory->data + at, static_cast<size_t>(n));
+        return n;
+    }
     if (f->zar)
     {
         return d3_zar_read(f->zar, at, buffer, size);
@@ -397,8 +595,22 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     }
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
-    HostFile file = {-1, false, 0, 0, nullptr};
-    if (!(mode & 2) && d3_zar_path(host.c_str()))
+    HostFile file = {-1, false, 0, 0, nullptr, nullptr};
+    if (!(mode & 2))
+    {
+        std::lock_guard<std::mutex> lock(g_preloadLock);
+        auto it = g_preloads.find(host);
+        if (it != g_preloads.end() && it->second.done && it->second.bytes)
+        {
+            file.memory = PreloadBytesHold(it->second.bytes);
+            file.size = file.memory->size;
+            file.fd = 0;
+        }
+    }
+    if (file.memory)
+    {
+    }
+    else if (!(mode & 2) && d3_zar_path(host.c_str()))
     {
         // An archive the setup listed inside the player's .zar (ps4game-files.txt).
         file.zar = d3_zar_open(host.c_str(), &file.size);
@@ -418,7 +630,7 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     if (trace)
     {
         fprintf(stderr, "fs: open %s%s\n", path,
-                file.fd < 0 ? "  (not found)" : file.zar ? "  (.zar)" : file.packed ? "  (archive)" : "");
+                file.fd < 0 ? "  (not found)" : file.memory ? "  (read ahead)" : file.zar ? "  (.zar)" : file.packed ? "  (archive)" : "");
     }
     if (file.fd < 0)
     {
@@ -446,7 +658,11 @@ void CloseFile(FileHandle file)
         std::lock_guard<std::mutex> lock(g_headerMutex);
         g_headers.erase(f);
     }
-    if (f->zar)
+    if (f->memory)
+    {
+        PreloadBytesLetGo(f->memory);
+    }
+    else if (f->zar)
     {
         d3_zar_close(f->zar);
     }
@@ -460,7 +676,7 @@ void CloseFile(FileHandle file)
 Result GetFileSize(long * out, FileHandle file)
 {
     const HostFile * f = File(file);
-    if (f->packed || f->zar)
+    if (f->packed || f->zar || f->memory)
     {
         *out = static_cast<long>(f->size);
         return ResultSuccess();
@@ -505,8 +721,11 @@ Result ReadFile(unsigned long * out, FileHandle file, long offset, void * buffer
             }
         }
     }
-    d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
-                   static_cast<long long>(done));
+    if (!f->memory)     // (bytes read ahead were counted when the reading thread read them)
+    {
+        d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                       static_cast<long long>(done));
+    }
     *out = done;
     return ResultSuccess();
 }
@@ -733,3 +952,79 @@ Result ReadDirectory(long * outCount, DirectoryEntry * entries, DirectoryHandle 
 }
 
 }}  // namespace nn::fs
+
+extern "C" void d3_fs_preload(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return;
+    }
+    static std::once_flag started;
+    std::call_once(started, [] {
+        for (int i = 0; i < 2; i++)
+        {
+            std::thread(PreloadThread).detach();
+        }
+    });
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    if (g_preloads.emplace(host, Preload()).second)
+    {
+        g_preloadQueue.push_back(host);
+        g_preloadWake.notify_one();
+    }
+}
+
+extern "C" int d3_fs_preloaded(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return -1;
+    }
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    auto it = g_preloads.find(host);
+    return it == g_preloads.end() ? -1 : it->second.done ? 1 : 0;
+}
+
+extern "C" void d3_fs_preload_drop(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    auto it = g_preloads.find(host);
+    if (it != g_preloads.end() && it->second.done)
+    {
+        PreloadForget(it);
+    }
+}
+
+extern "C" void d3_fs_preload_wait(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return;
+    }
+    std::unique_lock<std::mutex> lock(g_preloadLock);
+    auto it = g_preloads.find(host);
+    if (it == g_preloads.end() || it->second.done)
+    {
+        return;
+    }
+    if (!it->second.started)
+    {
+        // Not begun: the caller reads it itself (as with no read-ahead), rather than wait for a
+        // reading thread that may be busy, or slow on a busy machine. (Its place in the queue
+        // stays; a reading thread skips it.)
+        PreloadForget(it);
+        return;
+    }
+    g_preloadDone.wait(lock, [&] {
+        auto found = g_preloads.find(host);
+        return found == g_preloads.end() || found->second.done;
+    });
+}

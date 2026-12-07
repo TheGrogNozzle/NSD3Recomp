@@ -1546,7 +1546,13 @@ if(D3_MOD_LOOSE_FILES)
         --replace "    sQueueAndStartAsyncRead(ptSNOElement, ePriority)$<SEMICOLON>"
                   "    { BOOL D3ModSnoLoadLoose(int32, uint32)$<SEMICOLON> if (D3ModSnoLoadLoose(snoname.snoGroup, snoname.snoHandle)) return$<SEMICOLON> } sQueueAndStartAsyncRead(ptSNOElement, ePriority)$<SEMICOLON>"
         --replace "    return PREFETCH_UNLOADED$<SEMICOLON>"
-                  "    { BOOL D3ModSnoIsLoose(int32, uint32)$<SEMICOLON> if (D3ModSnoIsLoose(ptSNOElement->tEntry.snoGroup, ptSNOElement->tEntry.uGuid)) return PREFETCH_LOADED$<SEMICOLON> } return PREFETCH_UNLOADED$<SEMICOLON>")
+                  "    { BOOL D3ModSnoIsLoose(int32, uint32)$<SEMICOLON> if (D3ModSnoIsLoose(ptSNOElement->tEntry.snoGroup, ptSNOElement->tEntry.uGuid)) return PREFETCH_LOADED$<SEMICOLON> BOOL D3ModSnoIsLooseReading(int32, uint32)$<SEMICOLON> if (D3ModSnoIsLooseReading(ptSNOElement->tEntry.snoGroup, ptSNOElement->tEntry.uGuid)) return PREFETCH_LOADING$<SEMICOLON> } return PREFETCH_UNLOADED$<SEMICOLON>"
+        # A file of the folder is read on a thread of its own and loaded from here, a little
+        # each frame, as the game's own files are (src/mods/loose_files.cpp, D3ModLooseUpdate).
+        # While the game is waiting on its loads (a loading screen: BeginActiveWait, whose waits
+        # call Update(FALSE) then sleep), more is loaded a call and nothing waits on the threads.
+        --replace "    if (!HasPending())"
+                  "    { void D3ModLooseUpdate(BOOL)$<SEMICOLON> D3ModLooseUpdate(fUpdateToCompletion ? 1 : ptPrefetchGlobals->nIsActiveWaitingCounter > 0 ? 2 : 0)$<SEMICOLON> } if (!HasPending())")
     # Cutscenes are opened by path, not by SNO; a copy in the folder (the PS4 pack's 1080p
     # films, tools/ps4) is opened instead of the archives'.
     d3_patch_source("X/Client/Cutscene.cpp"
