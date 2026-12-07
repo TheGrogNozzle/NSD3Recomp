@@ -39,6 +39,8 @@
 
 #include <mutex>
 #include <string>
+#include <strings.h>
+#include <vector>
 
 // The season the season mod made active (0 for none).
 #define D3_MOD_THEME_SEASON d3_mod_start_int("season", 0)
@@ -175,18 +177,36 @@ std::string sEventKeys()
     return s;
 }
 
-// A request's buff names, or false when it is not one this understands.
-bool sResolve(const std::string & sRequest, std::string & sKeys)
+// A request's parts: its comma-separated entries, trimmed, without empty ones.
+std::vector<std::string> sEntries(const std::string & sRequest)
 {
-    std::string s = sTrim(sRequest);
-    if (s.empty() || s == "off" || s == "Off" || s == "Pick")
+    std::vector<std::string> arEntries;
+    size_t nAt = 0;
+    while (nAt < sRequest.size())
     {
-        sKeys.clear();
+        size_t nEnd = sRequest.find(',', nAt);
+        std::string sEntry = sTrim(sRequest.substr(nAt, nEnd == std::string::npos ? std::string::npos : nEnd - nAt));
+        nAt = nEnd == std::string::npos ? sRequest.size() : nEnd + 1;
+        if (!sEntry.empty())
+        {
+            arEntries.push_back(sEntry);
+        }
+    }
+    return arEntries;
+}
+
+// One entry's buff names: a season number (that season's theme), "Season" (the build's
+// season's), "off"/"Pick" (none) or a buff name. False when it is none of those.
+bool sResolveEntry(const std::string & sEntry, std::string & sKeys)
+{
+    sKeys.clear();
+    if (sEntry == "off" || sEntry == "Off" || sEntry == "Pick")
+    {
         return true;
     }
-    if (isdigit((unsigned char)s[0]))
+    if (isdigit((unsigned char)sEntry[0]))
     {
-        const SeasonTheme * ptTheme = sFindSeason(atoi(s.c_str()));
+        const SeasonTheme * ptTheme = sFindSeason(atoi(sEntry.c_str()));
         if (!ptTheme)
         {
             return false;
@@ -194,33 +214,53 @@ bool sResolve(const std::string & sRequest, std::string & sKeys)
         sKeys = ptTheme->szKeys;
         return true;
     }
-    // Buff names; "Season" stands for the build's season's theme.
-    sKeys.clear();
-    size_t nAt = 0;
-    while (nAt < s.size())
+    if (sEntry == "Season")
     {
-        size_t nEnd = s.find(',', nAt);
-        std::string sName = sTrim(s.substr(nAt, nEnd == std::string::npos ? std::string::npos : nEnd - nAt));
-        nAt = nEnd == std::string::npos ? s.size() : nEnd + 1;
-        if (sName == "Season")
+        const SeasonTheme * ptTheme = sFindSeason(D3_MOD_THEME_SEASON);
+        sKeys = ptTheme ? ptTheme->szKeys : "";
+        return true;
+    }
+    for (char c : sEntry)
+    {
+        if (!isalpha((unsigned char)c))
         {
-            const SeasonTheme * ptTheme = sFindSeason(D3_MOD_THEME_SEASON);
-            sName = ptTheme ? ptTheme->szKeys : "";
+            return false;
         }
-        else if (sName == "Pick")
+    }
+    sKeys = sEntry;
+    return true;
+}
+
+bool sHasKey(const std::string & sKeys, const std::string & sKey)
+{
+    for (const std::string & s : sEntries(sKeys))
+    {
+        if (strcasecmp(s.c_str(), sKey.c_str()) == 0)
         {
-            sName.clear();
+            return true;
         }
-        for (char c : sName)
+    }
+    return false;
+}
+
+// A request's buff names, each once, or false when it is not one this understands. Entries
+// can be mixed (issue 99: several themes at once), e.g. "Season,SoulShards" or "22,25".
+bool sResolve(const std::string & sRequest, std::string & sKeys)
+{
+    sKeys.clear();
+    for (const std::string & sEntry : sEntries(sRequest))
+    {
+        std::string sEntryKeys;
+        if (!sResolveEntry(sEntry, sEntryKeys))
         {
-            if (!isalpha((unsigned char)c) && c != ',')
+            return false;
+        }
+        for (const std::string & sKey : sEntries(sEntryKeys))
+        {
+            if (!sHasKey(sKeys, sKey))
             {
-                return false;
+                sKeys += (sKeys.empty() ? "" : ",") + sKey;
             }
-        }
-        if (!sName.empty())
-        {
-            sKeys += (sKeys.empty() ? "" : ",") + sName;
         }
     }
     return true;
@@ -230,7 +270,7 @@ bool sResolve(const std::string & sRequest, std::string & sKeys)
 std::string sDescribe(const std::string & sRequest, const std::string & sKeys)
 {
     std::string s = sTrim(sRequest);
-    if (!s.empty() && isdigit((unsigned char)s[0]))
+    if (!s.empty() && isdigit((unsigned char)s[0]) && s.find(',') == std::string::npos)
     {
         const SeasonTheme * ptTheme = sFindSeason(atoi(s.c_str()));
         return "Season " + s + ": " + (ptTheme ? ptTheme->szName : "?");
@@ -272,7 +312,7 @@ void sWriteStatus(const std::string & sMessage)
     }
     std::string sText = "{\n  \"updated\": " + std::to_string((long long)time(NULL)) +
                         ",\n  \"request\": " + sJson(sRequest) +
-                        ",\n  \"season\": " + std::to_string(!sRequest.empty() && isdigit((unsigned char)sRequest[0]) ? atoi(sRequest.c_str()) : 0) +
+                        ",\n  \"season\": " + std::to_string(!sRequest.empty() && isdigit((unsigned char)sRequest[0]) && sRequest.find(',') == std::string::npos ? atoi(sRequest.c_str()) : 0) +
                         ",\n  \"buffs\": " + sJson(sgsCurrentKeys) +
                         ",\n  \"message\": " + sJson(sMessage) + "\n}\n";
     sWriteFile(sFolder() + "/status.json", sText);
@@ -378,6 +418,65 @@ void D3ModThemeRequest(const char * szRequest)
 {
     std::string s = sTrim(szRequest ? szRequest : "");
     d3_mod_set("theme", s == "default" ? "" : s.empty() ? "off" : s.c_str());
+}
+
+// Whether the theme setting has a buff on (src/mods/mod_rows.h: the theme's toggle rows, on
+// the Options menu's World and events page and the Mods menu's Season themes page).
+bool D3ModThemeHas(const char * szKey)
+{
+    std::string sKeys;
+    return sResolve(d3_mod_str("theme"), sKeys) && sHasKey(sKeys, szKey ? szKey : "");
+}
+
+// Turns one buff on or off and leaves the rest (issue 99: several themes at once). Turning one
+// on adds its name, so "Season" keeps following the season; turning off a buff that came with
+// a season number or "Season" writes out that entry's other buffs in its place.
+void D3ModThemeSetItem(const char * szKey, bool bOn)
+{
+    const std::string sKey = szKey ? szKey : "";
+    std::string sKeys;
+    std::vector<std::string> arEntries;
+    if (sResolve(d3_mod_str("theme"), sKeys))
+    {
+        arEntries = sEntries(d3_mod_str("theme"));
+    }
+    if (bOn == sHasKey(sKeys, sKey))
+    {
+        return;
+    }
+    std::string sList;
+    auto fAdd = [&sList](const std::string & s) {
+        if (!sHasKey(sList, s))
+        {
+            sList += (sList.empty() ? "" : ",") + s;
+        }
+    };
+    for (const std::string & sEntry : arEntries)
+    {
+        std::string sEntryKeys;
+        sResolveEntry(sEntry, sEntryKeys);
+        if (sEntryKeys.empty())
+        {
+            continue;  // "off" or "Pick" (or a season with no theme)
+        }
+        if (bOn || !sHasKey(sEntryKeys, sKey))
+        {
+            fAdd(sEntry);
+            continue;
+        }
+        for (const std::string & s : sEntries(sEntryKeys))
+        {
+            if (strcasecmp(s.c_str(), sKey.c_str()) != 0)
+            {
+                fAdd(s);
+            }
+        }
+    }
+    if (bOn)
+    {
+        fAdd(sKey);
+    }
+    d3_mod_set("theme", sList.empty() ? "off" : sList.c_str());
 }
 
 // Once per server player update (src/mods/hooks.cpp).

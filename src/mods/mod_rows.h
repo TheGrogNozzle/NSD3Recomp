@@ -115,13 +115,33 @@ static inline int sSetIndex(const D3ModRow & tRow, const char * szCurrent)
     return 0;
 }
 
+// The theme setting (src/mods/theme.cpp) may hold season numbers and "Season" as well as buff
+// names, so its rows ask the theme what is on, and change it through the theme.
+bool D3ModThemeHas(const char * szKey);
+void D3ModThemeSetItem(const char * szKey, bool bOn);
+
 static inline bool sRowOn(const D3ModRow & tRow, bool bStart)
 {
+    if (strcmp(tRow.szKind, "item") == 0 && strcmp(tRow.szName, "theme") == 0)
+    {
+        return D3ModThemeHas(tRow.szArg);  // switched while the game runs: no start value
+    }
     if (strcmp(tRow.szKind, "item") == 0)
     {
         return (bStart ? d3_mod_start_has(tRow.szName, tRow.szArg) : d3_mod_has(tRow.szName, tRow.szArg)) != 0;
     }
     return (bStart ? d3_mod_start_on(tRow.szName) : d3_mod_on(tRow.szName)) != 0;
+}
+
+// Turns an item row's item on or off.
+static inline void sRowSetItem(const D3ModRow & tRow, bool bOn)
+{
+    if (strcmp(tRow.szName, "theme") == 0)
+    {
+        D3ModThemeSetItem(tRow.szArg, bOn);
+        return;
+    }
+    d3_mod_set_item(tRow.szName, tRow.szArg, bOn);
 }
 
 // Video: rows added to the end of the game's own Options > Video page (issue #53), after its
@@ -296,6 +316,41 @@ static const char * const kD3ModGameplayRows[][3] = {
      "F5 front camera, F6 target names, F7 stick, F9 free camera."},
 };
 
+// The season themes' buffs (src/mods/theme.cpp), one row each: several can be on at once.
+#define KD3_MOD_THEME_ROWS                                                                                   \
+    {"Theme: double goblins (14)", "item theme DoubleGoblins",                                             \
+     "Season of Greed: twice as many treasure goblins."},                                                  \
+    {"Theme: double bounty caches (15)", "item theme DoubleBountyBags",                                    \
+     "Boon of the Horadrim: two Horadric Caches for each act's bounties."},                                \
+    {"Theme: Royal Grandeur (16)", "item theme RoyalGrandeur",                                             \
+     "Season of Grandeur: set bonuses need one item fewer."},                                    \
+    {"Theme: Legacy of Nightmares (17)", "item theme LegacyOfNightmares",                                  \
+     "Season of Nightmares: the Legacy of Nightmares bonus for every hero."},                                                       \
+    {"Theme: Triune's Will (18)", "item theme TriunesWill",                                                \
+     "Season of the Triune: Triune circles for damage, cooldowns and resource."},                             \
+    {"Theme: Pandemonium (19)", "item theme Pandemonium",                                                  \
+     "Season of Eternal Conflict's Pandemonium."},                                          \
+    {"Theme: Kanai's powers (20)", "item theme KanaiPowers",                                               \
+     "Season of the Forbidden Archives' Kanai's Cube powers."},                          \
+    {"Theme: Trials of the Tempests (21)", "item theme TrialsOfTempests",                                  \
+     "Each element in turn does more damage."},                                              \
+    {"Theme: shadow clones (22)", "item theme ShadowClones",                                               \
+     "Shades of the Nephalem: a shadow clone fights beside you now and then."},                            \
+    {"Theme: 4th Kanai's Cube slot (22)", "item theme FourthKanaisCubeSlot",                               \
+     "A fourth Kanai's Cube slot, as season 33 gave."},                                                    \
+    {"Theme: ethereal items (24)", "item theme EtherealItems",                                             \
+     "Ethereal Memory: ethereal weapons drop."},                                                  \
+    {"Theme: soul shards (25)", "item theme SoulShards",                                                   \
+     "The Lords of Hell: soul shards drop and go in your helm."},                                          \
+    {"Theme: swarm rifts (26)", "item theme SwarmRifts",                                                   \
+     "Echoing Nightmare's swarm rifts."},                                                     \
+    {"Theme: sanctified items (27)", "item theme SanctifiedItems",                                         \
+     "Light's Calling: sanctified legendaries."},                                                       \
+    {"Theme: Altar of Rites (28)", "item theme DarkAlchemy",                                               \
+     "Rites of Sanctuary's altar powers. On with any theme, as in 2.7.7."},                                \
+    {"Theme: nesting portals (29)", "item theme NestingPortals",                                           \
+     "Visions of Enmity portals in rifts. On with any theme, as in 2.7.7."},
+
 // World and events.
 static const char * const kD3ModWorldRows[][3] = {
     {"Season", "set* season 0=off|14|15|16|17|18|19|20|21|22|23|24|25|26|27|28|29|30|31|32|33|34|35|36|37",
@@ -318,6 +373,9 @@ static const char * const kD3ModWorldRows[][3] = {
      "The game's not-a-cow-level easter egg."},
     {"Mystic in story order", "item qol MysticStoryOrder",
      "In the story the Mystic waits for Act V, where you rescue her. Adventure mode is unchanged."},
+    // Season themes (issue 99): any number at once, for every hero, switched while the game runs.
+    // The Mods menu's Season themes page (designer_menu.inc) shows them too.
+    KD3_MOD_THEME_ROWS
 };
 
 // Whether a row's setting does anything with this renderer, which says what it draws

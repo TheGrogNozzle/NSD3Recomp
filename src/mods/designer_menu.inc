@@ -132,7 +132,7 @@ static void sRunRow(const D3ModRow & tRow)
         sgszConfirm = NULL;
         if (strcmp(tRow.szKind, "item") == 0)
         {
-            d3_mod_set_item(tRow.szName, tRow.szArg, !bOn);
+            sRowSetItem(tRow, !bOn);
         }
         else
         {
@@ -335,27 +335,27 @@ void ConsoleListDataSource::UpdateItemUI(const UIConsoleListBox & tListBox, cons
 // The rows are in src/mods/mod_rows.h (kD3ModVideoRows, kD3ModLooksRows, then the classes' rows such as
 // kD3ModCrusaderRows), shared with the Options menu's pages.
 
-// Season themes (src/mods/theme.cpp): the first season of each, and off.
+// Season themes (src/mods/theme.cpp): off, the build's and the season's, then a toggle for
+// each theme's buffs (mod_rows.h, shared with Options > Mods: World and events), any number
+// on at once (issue 99).
 static LPCSTR const sgarThemes[][2] = {
     {"Theme: off", "theme off"},
     {"Theme: the build's", "theme default"},
     {"Theme: the season's", "theme Season"},
-    {"14: double goblins", "theme 14"},
-    {"15: double bounty caches", "theme 15"},
-    {"16: Royal Grandeur", "theme 16"},
-    {"17: Legacy of Nightmares", "theme 17"},
-    {"18: Triune's Will", "theme 18"},
-    {"19: Pandemonium", "theme 19"},
-    {"20: Kanai's powers", "theme 20"},
-    {"21: Trials of the Tempests", "theme 21"},
-    {"22: shadow clones, 4th cube slot", "theme 22"},
-    {"24: ethereal items", "theme 24"},
-    {"25: soul shards", "theme 25"},
-    {"26: swarm rifts", "theme 26"},
-    {"27: sanctified items", "theme 27"},
-    {"28: Altar of Rites", "theme 28"},
-    {"29: nesting portals", "theme 29"},
 };
+static const char * const sgarThemeRows[][3] = {KD3_MOD_THEME_ROWS};
+
+static void sAddThemes(blz::vector<ConsoleCommandOption, blz::allocator<ConsoleCommandOption> > & arList)
+{
+    for (size_t i = 0; i < sizeof(sgarThemes) / sizeof(sgarThemes[0]); i++)
+    {
+        sAdd(arList, sgarThemes[i][0], sgarThemes[i][1]);
+    }
+    for (size_t i = 0; i < sizeof(sgarThemeRows) / sizeof(sgarThemeRows[0]); i++)
+    {
+        sAdd(arList, sgarThemeRows[i][0], sgarThemeRows[i][1]);
+    }
+}
 
 // ---- Season themes (the Game page) ----
 
@@ -363,10 +363,7 @@ GameListDataSource::GameListDataSource() {}
 D3_DESIGNER_ROWS(GameListDataSource, m_consoleCommandOptionItems, "Game.GameList.GameItem", ".GameName")
 void GameListDataSource::Initialize()
 {
-    for (size_t i = 0; i < sizeof(sgarThemes) / sizeof(sgarThemes[0]); i++)
-    {
-        sAdd(m_consoleCommandOptionItems, sgarThemes[i][0], sgarThemes[i][1]);
-    }
+    sAddThemes(m_consoleCommandOptionItems);
 }
 
 // ---- The Quick Options page: no longer on the menu, its settings being in Options ----
@@ -386,10 +383,7 @@ QuickActionsListDataSource::QuickActionsListDataSource() {}
 D3_DESIGNER_ROWS(QuickActionsListDataSource, m_consoleCommandOptionItems, "QuickOptions.QuickOptionsActionsList.QuickOptionsActionsListItem", ".QuickOptionsActionsName")
 void QuickActionsListDataSource::Initialize()
 {
-    for (size_t i = 0; i < sizeof(sgarThemes) / sizeof(sgarThemes[0]); i++)
-    {
-        sAdd(m_consoleCommandOptionItems, sgarThemes[i][0], sgarThemes[i][1]);
-    }
+    sAddThemes(m_consoleCommandOptionItems);
 }
 
 MusicListDataSource::MusicListDataSource() {}

@@ -1688,7 +1688,8 @@ list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/events.cpp" "${PRO
 # is the list of buff names it would have sent (CommunityBuff<Name> "1"), comma-separated, e.g.
 # "SoulShards" or "ShadowClones,FourthKanaisCubeSlot". "Season" stands for the theme of the
 # season D3_MOD_SEASON makes active (a table in theme.cpp); "Pick" starts with none. The
-# buffs apply to every hero. The Mods menu switches it while the game runs, to any season's.
+# buffs apply to every hero. Entries can be mixed, so several themes stack ("Season,SoulShards"),
+# and the Options and Mods menus switch each theme on or off while the game runs (issue 99).
 set(D3_MOD_THEME "" CACHE STRING "Mod: season theme (community buff names, comma-separated, Season, or Pick); empty for off")
 if(D3_MOD_THEME AND NOT D3_MOD_THEME MATCHES "^[A-Za-z0-9]+(,[A-Za-z0-9]+)*$")
     message(FATAL_ERROR "D3_MOD_THEME must be buff names separated by commas, got '${D3_MOD_THEME}'")

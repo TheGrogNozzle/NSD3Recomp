@@ -941,7 +941,7 @@ void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
     sgszConfirm = NULL;
     if (strcmp(tRow.szKind, "item") == 0)
     {
-        d3_mod_set_item(tRow.szName, tRow.szArg, bOn);
+        sRowSetItem(tRow, bOn);
     }
     else
     {

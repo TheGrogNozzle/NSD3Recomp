@@ -116,8 +116,8 @@ resize in a layout editor.
 - A free camera and photo mode: high-resolution photos and top-down maps of whole areas.
 
 **Seasons and events, offline**
-- Any season's Season Journey and seasonal heroes, with that season's theme (switchable while
-  you play).
+- Any season's Season Journey and seasonal heroes, with that season's theme. Season themes
+  can be switched while you play, and several can be on at once.
 - Seasons that rotate by themselves every 15, 30, 60 or 90 days, on one calendar for
   everyone, so friends' seasonal heroes stay in step online.
 - Challenge Rifts, from challenge files you saved yourself.
