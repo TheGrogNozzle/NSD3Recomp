@@ -508,7 +508,7 @@ void ImageToGeneral(VkCommandBuffer cb, const Image & im)
 // call into the driver, slow and serialised, and so was freeing it: a new area made and freed
 // thousands of them, which held the render thread for hundreds of milliseconds (game start,
 // waypoints). Blocks hold only optimally tiled images, so no granularity rule applies between
-// them. A block is kept once made. Render targets keep allocations of their own.
+// them. Empty blocks beyond two are given back. Render targets keep allocations of their own.
 const VkDeviceSize kImageBlockSize = VkDeviceSize(128) << 20;
 const VkDeviceSize kImageBlockLargest = VkDeviceSize(16) << 20;   // bigger images get their own memory
 
@@ -535,7 +535,7 @@ int ImageMemoryTake(uint32_t type, VkDeviceSize size, VkDeviceSize alignment, Vk
         for (size_t b = 0; b < g_imageBlocks.size(); b++)
         {
             ImageBlock & block = g_imageBlocks[b];
-            if (block.type != type)
+            if (block.type != type || !block.memory)
             {
                 continue;
             }
@@ -574,7 +574,19 @@ int ImageMemoryTake(uint32_t type, VkDeviceSize size, VkDeviceSize alignment, Vk
                 return -1;
             }
             block.free[0] = kImageBlockSize;
-            g_imageBlocks.push_back(block);
+            size_t slot = 0;
+            while (slot < g_imageBlocks.size() && g_imageBlocks[slot].memory)
+            {
+                slot++;
+            }
+            if (slot == g_imageBlocks.size())
+            {
+                g_imageBlocks.push_back(block);
+            }
+            else
+            {
+                g_imageBlocks[slot] = block;
+            }
         }
     }
     return -1;
@@ -590,16 +602,36 @@ void ImageMemoryFree(int b, VkDeviceSize offset, VkDeviceSize size)
         size += next->second;
         next = free.erase(next);
     }
+    bool joined = false;
     if (next != free.begin())
     {
         auto prev = std::prev(next);
         if (prev->first + prev->second == offset)
         {
             prev->second += size;
-            return;
+            joined = true;
         }
     }
-    free[offset] = size;
+    if (!joined)
+    {
+        free[offset] = size;
+    }
+    // A block left empty is given back, keeping two empty ones of its type for the next area.
+    if (free.size() == 1 && free.begin()->second == kImageBlockSize)
+    {
+        int empty = 0;
+        for (const ImageBlock & other : g_imageBlocks)
+        {
+            empty += other.memory && other.type == g_imageBlocks[b].type && other.free.size() == 1 &&
+                     other.free.begin()->second == kImageBlockSize;
+        }
+        if (empty > 2)
+        {
+            vkFreeMemory(g_device, g_imageBlocks[b].memory, nullptr);
+            g_imageBlocks[b].memory = VK_NULL_HANDLE;
+            g_imageBlocks[b].free.clear();
+        }
+    }
 }
 
 Image * MakeImage(VkFormat format, int w, int h, int d, int levels, int layers, VkImageViewType viewType, bool isDepth,
