@@ -117,8 +117,8 @@ from a copy you own:
 
    Or pack the game and its update into a `.nup` with a tool from the
    [nup](https://github.com/a55uka/nup) project, and use that file instead.
-5. **Language packs for spoken languages (optional).** Every text language the game lists
-   should work with no pack (Japanese is tested): pick it under Text Language in the
+5. **Language packs for spoken languages (optional).** Every text language the game lists,
+   Japanese, Chinese and Korean included, works with no pack: pick it under Text Language in the
    game's Options. On the Switch, spoken Japanese, Chinese, Korean and some other languages come
    as free language packs (add-on content), not with the game. To hear one, dump its pack too and
    extract the pack's RomFS (it should hold `jpJP_Common.cpk` and the rest; `jpJP` is the game's

@@ -14,7 +14,7 @@ Released on 2026-12-07. New since v0.4.23:
   ([#126](https://github.com/loremipsum1077/NSD3Recomp/pull/126), for
   [#122](https://github.com/loremipsum1077/NSD3Recomp/issues/122)). With Switch data, picking a text
   language other than the copy's own went back to English, although the game has their text: every
-  Text Language in Options is now taken (tested with Japanese). Spoken Japanese,
+  Text Language in Options now works, Japanese, Chinese and Korean included (all 13 checked). Spoken Japanese,
   Chinese, Korean and some other languages are free language packs on the Switch, which the setup
   didn't read. Put your dump of a pack's RomFS in a `language-packs` folder in your Switch copy (or
   keep it in your `.nup`) and run the setup again: its archives are linked in beside the game's,
