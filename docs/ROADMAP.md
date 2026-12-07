@@ -10,15 +10,17 @@ as it is.
 
 Released on 2026-12-07. New since v0.4.23:
 
-- **Switch language packs** ([#126](https://github.com/loremipsum1077/NSD3Recomp/pull/126), for
-  [#122](https://github.com/loremipsum1077/NSD3Recomp/issues/122)). On the Switch, Japanese, Chinese,
-  Korean and some other languages are free language packs, not part of the game, and the setup
-  didn't read them, so picking one as the text or spoken language went back to English. Put your
-  dump of a pack's RomFS in a `language-packs` folder in your Switch copy (or keep it in your
-  `.nup`) and run the setup again: its archives are linked in beside the game's, with no rebuild.
-  Picking a language you have no pack for now says so instead of quietly going back.
-  [INSTALL.md](INSTALL.md#getting-a-switch-copy) says where the packs go. We don't own a pack, so
-  this is untested with a real one: please tell us on #122 whether it works.
+- **Japanese, Chinese and Korean text, and spoken languages from Switch language packs**
+  ([#126](https://github.com/loremipsum1077/NSD3Recomp/pull/126), for
+  [#122](https://github.com/loremipsum1077/NSD3Recomp/issues/122)). With Switch data, picking a text
+  language other than the copy's own went back to English, although the game has their text: every
+  Text Language in Options is now taken (tested with Japanese). Spoken Japanese,
+  Chinese, Korean and some other languages are free language packs on the Switch, which the setup
+  didn't read. Put your dump of a pack's RomFS in a `language-packs` folder in your Switch copy (or
+  keep it in your `.nup`) and run the setup again: its archives are linked in beside the game's,
+  with no rebuild. Picking a spoken language you have no pack for now says so instead of quietly
+  going back. [INSTALL.md](INSTALL.md#getting-a-switch-copy) says where the packs go. We don't own
+  a pack, so spoken languages from a pack are untested: please tell us on #122 whether they work.
 
 ## v0.4.23
 

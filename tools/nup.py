@@ -12,7 +12,7 @@ The game is the base package with each update laid over it in version order, pat
 the console applies an update (SPEC.md: "consumer overlays the `update` package tree onto
 `base`"). Of the add-on content (DLC), only the language packs are read (issue 122): Japanese,
 Chinese, Korean and the other languages the console adds as a pack each. Their archives
-(jaJP_Common.cpk and the rest, at the top of the pack's RomFS) are unpacked into
+(jpJP_Common.cpk and the rest, at the top of the pack's RomFS) are unpacked into
 language-packs/<pack's title ID>/, where the setup finds them (tools/ps4/ps4game.py).
 
     python3 tools/nup.py info game.nup

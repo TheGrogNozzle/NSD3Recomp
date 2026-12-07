@@ -87,7 +87,7 @@ class PS4FoldersTest(unittest.TestCase):
             (game / "romfs" / "CPKs" / name).write_bytes(b"game")
         ja = game / "language-packs" / "Japanese"
         ja.mkdir(parents=True)
-        for name in ("jaJP_Common.cpk", "jaJP_Act1.cpk", "Common.cpk", "notes.txt"):
+        for name in ("jpJP_Common.cpk", "jpJP_Act1.cpk", "Common.cpk", "notes.txt"):
             (ja / name).write_bytes(b"pack")
         (game / "romfs" / "zhTW_Common.cpk").write_bytes(b"pack")
         return game
@@ -104,13 +104,13 @@ class PS4FoldersTest(unittest.TestCase):
         out = self.root / "work"
         # Hard links where this user may not make symbolic ones (Windows without Developer Mode).
         names = link_folder(cpk_sources([str(game / "romfs")]), str(out / "CPKs"), hard=not can_link(str(out)))
-        self.assertEqual(sorted(names), ["Common.cpk", "enUS_Common.cpk", "jaJP_Act1.cpk", "jaJP_Common.cpk",
+        self.assertEqual(sorted(names), ["Common.cpk", "enUS_Common.cpk", "jpJP_Act1.cpk", "jpJP_Common.cpk",
                                          "zhTW_Common.cpk"])
         # The game's own Common.cpk wins over a stray copy in a pack.
         self.assertEqual((out / "CPKs" / "Common.cpk").read_bytes(), b"game")
         list_in_place([str(game / "romfs")], str(out / "listed"), str(out / "listed" / "romfs"))
         listed = (out / "listed" / "ps4game-files.txt").read_text()
-        self.assertIn("romfs/CPKs/jaJP_Common.cpk\t", listed)
+        self.assertIn("romfs/CPKs/jpJP_Common.cpk\t", listed)
 
     def test_read_sfo(self):
         game = self.folder("CUSA00242", "gd")

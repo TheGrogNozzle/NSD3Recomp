@@ -39,7 +39,7 @@ from ps4pack import game_folders  # noqa: E402
 import zar  # noqa: E402
 
 
-# A language's own archives (jaJP_Common.cpk, zhTW_Act1.cpk ...), and the one the game looks for
+# A language's own archives (jpJP_Common.cpk, ztCN_Act1.cpk ...), and the one the game looks for
 # to know the language is there (Game.cpp LocaleIsInstalled).
 LANGUAGE_CPK = re.compile(r'^[a-z]{2}[A-Z]{2}_.+\.cpk$', re.IGNORECASE)
 LANGUAGE_COMMON = re.compile(r'^[a-z]{2}[A-Z]{2}_Common\.cpk$', re.IGNORECASE)
@@ -49,7 +49,7 @@ LANGUAGE_PACKS = 'language-packs'   # in the Switch copy's folder: the language 
 def language_pack_folders(folder):
     """The folders holding a Switch language pack's archives for the copy whose romfs is `folder`
     (issue 122). On the Switch, Japanese, Chinese, Korean and the rest are add-on content that
-    the console mounts beside the game; the pack's RomFS holds jaJP_Common.cpk and the rest at
+    the console mounts beside the game; the pack's RomFS holds jpJP_Common.cpk and the rest at
     its top. They are found anywhere in the copy's folder (a language-packs folder, or a pack
     extracted over the game's romfs) apart from the game's own CPKs. A PS4 copy has none."""
     if os.path.basename(os.path.normpath(folder)).lower() != 'romfs' or zar.split(folder):

@@ -117,23 +117,26 @@ from a copy you own:
 
    Or pack the game and its update into a `.nup` with a tool from the
    [nup](https://github.com/a55uka/nup) project, and use that file instead.
-5. **Language packs (optional).** On the Switch, Japanese, Chinese, Korean and some other
-   languages come as free language packs (add-on content), not with the game. To play in one,
-   dump its pack too and extract the pack's RomFS (it holds `jaJP_Common.cpk` and the rest)
-   into a folder named `language-packs` in the game's folder, one folder per pack:
+5. **Language packs for spoken languages (optional).** Every text language the game lists
+   should work with no pack (Japanese is tested): pick it under Text Language in the
+   game's Options. On the Switch, spoken Japanese, Chinese, Korean and some other languages come
+   as free language packs (add-on content), not with the game. To hear one, dump its pack too and
+   extract the pack's RomFS (it should hold `jpJP_Common.cpk` and the rest; `jpJP` is the game's
+   code for Japanese) into a folder named `language-packs` in the game's folder, one folder per
+   pack:
 
    ```
    Diablo III 2.7.7/
      exefs/
      romfs/
      language-packs/
-       Japanese/        (jaJP_Common.cpk, jaJP_Act1.cpk ...)
+       Japanese/        (jpJP_Common.cpk, jpJP_Act1.cpk ...)
    ```
 
    A pack extracted straight over the game's `romfs/` is found too, and a `.nup` that holds
-   the pack needs nothing more. Run the setup again after adding a pack, then pick the language
-   in the game's Options (text and spoken language). A language with no pack shows a message
-   saying so. We don't own the packs, so this is untested: please say on
+   the pack needs nothing more. Run the setup again after adding a pack (it doesn't rebuild the
+   game), then pick the language under Audio Language. A spoken language with no pack shows a
+   message saying so. We don't own the packs, so this is untested with a real one: please say on
    [issue 122](https://github.com/loremipsum1077/NSD3Recomp/issues/122) whether it works.
 
 Keep the dump private: do not upload or share it.

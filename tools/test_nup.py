@@ -287,7 +287,7 @@ class NupTest(unittest.TestCase):
         self.assertEqual(self.read(out, "romfs/CPKs/Old.cpk"), b"old")
 
     def test_language_packs_are_unpacked(self):
-        japanese = {"romfs/jaJP_Common.cpk": b"ja common", "romfs/jaJP_Act1.cpk": b"ja act1",
+        japanese = {"romfs/jpJP_Common.cpk": b"ja common", "romfs/jpJP_Act1.cpk": b"ja act1",
                     "romfs/readme.txt": b"no", "romfs/Other.cpk": b"no"}
         cosmetic = {"romfs/Wings.cpk": b"no"}
         path = self.make([(nup.BASE, TITLE, 0, self.BASE), (nup.UPDATE, TITLE | 0x800, 0x70000, self.UPDATE),
@@ -296,11 +296,11 @@ class NupTest(unittest.TestCase):
         files, used = n.game()
         folder = f"{nup.LANGUAGE_PACKS}/{TITLE + 0x1001:016X}"
         self.assertEqual(sorted(k for k in files if k.startswith(nup.LANGUAGE_PACKS)),
-                         [f"{folder}/jaJP_Act1.cpk", f"{folder}/jaJP_Common.cpk"])
+                         [f"{folder}/jpJP_Act1.cpk", f"{folder}/jpJP_Common.cpk"])
         self.assertEqual(len(used), 3)
         out = os.path.join(self.tmp, "out")
         nup.unpack(n, out)
-        self.assertEqual(self.read(out, f"{folder}/jaJP_Common.cpk"), b"ja common")
+        self.assertEqual(self.read(out, f"{folder}/jpJP_Common.cpk"), b"ja common")
         with open(os.path.join(out, nup.DONE)) as f:
             self.assertIn("language-packs", f.read())
 
