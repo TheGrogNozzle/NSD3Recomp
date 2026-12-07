@@ -957,10 +957,12 @@ void D3ModCheatsQueue(const char * szLine)
 }
 
 void D3ModCheatCodesUpdate();  // src/mods/cheat_codes.cpp
+void D3ModUnlocksUpdate();     // src/mods/unlocks.cpp
 
 void D3ModCheatsUpdate()
 {
     D3ModCheatCodesUpdate();
+    D3ModUnlocksUpdate();
     static bool listed;
     static unsigned updates;
     if (!listed)
