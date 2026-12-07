@@ -579,7 +579,7 @@ void D3ModLooseUpdate(BOOL bComplete)
         {
             return;
         }
-        // (Finishing everything: a file still being read is waited for; it is read next.)
+        // (Finishing everything: a file still being read is waited for; one not begun is read here.)
         d3_fs_preload_wait(tNext.sPath.c_str());
         sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
         d3_fs_preload_drop(tNext.sPath.c_str());

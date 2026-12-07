@@ -388,8 +388,9 @@ struct HostFile {
 //
 // The bytes live on the host's heap (d3_host_malloc), not the game's: the game's heap is
 // sized for the game and runs out if hundreds of megabytes of read-ahead land on it. At most
-// kPreloadMax bytes are held at once; the reading threads wait for the mod to let some go,
-// except for a file somebody is waiting on (d3_fs_preload_wait), which is read at once.
+// kPreloadMax bytes are held at once; the reading threads wait for the mod to let some go.
+// A file the game needs at once and not yet begun is read by the game's own thread
+// (d3_fs_preload_wait).
 struct PreloadBytes {
     std::atomic<int> refs;
     long long size;
@@ -435,7 +436,6 @@ static void PreloadBytesLetGo(PreloadBytes * b)
 struct Preload {
     bool started = false;
     bool done = false;
-    bool wanted = false;            // somebody waits on it (d3_fs_preload_wait)
     long long counted = 0;          // bytes it adds to g_preloadHeld
     PreloadBytes * bytes = nullptr;   // null when the file could not be read
 };
@@ -453,12 +453,7 @@ static bool PreloadMayRead()
     {
         return false;
     }
-    if (g_preloadHeld < kPreloadMax)
-    {
-        return true;
-    }
-    auto it = g_preloads.find(g_preloadQueue.front());
-    return it == g_preloads.end() || it->second.wanted;
+    return g_preloadHeld < kPreloadMax;
 }
 
 static void PreloadForget(std::map<std::string, Preload>::iterator it)
@@ -559,7 +554,8 @@ extern "C" void d3_fs_preload(const char * path);
 // 1 when its bytes are in memory (or it could not be read), 0 while it is being read, -1 when
 // it was not asked for.
 extern "C" int d3_fs_preloaded(const char * path);
-// Waits until its bytes are in memory (or it could not be read), reading it first if need be.
+// For a file about to be opened: waits while a reading thread has it; one not begun yet is
+// taken off the list, so that opening it reads it from the drive at once.
 extern "C" void d3_fs_preload_wait(const char * path);
 // Lets its bytes go.
 extern "C" void d3_fs_preload_drop(const char * path);
@@ -1016,20 +1012,13 @@ extern "C" void d3_fs_preload_wait(const char * path)
     {
         return;
     }
-    if (!it->second.started && !it->second.wanted)
+    if (!it->second.started)
     {
-        // Read it next, past the limit if need be.
-        it->second.wanted = true;
-        for (auto q = g_preloadQueue.begin(); q != g_preloadQueue.end(); ++q)
-        {
-            if (*q == host)
-            {
-                g_preloadQueue.erase(q);
-                break;
-            }
-        }
-        g_preloadQueue.push_front(host);
-        g_preloadWake.notify_all();
+        // Not begun: the caller reads it itself (as with no read-ahead), rather than wait for a
+        // reading thread that may be busy, or slow on a busy machine. (Its place in the queue
+        // stays; a reading thread skips it.)
+        PreloadForget(it);
+        return;
     }
     g_preloadDone.wait(lock, [&] {
         auto found = g_preloads.find(host);
