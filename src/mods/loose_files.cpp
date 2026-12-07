@@ -61,6 +61,8 @@
 #include <sys/stat.h>
 
 #include <atomic>
+#include <thread>
+#include <chrono>
 #include <mutex>
 #include <random>
 #include <string>
@@ -444,6 +446,7 @@ struct LooseState
     bool bLoose;
     bool bTried;
     bool bFailed;           // it was tried and did not load
+    bool bReading;          // being read ahead; loaded by D3ModLooseUpdate once read
 };
 static std::mutex sLooseMutex;
 static std::unordered_map<uint64_t, LooseState> sLooseKnown;
@@ -458,7 +461,7 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
     }
     char szFile[512];
     bool bLoose = D3ModHideoutFile(snoGroup, uGuid) || sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
-    return sLooseKnown[uKey] = LooseState{bLoose, false, false};
+    return sLooseKnown[uKey] = LooseState{bLoose, false, false, false};
 }
 
 // A file the hideout's builder has just written (src/mods/hideout.cpp) may have been asked for
@@ -469,21 +472,14 @@ void D3ModLooseForget(int32 snoGroup, uint32 uGuid)
     sLooseKnown.erase((static_cast<uint64_t>(static_cast<uint32>(snoGroup)) << 32) | uGuid);
 }
 
-// The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
-// this first: a file in the folder is loaded here and then, on the calling thread, so the
-// game finds it loaded as it would an archive file once its read completed. Returns TRUE
-// when the file is in the folder (the prefetcher then leaves it alone).
-BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
+extern "C" void d3_fs_preload(const char * path);       // src/nn/fs/fs.cpp
+extern "C" int d3_fs_preloaded(const char * path);
+extern "C" void d3_fs_preload_drop(const char * path);
+
+// Loads a file of the folder now, on the calling thread (its bytes come from memory when it was
+// read ahead), and notes whether it loaded.
+static void sLooseLoadNow(int32 snoGroup, uint32 uGuid)
 {
-    {
-        std::lock_guard<std::mutex> tLock(sLooseMutex);
-        LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
-        if (!tState.bLoose)
-        {
-            return FALSE;
-        }
-        tState.bTried = true;
-    }
     bool bLoaded = false;
     GroupDefinition * ptGroupDef = GameDefinitionGet((SNOGroup)snoGroup);
     if (ptGroupDef)
@@ -496,8 +492,113 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
         }
     }
     std::lock_guard<std::mutex> tLock(sLooseMutex);
-    sLooseStateLocked(snoGroup, uGuid).bFailed = !bLoaded;
+    LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
+    tState.bTried = true;
+    tState.bFailed = !bLoaded;
+    tState.bReading = false;
+}
+
+// Files read ahead, waiting for D3ModLooseUpdate to load them.
+struct LoosePending
+{
+    int32 snoGroup;
+    uint32 uGuid;
+    std::string sPath;
+};
+static std::vector<LoosePending> sLoosePending;
+
+// The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
+// this first, and the call returns TRUE when the file is in the folder (the prefetcher then
+// leaves it alone). The game reads its own files on a loader thread and loads them on the
+// main thread a little each frame (Prefetch::Update); a file of the folder is likewise read
+// on a thread of its own (d3_fs_preload) and loaded by D3ModLooseUpdate, from Prefetch::Update,
+// once its bytes are in memory. Meanwhile the prefetcher reports it as loading
+// (D3ModSnoIsLooseReading). D3_LOOSE_READ_AHEAD=0 loads it here at once, as before.
+BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
+{
+    static const char * szAhead = getenv("D3_LOOSE_READ_AHEAD");
+    static const bool bAhead = !(szAhead && strcmp(szAhead, "0") == 0);
+    std::string sPath;
+    {
+        std::lock_guard<std::mutex> tLock(sLooseMutex);
+        LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
+        if (!tState.bLoose)
+        {
+            return FALSE;
+        }
+        if (tState.bReading)
+        {
+            return TRUE;
+        }
+        char szFile[512];
+        if (bAhead && !D3ModHideoutFile(snoGroup, uGuid) && sLooseFind(snoGroup, uGuid, szFile, sizeof szFile))
+        {
+            sPath = std::string("d3loose:/") + szFile;
+            tState.bReading = true;
+            sLoosePending.push_back(LoosePending{snoGroup, uGuid, sPath});
+        }
+        else
+        {
+            tState.bTried = true;
+        }
+    }
+    if (!sPath.empty())
+    {
+        d3_fs_preload(sPath.c_str());
+        return TRUE;
+    }
+    sLooseLoadNow(snoGroup, uGuid);
     return TRUE;
+}
+
+// From Prefetch::Update (patched): loads the files read ahead whose bytes are in memory, for
+// at most 2 ms a call unless the game wants everything finished (bComplete: loading screens).
+void D3ModLooseUpdate(BOOL bComplete)
+{
+    const auto tStart = std::chrono::steady_clock::now();
+    for (;;)
+    {
+        LoosePending tNext;
+        bool bFound = false;
+        {
+            std::lock_guard<std::mutex> tLock(sLooseMutex);
+            // (They are read in the order asked, so only the first few are looked at.)
+            for (size_t i = 0; i < sLoosePending.size() && i < 8; i++)
+            {
+                if (bComplete || d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
+                {
+                    tNext = sLoosePending[i];
+                    sLoosePending.erase(sLoosePending.begin() + static_cast<ptrdiff_t>(i));
+                    bFound = true;
+                    break;
+                }
+            }
+        }
+        if (!bFound)
+        {
+            return;
+        }
+        // (Finishing everything: a file still being read is waited for; it is quick.)
+        while (d3_fs_preloaded(tNext.sPath.c_str()) == 0)
+        {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
+        d3_fs_preload_drop(tNext.sPath.c_str());
+        if (!bComplete && std::chrono::steady_clock::now() - tStart > std::chrono::milliseconds(2))
+        {
+            return;
+        }
+    }
+}
+
+// Whether a file of the folder is being read ahead, for the prefetcher's status (patched): it
+// is then reported as loading.
+BOOL D3ModSnoIsLooseReading(int32 snoGroup, uint32 uGuid)
+{
+    std::lock_guard<std::mutex> tLock(sLooseMutex);
+    const LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
+    return tState.bLoose && tState.bReading;
 }
 
 // Whether a file in the folder would not load through D3ModSnoLoadLoose, for the

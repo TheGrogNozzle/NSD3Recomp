@@ -20,6 +20,10 @@
 #include <unistd.h>
 
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <thread>
 #include <filesystem>
 #include <map>
 #include <mutex>
@@ -370,7 +374,88 @@ struct HostFile {
     bool packed;        // fd is the archive's: not closed here, and only [base, base + size) is read
     long long base, size;
     void * zar;         // a file in a .zar (fd unused); size is its size
+    std::shared_ptr<std::vector<char>> memory;     // read ahead (d3_fs_preload): its bytes; size is theirs
 };
+
+// ---- reading ahead ----
+// A mod can ask for a file to be read on a thread of its own, so that the game's thread that
+// opens it later finds its bytes in memory instead of waiting on the drive (the Loose Files
+// mod's files, src/mods/loose_files.cpp, which the game would otherwise read as it needs
+// them). The bytes are kept until the mod lets them go (d3_fs_preload_drop).
+struct Preload {
+    bool done = false;
+    std::shared_ptr<std::vector<char>> bytes;     // null when the file could not be read
+};
+static std::mutex g_preloadLock;
+static std::condition_variable g_preloadWake;
+static std::map<std::string, Preload> g_preloads;    // by host path
+static std::deque<std::string> g_preloadQueue;
+
+static void PreloadThread()
+{
+    for (;;)
+    {
+        std::string host;
+        {
+            std::unique_lock<std::mutex> lock(g_preloadLock);
+            g_preloadWake.wait(lock, [] { return !g_preloadQueue.empty(); });
+            host = g_preloadQueue.front();
+            g_preloadQueue.pop_front();
+        }
+        HostFile file = {-1, false, 0, 0, nullptr, nullptr};
+        bool packed = d3_pack_find(host.c_str(), &file.fd, &file.base, &file.size) != 0;
+        file.packed = packed;
+        if (!packed)
+        {
+            file.fd = open(host.c_str(), O_RDONLY | O_BINARY);
+            struct stat st;
+            file.size = file.fd >= 0 && fstat(file.fd, &st) == 0 ? st.st_size : -1;
+        }
+        std::shared_ptr<std::vector<char>> bytes;
+        if (file.fd >= 0 && file.size >= 0)
+        {
+            const auto began = std::chrono::steady_clock::now();
+            bytes = std::make_shared<std::vector<char>>(static_cast<size_t>(file.size));
+            long long done = 0;
+            while (done < file.size)
+            {
+                unsigned long want = static_cast<unsigned long>(file.size - done);
+                long long n = packed ? d3_pack_read(file.fd, file.base, file.size, done, bytes->data() + done, want)
+                                     : pread(file.fd, bytes->data() + done, want, done);
+                if (n <= 0)
+                {
+                    break;
+                }
+                done += n;
+            }
+            if (done != file.size)
+            {
+                bytes.reset();
+            }
+            d3_startup_add(D3_STARTUP_READS, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(),
+                           bytes ? file.size : 0);
+        }
+        if (!packed && file.fd >= 0)
+        {
+            close(file.fd);
+        }
+        std::lock_guard<std::mutex> lock(g_preloadLock);
+        auto it = g_preloads.find(host);
+        if (it != g_preloads.end())
+        {
+            it->second.done = true;
+            it->second.bytes = bytes;
+        }
+    }
+}
+
+// Starts reading a file the game will open (its game path, such as d3loose:/Appearance/1.app).
+extern "C" void d3_fs_preload(const char * path);
+// 1 when its bytes are in memory (or it could not be read), 0 while it is being read, -1 when
+// it was not asked for.
+extern "C" int d3_fs_preloaded(const char * path);
+// Lets its bytes go.
+extern "C" void d3_fs_preload_drop(const char * path);
 
 namespace nn { namespace fs {
 
@@ -381,6 +466,16 @@ static HostFile * File(FileHandle file)
 
 static long long ReadAt(const HostFile * f, void * buffer, unsigned long size, long long at)
 {
+    if (f->memory)
+    {
+        if (at >= f->size)
+        {
+            return 0;
+        }
+        long long n = f->size - at < static_cast<long long>(size) ? f->size - at : static_cast<long long>(size);
+        memcpy(buffer, f->memory->data() + at, static_cast<size_t>(n));
+        return n;
+    }
     if (f->zar)
     {
         return d3_zar_read(f->zar, at, buffer, size);
@@ -397,8 +492,22 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     }
     d3_startup_keepalive();
     const auto began = std::chrono::steady_clock::now();
-    HostFile file = {-1, false, 0, 0, nullptr};
-    if (!(mode & 2) && d3_zar_path(host.c_str()))
+    HostFile file = {-1, false, 0, 0, nullptr, nullptr};
+    if (!(mode & 2))
+    {
+        std::lock_guard<std::mutex> lock(g_preloadLock);
+        auto it = g_preloads.find(host);
+        if (it != g_preloads.end() && it->second.done && it->second.bytes)
+        {
+            file.memory = it->second.bytes;
+            file.size = static_cast<long long>(file.memory->size());
+            file.fd = 0;
+        }
+    }
+    if (file.memory)
+    {
+    }
+    else if (!(mode & 2) && d3_zar_path(host.c_str()))
     {
         // An archive the setup listed inside the player's .zar (ps4game-files.txt).
         file.zar = d3_zar_open(host.c_str(), &file.size);
@@ -418,7 +527,7 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
     if (trace)
     {
         fprintf(stderr, "fs: open %s%s\n", path,
-                file.fd < 0 ? "  (not found)" : file.zar ? "  (.zar)" : file.packed ? "  (archive)" : "");
+                file.fd < 0 ? "  (not found)" : file.memory ? "  (read ahead)" : file.zar ? "  (.zar)" : file.packed ? "  (archive)" : "");
     }
     if (file.fd < 0)
     {
@@ -446,7 +555,10 @@ void CloseFile(FileHandle file)
         std::lock_guard<std::mutex> lock(g_headerMutex);
         g_headers.erase(f);
     }
-    if (f->zar)
+    if (f->memory)
+    {
+    }
+    else if (f->zar)
     {
         d3_zar_close(f->zar);
     }
@@ -460,7 +572,7 @@ void CloseFile(FileHandle file)
 Result GetFileSize(long * out, FileHandle file)
 {
     const HostFile * f = File(file);
-    if (f->packed || f->zar)
+    if (f->packed || f->zar || f->memory)
     {
         *out = static_cast<long>(f->size);
         return ResultSuccess();
@@ -733,3 +845,52 @@ Result ReadDirectory(long * outCount, DirectoryEntry * entries, DirectoryHandle 
 }
 
 }}  // namespace nn::fs
+
+extern "C" void d3_fs_preload(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return;
+    }
+    static std::once_flag started;
+    std::call_once(started, [] {
+        for (int i = 0; i < 2; i++)
+        {
+            std::thread(PreloadThread).detach();
+        }
+    });
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    if (g_preloads.emplace(host, Preload()).second)
+    {
+        g_preloadQueue.push_back(host);
+        g_preloadWake.notify_one();
+    }
+}
+
+extern "C" int d3_fs_preloaded(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return -1;
+    }
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    auto it = g_preloads.find(host);
+    return it == g_preloads.end() ? -1 : it->second.done ? 1 : 0;
+}
+
+extern "C" void d3_fs_preload_drop(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    auto it = g_preloads.find(host);
+    if (it != g_preloads.end() && it->second.done)
+    {
+        g_preloads.erase(it);
+    }
+}
