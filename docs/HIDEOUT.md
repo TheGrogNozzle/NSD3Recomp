@@ -42,7 +42,7 @@ To get rid of the hideout, turn the row off and restart. Your layout is kept for
   the hideout instead of the town, and the portal there takes you back to where you were. Opening a
   town portal inside the hideout takes you to the act's town.
 - **The Mods menu**: `F8`, or **Mods** on the pause menu, then the cheats page: **Go to your
-  hideout**.
+  hideout**. Close the menu, and you are on your way.
 
 ![The Act I waypoint map with The Nephalem's Archive below New Tristram](images/hideout/waypoint-map.jpg)
 
@@ -197,7 +197,6 @@ Not tried yet, so reports help most here:
 - A guest who has the hideout turned on too.
 - The hideout's spot on the maps of Acts II to V.
 - Placing tiles and stations with the mouse.
-- Tyrael's rewards with the Switch version's data.
 - The story beyond its first quest.
 
 ## Reporting a problem
