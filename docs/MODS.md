@@ -654,11 +654,18 @@ the stash. Choose mods in the game.
   (once you have it), Urshi, the followers, a waypoint and the rift obelisk. The game builds it
   from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`. Go there from the
   Mods menu (F8), Cheats, "Go to your hideout" (needs `-DD3_MOD_CHEATS=1`), or with the cheats
-  command `hideout`. To change the layout, copy `hideout/layout-default.txt` in the save folder to
-  `layout.txt` beside it and edit that: it is a list of scene and actor names with positions. The
+  command `hideout`. "Hideout builder" in the same menu adds, swaps and removes tiles in the game:
+  pick an act, a tileset, a shape and a tile, all read from your own game, and the tile is shown
+  at the cursor until you keep it. The right stick moves the cursor, L and R zoom, and the panel
+  names the other buttons; with the Mouse mod, click the list or the ground. Tiles come as the game
+  has them, without rotation, and without their monsters, chests or lamps. Tiles with services on
+  them can be swapped, not removed. What you keep is saved in `hideout/layout.txt` in the save
+  folder. To change the layout by hand, copy `hideout/layout-default.txt` to `layout.txt` beside it
+  and edit that: it is a list of scene and actor names with positions (a scene may have a height
+  after its position). The
   cheats command `where` prints the spot the hero stands on and `at <x> <y>` moves it there.
   `hideout/files` holds game data: do not share it. In the source:
-  `src/mods/hideout.cpp`; turn it off with `-DD3_MOD_HIDEOUT=`.
+  `src/mods/hideout.cpp` and `src/mods/hideout_builder.cpp` (the builder's screen); turn it off with `-DD3_MOD_HIDEOUT=`.
 
 ## Discord presence
 

@@ -401,6 +401,14 @@ static LooseState & sLooseStateLocked(int32 snoGroup, uint32 uGuid)
     return sLooseKnown[uKey] = LooseState{bLoose, false, false};
 }
 
+// A file the hideout's builder has just written (src/mods/hideout.cpp) may have been asked for
+// before it was there.
+void D3ModLooseForget(int32 snoGroup, uint32 uGuid)
+{
+    std::lock_guard<std::mutex> tLock(sLooseMutex);
+    sLooseKnown.erase((static_cast<uint64_t>(static_cast<uint32>(snoGroup)) << 32) | uGuid);
+}
+
 // The prefetcher reads only from the archives (X/Client/Prefetch.cpp). It is patched to call
 // this first: a file in the folder is loaded here and then, on the calling thread, so the
 // game finds it loaded as it would an archive file once its read completed. Returns TRUE

@@ -111,6 +111,8 @@ extern XVarBool s_varGameDisableDOTAreaDamage;  // X/Server/SGame.cpp
 extern "C" const char * d3_save_dir(void);  // src/nn/fs/fs.cpp
 extern "C" int d3_hotkeys_take(void);       // src/host/window.cpp
 extern "C" void d3_input_in_game(void);     // src/host/window.cpp
+void D3ModHideoutUpdate(ActorCommonData & tHero) __attribute__((weak));    // likewise
+float D3ModHideoutMargin(SWorldID idSWorld) __attribute__((weak));
 bool D3ModHideoutGo(ACDID idACDPlayer) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
 
@@ -592,12 +594,17 @@ bool Goto(ActorCommonData & tHero)
     return true;
 }
 
-// where, at: for laying out a hideout.
+// where, at: for laying out a hideout, whose positions they use when in it.
+float Margin(const ActorCommonData & tHero)
+{
+    return D3ModHideoutMargin ? D3ModHideoutMargin(tHero.GetPlace().idSWorld) : 0.0f;
+}
+
 void Where(const ActorCommonData & tHero)
 {
     const Vector3D wp = tHero.GetPlace().wp;
     char sz[96];
-    snprintf(sz, sizeof(sz), "at %.0f %.0f (height %.1f)", wp.x, wp.y, wp.z);
+    snprintf(sz, sizeof(sz), "at %.0f %.0f (height %.1f)", wp.x - Margin(tHero), wp.y - Margin(tHero), wp.z);
     Say(sz);
     XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
     ACDsIntersectSphere(tHero.GetPlace(), 60.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_ALL);
@@ -608,7 +615,7 @@ void Where(const ActorCommonData & tHero)
         {
             const Vector3D wpActor = pt->GetPlace().wp;
             CRefString sActor = SNOToString(ACTOR_SNO, pt->GetActorSNO());
-            fprintf(stderr, "cheats:   %s at %.0f %.0f (height %.1f)\n", sActor.str(), wpActor.x, wpActor.y, wpActor.z);
+            fprintf(stderr, "cheats:   %s at %.0f %.0f (height %.1f)\n", sActor.str(), wpActor.x - Margin(tHero), wpActor.y - Margin(tHero), wpActor.z);
         }
     }
 }
@@ -616,8 +623,8 @@ void Where(const ActorCommonData & tHero)
 void PutAt(ActorCommonData & tHero, float x, float y)
 {
     WorldPlace tWant = tHero.GetPlace();
-    tWant.wp.x = x;
-    tWant.wp.y = y;
+    tWant.wp.x = x + Margin(tHero);
+    tWant.wp.y = y + Margin(tHero);
     WorldPlace tFree;
     if (!SPlayerFindGoodSpawnLocation(tWant, tFree, 50.0f))
     {
@@ -1045,6 +1052,10 @@ void D3ModCheatsUpdate()
         return;
     }
     d3_input_in_game();
+    if (D3ModHideoutUpdate)
+    {
+        D3ModHideoutUpdate(*ptACD);
+    }
     TraceFight();
     UnlimitedResourceTopUp();
     static unsigned s_nGotoUpdates;

@@ -59,6 +59,9 @@
 #define D3_MOD_BLIZZCON d3_mod_start_on("blizzcon")
 
 void D3ModHideoutBuild() __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
+bool D3ModHideoutBuilderUpdate(bool bInGame) __attribute__((weak));  // src/mods/hideout_builder.cpp, likewise
+bool D3ModHideoutBuilderOn() __attribute__((weak));
+void D3ModHideoutBuilderClose() __attribute__((weak));
 
 void D3ModDevStartup(CmdLineParams & tParams)
 {
@@ -1014,12 +1017,21 @@ void D3ModDevToolsUpdate()
     // F8, the Mods menu, opens anywhere.
     if (d3_hotkeys_take_mask(D3_HOTKEY_DESIGNER))
     {
+        if (D3ModHideoutBuilderOn && D3ModHideoutBuilderOn())
+        {
+            D3ModHideoutBuilderClose();
+        }
         UIConsoleDesignerMenu::D3ModToggle(0);
     }
     D3ModMenuUpdate();
     // The rest in a game only, with the dev_tools setting on; a key pressed before a game
     // waits for one.
     ActorCommonData * ptACD = CGameIsValid() ? ACDTryToGet(LocalPlayerACDGet()) : NULL;
+    if (D3ModHideoutBuilderUpdate && !stFree.bOn && D3ModHideoutBuilderUpdate(ptACD != NULL))
+    {
+        d3_hotkeys_take_mask(D3_HOTKEY_CAMERA | D3_HOTKEY_FREECAM);  // it has the camera
+        return;
+    }
     // D3_CUTSCENE=<act, 1 to 5> plays that act's cinematic once the hero is first in a game
     // (for checking cutscenes at other frame rates). Only the act the hero is in works: each
     // act's films are in an archive of its own (<locale>_Act<n>Cutscene.cpk) that the game

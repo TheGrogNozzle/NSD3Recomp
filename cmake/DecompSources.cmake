@@ -1558,7 +1558,17 @@ if(D3_MOD_LOOSE_FILES)
     d3_patch_source("X/Common/Gizmo.cpp"
         --replace "            int32 nWaypointNumber = ActGetWaypointByLevelArea(snoLevelArea, 0)$<SEMICOLON>"
                   "            int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> int32 nWaypointNumber = D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, 0))$<SEMICOLON>")
-    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hideout.cpp")
+    # The builder (src/mods/hideout_builder.cpp) needs room around the layout, and is drawn with
+    # the game's own debug views.
+    d3_patch_source("X/Common/DRLGWorld.cpp"
+        --replace "    nWorldSizeInFeetY = pointWorldMax.y - pointWorldMin.y$<SEMICOLON>"
+                  "    nWorldSizeInFeetY = pointWorldMax.y - pointWorldMin.y$<SEMICOLON> { void D3ModHideoutSize(SNO, int32 &, int32 &)$<SEMICOLON> D3ModHideoutSize(snoWorld, nWorldSizeInFeetX, nWorldSizeInFeetY)$<SEMICOLON> }"
+        --replace "            pointWorldOrigin.y = pointSceneOrigin.y$<SEMICOLON>@D3_PATCH_NEWLINE@    }"
+                  "            pointWorldOrigin.y = pointSceneOrigin.y$<SEMICOLON>@D3_PATCH_NEWLINE@    } void D3ModHideoutOrigin(SNO, int32 &, int32 &)$<SEMICOLON> D3ModHideoutOrigin(snoWorld, pointWorldOrigin.x, pointWorldOrigin.y)$<SEMICOLON>")
+    d3_patch_source("X/Client/CGame.cpp"
+        --replace "    Console::UpdateTargetDebugging()$<SEMICOLON>"
+                  "    Console::UpdateTargetDebugging()$<SEMICOLON> { void D3ModHideoutBuilderDraw()$<SEMICOLON> D3ModHideoutBuilderDraw()$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hideout.cpp" "${PROJECT_SOURCE_DIR}/src/mods/hideout_builder.cpp")
 endif()
 
 # D3_MOD_VENDOR=1 (setting vendor, at the next start) puts Deckard Cain back in New Tristram
