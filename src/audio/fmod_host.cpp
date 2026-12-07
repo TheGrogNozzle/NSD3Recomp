@@ -895,8 +895,9 @@ bool DecodeBank(const uint8_t * d, unsigned size, Sound * s)
                 continue;
             }
             any = true;
-            static unsigned dumpedVorbis, dumpedAdpcm;
-            Dump(codec == 15 ? "bank_vorbis" : "bank_adpcm", codec == 15 ? &dumpedVorbis : &dumpedAdpcm, child);
+            static unsigned dumpedVorbis, dumpedAdpcm, dumpedAtrac9;
+            Dump(codec == 15 ? "bank_vorbis" : codec == 13 ? "bank_atrac9" : "bank_adpcm",
+                 codec == 15 ? &dumpedVorbis : codec == 13 ? &dumpedAtrac9 : &dumpedAdpcm, child);
             child->defaultFrequency = static_cast<float>(child->rate);
             child->loopStart = e.loopStart;
             child->loopEnd = e.loopEnd;
