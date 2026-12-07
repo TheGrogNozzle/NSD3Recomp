@@ -286,6 +286,29 @@ class NupTest(unittest.TestCase):
         self.assertEqual(os.stat(kept).st_mtime_ns, before)
         self.assertEqual(self.read(out, "romfs/CPKs/Old.cpk"), b"old")
 
+    def test_language_packs_are_unpacked(self):
+        japanese = {"romfs/jpJP_Common.cpk": b"ja common", "romfs/jpJP_Act1.cpk": b"ja act1",
+                    "romfs/readme.txt": b"no", "romfs/Other.cpk": b"no"}
+        cosmetic = {"romfs/Wings.cpk": b"no"}
+        path = self.make([(nup.BASE, TITLE, 0, self.BASE), (nup.UPDATE, TITLE | 0x800, 0x70000, self.UPDATE),
+                          (nup.ADDON, TITLE + 0x1001, 0, japanese), (nup.ADDON, TITLE + 0x1002, 0, cosmetic)])
+        n = nup.Nup(path)
+        files, used = n.game()
+        folder = f"{nup.LANGUAGE_PACKS}/{TITLE + 0x1001:016X}"
+        self.assertEqual(sorted(k for k in files if k.startswith(nup.LANGUAGE_PACKS)),
+                         [f"{folder}/jpJP_Act1.cpk", f"{folder}/jpJP_Common.cpk"])
+        self.assertEqual(len(used), 3)
+        out = os.path.join(self.tmp, "out")
+        nup.unpack(n, out)
+        self.assertEqual(self.read(out, f"{folder}/jpJP_Common.cpk"), b"ja common")
+        with open(os.path.join(out, nup.DONE)) as f:
+            self.assertIn("language-packs", f.read())
+
+    def test_no_language_pack_keeps_the_old_marker(self):
+        path = self.make([(nup.BASE, TITLE, 0, self.BASE)])
+        n = nup.Nup(path)
+        self.assertEqual(nup.identity(n), f"{n.path}\n{n.size}\n{n.uuid.hex()}\n")
+
     def test_dlc_only_is_refused(self):
         path = self.make([(2, TITLE | 0x1001, 0, {"romfs/dlc.cpk": b"d"})])
         with self.assertRaisesRegex(nup.NupError, "no game"):

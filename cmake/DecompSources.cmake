@@ -1158,7 +1158,7 @@ d3_patch_source_lines("X/Common/SNO/SNOFiles.cpp" [=[        if (!fFound)
             eDesiredLocale = eDefaultLocale;
 ]=] [=[        if (!fFound)
             eDesiredLocale = eDefaultLocale;
-        { bool D3LocaleInstalled(const char *); if (eDesiredLocale != eXLocale && !D3LocaleInstalled(XLocaleToString(eDesiredLocale))) eDesiredLocale = eXLocale; }
+        { bool D3TextLocaleInstalled(const char *); if (eDesiredLocale != eXLocale && !D3TextLocaleInstalled(XLocaleToString(eDesiredLocale))) eDesiredLocale = eXLocale; }
 ]=])
 # After "Press any button" (and from Options), the save's text language is applied again: the
 # same check, so a language the copy has no archives for gives way to the one its files are read in.
@@ -1166,13 +1166,33 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource
         m_eTextLocaleOverride = tGameplayPrefs.GetSelectedTextLocale();
 ]=] [=[        const GameplayPrefs & tGameplayPrefs = Prefs::GetGameplayPrefs(); // line 1038
         m_eTextLocaleOverride = tGameplayPrefs.GetSelectedTextLocale();
-        if (m_eTextLocaleOverride != UnicodeText::GetCurrentLocale() && !::D3LocaleInstalled(XLocaleToString(m_eTextLocaleOverride))) m_eTextLocaleOverride = UnicodeText::GetCurrentLocale();
+        if (m_eTextLocaleOverride != UnicodeText::GetCurrentLocale() && !::D3TextLocaleInstalled(XLocaleToString(m_eTextLocaleOverride))) m_eTextLocaleOverride = UnicodeText::GetCurrentLocale();
 ]=])
 # (declared at file scope: a declaration inside the function would land in its namespace)
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[#include "../../../Sigma/UnicodeText.h"
 ]=] [=[#include "../../../Sigma/UnicodeText.h"
-bool D3LocaleInstalled(const char *);  // src/nn/fs/fs.cpp
+bool D3TextLocaleInstalled(const char *);  // src/mods/language_packs.cpp
+bool D3LanguageMissing(int32, int32, bool);  // src/mods/language_packs.cpp
 ]=])
+# A text or spoken language picked in Options that the copy has no archives for (a Switch
+# language pack the setup was not given: issue 122) is not taken: a message says which pack is
+# needed and the language in use stays, instead of the silent fall-back above. A Switch copy has
+# the text of every language it lists (Japanese, Chinese and Korean included), so only a spoken
+# language can need a pack there; the text checks above apply to PS4 copies
+# (src/mods/language_packs.cpp D3TextLocaleInstalled).
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[    case TEXT_LANGUAGE_OVERRIDE: {
+            GameplayPrefs & tPrefs = Prefs::GetMutableGameplayPrefs();
+]=] [=[    case TEXT_LANGUAGE_OVERRIDE: { if (::D3LanguageMissing(m_eTextLocaleOverride, UI_GetPrimaryUIController(), true)) { m_eTextLocaleOverride = Prefs::GetGameplayPrefs().GetSelectedTextLocale(); UI_GetConsoleListBoxFromID(GetListDataSource().m_idList).ResetAllItems(); break; }
+            GameplayPrefs & tPrefs = Prefs::GetMutableGameplayPrefs();
+]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp" [=[    case AUDIO_LANGUAGE_OVERRIDE: {
+
+            int32 nController = UI_GetPrimaryUIController();
+]=] [=[    case AUDIO_LANGUAGE_OVERRIDE: { if (::D3LanguageMissing(m_eAudioLocaleOverride, UI_GetPrimaryUIController(), false)) { m_eAudioLocaleOverride = Prefs::GetGameplayPrefs().GetSelectedAudioLocale(); UI_GetConsoleListBoxFromID(GetListDataSource().m_idList).ResetAllItems(); break; }
+
+            int32 nController = UI_GetPrimaryUIController();
+]=])
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/language_packs.cpp")
 # With the KEEP_ALL_SCENES_ACTIVE rule, which loads a whole world when it is made, the
 # server also sends the hero every scene of it, as for a world flagged to be treated
 # as one scene, instead of only those around the hero: the free camera (D3_MOD_DEV_TOOLS)
