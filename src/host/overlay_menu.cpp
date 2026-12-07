@@ -728,6 +728,7 @@ void D3OverlayMenu(bool & open)
         // later this frame would pull the cursor back out of the rows.
         GImGui->NavId = 0;
         ImGui::SetKeyboardFocusHere();  // the page's first setting or button
+        ImGui::SetNavCursorVisible(true);  // after a mouse click too, so confirm works at once
         s_focusRows = false;
     }
     if (g_page >= 0 && g_page < static_cast<int>(g_pages.size()))
