@@ -553,9 +553,15 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
 }
 
 // From Prefetch::Update (patched): loads the files read ahead whose bytes are in memory, for
-// at most 2 ms a call unless the game wants everything finished (bComplete: loading screens).
-void D3ModLooseUpdate(BOOL bComplete)
+// at most 2 ms a call in play. nMode 1: the game wants everything finished. nMode 2: the game is
+// waiting on its loads (a loading screen, Prefetch::BeginActiveWait), and sleeps between calls:
+// files are loaded in order, a file not begun yet is read here, for up to 33 ms a call so the
+// screen still moves.
+void D3ModLooseUpdate(BOOL nMode)
 {
+    const bool bComplete = nMode == 1;
+    const bool bWaiting = nMode == 2;
+    const auto tLimit = std::chrono::milliseconds(bWaiting ? 33 : 2);
     const auto tStart = std::chrono::steady_clock::now();
     for (;;)
     {
@@ -566,7 +572,7 @@ void D3ModLooseUpdate(BOOL bComplete)
             // (They are read in the order asked, so only the first few are looked at.)
             for (size_t i = 0; i < sLoosePending.size() && i < 8; i++)
             {
-                if (bComplete || d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
+                if (bComplete || (bWaiting && i == 0) || d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
                 {
                     tNext = sLoosePending[i];
                     sLoosePending.erase(sLoosePending.begin() + static_cast<ptrdiff_t>(i));
@@ -579,11 +585,12 @@ void D3ModLooseUpdate(BOOL bComplete)
         {
             return;
         }
-        // (Finishing everything: a file still being read is waited for; one not begun is read here.)
+        // (Finishing everything or waiting: a file a thread is reading is waited for; one not
+        // begun is read here.)
         d3_fs_preload_wait(tNext.sPath.c_str());
         sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
         d3_fs_preload_drop(tNext.sPath.c_str());
-        if (!bComplete && std::chrono::steady_clock::now() - tStart > std::chrono::milliseconds(2))
+        if (!bComplete && std::chrono::steady_clock::now() - tStart > tLimit)
         {
             return;
         }
