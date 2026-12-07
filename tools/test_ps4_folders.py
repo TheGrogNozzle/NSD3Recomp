@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE / "ps4"))
 import release  # noqa: E402
 import mods  # noqa: E402
-from ps4game import language_pack_folders, link_folder, cpk_sources, list_in_place  # noqa: E402
+from ps4game import can_link, language_pack_folders, link_folder, cpk_sources, list_in_place  # noqa: E402
 from ps4pack import game_folders, read_sfo  # noqa: E402
 
 
@@ -102,7 +102,8 @@ class PS4FoldersTest(unittest.TestCase):
     def test_switch_language_packs_linked(self):
         game = self.switch_with_packs()
         out = self.root / "work"
-        names = link_folder(cpk_sources([str(game / "romfs")]), str(out / "CPKs"))
+        # Hard links where this user may not make symbolic ones (Windows without Developer Mode).
+        names = link_folder(cpk_sources([str(game / "romfs")]), str(out / "CPKs"), hard=not can_link(str(out)))
         self.assertEqual(sorted(names), ["Common.cpk", "enUS_Common.cpk", "jaJP_Act1.cpk", "jaJP_Common.cpk",
                                          "zhTW_Common.cpk"])
         # The game's own Common.cpk wins over a stray copy in a pack.
