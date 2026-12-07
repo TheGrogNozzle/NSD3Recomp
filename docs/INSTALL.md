@@ -30,12 +30,14 @@ yet on a real Steam Deck ([What has been tested](#what-has-been-tested)).
 Each [release](https://github.com/loremipsum1077/NSD3Recomp/releases) is one download per
 system. It holds **no game files and no built game**: only this project's source code and
 every tool needed to build it. The first time you start it, the **setup** reads your PS4
-copy, converts its files for the PC (about 30 GB), and compiles the game on your computer.
+copy, converts some of its files for the PC (about 16 GB), and compiles the game on your
+computer. The rest, the sound and voices included, the game reads straight from your copy, so
+keep the copy where it is.
 After that, the same program plays the game. Nothing is downloaded during setup.
 
 The first setup takes from about ten minutes on a fast PC to an hour or more on a slow
-one. (A desktop PC with an 8-core CPU took 10 minutes; the slowest steps are converting the
-textures and the sounds.)
+one. (A desktop PC with an 8-core CPU took 10 minutes; the slowest step is converting the
+textures.)
 
 ## What you need
 
@@ -46,7 +48,7 @@ textures and the sounds.)
   yet: see [issue 18](https://github.com/loremipsum1077/NSD3Recomp/issues/18). Neither is a real
   Brazilian copy. This project doesn't explain how to dump a PS4 game, gives out no keys,
   and nobody can give you the game files: use your own copy.
-- **About 45 GB free** where you put the release, on top of the PS4 copy itself.
+- **About 25 GB free** where you put the release, on top of the PS4 copy itself.
 - **A graphics card with Vulkan 1.3**: any current NVIDIA, AMD or Intel driver, and the
   Steam Deck's.
 - **Windows 10 or 11**, or **x86-64 Linux** with glibc 2.35 or newer (SteamOS, Ubuntu 22.04,
@@ -168,7 +170,7 @@ missing, `NSD3Recomp.sh` names it and how to install it.
 The Deck runs the Linux release. You set it up once in **Desktop Mode**, add it to Steam,
 and play it in **Gaming Mode** with the Deck's controls.
 
-**Space**: the PS4 copy (about 34 GB) plus about 45 GB for the game is more than a 64 GB
+**Space**: the PS4 copy (about 34 GB) plus about 25 GB for the game is more than a 64 GB
 Deck has free. Use a larger Deck or a microSD card formatted by the Deck (Settings >
 System > Format SD card), which is ext4, so the game can go on it too.
 
@@ -297,13 +299,11 @@ still mention Switch buttons.
   menu first). Closing the window also saves and quits.
 - **Mods**: the Options menu's **Mods** pages; cheats and season themes are on the pause
   menu's **Mods** entry (or `F8`, or both sticks pressed in).
-- **Voices in other languages** (PS4 copy): setup converts your copy's English voices. To hear
-  another language your copy has when you pick it as **Audio Language** in the game's options
-  (Italian, French, German...), tick it under the setup window's voices, or turn its
-  **Voices** setting on in RecompLauncher, then set up again. Each language takes about 10 GB
-  and a few minutes. Elsewhere: `--voices=itIT,frFR` with `--prepare`, or
-  `voices_itIT = 1` in `saves/mods.txt`. A language left out keeps the English voices; its
-  text and cutscenes still change.
+- **Voices in other languages** (PS4 copy): every language your copy has works when you pick
+  it as **Audio Language** in the game's options (Italian, French, German...). The game reads
+  the voices from your copy, so they take no extra space. A game set up by an older release
+  deletes the voices and sound it converted (about 16 GB, and 10 GB for each other language)
+  the next time it is set up.
 
 ## Controls
 

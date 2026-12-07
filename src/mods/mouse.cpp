@@ -68,6 +68,8 @@ void d3_mouse_stick(int x, int y);
 __attribute__((weak)) void d3_present_size(int * width, int * height);
 }
 
+bool D3ModHideoutBuilderMouse(int nType, int nButton, int nWheel, int nX, int nY) __attribute__((weak));  // src/mods/hideout_builder.cpp
+
 namespace {
 
 const int kTapMilliseconds = 100;
@@ -403,6 +405,10 @@ void D3ModMouseUpdate()
                 gHeld[e.button] = false;  // even while the UI is busy, or the button stays held (#91)
             }
             if (!UIReady())
+            {
+                continue;
+            }
+            if (D3ModHideoutBuilderMouse && (moved || e.type != D3_MOUSE_MOVE) && D3ModHideoutBuilderMouse(e.type, e.button, e.wheel, point.x, point.y))
             {
                 continue;
             }

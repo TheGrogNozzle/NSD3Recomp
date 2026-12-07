@@ -1537,6 +1537,142 @@ if(D3_MOD_LOOSE_FILES)
     list(APPEND D3_SHARED_HOOKS LOOSE)  # strings: the ported arenas' names
 endif()
 
+# D3_MOD_HIDEOUT=1 (setting hideout, at the next start) builds a place of the player's own with a
+# town's services from the player's own data (src/mods/hideout.cpp). It is built in wherever the
+# Loose Files mod is, whose hooks open the files it makes. A scene it copies shows the map
+# picture of the scene it was made from, which the game finds by name, and needs the same files
+# loaded (the game keeps a list for each of its own), or its ground is not drawn. The waypoint maps
+# get a place for it. D3_MOD_HIDEOUT_HOME=1 (setting hideout_home) has town portals lead there.
+set(D3_MOD_HIDEOUT "" CACHE STRING "Mod: a hideout with a town's services; 1 to turn on, empty for off")
+set(D3_MOD_HIDEOUT_HOME "" CACHE STRING "Mod: town portals lead to the hideout; 1 to turn on, empty for off")
+if(D3_MOD_LOOSE_FILES)
+    list(APPEND D3_SHARED_HOOKS HIDEOUT)  # strings: the area's name
+    d3_patch_source("X/Common/Definitions/SceneDefinition.cpp"
+        --replace "    return CRefString(gszMinimapTexturePrefix) + SNOToString(SCENE_SNO, snoScene, FALSE)$<SEMICOLON>"
+                  "    SNO D3ModHideoutSource(SNO)$<SEMICOLON> return CRefString(gszMinimapTexturePrefix) + SNOToString(SCENE_SNO, D3ModHideoutSource(snoScene), FALSE)$<SEMICOLON>")
+    d3_patch_source("X/Client/Prefetch.cpp"
+        --replace "    uint32 dwIndex = sno$<SEMICOLON>"
+                  "    SNO D3ModHideoutSource(SNO)$<SEMICOLON> uint32 dwIndex = D3ModHideoutSource(sno)$<SEMICOLON>")
+    d3_patch_source("X/Client/RActors/RActors.cpp"
+        --replace "    return ActGetWaypointByLevelArea(snoLevelArea, FALSE)$<SEMICOLON>"
+                  "    int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> return D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, FALSE))$<SEMICOLON>")
+    d3_patch_source("X/Common/Gizmo.cpp"
+        --replace "            int32 nWaypointNumber = ActGetWaypointByLevelArea(snoLevelArea, 0)$<SEMICOLON>"
+                  "            int32 D3ModHideoutWaypoint(SNO, int32)$<SEMICOLON> int32 nWaypointNumber = D3ModHideoutWaypoint(snoLevelArea, ActGetWaypointByLevelArea(snoLevelArea, 0))$<SEMICOLON>")
+    # Its place on the waypoint maps is the last of each, and is open in the story once another
+    # is (with none, the only way back would be a town portal). It is not in a hero's saved list.
+    d3_patch_source_lines("X/Common/Act.cpp"
+        [=[            }
+        }
+    }
+}
+
+
+
+const CachedWaypointArray & ActGetCachedWaypointArray()]=]
+        [=[            }
+        }
+    }
+    void D3ModHideoutWaypoints(CachedWaypointArray &);
+    D3ModHideoutWaypoints(ptActGlobals->arWaypoints);
+}
+
+
+
+const CachedWaypointArray & ActGetCachedWaypointArray()]=])
+    d3_patch_source_lines("X/Common/Player.cpp"
+        [=[        return (tPlayer.tHeroStateData.tSavedData.m_ActivatedWaypoints >> nWaypointNumber) & 1;]=]
+        [=[        bool D3ModHideoutIsWaypoint(int32);
+        if (D3ModHideoutIsWaypoint(nWaypointNumber))
+        {
+            return TRUE;
+        }
+        return (tPlayer.tHeroStateData.tSavedData.m_ActivatedWaypoints >> nWaypointNumber) & 1;]=])
+    d3_patch_source_lines("X/Server/SGame.cpp"
+        [=[    return (dwActivatedWaypoints >> nWaypoint) & 1;]=]
+        [=[    bool D3ModHideoutIsWaypoint(int32);
+    if (D3ModHideoutIsWaypoint(nWaypoint))
+        return TRUE;
+    return (dwActivatedWaypoints >> nWaypoint) & 1;]=])
+    d3_patch_source_lines("X/Server/SGizmo.cpp"
+        [=[    return nWaypointNumber != -1;]=]
+        [=[    bool D3ModHideoutIsWaypoint(int32);
+    return nWaypointNumber != -1 && !D3ModHideoutIsWaypoint(nWaypointNumber);]=])
+    d3_patch_source_lines("X/Server/SWorld.cpp"
+        [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;]=]
+        [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;
+    bool D3ModHideoutIsWaypoint(int32);
+    bool D3ModHideoutGo(ACDID);
+    if (D3ModHideoutIsWaypoint(nWaypointNumber))
+        return D3ModHideoutGo(idACDPlayer);]=])
+    d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
+        [=[    if (snoHub == SNO_NONE)]=]
+        [=[    SNO D3ModHideoutHome(SNO, const ActorCommonData &);
+    snoHub = D3ModHideoutHome(snoHub, *ptACDOwner);
+    if (snoHub == SNO_NONE)]=])
+    # In a game with others it is the host's: each copy of the game makes its own from its own
+    # layout, so a guest's does not have the rooms. The game's own check covers banners and portals.
+    d3_patch_source_lines("X/Server/SWorld.cpp"
+        [=[    const uint64 idPlayer = tPlayer.tAccount.tHandle.m_id;]=]
+        [=[    bool D3ModHideoutClosedTo(SWorldID, const Player &);
+    if (D3ModHideoutClosedTo(idSWorld, tPlayer))
+        return FALSE;
+    const uint64 idPlayer = tPlayer.tAccount.tHandle.m_id;]=])
+    d3_patch_source_lines("X/Server/Actors/Actors.cpp"
+        [=[    SWorldID idSWorldPrev = tACD.GetSWorldID();]=]
+        [=[    SWorldID idSWorldPrev = tACD.GetSWorldID();
+    bool D3ModHideoutClosedTo(SWorldID, const Player &);
+    const Player * ptPlayerGoing = ACDIsPlayer(ptActor->idACD) ? PlayerGetByACD(ptActor->idACD) : NULL;
+    if (ptPlayerGoing && D3ModHideoutClosedTo(tPlace.idSWorld, *ptPlayerGoing))
+        return;]=])
+    # The machine in the middle of the hideout opens the builder.
+    d3_patch_source_lines("X/Server/SGizmo.cpp"
+        [=[    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;]=]
+        [=[    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;
+    bool D3ModHideoutOperate(ActorCommonData &, ActorCommonData *);
+    if (D3ModHideoutOperate(tACDGizmo, ptACDOperator))
+    {
+        return;
+    }]=])
+    # Tyrael in a town takes that act's bounties; the hideout's takes every act's.
+    d3_patch_source_lines("X/Server/SNPC.cpp"
+        [=[    Actor * ptActor = ActorTryToGet((ActorID)tACDNPC.idOwner);
+    if (ptActor && ptActor->snoConvList != SNO_NONE)]=]
+        [=[    SNO D3ModHideoutTurnIn(const ActorCommonData &, int32);
+    for (int32 nAct = 1; nAct <= 4; nAct++)
+    {
+        const SNO snoTurnIn = D3ModHideoutTurnIn(tACDNPC, nAct);
+        if (snoTurnIn != SNO_NONE)
+            tConvArray.push_back(snoTurnIn);
+    }
+    Actor * ptActor = ActorTryToGet((ActorID)tACDNPC.idOwner);
+    if (ptActor && ptActor->snoConvList != SNO_NONE)]=])
+    # A scene the builder takes away is not to come back for something that still stands on it:
+    # the clients would be told of it, and then told that a scene that is gone is gone.
+    d3_patch_source_lines("X/Common/SceneCommon.cpp"
+        [=[        SceneCommonDataActivate(ptSCDParent->idSScene);
+    }
+
+    if (ptSCD->dwSceneFlags & (1 << SCENE_ACTIVATED))
+]=]
+        [=[        SceneCommonDataActivate(ptSCDParent->idSScene);
+    }
+
+    if (ptSCD->dwSceneFlags & ((1 << SCENE_ACTIVATED) | (1 << SCENE_FLAGGED_FOR_DELETE)))
+]=])
+    # The builder (src/mods/hideout_builder.cpp) needs room around the layout, and is drawn with
+    # the game's own debug views.
+    d3_patch_source("X/Common/DRLGWorld.cpp"
+        --replace "    nWorldSizeInFeetY = pointWorldMax.y - pointWorldMin.y$<SEMICOLON>"
+                  "    nWorldSizeInFeetY = pointWorldMax.y - pointWorldMin.y$<SEMICOLON> { void D3ModHideoutSize(SNO, int32 &, int32 &)$<SEMICOLON> D3ModHideoutSize(snoWorld, nWorldSizeInFeetX, nWorldSizeInFeetY)$<SEMICOLON> }"
+        --replace "            pointWorldOrigin.y = pointSceneOrigin.y$<SEMICOLON>@D3_PATCH_NEWLINE@    }"
+                  "            pointWorldOrigin.y = pointSceneOrigin.y$<SEMICOLON>@D3_PATCH_NEWLINE@    } void D3ModHideoutOrigin(SNO, int32 &, int32 &)$<SEMICOLON> D3ModHideoutOrigin(snoWorld, pointWorldOrigin.x, pointWorldOrigin.y)$<SEMICOLON>")
+    d3_patch_source("X/Client/CGame.cpp"
+        --replace "    Console::UpdateTargetDebugging()$<SEMICOLON>"
+                  "    Console::UpdateTargetDebugging()$<SEMICOLON> { void D3ModHideoutBuilderDraw()$<SEMICOLON> D3ModHideoutBuilderDraw()$<SEMICOLON> }")
+    list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hideout.cpp" "${PROJECT_SOURCE_DIR}/src/mods/hideout_builder.cpp")
+endif()
+
 # D3_MOD_VENDOR=1 (setting vendor, at the next start) puts Deckard Cain back in New Tristram
 # as a vendor of custom legendary gems, each with an extra power that fires every so many
 # kills (src/mods/vendor.cpp). Heroes holding those gems need the mod on to load.

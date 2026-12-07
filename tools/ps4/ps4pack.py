@@ -1894,6 +1894,33 @@ def remove(out):
     print('removed %d files the pack wrote from %s' % (gone, out))
 
 
+def drop(out, parts):
+    """Deletes the files of `parts` that an earlier run wrote (in the folder or in its archive),
+    takes them out of the manifest, and compacts the archive so the space comes back. The other
+    parts, and whether the pack is complete (#pack no-switch), are kept."""
+    mine = read_manifest(out)
+    clean = read_no_switch(out)
+    gone_files = sorted(rel for rel, p in mine.items() if p in parts)
+    archive = None
+    if os.path.exists(os.path.join(out, packfile.NAME)):
+        archive = packfile.ArchiveWriter(os.path.join(out, packfile.NAME))
+    gone = delete(out, gone_files, archive)
+    if archive is not None:
+        archive.close()
+        reopened = packfile.ArchiveWriter(archive.path)
+        packfile.compact_if_wasteful(reopened)
+        reopened.f.close()
+    files = {rel: p for rel, p in mine.items() if p not in parts}
+    clean -= set(parts)
+    with open(os.path.join(out, MANIFEST), 'w') as f:
+        f.write('# Written by tools/ps4/ps4pack.py (part, tab, file); --remove deletes these.\n')
+        if files and None not in set(files.values()) and set(files.values()) <= clean:
+            f.write(NO_SWITCH_PACK + '\n')
+        f.writelines('%s\t%s\n' % (NO_SWITCH_PART, p) for p in sorted(clean & set(files.values())))
+        f.writelines('%s\t%s\n' % (p, rel) if p else rel + '\n' for rel, p in sorted(files.items()))
+    print('dropped %s: %d files deleted from %s' % (', '.join(parts), gone, out))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--ps4', action='append', default=[],
@@ -1939,10 +1966,16 @@ def main():
                     help='write the files into one archive, OUT/data.d3pack, instead of one file each (quicker '
                          'first starts, above all on Windows; nothing is written twice)')
     ap.add_argument('--remove', action='store_true', help='delete what the pack wrote to --out, and stop')
+    ap.add_argument('--drop', metavar='PART', action='append', default=[],
+                    help='delete the files of one part an earlier run wrote (soundbanks, say: the game now reads '
+                         'the PS4\'s sound banks from its archives), and stop; the archive is compacted')
     a = ap.parse_args()
     out = os.path.abspath(a.out)
     if a.remove:
         remove(out)
+        return
+    if a.drop:
+        drop(out, a.drop)
         return
     if not (a.textures or a.all_textures or a.index or a.video or a.sound or a.fonts or a.strings or a.data or a.ui or a.materials or a.particles or a.models or a.soundbanks or a.shaders):
         ap.error('choose at least one of --textures, --all-textures, --index, --video, --sound, --fonts, --strings, --data, --ui, --materials, --particles, '

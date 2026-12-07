@@ -37,12 +37,11 @@ films and fonts on top of the Switch data.
   ```
 
   About 34 GB.
-- **Space**: about 30 GB for the converted pack, plus build folders.
+- **Space**: about 16 GB for the converted pack, plus build folders. The sound and voices are
+  read from your copy, so keep it where it is.
 - **A Mac** (the Metal renderer): install CMake 3.24+, Ninja, the Xcode command line tools,
   SDL2 and LLVM (`brew install cmake ninja sdl2 llvm`). Windows, with the Vulkan renderer, is
   [below](#on-windows-vulkan); Linux and the Steam Deck are in [LINUX.md](LINUX.md).
-- **ffmpeg** with its ATRAC9 decoder (`brew install ffmpeg`). The PS4's sound effects are
-  ATRAC9; the pack decodes them to PCM.
 - **Python 3** with numpy: `python3 -m pip install -r requirements.txt` in this repository
   (`python -m pip ...` on Windows; if pip refuses, `requirements.txt` says how to use a private
   environment). The mods page checks for it before building.
@@ -69,7 +68,7 @@ already done:
 - the shader translations in `game/ps4only/shaders`, and the final build, with saves in
   `save/ps4only`.
 
-The first build takes an hour or more and about 30 GB. Install ffmpeg first, and on Windows
+The first build takes an hour or more and about 16 GB. On Windows
 see [below](#on-windows-vulkan) for links and glslangValidator. Play starts the game from
 the same page. The steps below are what it does, for doing them by hand.
 
@@ -149,17 +148,19 @@ This builds `build/ps4shader/ps4shader` (the translator) and, on macOS,
 ## 5. The pack
 
 The pack converts the PS4's textures, fonts, string lists, UI layouts, materials, particles,
-models, sound effects and shader files into the forms the game reads. Give it a new, empty
-folder:
+models and shader files into the forms the game reads. The sound banks are not converted: the
+game reads them from the PS4's archives and decodes their ATRAC9 itself
+(`src/audio/atrac9_bank.cpp`, with LibAtrac9), in every language the copy has. Give it a new,
+empty folder:
 
 ```sh
 # in NSD3Recomp
 python3 tools/ps4/ps4pack.py --no-switch --ps4 /path/to/PS4 --out /path/to/ps4pack \
-    --all-textures --fonts --strings --ui --materials --particles --models --soundbanks \
+    --all-textures --fonts --strings --ui --materials --particles --models \
     --shaders /path/to/ps4programs --types /path/to/types277.json
 ```
 
-This takes about 20 minutes and writes about 30 GB. The shaders part also writes each
+This takes about 15 minutes and writes about 16 GB. The shaders part also writes each
 PS4 shader program to `/path/to/ps4programs`: a `.gnm` and a `.plan` (its layout) per
 program, plus the hand-written FXAA and gamma-correction shaders as `.metal` (and as `.frag`
 with a `.vk` file for the Vulkan renderer, compiled to `.spv` when `glslangValidator` is on
@@ -170,10 +171,13 @@ pictures), so the game can find them. A pack made before it existed gets it from
 runs that itself).
 `ps4pack.txt` in the pack lists everything it wrote; the build checks it for the
 `#pack<TAB>no-switch` line, which a complete `--no-switch` run writes. A later run with only
-some parts rewrites just those parts. `--remove` deletes the pack's files.
+some parts rewrites just those parts. `--remove` deletes the pack's files, and `--drop PART`
+one part's (the mods page and the setup run `--drop soundbanks` on a pack an older version
+made, which had the sound decoded to PCM: about 16 GB, and 10 GB for each other language).
 
-`--locale` picks the voices and cutscene language (`enUS`, the default, `esMX` or `frFR`).
-Only English has been checked.
+`--locale` picks the cutscene language (`enUS`, the default, `esMX` or `frFR`).
+`--soundbanks` still decodes the sound banks to PCM with ffmpeg, which the game no longer
+needs.
 
 ## 6. Translate the shaders
 
