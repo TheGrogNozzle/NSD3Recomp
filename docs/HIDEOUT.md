@@ -26,11 +26,11 @@ mod itself holds only names and positions.
 1. Open **Options > Mods: World and events** and turn on **Player hideout**. It starts off.
 2. Choose **Restart now** at the end of the page. The hideout is made as the game starts.
 
-**No such row?** The hideout needs the Loose Files mod to be built in:
+It works with a PS4 copy and with a Switch copy.
 
-- **Set up from a PS4 copy**: it always is.
-- **Set up from a Switch copy**: a release's setup does not build it in yet. If you
-  [build from a checkout](BUILDING.md), use `-DD3_MOD_LOOSE_FILES=1`.
+**No such row?** The hideout needs the Loose Files mod, which the Windows, Linux and macOS releases
+build in. The Android, iPhone and iPad builds do not have it yet. If you
+[build from a checkout](BUILDING.md) with a Switch copy, add `-DD3_MOD_LOOSE_FILES=1`.
 
 To get rid of the hideout, turn the row off and restart. Your layout is kept for next time.
 

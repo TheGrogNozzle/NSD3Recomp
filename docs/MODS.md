@@ -652,7 +652,8 @@ the stash. Choose mods in the game.
 - `-DD3_MOD_HIDEOUT=1` (**beta**; [guide with pictures](HIDEOUT.md)): a place of your own, **The Nephalem's Archive**, with the
   town's services: stash, armory, blacksmith, jeweler, mystic, a merchant, Kadala, Kanai's Cube
   (once you have it), Urshi, the followers, a waypoint and the rift obelisk. The game builds it
-  from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`. In Options it is
+  from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`, which
+  the Windows, Linux and macOS releases have from a PS4 copy and a Switch one. In Options it is
   "Player hideout", under Mods: World and events, and starts off.
   - **Getting there**: its waypoint is on the map of every act (in the story, once you can use
     another one). The Mods menu (F8) has "Go to your

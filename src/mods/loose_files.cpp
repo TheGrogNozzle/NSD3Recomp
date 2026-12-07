@@ -279,8 +279,15 @@ static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16])
 // The same for a file the game reads from its archives, which are the PS4's when it runs from
 // the PS4's data alone (D3_GAME_DIR holding the PS4's CPKs; tools/ps4/ps4game.py). Called
 // with the header as it is on disk, before the game takes it in (SNOFiles.cpp, patched).
+// The Switch's archives have a few old files too, which the game is to go on reading as missing.
+static std::atomic<bool> sbSwitchArchives{false};
+
 void D3ModSnoArchiveHeader(int32 snoGroup, void * pHeader)
 {
+    if (sbSwitchArchives)
+    {
+        return;
+    }
     uint32 adwHeader[4];
     memcpy(adwHeader, pHeader, sizeof adwHeader);
     if (adwHeader[0] == 0xDEADBEEF && sPs4Version(static_cast<SNOGroup>(snoGroup), adwHeader, "an archive's file"))
@@ -561,7 +568,11 @@ extern "C" void d3_set_ps4_data(void) __attribute__((weak));  // src/host/window
 // Once the game's file list is read: add the files index.txt names. Returns bRead unchanged.
 BOOL D3ModLooseRegister(BOOL bRead)
 {
-    if (d3_set_ps4_data && SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4") != SNO_NONE)
+    const bool bPs4 = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4") != SNO_NONE;
+#ifndef D3_NO_SWITCH
+    sbSwitchArchives = !bPs4;
+#endif
+    if (d3_set_ps4_data && bPs4)
     {
         d3_set_ps4_data();
     }

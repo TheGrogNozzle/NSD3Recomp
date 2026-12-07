@@ -138,8 +138,7 @@ resize in a layout editor.
 
 **New content**
 - A [player hideout](docs/HIDEOUT.md) (beta): a place of your own with the town's services, and a
-  builder that puts it together from the game's own dungeon tiles. Needs a PS4 copy, or a build of
-  your own from a Switch one.
+  builder that puts it together from the game's own dungeon tiles. Not on phones and tablets yet.
 - Deckard Cain back in New Tristram, selling custom legendary gems.
 - Kanai's Cube corrupting legendaries with a random boss skill.
 - The Crusader's Steed Charge horse in Whimsyshire's rainbow colours.

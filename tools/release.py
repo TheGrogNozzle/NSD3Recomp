@@ -434,10 +434,11 @@ def switch_game_data(decomp, folder):
 def switch_configure(decomp, folder):
     """The Switch build's configure command. The build reads exefs/main from the player's
     folder (its data definitions); when playing, the game reads the archives from work/game.
-    The 2.6.2 debug file only gave data sizes, so D3_SIZE_HINTS is empty."""
+    The 2.6.2 debug file only gave data sizes, so D3_SIZE_HINTS is empty. The Loose Files mod is
+    built in, as it is from a PS4 copy: the Player hideout opens its files through it."""
     command = ["cmake", "-B", mp.PS4_BUILD] if mp.cache_text(mp.PS4_BUILD) else \
         ["cmake", "--preset", mp.HOST, "-B", mp.PS4_BUILD]
-    command += ["-DD3_SIZE_HINTS=", f"-DD3_DECOMP_DIR={decomp}", f"-DD3_GAME_DIR={folder}",
+    command += ["-DD3_SIZE_HINTS=", "-DD3_MOD_LOOSE_FILES=1", f"-DD3_DECOMP_DIR={decomp}", f"-DD3_GAME_DIR={folder}",
                 f"-DD3_SAVE_DIR={mp.PS4_SAVE}"]
     return command + [f"-D{k}={v}" for k, v in cmake_values().items()]
 
