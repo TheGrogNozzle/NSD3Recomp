@@ -245,7 +245,11 @@ extern "C" int d3_fs_list_files(const char * folder, void (*found)(const char * 
     std::error_code error;
     std::filesystem::path root = std::filesystem::u8path(folder);
     int count = 0;
-    for (std::filesystem::recursive_directory_iterator it(root, error), end; !error && it != end; it.increment(error))
+    // Linked folders are followed (as asking for each file did), and an unreadable folder is
+    // skipped rather than ending the list.
+    const auto options = std::filesystem::directory_options::follow_directory_symlink |
+                         std::filesystem::directory_options::skip_permission_denied;
+    for (std::filesystem::recursive_directory_iterator it(root, options, error), end; !error && it != end; it.increment(error))
     {
         std::error_code typeError;
         if (it->is_regular_file(typeError))

@@ -105,8 +105,8 @@ static const std::string & sLooseFolder()
     return *spFolder;
 }
 
-// A path in the folder as sLooseHas keys it: '/' between names, and without case on Windows,
-// whose file names have none.
+// A path in the folder as sLooseHas keys it: '/' between names, and without case on Windows and
+// macOS, whose drives usually ignore it.
 static std::string sLooseKey(std::string sPath)
 {
     for (char & c : sPath)
@@ -115,7 +115,7 @@ static std::string sLooseKey(std::string sPath)
         {
             c = '/';
         }
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
         else if (c >= 'A' && c <= 'Z')
         {
             c = static_cast<char>(c - 'A' + 'a');
