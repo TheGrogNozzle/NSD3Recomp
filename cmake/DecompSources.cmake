@@ -610,6 +610,14 @@ if(NOT (D3_NO_SWITCH AND D3_MOD_LOOSE_FILES) AND NOT _ps4_parts_lower MATCHES "(
         --replace "dwResolutionFlags = 1 << FCR_1080P_BIT;" "dwResolutionFlags = 1 << (*d3_mod_start_str(\"render_size\") ? FCR_900P_BIT : FCR_1080P_BIT);")
 endif()
 
+# Which files each file needs, as the game's updates list it, is looked up in a table of 256
+# lists. The updates list tens of thousands of files (2.6.0's alone 78,354 in the PS4's data),
+# and working out what a world needs held the prefetcher's lock, and the frames with it, for
+# 0.4 s at a time.
+d3_patch_source("X/Client/Prefetch.cpp"
+    --replace "mapSNOToDynRunInfo.SetHashTableSize_Tracked(256)"
+              "mapSNOToDynRunInfo.SetHashTableSize_Tracked(0x10000)")
+
 # Pipelines made ahead (Metal only): each shader pass is told to the renderer as it is loaded
 # (src/mods/shader_passes.cpp, docs/SHADERS.md).
 if(APPLE AND NOT D3_MAC_VULKAN AND NOT D3_DEDICATED_PROBE AND NOT D3_HEADLESS_HOST)
