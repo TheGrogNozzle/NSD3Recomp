@@ -927,6 +927,97 @@ const char * D3ModIconsActionName(const char * sz)
     return NULL;
 }
 
+// The prompt over people and things in the world, from the PS4's data. The game shows the
+// effect group console_Button_PS3_X there (GLOBALSNO_EFFECT_GROUP_INTERACT_ICON; the Switch's
+// neutral one is not in the PS4's data), whose picture, Textures/Console_Button_PS3_X, is the
+// PlayStation cross. For the Xbox and Switch schemes it is repainted as their button that
+// talks or uses (issue #120): Xbox A, and the Switch's A, its right button. The PlayStation
+// scheme keeps Blizzard's picture.
+namespace {
+
+SNO WorldPromptTexture()
+{
+    static const SNO sno = SNOFileLookupGUID(TEXTURE_SNO, "Console_Button_PS3_X");
+    return sno;
+}
+
+void DrawWorldPrompt(Canvas & c, int scheme)
+{
+    const float cx = c.w / 2.0f, cy = c.h / 2.0f, r = std::min(c.w, c.h) * 0.40f;
+    DrawPanel(c, cx - r, cy - r, cx + r, cy + r, r, r, Rgb(104, 104, 108), Rgb(40, 40, 44));
+    const float size = r * 1.1f;
+    if (scheme == SCHEME_XBOX)
+    {
+        DrawFaceSymbol(c, scheme, 0, cx, cy, size);
+    }
+    else
+    {
+        DrawGlyph(c, Text("A", cx, cy, size), size * 0.17f, Rgb(240, 240, 240));
+    }
+}
+
+// Repaints the world prompt's picture as it loads; returns true when pdef was that picture.
+bool PaintWorldPrompt(const TextureDefinition * pdef, void * pTexels, uint32 dwSize, int scheme)
+{
+    const SNO sno = WorldPromptTexture();
+    if (sno == SNO_NONE || pdef->tHeader.snoHandle != sno)
+    {
+        return false;
+    }
+    if (scheme == SCHEME_PLAYSTATION)
+    {
+        return true;
+    }
+    const bool dxt = pdef->eTexFormat == TEXTUREFORMAT_DXT5;
+    const int width = (int)pdef->dwWidth, height = (int)pdef->dwHeight;
+    if ((!dxt && pdef->eTexFormat != TEXTUREFORMAT_ARGB8888) || width <= 0 || height <= 0 || width > 512 || height > 512)
+    {
+        fprintf(stderr, "controller icons: the world prompt's picture is format %d, %dx%d; left as it is\n", (int)pdef->eTexFormat,
+                width, height);
+        return true;
+    }
+    const Layout layout(width, height, dxt);
+    if (layout.Size() > dwSize)
+    {
+        fprintf(stderr, "controller icons: the world prompt's picture is not as expected; left as it is\n");
+        return true;
+    }
+    // Each frame of the picture, or the whole of it when it lists none.
+    std::vector<int> rects;
+    for (uint32 i = 0; pdef->ptFrame && i < pdef->dwFrameCount; i++)
+    {
+        const TexFrame & t = pdef->ptFrame[i];
+        const int x0 = (int)lroundf(t.flU0 * width), y0 = (int)lroundf(t.flV0 * height);
+        const int x1 = (int)lroundf(t.flU1 * width), y1 = (int)lroundf(t.flV1 * height);
+        if (x1 > x0 && y1 > y0 && x0 >= 0 && y0 >= 0 && x1 <= width && y1 <= height)
+        {
+            rects.insert(rects.end(), {x0, y0, x1, y1});
+        }
+    }
+    if (rects.empty())
+    {
+        rects = {0, 0, width, height};
+    }
+    for (size_t i = 0; i < rects.size(); i += 4)
+    {
+        Canvas c(rects[i + 2] - rects[i], rects[i + 3] - rects[i + 1]);
+        DrawWorldPrompt(c, scheme);
+        if (dxt)
+        {
+            PaintFrame((uint8_t *)pTexels, layout, width, height, rects[i], rects[i + 1], rects[i + 2], rects[i + 3], c);
+        }
+        else
+        {
+            PaintFrameRgba((uint8_t *)pTexels, layout, rects[i], rects[i + 1], c);
+        }
+    }
+    fprintf(stderr, "controller icons: the prompt over people and things shows %s A (%dx%d, %d frames)\n",
+            scheme == SCHEME_XBOX ? "Xbox" : "the Switch's", width, height, (int)(rects.size() / 4));
+    return true;
+}
+
+}  // namespace
+
 // Called around each texture's GFXNX64NVN::LoadAllMipLevels (TextureDefinition.cpp).
 void D3ModIconsBegin(const TextureDefinition * pdef)
 {
@@ -941,6 +1032,10 @@ void D3ModIconsData(void * pTexels, uint32 dwSize)
     void D3ModSteedTexture(const TextureDefinition *, void *, uint32);  // src/mods/steed.cpp
     D3ModSteedTexture(pdef, pTexels, dwSize);
     const int scheme = d3_controller_scheme();
+    if (pdef && pTexels && Sheets().snoPs4 != SNO_NONE && PaintWorldPrompt(pdef, pTexels, dwSize, scheme))
+    {
+        return;
+    }
     if (!pdef || !pTexels || scheme == SCHEME_SWITCH || ConsoleSheet(pdef->tHeader.snoHandle))
     {
         return;
