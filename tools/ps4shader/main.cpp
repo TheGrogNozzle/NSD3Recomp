@@ -573,6 +573,74 @@ std::string VulkanOutput(const Program& p, std::vector<u32> spv, const std::map<
     return {};
 }
 
+// Images the plan gives one unit (stand-ins sharing it, direct.py) become one variable: Metal
+// takes one argument per texture index. shared: the binding of each image to drop -> the one
+// to read instead. An image variable is only named by the instructions below.
+std::string MergeImages(std::vector<u32>& spv, const std::map<u32, u32>& shared) {
+    if (shared.empty()) {
+        return {};
+    }
+    std::map<u32, u32> at_binding, type_of;     // binding -> variable, variable -> its type
+    const auto each = [&](const auto& f) {
+        for (size_t at = 5; at < spv.size();) {
+            const u32 count = spv[at] >> 16;
+            if (count == 0 || at + count > spv.size()) {
+                return false;
+            }
+            f(at, count, spv[at] & 0xffff);
+            at += count;
+        }
+        return true;
+    };
+    if (!each([&](size_t at, u32 count, u32 op) {
+            if (op == spv::OpDecorate && count >= 4 && spv[at + 2] == spv::DecorationBinding) {
+                at_binding[spv[at + 3]] = spv[at + 1];
+            } else if (op == spv::OpVariable) {
+                type_of[spv[at + 2]] = spv[at + 1];
+            }
+        })) {
+        return "malformed SPIR-V";
+    }
+    std::map<u32, u32> instead;                 // variable to drop -> the one to read
+    for (const auto& [drop, keep] : shared) {
+        if (!at_binding.count(drop) || !at_binding.count(keep)) {
+            return "a shared texture unit with no variable";
+        }
+        const u32 from = at_binding.at(drop), to = at_binding.at(keep);
+        if (type_of[from] != type_of[to]) {
+            return "textures of different types share a unit";
+        }
+        instead[from] = to;
+    }
+    std::vector<u32> merged(spv.begin(), spv.begin() + 5);
+    each([&](size_t at, u32 count, u32 op) {
+        if (((op == spv::OpDecorate || op == spv::OpName) && instead.count(spv[at + 1])) ||
+            (op == spv::OpVariable && instead.count(spv[at + 2]))) {
+            return;
+        }
+        const size_t start = merged.size();
+        merged.insert(merged.end(), spv.begin() + std::ptrdiff_t(at), spv.begin() + std::ptrdiff_t(at + count));
+        if (op == spv::OpLoad && instead.count(spv[at + 3])) {
+            merged[start + 3] = instead.at(spv[at + 3]);
+        } else if (op == spv::OpEntryPoint) {
+            // Its interface, after the name (a string ending in a zero byte), lists the variables.
+            size_t w = 3;
+            while (w < count && (spv[at + w] >> 24) != 0) {
+                w++;
+            }
+            merged.resize(start + std::min<size_t>(w + 1, count));
+            for (w++; w < count; w++) {
+                if (!instead.count(spv[at + w])) {
+                    merged.push_back(spv[at + w]);
+                }
+            }
+            merged[start] = u32(merged.size() - start) << 16 | op;
+        }
+    });
+    spv = std::move(merged);
+    return {};
+}
+
 std::string Translate(const Program& p, const fs::path& out) {
     Guest g;
     UserData(p, g);
@@ -675,6 +743,7 @@ std::string Translate(const Program& p, const fs::path& out) {
         }
         buffer_n[binding] = r.msl_buffer;
     }
+    std::map<u32, u32> unit_image, shared;  // unit -> its first image's binding; see MergeImages
     for (const auto& img : info.images) {
         const u32 binding = unified;
         unified += img.NumBindings(info);
@@ -689,6 +758,11 @@ std::string Translate(const Program& p, const fs::path& out) {
         r.count = 1;
         r.basetype = spirv_cross::SPIRType::Image;
         r.msl_texture = p.tex.at(u32(slot)).first;
+        const auto [first, is_new] = unit_image.emplace(r.msl_texture, binding);
+        if (!is_new) {
+            shared[binding] = first->second;
+            continue;
+        }
         binds.push_back(r);
         image_unit[binding] = r.msl_texture;
     }
@@ -710,6 +784,9 @@ std::string Translate(const Program& p, const fs::path& out) {
         r.msl_sampler = p.samp.at(slot);
         binds.push_back(r);
         sampler_unit[binding] = r.msl_sampler;
+    }
+    if (const std::string err = MergeImages(spv, shared); !err.empty()) {
+        return err;
     }
     try {
         spirv_cross::CompilerMSL msl(spv);

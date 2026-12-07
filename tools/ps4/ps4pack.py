@@ -1186,6 +1186,13 @@ def compile_frag(path, log):
         print('shaders: %s does not compile (see the log)' % path)
 
 
+# Raised when build_shaders writes something new from the same copy: a setup then converts the
+# shader files of a pack made before it again (tools/mods.py, update_pack). 2: the five-layer
+# floors' pixel shader, left out before.
+SHADERS_VERSION = 2
+SHADERS_STAMP = 'version.txt'   # in the programs' folder
+
+
 def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
     """The shader files with the PS4's programs (tools/ps4shader/direct.py), and each program
     with its plan in `programs` for the translator. A file whose programs cannot all be
@@ -1248,6 +1255,8 @@ def build_shaders(arc, ps4, romfs, out, write, log, programs, own=False):
                     f.write('\n'.join(['# %s %s' % (ps[k][1], stage)] + lines) + '\n')
         if write(loose_name(ps[k][1], struct.unpack_from('<i', d, B)[0]), d):
             done += 1
+    with open(os.path.join(programs, SHADERS_STAMP), 'w') as f:
+        f.write('%d\n' % SHADERS_VERSION)
     print('shaders: %d written with %d PS4 programs (in %s); %d %s%s' % (
         done, len(hashes), programs, sum(kept.values()), 'have a stage left out' if own else 'stay the Switch\'s',
         ' (%s)' % ', '.join('%s %d' % kv for kv in sorted(kept.items())) if kept else ''))

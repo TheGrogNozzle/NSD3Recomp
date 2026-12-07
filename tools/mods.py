@@ -626,6 +626,10 @@ def build_ps4shader():
     """The shader translator (tools/ps4shader), with its two sources checked out into
     extern/reference/ps4/ at the tested versions. Skipped once built."""
     if ps4shader_exe().exists():
+        # A checkout's, older than its source: built again. A release brings its own, built.
+        if (PS4SHADER_BUILD / "CMakeCache.txt").exists() \
+                and (PS4SHADER / "main.cpp").stat().st_mtime > ps4shader_exe().stat().st_mtime:
+            return run(["cmake", "--build", PS4SHADER_BUILD, "--target", "ps4shader"])
         return True
     say("PS4 files: the shader translator (downloads shadPS4's recompiler and SPIRV-Cross once).")
     for name, url, commit, submodules in PS4SHADER_SOURCES:
@@ -738,6 +742,20 @@ def update_pack(pack, folders, archive, voices=None):
     if not (pack / "index.txt").exists():
         # A pack made before index.txt: name the files the game's list leaves out (quick).
         run(copy + ["--index"])
+    sys.path.insert(0, str(ROOT / "tools" / "ps4"))
+    from ps4pack import SHADERS_STAMP, SHADERS_VERSION
+    programs = PS4_WORK / "programs"
+    try:
+        version = int((programs / SHADERS_STAMP).read_text())
+    except (OSError, ValueError):
+        version = 1
+    if version < SHADERS_VERSION:
+        say("PS4 files: converting the shader files again, as this version draws more of them (quick).")
+        command = copy + ["--shaders", programs]
+        if archive or (pack / "data.d3pack").exists():
+            command.append("--archive")
+        if not run(command):
+            say("The shader files could not be converted again: see the messages above. The game still plays.")
     return True
 
 

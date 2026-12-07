@@ -170,6 +170,7 @@ def plan(stage, q):
     lines = ['stage ' + stage]
     used = {slot for slot, size, kind, name in q['resources'] if kind >> 8 == 0x305 and name not in STUB_TEXTURES}
     units = {}                  # texture name -> unit
+    stand_ins = {}              # stand-in's kind -> the first unit holding one
     for slot, size, kind, name in q['resources']:
         if kind == CBUFFER:
             lines.append('cb %d %d' % (slot, slot + 3))
@@ -177,12 +178,20 @@ def plan(stage, q):
             if name in STUB_TEXTURES:
                 if kind & 0xff != 2:
                     raise ValueError('stand-in for %s, which is not 2D' % name)
+                stand_in = STUB_TEXTURES[name]
                 free = [u for u in range(15, -1, -1) if u not in used]
-                if not free:
+                if free:
+                    units[name] = free[0]
+                    used.add(free[0])
+                    stand_ins.setdefault(stand_in, free[0])
+                    lines.append('stub %d %s' % (free[0], stand_in))
+                elif stand_in in stand_ins:
+                    # All 16 units are taken (the five-layer floors of Leoric's Manor Courtyard
+                    # and the Northern Highlands read 17 textures): stand-ins of a kind are one
+                    # picture, so this one shares a unit. The translator makes them one texture.
+                    units[name] = stand_ins[stand_in]
+                else:
                     raise ValueError('no free unit for a stand-in %s' % name)
-                units[name] = free[0]
-                used.add(free[0])
-                lines.append('stub %d %s' % (free[0], STUB_TEXTURES[name]))
             else:
                 if slot > 15:
                     raise ValueError('texture %s in unit %d' % (name, slot))
