@@ -1610,6 +1610,21 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
         [=[    SNO D3ModHideoutHome(SNO, const ActorCommonData &);
     snoHub = D3ModHideoutHome(snoHub, *ptACDOwner);
     if (snoHub == SNO_NONE)]=])
+    # In a game with others it is the host's: each copy of the game makes its own from its own
+    # layout, so a guest's does not have the rooms. The game's own check covers banners and portals.
+    d3_patch_source_lines("X/Server/SWorld.cpp"
+        [=[    const uint64 idPlayer = tPlayer.tAccount.tHandle.m_id;]=]
+        [=[    bool D3ModHideoutClosedTo(SWorldID, const Player &);
+    if (D3ModHideoutClosedTo(idSWorld, tPlayer))
+        return FALSE;
+    const uint64 idPlayer = tPlayer.tAccount.tHandle.m_id;]=])
+    d3_patch_source_lines("X/Server/Actors/Actors.cpp"
+        [=[    SWorldID idSWorldPrev = tACD.GetSWorldID();]=]
+        [=[    SWorldID idSWorldPrev = tACD.GetSWorldID();
+    bool D3ModHideoutClosedTo(SWorldID, const Player &);
+    const Player * ptPlayerGoing = ACDIsPlayer(ptActor->idACD) ? PlayerGetByACD(ptActor->idACD) : NULL;
+    if (ptPlayerGoing && D3ModHideoutClosedTo(tPlace.idSWorld, *ptPlayerGoing))
+        return;]=])
     # The machine in the middle of the hideout opens the builder.
     d3_patch_source_lines("X/Server/SGizmo.cpp"
         [=[    ACDID idACDOperator = ptACDOperator ? ptACDOperator->id : ACDID_INVALID;]=]
@@ -1619,6 +1634,19 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
     {
         return;
     }]=])
+    # Tyrael in a town takes that act's bounties; the hideout's takes every act's.
+    d3_patch_source_lines("X/Server/SNPC.cpp"
+        [=[    Actor * ptActor = ActorTryToGet((ActorID)tACDNPC.idOwner);
+    if (ptActor && ptActor->snoConvList != SNO_NONE)]=]
+        [=[    SNO D3ModHideoutTurnIn(const ActorCommonData &, int32);
+    for (int32 nAct = 1; nAct <= 4; nAct++)
+    {
+        const SNO snoTurnIn = D3ModHideoutTurnIn(tACDNPC, nAct);
+        if (snoTurnIn != SNO_NONE)
+            tConvArray.push_back(snoTurnIn);
+    }
+    Actor * ptActor = ActorTryToGet((ActorID)tACDNPC.idOwner);
+    if (ptActor && ptActor->snoConvList != SNO_NONE)]=])
     # A scene the builder takes away is not to come back for something that still stands on it:
     # the clients would be told of it, and then told that a scene that is gone is gone.
     d3_patch_source_lines("X/Common/SceneCommon.cpp"

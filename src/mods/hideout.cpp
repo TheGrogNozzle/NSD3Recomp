@@ -49,6 +49,7 @@
 #include "X/Common/Definitions/WorldDefinition.h"
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/InactiveMarker.h"
+#include "X/Common/Quests/Quests.h"
 #include "X/Common/SNO/SNOFiles.h"
 #include "X/Common/SNO/SNOGroups.h"
 #include "X/Common/Player.h"
@@ -132,7 +133,7 @@ scene a2dun_Zolt_Filler_Contraption_B 0 400 fill
 scene a2dun_Zolt_Filler_Contraption_B 400 0 fill
 scene a2dun_Zolt_02_Filler_Library 400 400 fill
 
-# The landing: arrival, stash, armory, rifts.
+# The landing: arrival, stash, armory, rifts, bounties.
 start 412 292 180
 place Waypoint 428 280 0
 place hearthPortal 440 258 0
@@ -140,6 +141,7 @@ place Player_Shared_Stash 396 244 90
 place EquipmentManagerTest 396 318 -90
 place x1_OpenWorld_LootRunObelisk_B 462 290 180
 place X1_LR_Nephalem 455 312 200
+place Tyrael_Heaven 452 244 150
 
 # West wing: the forge and the mystic.
 place Blacksmith_Crafting_Backbone 247 162 90
@@ -1092,7 +1094,7 @@ SNO D3ModHideoutSource(SNO sno)
 // adventure mode, at the emptiest place around the town's.
 void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
 {
-    if (!gReady)
+    if (!gReady || !ServerIsLocal())  // in another's game there is none
     {
         return;
     }
@@ -1150,12 +1152,33 @@ bool D3ModHideoutIsWaypoint(int32 nWaypoint)
     return gReady && nWaypoint >= 0 && (uint32)ActGetLevelAreaByWaypointIndex(nWaypoint) == kLevelAreaSno;
 }
 
+// The hideout is the host's: a guest's copy of the game has other rooms or none.
+bool D3ModHideoutClosedTo(SWorldID idSWorld, const Player & tPlayer)
+{
+    return gReady && !SPlayerIsLocal(tPlayer) && idSWorld != SWORLDID_INVALID && WorldCommonGetWorldSNO(idSWorld) == (SNO)kWorldSno;
+}
+
 // Where a hero's town portal leads: from the hideout itself, to the town, which is the way out when
 // the story has no waypoint yet.
 SNO D3ModHideoutHome(SNO snoHub, const ActorCommonData & tACDHero)
 {
-    const bool bHome = gReady && snoHub != SNO_NONE && d3_mod_on("hideout_home") && !GameIsWeeklyChallenge();
+    const Player * ptPlayer = PlayerGetByACD(tACDHero.id);
+    const bool bHome = gReady && snoHub != SNO_NONE && d3_mod_on("hideout_home") && !GameIsWeeklyChallenge() && ptPlayer && SPlayerIsLocal(*ptPlayer);
     return bHome && WorldCommonGetWorldSNO(tACDHero.GetPlace().idSWorld) != (SNO)kWorldSno ? (SNO)kWorldSno : snoHub;
+}
+
+// What Tyrael says in the hideout to hand out the reward for an act's bounties, if they are done.
+// Act V's is in his own list of things to say, the others' are in those of the towns' Tyraels.
+SNO D3ModHideoutTurnIn(const ActorCommonData & tACDNPC, int32 nAct)
+{
+    if (!gReady || WorldCommonGetWorldSNO(tACDNPC.GetPlace().idSWorld) != (SNO)kWorldSno || tACDNPC.GetActorSNO() != SNOFileLookupGUID(ACTOR_SNO, "Tyrael_Heaven"))
+    {
+        return SNO_NONE;
+    }
+    const GlobalSNO aeQuest[] = {GLOBALSNO_QUEST_BOUNTY_TURNIN_A1, GLOBALSNO_QUEST_BOUNTY_TURNIN_A2, GLOBALSNO_QUEST_BOUNTY_TURNIN_A3, GLOBALSNO_QUEST_BOUNTY_TURNIN_A4};
+    const char * const aszSays[] = {"x1_AdventureMode_BountyTurnin", "x1_AdventureMode_BountyTurnin_A2", "x1_AdventureMode_BountyTurnin_A3", "x1_AdventureMode_BountyTurnin_A4"};
+    const QuestInstance * ptQuest = nAct >= 1 && nAct <= 4 ? QuestsGetQuestInstance(GlobalSNOGet(aeQuest[nAct - 1]), ACDID_INVALID) : NULL;
+    return ptQuest && ptQuest->eInstanceState == QUEST_INSTANCE_ACTIVE ? SNOFileLookupGUID(CONVERSATION_SNO, aszSays[nAct - 1]) : SNO_NONE;
 }
 
 // The waypoint of a level area: one that is on no map opens nothing, so the hideout's then counts
@@ -1191,6 +1214,10 @@ const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
     {
         return "Hideout Builder";
     }
+    if (!gReady && szLabel && strcmp(szLabel, "[sno unknown]") == 0 && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
+    {
+        return "their hideout";  // a host's, as a guest without the mod is asked to join them there
+    }
     if (!gReady || !szLabel || strcmp(szLabel, kLevelArea) != 0 || snoStringList != GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
     {
         return NULL;
@@ -1207,8 +1234,14 @@ extern "C" int d3_mod_hideout_built(void)
 // Sends a hero, and the others on this machine, to the hideout. False when it was not made.
 bool D3ModHideoutGo(ACDID idACDPlayer)
 {
-    if (!gReady)
+    const Player * ptPlayer = PlayerGetByACD(idACDPlayer);
+    if (!gReady || !ptPlayer)
     {
+        return false;
+    }
+    if (!SPlayerIsLocal(*ptPlayer))
+    {
+        PlayerDisplayErrorMessage(idACDPlayer, GAMEERROR_PLAYER_NOT_ALLOWED_IN_WORLD);
         return false;
     }
     PlayerWarpToWorld(idACDPlayer, kWorld, StartingLocationGUIDToName(kTownStart), 0.0f, (PlayerWarpReason)10);
@@ -1284,6 +1317,7 @@ const StationKind kStations[] = {
     {"Mystic", {{"Mystic_Crafting_Backbone_Keep"}, {"PT_Mystic", 4, 2, 0}}},
     {"Merchant", {{"X1_A5_UniqueVendor_Collector"}}},
     {"Kadala", {{"X1_RandomItemNPC"}}},
+    {"Tyrael (bounties)", {{"Tyrael_Heaven"}}},
     {"Followers", {{"Templar"}, {"Scoundrel", -10, 12, 20}, {"Enchantress", 6, -12, 45}}},
 };
 const int kStationCount = sizeof kStations / sizeof kStations[0];

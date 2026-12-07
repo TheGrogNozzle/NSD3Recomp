@@ -673,6 +673,10 @@ the stash. Choose mods in the game.
   - **Stations**: the list's first row. Pick one, move the circle (it is green where there is
     floor), turn it with the d-pad and put it down, or take it away. One placed far from your hero
     brings the hero along.
+  - **Bounties**: Tyrael stands in the first layout, and gives the reward for any act's five
+    bounties. In a layout of your own, place him from Stations.
+  - **Playing with others**: the hideout is the host's. Heroes on the host's machine can go there;
+    guests over the network are told they cannot, and their own hideouts stay at home.
   - **The layout file**: what you keep is saved in `hideout/layout.txt` in the save folder; delete
     it for the first layout. To change it by hand, copy `hideout/layout-default.txt` to `layout.txt`
     beside it and edit that: it is a list of scene and actor names with positions (a scene may have
