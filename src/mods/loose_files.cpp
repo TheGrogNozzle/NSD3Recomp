@@ -474,6 +474,7 @@ void D3ModLooseForget(int32 snoGroup, uint32 uGuid)
 
 extern "C" void d3_fs_preload(const char * path);       // src/nn/fs/fs.cpp
 extern "C" int d3_fs_preloaded(const char * path);
+extern "C" void d3_fs_preload_wait(const char * path);
 extern "C" void d3_fs_preload_drop(const char * path);
 
 // Loads a file of the folder now, on the calling thread (its bytes come from memory when it was
@@ -578,11 +579,8 @@ void D3ModLooseUpdate(BOOL bComplete)
         {
             return;
         }
-        // (Finishing everything: a file still being read is waited for; it is quick.)
-        while (d3_fs_preloaded(tNext.sPath.c_str()) == 0)
-        {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
+        // (Finishing everything: a file still being read is waited for; it is read next.)
+        d3_fs_preload_wait(tNext.sPath.c_str());
         sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
         d3_fs_preload_drop(tNext.sPath.c_str());
         if (!bComplete && std::chrono::steady_clock::now() - tStart > std::chrono::milliseconds(2))
