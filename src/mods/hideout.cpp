@@ -127,6 +127,7 @@ void D3ModLooseForget(int32 snoGroup, uint32 uGuid);  // src/mods/loose_files.cp
 namespace
 {
 const char * const kWorld = "D3Mod_Hideout";
+const int kActSix = 6;  // has only zones that were made here; its number on the waypoint map is 500
 const char * const kLevelArea = "A1_D3Mod_Hideout";  // LevelAreaGetAct reads the act off the name
 const uint32 kFirstSno = 930000;                     // above every number the game uses
 const uint32 kTownStart = 172;                       // the number of every town's return start
@@ -403,7 +404,7 @@ bool Parse(std::istream & f, Layout & tLayout)
         else if (sWord == "act")
         {
             int n = 0;
-            bOk = s >> n && n >= 1 && n <= 5;
+            bOk = s >> n && n >= 1 && n <= kActSix;
             tLayout.nAct = bOk ? n : 0;
         }
         else if (sWord == "density")
@@ -1420,7 +1421,7 @@ void Build()
 // when there is none), in the layout's words and some more:
 //
 //     spawnlike <level area>      whose monsters, elites, chests and shrines the zone has
-//     act <1 to 5>                on which act's map it is (without: the act of that level area)
+//     act <1 to 6>                on which act's map it is (without: the act of that level area)
 //     density <number>            how many monsters, 0 to 10: 1 as many as there. The total follows it less
 //                                 than in step (0.4 gave 0.66 times as many, 2 gave 1.75). Elites, which
 //                                 the game counts by the piece, stay as many.
@@ -1502,9 +1503,13 @@ struct Zone
     Layout tLayout;
     std::string sName, sLevelArea;
     uint32 uWorld = 0, uLevelArea = 0;
-    Act eAct = ACT_1;
+    Act eAct = ACT_1;  // for the game; the act whose map it is on is MapAct's
     std::atomic<bool> bReady{false}, bGone{false};
 };
+int MapAct(const Zone & t)
+{
+    return t.tLayout.nAct == kActSix ? kActSix : (int)t.eAct / 100 + 1;
+}
 Zone gZones[kZoneSlots];
 std::atomic<int> gZoneCount;
 
@@ -1733,7 +1738,7 @@ Zone * ReadZone(const std::string & sName)
         t.tLayout.sTitle = sName;
     }
     const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, t.tLayout.sSpawnLike.c_str());
-    t.eAct = t.tLayout.nAct ? (Act)((t.tLayout.nAct - 1) * 100) : snoLike != SNO_NONE ? LevelAreaGetAct(snoLike) : ACT_1;
+    t.eAct = t.tLayout.nAct && t.tLayout.nAct != kActSix ? (Act)((t.tLayout.nAct - 1) * 100) : snoLike != SNO_NONE ? LevelAreaGetAct(snoLike) : ACT_1;
     if (t.eAct == ACT_INVALID)
     {
         t.eAct = ACT_1;
@@ -1840,7 +1845,7 @@ void BuildZone(Zone & tZone)
         SetSource(tZone.uLevelArea, snoLike);  // its monsters are loaded with it
         tZone.bReady = Save(LEVELAREA_SNO, tZone.uLevelArea, aLevelArea) && Save(WORLD_SNO, tZone.uWorld, aWorld);
     }
-    fprintf(stderr, "zone: %s: %s, act %d, density %g, %zu scenes, %u of them with things of ours\n", tZone.sName.c_str(), tZone.bReady ? "ready" : "not made", (int)tZone.eAct / 100 + 1, tLayout.flDensity, tLayout.aScenes.size(), nOurs);
+    fprintf(stderr, "zone: %s: %s, act %d, density %g, %zu scenes, %u of them with things of ours\n", tZone.sName.c_str(), tZone.bReady ? "ready" : "not made", MapAct(tZone), tLayout.flDensity, tLayout.aScenes.size(), nOurs);
 }
 }  // namespace
 
@@ -1972,6 +1977,21 @@ static IVector2D EmptiestPlace(const CachedWaypointArray & aWaypoints, const Cac
     return pointBest;
 }
 
+// A place on Act VI's map: the pin's, or the middle of the land for the first, or the emptiest by it.
+static IVector2D SixthsPlace(const CachedWaypointArray & aWaypoints, Act eSix, const Layout & t)
+{
+    CachedWaypoint tMiddle = aWaypoints[0];
+    tMiddle.eSourceAct = eSix;
+    tMiddle.tInfo.pointMapLocation.x = t.bPin ? t.nPinX : 560;
+    tMiddle.tInfo.pointMapLocation.y = t.bPin ? t.nPinY : 460;
+    bool bFirst = true;
+    for (int32 i = 0; i < (int32)aWaypoints.size(); i++)
+    {
+        bFirst = bFirst && aWaypoints[i].eSourceAct != eSix;
+    }
+    return t.bPin || bFirst ? tMiddle.tInfo.pointMapLocation : EmptiestPlace(aWaypoints, tMiddle);
+}
+
 // Adds the hideout to the waypoint maps as they are read: to the story's act, or to each act's in
 // adventure mode, at the emptiest place around the town's.
 void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
@@ -1981,6 +2001,7 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
         return;
     }
     const int32 nGame = (int32)aWaypoints.size();
+    CachedWaypoint tHideout{};
     for (int32 i = 0; i < nGame; i++)
     {
         const CachedWaypoint tTown = aWaypoints[i];
@@ -1995,15 +2016,34 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
         tMine.tInfo.snoLevelArea = (SNO)kLevelAreaSno;
         tMine.tInfo.snoQuestRange = SNO_NONE;
         tMine.tInfo.pointMapLocation = pointBest;
+        tHideout = tMine;
         fprintf(stderr, "hideout: act %d's map: town at %d, %d, the hideout at %d, %d\n", (int)tTown.eSourceAct, tTown.tInfo.pointMapLocation.x, tTown.tInfo.pointMapLocation.y, pointBest.x, pointBest.y);
         aWaypoints.push_back(tMine);
     }
-    // Each zone: on its act's map, by the place it takes after or else the town.
+    // Each zone: on its act's map, by the place it takes after or else the town. Act VI's map is
+    // there in adventure mode, where the maps of all the acts are, and once a zone is on it.
+    const Act eSix = (Act)((kActSix - 1) * 100);
+    bool bSix = false;
     for (int z = 0; z < gZoneCount; z++)
     {
         const Zone & t = gZones[z];
         if (!t.bReady || t.bGone)
         {
+            continue;
+        }
+        if (MapAct(t) == kActSix)
+        {
+            if (nGame && GameIsOpenWorld())
+            {
+                CachedWaypoint tMine = tHideout;
+                tMine.eSourceAct = eSix;
+                tMine.tInfo.snoWorld = (SNO)t.uWorld;
+                tMine.tInfo.snoLevelArea = (SNO)t.uLevelArea;
+                tMine.tInfo.pointMapLocation = SixthsPlace(aWaypoints, eSix, t.tLayout);
+                aWaypoints.push_back(tMine);
+                bSix = true;
+                fprintf(stderr, "zone: %s: on act 6's map at %d, %d\n", t.sName.c_str(), tMine.tInfo.pointMapLocation.x, tMine.tInfo.pointMapLocation.y);
+            }
             continue;
         }
         const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, t.tLayout.sSpawnLike.c_str());
@@ -2036,6 +2076,54 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
         fprintf(stderr, "zone: %s: on act %d's map at %d, %d\n", t.sName.c_str(), (int)t.eAct / 100 + 1, tMine.tInfo.pointMapLocation.x, tMine.tInfo.pointMapLocation.y);
         aWaypoints.push_back(tMine);
     }
+    if (bSix)
+    {
+        tHideout.eSourceAct = eSix;
+        tHideout.tInfo.pointMapLocation = SixthsPlace(aWaypoints, eSix, Layout());
+        aWaypoints.push_back(tHideout);
+    }
+}
+
+// How many acts the world map has: six once there is something on the sixth's map.
+int D3ModZoneMapActs()
+{
+    const CachedWaypointArray & a = ActGetCachedWaypointArray();
+    return !a.empty() && (int)a.back().eSourceAct == (kActSix - 1) * 100 ? kActSix : 5;
+}
+
+// The zones on the sixth's map, a line each; the world map's panel has room for eleven.
+CRefString D3ModZoneList()
+{
+    CRefString s;
+    int n = 0;
+    const CachedWaypointArray & a = ActGetCachedWaypointArray();
+    for (int32 i = 0; i < (int32)a.size(); i++)
+    {
+        if ((int)a[i].eSourceAct == (kActSix - 1) * 100 && ZoneByLevelArea(a[i].tInfo.snoLevelArea) && ++n <= 10)
+        {
+            s += LevelAreaGetLocalizedName(a[i].tInfo.snoLevelArea);
+            s += "\n";
+        }
+    }
+    if (n > 10)
+    {
+        s += ("and " + std::to_string(n - 10) + " more").c_str();
+    }
+    return s;
+}
+
+// The act whose map a zone is on, and the one it is in to the rest of the game. eAct: what the game
+// makes of it, which is right for everything else.
+Act D3ModZoneMapAct(SNO snoLevelArea, Act eAct)
+{
+    const Zone * pt = ZoneByLevelArea(snoLevelArea);
+    return pt && !pt->bGone && MapAct(*pt) == kActSix && D3ModZoneMapActs() == kActSix ? (Act)((kActSix - 1) * 100) : eAct;
+}
+
+Act D3ModZoneRealAct(SNO snoLevelArea, Act eAct)
+{
+    const Zone * pt = ZoneByLevelArea(snoLevelArea);
+    return pt ? pt->eAct : eAct;
 }
 
 bool D3ModHideoutIsWaypoint(int32 nWaypoint)
@@ -3286,7 +3374,7 @@ void PublishZones()
             ZoneEntry e;
             e.sName = t.sName;
             e.sTitle = t.tLayout.sTitle;
-            e.nAct = (int)t.eAct / 100 + 1;
+            e.nAct = MapAct(t);
             e.bReady = t.bReady;
             e.bDraft = tDrafts.erase(t.sName) != 0;
             aZones.push_back(e);
@@ -3654,7 +3742,7 @@ bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
 bool NewZone(int nAct, int nTileset, int nTiles, ACDID idACDHero)
 {
     const std::vector<Tileset> & aSets = *gCatalogue.load();
-    if (nTileset < 0 || nTileset >= (int)aSets.size() || nAct < 1 || nAct > 5)
+    if (nTileset < 0 || nTileset >= (int)aSets.size() || nAct < 1 || nAct > kActSix)
     {
         return false;
     }
@@ -3704,7 +3792,7 @@ bool NewZone(int nAct, int nTileset, int nTiles, ACDID idACDHero)
         Tell("None of these tiles has a floor to start on");
         return false;
     }
-    const char * const aszLike[] = {"A1_trDun_Level04", "A2_dun_Zolt_Level01", "A3_dun_Keep_Level04", "A4_dun_Spire_01", "X1_Catacombs_Level01"};
+    const char * const aszLike[] = {"A1_trDun_Level04", "A2_dun_Zolt_Level01", "A3_dun_Keep_Level04", "A4_dun_Spire_01", "X1_Catacombs_Level01", "X1_Catacombs_Level01"};
     t.sTitle = "A New Zone";
     t.sWorld = "auto";
     t.nAct = nAct;
@@ -3743,7 +3831,7 @@ bool EditZone(const std::string & sName, ACDID idACDHero)
     if (!t.nAct)
     {
         const Zone * pt = ZoneByName(sName);
-        t.nAct = pt ? (int)pt->eAct / 100 + 1 : 1;
+        t.nAct = pt ? MapAct(*pt) : 1;
     }
     return OpenDraft(t, sName, idACDHero);
 }
@@ -3842,7 +3930,7 @@ void FinishZone(bool bGo, ACDID idACDHero)
     gDraftName = sName;
     ActCacheWaypoints(GameGetCurrentAct());
     gZonesChanged++;
-    const char * const aszActs[] = {"I", "II", "III", "IV", "V"};
+    const char * const aszActs[] = {"I", "II", "III", "IV", "V", "VI"};
     Tell(t.sTitle + " is on Act " + aszActs[t.nAct - 1] + "'s map");
     PublishZones();
     if (bGo)

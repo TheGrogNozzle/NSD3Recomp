@@ -749,6 +749,11 @@ the stash. Choose mods in the game.
     act's map. **Finish** makes it a zone at once, with its pin on that act's map. The list of zones
     also takes you to one, or opens it to change. One you leave unfinished is kept. When its boss
     dies, the screen says that the zone is cleared.
+  - **Act VI**: choose it as a new zone's act and the zone goes on a map page of its own, which has
+    only your zones and the hideout. Open it from the world map, where Act VI appears with its first
+    zone. It is in adventure mode only, as the world map is; in the story, the list of zones takes
+    you there. For everything but the map, such a zone is in the act of its monsters: that is the
+    town its way out leads to.
   - **Zone files**: `zones/<name>.txt` in the save folder, with names and positions only, so you can
     share them; `zones/drafts` has the unfinished ones, and `<name>.before` is a zone as it was
     before the last change. A comment in `src/mods/hideout.cpp` says what the lines mean. A file that

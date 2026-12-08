@@ -147,7 +147,8 @@ enum
 };
 const float kDensities[] = {0, 0.25f, 0.5f, 1, 1.5f, 2, 3, 5};
 const char * const kDensityNames[] = {"Hardly any", "Very few", "Few", "As usual", "More", "Many", "Very many", "A horde"};
-const char * const kActs[] = {"", "Act I", "Act II", "Act III", "Act IV", "Act V", "Later additions"};
+const char * const kActs[] = {"", "Act I", "Act II", "Act III", "Act IV", "Act V", "Later additions"};          // whose tiles
+const char * const kMapActs[] = {"", "Act I", "Act II", "Act III", "Act IV", "Act V", "Act VI"};  // whose map
 
 struct Row
 {
@@ -436,7 +437,7 @@ void MakeRows()
         for (size_t i = 0; i < st.tStatus.aZones.size(); i++)
         {
             const ZoneEntry & t = st.tStatus.aZones[i];
-            Add(t.sTitle, std::string(t.nAct >= 1 && t.nAct <= 5 ? kActs[t.nAct] : "") + (t.bDraft ? ", not finished" : t.bReady ? "" : ", cannot be made"), (int)i);
+            Add(t.sTitle, std::string(t.nAct >= 1 && t.nAct <= 6 ? kMapActs[t.nAct] : "") + (t.bDraft ? ", not finished" : t.bReady ? "" : ", cannot be made"), (int)i);
         }
     }
     else if (st.nLevel == LEVEL_ZONE)
@@ -453,7 +454,7 @@ void MakeRows()
     }
     else if (st.nLevel == LEVEL_NEW_ACT || st.nLevel == LEVEL_AREA_ACT)
     {
-        for (int i = 1; i <= 5; i++)
+        for (int i = 1; i <= (st.nLevel == LEVEL_NEW_ACT ? 6 : 5); i++)
         {
             int nCount = 0;
             for (size_t k = 0; st.nLevel == LEVEL_AREA_ACT && paAreas && k < paAreas->size(); k++)
@@ -461,7 +462,7 @@ void MakeRows()
                 nCount += (*paAreas)[k].nAct == i;
             }
             snprintf(sz, sizeof sz, "%d places", nCount);
-            Add(kActs[i], nCount ? sz : "", i);
+            Add(kMapActs[i], nCount ? sz : i == 6 ? "has only your zones" : "", i);
         }
     }
     else if (st.nLevel == LEVEL_NEW_SET)
@@ -1367,9 +1368,12 @@ void DrawPin(float flLeft, const Rect2D & rectView)
     auto X = [&](float x) { return x0 + (x - kMapLeft) * flScale; };
     auto Y = [&](float y) { return y0 + (y - kMapTop) * flScale; };
     Box(x0, y0, X(kMapRight), Y(kMapBottom), RGBAColor(58, 44, 28, 255), kZPanel);
-    Box(X(kBountiesX), Y(kBountiesY), X(kMapRight), Y(kMapBottom), RGBAColor(38, 28, 18, 255), kZPanel - 0.02f);
-    Text(X(kBountiesX) + 10, Y(kBountiesY) + 8, "Bounties", kDim, 11);
-    Text(x0 + 12, y0 - 26, std::string(kActs[st.tStatus.tZone.nAct]) + "'s map", kGold, 18);
+    if (st.tStatus.tZone.nAct != 6)  // which has none
+    {
+        Box(X(kBountiesX), Y(kBountiesY), X(kMapRight), Y(kMapBottom), RGBAColor(38, 28, 18, 255), kZPanel - 0.02f);
+        Text(X(kBountiesX) + 10, Y(kBountiesY) + 8, "Bounties", kDim, 11);
+    }
+    Text(x0 + 12, y0 - 26, std::string(kMapActs[st.tStatus.tZone.nAct]) + "'s map", kGold, 18);
     for (const MapSpot & t : st.tStatus.tZone.aMap)
     {
         const float x = X((float)t.x), y = Y((float)t.y);
@@ -1405,7 +1409,7 @@ void Draw()
 
     const std::vector<Tileset> * pa = Catalogue();
     const char * const aszPaths[] = {"Your zones", "", "New zone: which act's map is it on?", "New zone: what are its tiles from?", "New zone: how does it start?", "Monsters of which act?", "", "How many monsters?", "Which boss?", "Where does it lead?", "Name", "Place on the map", "Finish"};
-    std::string sPath = OnZone() ? st.tStatus.tZone.sTitle + ", " + kActs[st.tStatus.tZone.nAct] : "All acts";
+    std::string sPath = OnZone() ? st.tStatus.tZone.sTitle + ", " + kMapActs[st.tStatus.tZone.nAct] : "All acts";
     if (st.nLevel == LEVEL_ZONE)
     {
         const int n = st.anValue[LEVEL_ZONES];
