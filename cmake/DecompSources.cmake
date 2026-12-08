@@ -2407,7 +2407,12 @@ d3_patch_source_lines("X/Common/ActorInventory.cpp"
 # Follower screen: in the ring of slots, the triggers switch which follower it shows (and dresses).
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
     [=[void PlayerFollowerScreen::HandleButtonInput(const int32 nControllerIndex, const InputButton eInputButton)]=]
-    [=[static void sD3ModFollowerSpecialIcon(ACDID idACDFollower)
+    [=[// The handler runs on every frame a trigger is held (it also scrolls text): one switch a press.
+// Cleared in OnUpdate once the trigger is up.
+static BOOL s_bD3LEFTTriggerUsed;
+static BOOL s_bD3RIGHTTriggerUsed;
+
+static void sD3ModFollowerSpecialIcon(ACDID idACDFollower)
 {
     LPCSTR szTextureName = GetFollowerSpecialTextureName(idACDFollower);
     ImageTextureFrame tTexFrame(CRefString().Format("UI:%s", szTextureName));
@@ -2428,8 +2433,13 @@ foreach(_d3_trigger LEFT RIGHT)
     d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
         "    case BUTTON_${_d3_trigger}_TRIGGER:"
         "    case BUTTON_${_d3_trigger}_TRIGGER:
-        if (m_eState == SELECTING_RING && D3ModFollowersCycle((int)GetPlayer()->idPlayerACD, ${_d3_step}) != 0)
+        if (m_eState == SELECTING_RING && D3ModFollowersNext((int)GetPlayer()->idPlayerACD, ${_d3_step}) != 0)
         {
+            if (s_bD3${_d3_trigger}TriggerUsed)
+                break;
+            s_bD3${_d3_trigger}TriggerUsed = TRUE;
+            D3ModFollowersCycle((int)GetPlayer()->idPlayerACD, ${_d3_step});
+            ::Console::UIRActorManager::ForceRActorRecreate();
             SoundManager::PlaySound(GlobalSNOGet(GLOBALSNO_SOUND_SELECT_GENERIC), cgtPSODefaults);
             OnOpen();
             UpdateRingIcons();
@@ -2438,6 +2448,15 @@ foreach(_d3_trigger LEFT RIGHT)
             break;
         }")
 endforeach()
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
+    [=[void PlayerFollowerScreen::OnUpdate()
+{]=]
+    [=[void PlayerFollowerScreen::OnUpdate()
+{
+    if (!::Console::ControllerUtils::IsButtonDown(GetControllerIndex(), BUTTON_LEFT_TRIGGER))
+        s_bD3LEFTTriggerUsed = FALSE;
+    if (!::Console::ControllerUtils::IsButtonDown(GetControllerIndex(), BUTTON_RIGHT_TRIGGER))
+        s_bD3RIGHTTriggerUsed = FALSE;]=])
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
     [=[            tActionManager.SetAction(::Console::CONTROLLER_INPUT_BUTTON_4, ACTION_DISMISS, StringListFetch("Pets:PetDismiss").str());
         return;]=]
