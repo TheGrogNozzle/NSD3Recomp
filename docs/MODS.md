@@ -749,7 +749,7 @@ the stash. Choose mods in the game.
     spot the hero stands on and `at <x> <y>` moves it there. `hideout/files` holds game data: do not
     share it.
 
-  - **Your own zones**: "Zone builder" in the Mods menu, under Cheats. Start a new one with an act
+  - **Your own zones** ([guide](ZONES.md)): "Zone builder" in the Mods menu, under Cheats. Start a new one with an act
     and a tileset: it opens with one tile and no monsters. Indoor tilesets can also start with a
     random layout of 8, 16 or 30 tiles, with a boss at the far end. Add tiles as in the hideout, then say
     where you arrive, and if you like put down a waypoint, a boss (one of the rift guardians) and up
