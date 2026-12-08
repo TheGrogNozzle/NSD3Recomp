@@ -32,7 +32,8 @@
 //       what the game folder's list of the archives' paths is written from (ListCopy).
 //
 // <data> is --data, else RECOMPLAUNCHER_DATA (RecompLauncher's {data}), else recompdata
-// beside this program. Under RecompLauncher's games list the setup step gets --switch= and
+// beside this program. A --data that starts with a literal {data} (RecompLauncher leaves it in
+// games[].args) has RECOMPLAUNCHER_DATA put in its place. Under RecompLauncher's games list the setup step gets --switch= and
 // --ps4= (passed on to release.py) and each game is played with --data=<data>\<kind>. It is a window program, so playing opens no console. Run from a
 // console, the setup step writes to it.
 //
@@ -191,18 +192,17 @@ static int Prepare(int argc, wchar_t ** argv)
     AppendArg(line, 32768, python);
     AppendArg(line, 32768, L"-u");
     AppendArg(line, 32768, script);
-    int hasData = 0;
+    // The data folder as wmain worked it out (any {data} filled in), in place of the --data= given.
     for (int i = 1; i < argc; i++)
     {
-        AppendArg(line, 32768, argv[i]);
-        hasData |= StartsWith(argv[i], L"--data=");
+        if (!StartsWith(argv[i], L"--data="))
+        {
+            AppendArg(line, 32768, argv[i]);
+        }
     }
-    if (!hasData)
-    {
-        static wchar_t data[LONG_PATH + 8];
-        _snwprintf(data, LONG_PATH + 8, L"--data=%ls", g_data);
-        AppendArg(line, 32768, data);
-    }
+    static wchar_t data[LONG_PATH + 8];
+    _snwprintf(data, LONG_PATH + 8, L"--data=%ls", g_data);
+    AppendArg(line, 32768, data);
     if (GetFileAttributesW(python) == INVALID_FILE_ATTRIBUTES)
     {
         const char * text = "This release's Python is missing (toolchain\\python): download the release again.\n";
@@ -2335,6 +2335,28 @@ int wmain(int argc, wchar_t ** argv)
         {
             wcsncpy(g_data, argv[i] + 7, LONG_PATH - 1);
         }
+    }
+    // RecompLauncher fills in {data} in start.args but not in a game's own args (games[].args), so
+    // under its games list each game arrives with --data={data}/<kind> as written in
+    // recomplauncher.json. The {data} is RECOMPLAUNCHER_DATA, which it does set.
+    if (StartsWith(g_data, L"{data}"))
+    {
+        wchar_t base[LONG_PATH], rest[LONG_PATH];
+        if (!GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", base, LONG_PATH))
+        {
+            _snwprintf(base, LONG_PATH, L"%ls\\recompdata", g_here);
+        }
+        wcsncpy(rest, g_data + 6, LONG_PATH - 1);
+        rest[LONG_PATH - 1] = 0;
+        for (wchar_t * c = rest; *c; c++)
+        {
+            if (*c == L'/')
+            {
+                *c = L'\\';
+            }
+        }
+        _snwprintf(g_data, LONG_PATH, L"%ls%ls", base, rest);
+        g_data[LONG_PATH - 1] = 0;
     }
     if (!g_data[0] && !GetEnvironmentVariableW(L"RECOMPLAUNCHER_DATA", g_data, LONG_PATH))
     {

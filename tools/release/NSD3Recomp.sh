@@ -54,6 +54,9 @@ for arg in "$@"; do
         --ps4=*) ps4_copy=${arg#--ps4=} ;;            # built into <data>/switch and <data>/ps4
     esac
 done
+# RecompLauncher fills in {data} in start.args but not in a game's own args (games[].args), so under
+# its games list each game arrives with --data={data}/<kind>. The {data} is RECOMPLAUNCHER_DATA.
+case $data in '{data}'*) data=${RECOMPLAUNCHER_DATA:-$here/recompdata}${data#'{data}'} ;; esac
 [ -n "$data" ] || data=${RECOMPLAUNCHER_DATA:-$here/recompdata}
 mkdir -p "$data" 2>/dev/null
 data=$(cd "$data" && pwd -P) || exit 1
