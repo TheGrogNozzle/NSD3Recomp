@@ -380,6 +380,9 @@ the stash. Choose mods in the game.
     the party's frames, the target bar, the minimap and the quest tracker. Menus,
     the inventory and the pause menu still show. Changed in Options, it shows once
     Options is closed.
+  - `NoHitFlash`: monsters (and anything else the game flashes when it is hit) no longer
+    flash bright for a moment when hit, for players sensitive to flashing light (issue
+    #133). The hit still shakes the monster as usual. It changes at once.
   - `CoopEffects`: two to four players on one screen keep every spell effect. When a
     second local player joins, the game turns on its low-effects mode, which drops the
     effects marked to go on consoles; with this it never does (PvP still uses it).

@@ -301,6 +301,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "How the targeted enemy is shown. Outline is the game's; the arrow is local co-op's."},
     {"No HUD", "item qol NoHUD",
      "Hides the HUD while playing: globe, skills, party, map, quests. Menus still show."},
+    {"No hit flash", "item qol NoHitFlash",
+     "Monsters don't flash when hit, for photosensitive players."},
     {"Ancient items", "set ancients -=the game's|NoPrimals=no primals|None=none|Ancient=all ancient|Primal=all primal",
      "How level 70 legendary and set items roll ancient."},
     {"World drops roll at level", "set item_level 0=the area's|60|65|70",

@@ -1981,23 +1981,25 @@ d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
 #                  and affixes (bosses' too) is not shown (issue #60);
 #   NoHUD          the whole in-game HUD is hidden: health globe, skills, potion, the party,
 #                  the target bar, the minimap and the quest tracker. Menus still show.
+#   NoHitFlash     actors that are hit don't flash bright for a moment (photosensitivity,
+#                  issue #133); the hit's jitter still plays.
 #   CoopEffects    local co-op keeps every effect: the game turns on its low-effects mode
 #                  (the effects marked to drop on consoles) when a second player joins on
 #                  the same screen, and with this it never does. PvP still uses it.
 #   MysticStoryOrder  in the story (not adventure mode) the Mystic stays away until Act V,
 #                  where she joins after her rescue, as before 2.x made her account-wide
 #                  and put her in every act's town from Act I.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, NoHitFlash, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
 string(REPLACE "," ";" _options "${D3_MOD_QOL}")
 foreach(_option IN LISTS _options)
-    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|AutoPickupAll|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|CoopEffects|MysticStoryOrder)$")
-        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, CoopEffects, MysticStoryOrder)")
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|AutoPickupAll|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|NoHitFlash|CoopEffects|MysticStoryOrder)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, NoHitFlash, CoopEffects, MysticStoryOrder)")
     endif()
 endforeach()
 set(_ui "X/Client/UserInterface/Console")
 set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 # Each tweak's test, as patched-in C++.
-foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup AutoPickupAll NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD CoopEffects MysticStoryOrder)
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup AutoPickupAll NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD NoHitFlash CoopEffects MysticStoryOrder)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
 # InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
@@ -2093,6 +2095,14 @@ d3_patch_source_lines("${_ui}/UIConsoleHUD.cpp"
             }
         }
     }")
+# NoHitFlash (issue #133): no bright flash on actors that are hit, for photosensitive
+# players. Every hit flash starts in RActorPlayHitFlash, from the attachments' HITFLASH trigger
+# events; with no time left on either colour, RActorGfx.cpp draws the actor's normal colours.
+# The hit's jitter, below in the same function, still plays.
+d3_patch_source_lines("X/Client/RActors/RActors.cpp"
+    "    ptRActor->flHitFlashAddDuration = flDurationAdd;"
+    "    if (${_qol_NoHitFlash}) { flDurationAdd = 0.0f; flDurationMul = 0.0f; }
+    ptRActor->flHitFlashAddDuration = flDurationAdd;")
 # CoopEffects: the low-effects mode is only ever turned on for a second local player
 # (CPlayer.cpp's PlayersAddLocalPlayer), so its getter answers no while the tweak is on.
 d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
