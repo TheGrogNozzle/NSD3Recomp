@@ -739,6 +739,67 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
     "    const int nD3ModMarker = D3ModTargetMarker();
     if (bApply && ((PlayerGetLocalPlayerCount() < 2 ? !(nD3ModMarker & 2) : nD3ModMarker == 0) || RActorIsHidden(ptRActor))) {")
 
+# Buff countdown (issue #149, src/mods/mod_rows.h, src/mods/options_page.inc): remaining
+# seconds above buff icons, switched in Options > Mods: HUD. The timer data and the file's
+# unused m_idText slot are already in the decomp; no gameplay rules change.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[#include "../UIInit.h"]=]
+    [=[#include "../UIInit.h"
+#include "../Controls/UITextControl.h"
+#include "../../../Common/GlobalSNO.h"]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[            UI_GetTimerFromID(idTimer).SetReverseColor(TRUE);
+            tHIndicator.SetTimerId(idTimer);
+        }]=]
+    [=[            UI_GetTimerFromID(idTimer).SetReverseColor(TRUE);
+            tHIndicator.SetTimerId(idTimer);
+        }
+        if (d3_mod_on("buff_countdown")) {
+            TextCreationParams tCountdownParams(UIT_TEXT, "buffcountdown", idBuffIndicator);
+            tCountdownParams.snoFont = GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF);
+            tCountdownParams.nFontSize = 12;
+            tCountdownParams.eJustifyHorizontal = UIJH_CENTER;
+            const char * szCountdownColor = d3_mod_str("buff_countdown_color");
+            tCountdownParams.rgbaText = (szCountdownColor && szCountdownColor[0] == 'g') ? crgbaUIGold : RGBAColor(255, 255, 255, 255);
+            tCountdownParams.rgbaDropShadow = RGBAColor(0, 0, 0, 255);
+            tCountdownParams.fUseDropShadow = TRUE;
+            Vector2D vecCountdownTL(clipRect.left - 4.0f, clipRect.top - 20.0f);
+            Vector2D vecCountdownDim(clipRect.Width() + 8.0f, 20.0f);
+            UIID idCountdown = CreateControl<UIText, TextCreationParams>(tCountdownParams, vecCountdownTL, vecCountdownDim);
+            UIText & tCountdownText = UI_GetTextFromID(idCountdown);
+            tCountdownText.SetIgnoresClipping(TRUE);
+            tCountdownText.SetText(CRefString().Format(""), FALSE);
+            tHIndicator.m_idText = idCountdown;
+        }]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[                UIID timerID = tHIndicator.m_idTimer;
+                if (timerID != GetUIIDNone()) {
+                    UITimer & tTimer = UI_GetTimerFromID(tHIndicator.m_idTimer);
+                    tTimer.SetTimer(nDelta, dwEndTick);
+                }]=]
+    [=[                UIID timerID = tHIndicator.m_idTimer;
+                if (timerID != GetUIIDNone()) {
+                    UITimer & tTimer = UI_GetTimerFromID(tHIndicator.m_idTimer);
+                    tTimer.SetTimer(nDelta, dwEndTick);
+                }
+            if (d3_mod_on("buff_countdown")) {
+                UIID idCountdownText = tHIndicator.m_idText;
+                if (idCountdownText != GetUIIDNone()) {
+                    UIText & tCountdownText = UI_GetTextFromID(idCountdownText);
+                    const char * szCountdownColor = d3_mod_str("buff_countdown_color");
+                    tCountdownText.SetTextColor((szCountdownColor && szCountdownColor[0] == 'g') ? crgbaUIGold : RGBAColor(255, 255, 255, 255));
+                    if (!bInfinite && nTimeLeft > 0) {
+                        int32 nSeconds = (nTimeLeft + 60 - 1) / 60;
+                        tCountdownText.SetText(CRefString().Format("%ds", nSeconds), FALSE);
+                    } else {
+                        tCountdownText.SetText(CRefString().Format(""), FALSE);
+                    }
+                }
+            } else {
+                UIID idCountdownText = tHIndicator.m_idText;
+                if (idCountdownText != GetUIIDNone()) UI_GetTextFromID(idCountdownText).SetText(CRefString().Format(""), FALSE);
+            }]=])
+
 # D3_MOD_CHASE_CAMERA=1 (setting chase_camera): F4 switches to a camera behind and above the
 # hero (a third-person chase view) and back. src/mods/chase_camera.cpp replaces the console
 # camera's view once ConsoleViewController has made it; the game's own camera state is left alone.

@@ -92,6 +92,7 @@ const ModPage sgarModPages[] = {
     D3_MOD_PAGE("Multiplayer", kD3ModMultiplayerRows, PARENT_GAME, MULTIPLAYER),
     {"Mods: Keyboard and mouse", NULL, 0, -1, -1},  // PAGE_KEYS: its rows are the sKeys* below
     D3_MOD_PAGE("Mods: Accessibility", kD3ModAccessibilityRows, -1, -1),
+    D3_MOD_PAGE("Mods: HUD", kD3ModHudRows, -1, -1),
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));

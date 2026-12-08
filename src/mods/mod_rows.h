@@ -250,6 +250,14 @@ static const char * const kD3ModAccessibilityRows[][3] = {
      "Monsters don't flash bright when hit, for players sensitive to flashing light."},
 };
 
+// HUD: the Options menu's "Mods: HUD", for information shown over the game world.
+static const char * const kD3ModHudRows[][3] = {
+    {"Buff countdown", "on buff_countdown",
+     "Show the remaining seconds (e.g. 12s) above buff icons."},
+    {"Countdown color", "set buff_countdown_color white=White|gold=Gold",
+     "Color of the countdown text."},
+};
+
 // Gameplay.
 static const char * const kD3ModGameplayRows[][3] = {
     {"Run speed", "set run_speed 1|1.5|2|3",
