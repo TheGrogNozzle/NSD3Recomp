@@ -8,6 +8,8 @@ of your own.
 > [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose).
 > [What to send](#reporting-a-problem) is at the end.
 
+![A fight with champions in a zone made of Boneyard tiles](images/zones/fight.jpg)
+
 No game data comes with it. A zone is a small text file of names and positions; the game builds the
 zone from your own copy each time it starts, the same way it builds the [hideout](HIDEOUT.md).
 
@@ -33,11 +35,19 @@ I's map. Go there to see what a zone is like.
 Open the **Zone builder**: `F8`, or **Mods** on the pause menu, then the cheats page. Its first page
 lists your zones and **New zone**.
 
+![The Zone builder's first page: New zone, five finished zones and one that is not finished](images/zones/builder-zones.jpg)
+
 1. **New zone.** Pick the act whose map it goes on (Act I to V, or [Act VI](#act-vi)), then a
    tileset, such as Act I's Cathedral or Act II's Boneyard. The act's own tilesets come first.
 2. **How big.** **One tile** gives you a single room to build on. Indoor tilesets can also start
    with a **random** layout of 8, 16 or 30 tiles: you arrive at a dead end, and a boss waits in the
    room furthest away. You can change all of it before you finish.
+
+   | | |
+   |---|---|
+   | ![The list of tilesets for a new Act I zone, with Act II's after Act I's](images/zones/builder-tilesets.jpg) | ![A random Cathedral layout seen from above in the builder](images/zones/builder-random.jpg) |
+   | Picking a tileset | A random Cathedral layout of 16 tiles |
+
 3. **Build.** You are there now, with no monsters about. Add, swap and remove tiles as in the
    [hideout builder](HIDEOUT.md#the-builder); the controls are the same.
 4. **Put things in**, from **Start, waypoint, boss, ways out**:
@@ -47,6 +57,9 @@ lists your zones and **New zone**.
      zone's name and "cleared" show on the screen. **Y** in the list says which boss it is.
    - **Ways out**, up to four: to the hideout, to the act's town, or to another of your zones.
      **Y** in the list says where each leads.
+
+   ![The list of things in the zone, and the circle where the boss will stand](images/zones/builder-things.jpg)
+
 5. **Monsters of**: whose monsters live here, picked by act and place, such as Act I's Cathedral
    Level 2. Their elites, chests and shrines come with them.
 6. **How many**: from **Hardly any** through **As usual** to **A horde**. It changes the ordinary
@@ -54,16 +67,29 @@ lists your zones and **New zone**.
    in wait in some rooms.
 7. **Name**: pick one from the list, or **Other names** for more. Any other name can go in the
    zone's file (see [below](#zone-files-and-sharing)).
+
+   ![The zone's rows in the builder: whose monsters, how many, and the name](images/zones/builder-settings.jpg)
+
 8. **Place on the map**: move the pin to where the zone should be on the act's map. Without it,
    the zone goes wherever there is room.
 9. **Finish**, then **Finish and go there** or **Finish and stay here**. The zone is ready at
    once, with no restart, and its pin is on the map.
+
+| | |
+|---|---|
+| ![The pin of a new zone among the places on Act II's map](images/zones/builder-pin.jpg) | ![Act I's waypoint map with the zone The Shattered Cloister picked](images/zones/act-map.jpg) |
+| Placing the pin, here on Act II's map | A finished zone on Act I's waypoint map |
 
 A zone you leave before finishing is kept; it shows in the list as "not finished", with **Go on
 with it**. To change a finished zone, pick it in the list and **Change it**.
 
 Monsters in a zone are at the game's monster level, as everywhere else in that game, so loot and
 experience are as usual for your difficulty.
+
+| | |
+|---|---|
+| ![Serpent demons around the hero in a desert zone in daylight](images/zones/outdoor.jpg) | ![The words The Sunken Warren Cleared over the dead boss and its loot](images/zones/cleared.jpg) |
+| An outdoor zone with Boneyard tiles | The boss is dead, and the zone is cleared |
 
 ## Going to your zones
 
@@ -78,6 +104,11 @@ To leave, use the zone's waypoint, a way out, or a town portal.
 Pick **Act VI** as a new zone's act, and the zone goes on a map page of its own that holds only your
 zones and the hideout. The page shows the game's map of Sanctuary, as the game has no picture for a
 sixth act.
+
+| | |
+|---|---|
+| ![Act VI's map page with four zones and The Nephalem's Archive](images/zones/act6-map.jpg) | ![The world map with Act VI at the bottom and a list of its zones](images/zones/act6-world.jpg) |
+| Act VI's own page | Act VI on the world map |
 
 - Act VI appears on the world map once its first zone is finished. Until then the world map is as
   it was.
