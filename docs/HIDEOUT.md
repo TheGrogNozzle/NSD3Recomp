@@ -21,6 +21,9 @@ mod itself holds only names and positions.
 - [Known limits](#known-limits)
 - [Reporting a problem](#reporting-a-problem)
 
+The same builder also makes zones full of monsters, on any act's map or an Act VI of your own:
+see [Your own zones](ZONES.md).
+
 ## Turning it on
 
 1. Open **Options > Mods: World and events** and turn on **Player hideout**. It starts off.
