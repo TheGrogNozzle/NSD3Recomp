@@ -6,7 +6,26 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.24
+## Latest release: v0.4.25
+
+Released on 2026-12-08. New since v0.4.24:
+
+- **Adventure Mode from the start**
+  ([#130](https://github.com/loremipsum1077/NSD3Recomp/pull/130), for
+  [#129](https://github.com/loremipsum1077/NSD3Recomp/issues/129)). A new row in Options > Mods:
+  Gameplay lets every hero pick Adventure Mode without finishing the story first. It is off by
+  default and needs no restart: turn it on, then pick Adventure in Game Settings. If you turn it off
+  later, a hero already in Adventure Mode can continue there until you pick Campaign. Tested on
+  Windows with PS4 data and a normal hero; hardcore heroes, co-op and Switch data are untested.
+- **Fewer stutters in new areas and menus with PS4 data**
+  ([#127](https://github.com/loremipsum1077/NSD3Recomp/pull/127)). Converted textures, models and
+  sounds are now read ahead in the background instead of while the game waits. On our first-play
+  test route the total stutter time went from about 1.4 s to 0.4-0.5 s, not counting the freeze when
+  a game starts, which is also a little shorter. The first frame comes about 0.2 s later. Tested on
+  Windows with an NVIDIA card only. If something loads wrong, try starting with the environment
+  variable `D3_LOOSE_READ_AHEAD=0` and please report it.
+
+## v0.4.24
 
 Released on 2026-12-07. New since v0.4.23:
 
@@ -510,7 +529,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.24 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.25 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
