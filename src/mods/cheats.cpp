@@ -39,7 +39,8 @@
 //                          level's monsters, for pictures)
 //       goto <what>        likewise, but to a champion, rare or unique ("elite"), or to anything
 //                          whose actor's name has <what> in it
-//       zone               to the test zone (src/mods/hideout.cpp)
+//       zone [<name>]      to one of the player's zones (src/mods/hideout.cpp), by its file's name
+//                          or its number, or to the first
 //       world <name> [start]
 //                          to one of the game's worlds
 //       census             count the monsters, gizmos and items in the hero's world, in the log
@@ -122,7 +123,7 @@ extern "C" void d3_input_in_game(void);     // src/host/window.cpp
 void D3ModHideoutUpdate(ActorCommonData & tHero) __attribute__((weak));    // likewise
 float D3ModHideoutMargin(SWorldID idSWorld) __attribute__((weak));
 bool D3ModHideoutGo(ACDID idACDPlayer) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
-bool D3ModZoneGo(ACDID idACDPlayer) __attribute__((weak));     // likewise
+bool D3ModZoneGo(ACDID idACDPlayer, const char * szZone) __attribute__((weak));     // likewise
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
 
 namespace {
@@ -760,9 +761,10 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     {
         Say(D3ModHideoutGo && D3ModHideoutGo(idACDPlayer) ? "sent to the hideout" : "there is no hideout: turn on the Player hideout mod and start again");
     }
-    else if (strcmp(szLine, "zone") == 0)
+    else if (strcmp(szLine, "zone") == 0 || strncmp(szLine, "zone ", 5) == 0)
     {
-        Say(D3ModZoneGo && D3ModZoneGo(idACDPlayer) ? "sent to the test zone" : "there is no test zone: it comes with the Player hideout mod");
+        const char * szZone = szLine[4] ? szLine + 5 : "";
+        Say(D3ModZoneGo && D3ModZoneGo(idACDPlayer, szZone) ? std::string("sent to zone ") + szZone : "there is no such zone: they come with the Player hideout mod");
     }
     else if (strcmp(szLine, "census") == 0)
     {

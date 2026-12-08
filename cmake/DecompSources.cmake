@@ -1660,6 +1660,18 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
     bool D3ModHideoutGoWaypoint(ACDID, int32);
     if (D3ModHideoutIsWaypoint(nWaypointNumber))
         return D3ModHideoutGoWaypoint(idACDPlayer, nWaypointNumber);]=])
+    # A zone of the player's: how many monsters it has, and no chest on top of the things in it.
+    d3_patch_source_lines("X/Server/Marker/SMarker.cpp"
+        [=[    POS posSpawnGroupIndexes = tLevelArea.listSpawnGroupIndexes.GetHeadPosition();]=]
+        [=[    float D3ModZoneDensity(SNO);
+    flSpawnDensityMult *= D3ModZoneDensity(LevelAreaGetSNO(idLevelArea));
+    POS posSpawnGroupIndexes = tLevelArea.listSpawnGroupIndexes.GetHeadPosition();]=])
+    d3_patch_source_lines("X/Common/DRLGEncounters.cpp"
+        [=[                tGizmoPlace.snoLevelArea = snoLevelArea;]=]
+        [=[                tGizmoPlace.snoLevelArea = snoLevelArea;
+                bool D3ModZoneKeepsClear(SNO, SSceneID, float, float);
+                if (D3ModZoneKeepsClear(snoLevelArea, tGizmoPlace.idSScene, tGizmoPlace.transform.wp.x, tGizmoPlace.transform.wp.y))
+                    continue;]=])
     d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
         [=[    if (snoHub == SNO_NONE)]=]
         [=[    SNO D3ModHideoutHome(SNO, const ActorCommonData &);

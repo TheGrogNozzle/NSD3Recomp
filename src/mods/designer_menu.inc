@@ -37,6 +37,7 @@
 #include <string.h>
 #include <time.h>
 void D3ModCheatsQueue(const char *);    // src/mods/cheats.cpp
+const char * D3ModZoneTitle(int) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
 void D3ModThemeRequest(const char *);   // src/mods/theme.cpp
 bool D3ModThemeHas(const char *);       // src/mods/theme.cpp
 void D3ModHideoutBuilderOpen() __attribute__((weak));  // src/mods/hideout_builder.cpp, built in with Loose Files
@@ -310,7 +311,13 @@ void CharacterFollowerListDataSource::Initialize()
     {
         sAdd(m_consoleCommandOptionItems, "Go to your hideout", "cheat hideout");
         sAdd(m_consoleCommandOptionItems, "Hideout builder", "hideout builder");
-        sAdd(m_consoleCommandOptionItems, "Go to test zone", "cheat zone");
+        for (int32 i = 0; D3ModZoneTitle && i < 5 && D3ModZoneTitle(i); i++)  // the waypoint maps have them all
+        {
+            CRefString sText, sCommand;
+            sText.Format("Go to %s", D3ModZoneTitle(i));
+            sCommand.Format("cheat zone %d", i + 1);
+            sAdd(m_consoleCommandOptionItems, sText, sCommand);
+        }
     }
     sAdd(m_consoleCommandOptionItems, "Spawn Rime (ice Morlu)", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice boss");
     sAdd(m_consoleCommandOptionItems, "Spawn a champion pack", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice champion");
