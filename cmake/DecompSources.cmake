@@ -1635,6 +1635,167 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=]
 
 
 const CachedWaypointArray & ActGetCachedWaypointArray()]=])
+    # Act VI, for the zones made for it: a page of the waypoint map (act 500 there, and only
+    # there: to the rest of the game such a zone is in the act of its monsters) and a place
+    # on the world map to open it from.
+    d3_patch_source_lines("X/Common/Act.cpp"
+        [=[            return tWaypoint.eSourceAct;]=]
+        [=[        {
+            Act D3ModZoneRealAct(SNO, Act);
+            return D3ModZoneRealAct(snoLevelArea, tWaypoint.eSourceAct);
+        }]=])
+    d3_patch_source_lines("X/Client/CHero.cpp"
+        [=[namespace UIWaypointMap { Act GetWaypointActForPlayer(const Player * ptPlayer); }]=]
+        [=[Act D3ModZoneRealAct(SNO, Act);
+SNO PlayerGetLastWaypointLevelArea(const Player *);
+namespace UIWaypointMap { Act GetWaypointActForPlayer(const Player * ptPlayer); }]=])
+    d3_patch_source_lines("X/Client/CHero.cpp"
+        [=[        tConsoleData.set_last_played_adventure_mode_act(UIWaypointMap::GetWaypointActForPlayer(ptPlayer));]=]
+        [=[        tConsoleData.set_last_played_adventure_mode_act(D3ModZoneRealAct(PlayerGetLastWaypointLevelArea(ptPlayer), UIWaypointMap::GetWaypointActForPlayer(ptPlayer)));]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleWaypointMap.cpp"
+        [=[static void sShowWorldMap();
+]=]
+        [=[static void sShowWorldMap();
+Act D3ModZoneMapAct(SNO, Act);
+]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleWaypointMap.cpp"
+        [=[        eResult = LevelAreaGetAct(snoLastWaypointLevelArea);
+]=]
+        [=[        eResult = D3ModZoneMapAct(snoLastWaypointLevelArea, LevelAreaGetAct(snoLastWaypointLevelArea));
+]=])
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleWaypointMap.cpp"
+        [=[        return "WaypointMap_ButtonAct5Up";
+    }]=]
+        [=[        return "WaypointMap_ButtonAct5Up";
+    case 500:
+        return "WaypointMap_ButtonTownUp";
+    }]=])
+    # What is in Act VI, where another act has its bounties.
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+        [=[CRefString UIWaypointMap::GetBountyTooltipTextForAct( Act eAct )
+{
+
+
+    CRefString usTip;
+]=]
+        [=[CRefString D3ModZoneList();
+CRefString UIWaypointMap::GetBountyTooltipTextForAct( Act eAct )
+{
+    if ( (int32)eAct == 500 )
+    {
+        return D3ModZoneList();
+    }
+
+    CRefString usTip;
+]=])
+    d3_patch_source_lines("X/Common/GameCommonData.cpp"
+        [=[int32 ActIndexFromActEnum( const Act eAct )
+{]=]
+        [=[int32 ActIndexFromActEnum( const Act eAct )
+{
+    if ( (int32)eAct == 500 )
+    {
+        return 5;
+    }]=])
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+        [=[    tOverlayWindow.SetTextureFrame( CRefString().Format( szTextureBase, eAct / 100 + 1 ) );]=]
+        [=[    tOverlayWindow.SetTextureFrame( CRefString().Format( szTextureBase, (int32)eAct == 500 ? 0 : eAct / 100 + 1 ) );  // Act VI's: the world's]=])
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+        [=[    CRefString sTitle;
+    if ( GameIsOpenWorld() )
+    {
+        sTitle = StringListFetch( CRefString()]=]
+        [=[    CRefString sTitle;
+    if ( (int32)eAct == 500 )
+    {
+        sTitle = "Act VI";
+    }
+    else if ( GameIsOpenWorld() )
+    {
+        sTitle = StringListFetch( CRefString()]=])
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+        [=[void UIWaypointMap::SetupWorldControls(
+    Player * ptPlayerViewing)
+{]=]
+        [=[int D3ModZoneMapActs();
+
+// The world map's place for Act VI, which is made when it is first wanted.
+static void sD3ModActSix()
+{
+    const UIID idSix = UIIDCreateFromParent( UIWND_WAYPOINTMAP_WORLDMAP, ".Act6Open" );
+    const bool bWanted = D3ModZoneMapActs() > 5;
+    if ( !bWanted )
+    {
+        if ( UI_TestID( idSix ) )
+        {
+            UI_DeleteControl( idSix, TRUE );
+        }
+        return;
+    }
+    if ( UI_TestID( idSix ) )
+    {
+        return;
+    }
+    UIControlSourceKey tSource( SNOName( UI_SNO, "ConsoleWaypointMap_Act" ).snoHandle, "WaypointMap_Act_main" );
+    UIWindow * ptSix = (UIWindow *)UI_CreateControlFromTemplate( tSource, DynamicControlCreationParams( "Act6Open", UIWND_WAYPOINTMAP_WORLDMAP ), NULL );
+    if ( !ptSix )
+    {
+        return;
+    }
+    Vector2D vecTL, vecDim;
+    UI_GetWindowFromID( UIIDCreateFromParent( UIWND_WAYPOINTMAP_WORLDMAP, ".Act1Open" ) ).GetRelativePosition( vecTL, vecDim );
+    vecTL.x = 470;
+    vecTL.y = 440;
+    ptSix->SetRelativePosition( vecTL, vecDim );
+    // An act's picture has its number, so this has a town's: in a button of its own, as it is
+    // wider, with its ribbon where the others' is.
+    UIButton & tName = UI_GetButtonFromID( UIIDCreateFromParent( ptSix->GetID(), ".LayoutRoot.Name" ) );
+    tName.SetText( "Act VI", FALSE );
+    tName.SetAllTextureFrames( ImageTextureFrame() );
+    UIButton & tTown = UI_GetButtonFromID( UIIDCreateFromParent( ptSix->GetID(), ".LayoutRoot.Town" ) );
+    tTown.SetText( "", FALSE );
+    tTown.SetTextureFrame( BS_NORMAL, "UI:Console_WaypointMap_ButtonTownUp" );
+    tTown.SetTextureFrame( BS_MOUSEOVER, "UI:Console_WaypointMap_ButtonTownDown" );
+    tTown.GetRelativePosition( vecTL, vecDim );
+    vecTL.x -= vecDim.x * 0.3f;
+    vecTL.y += vecDim.y * 0.35f;
+    vecDim.x *= 1.6f;
+    vecDim.y *= 1.04f;
+    tTown.SetRelativePosition( vecTL, vecDim );
+    tTown.SetActive( TRUE );
+}
+
+void UIWaypointMap::SetupWorldControls(
+    Player * ptPlayerViewing)
+{
+    sD3ModActSix();]=])
+    foreach(_window "CRefString().Format( \".Act%dOpen\", i + 1 )" "CRefString().Format( \"Act%dOpen\", i + 1 )")
+        d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+            "    for ( int32 i = 0; i < 5; i++ )
+    {
+        Act eAct = ActEnumFromActIndex( i );
+        CRefString sActWindow = ${_window};"
+            "    for ( int32 i = 0; i < D3ModZoneMapActs(); i++ )
+    {
+        Act eAct = i == 5 ? (Act)500 : ActEnumFromActIndex( i );
+        CRefString sActWindow = ${_window};")
+    endforeach()
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+        [=[    tBountyRewardWindow.SetActive( GameIsOpenWorld() );
+
+    if ( GameIsOpenWorld() )]=]
+        [=[    tBountyRewardWindow.SetActive( GameIsOpenWorld() && (int32)eAct != 500 );
+
+    if ( GameIsOpenWorld() && (int32)eAct != 500 )]=])
+    d3_patch_source_lines("X/Client/UserInterface/Interface/UIWaypointMapCommon.cpp"
+        [=[void UIWaypointMap::UpdateBountyOverlay( Player * ptPlayerViewing, Act eAct, BOOL bHighlightBountyRewards )
+{]=]
+        [=[void UIWaypointMap::UpdateBountyOverlay( Player * ptPlayerViewing, Act eAct, BOOL bHighlightBountyRewards )
+{
+    if ( (int32)eAct == 500 )
+    {
+        return;
+    }]=])
     d3_patch_source_lines("X/Common/Player.cpp"
         [=[        return (tPlayer.tHeroStateData.tSavedData.m_ActivatedWaypoints >> nWaypointNumber) & 1;]=]
         [=[        bool D3ModHideoutIsWaypoint(int32);
@@ -1657,9 +1818,33 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
         [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;]=]
         [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;
     bool D3ModHideoutIsWaypoint(int32);
-    bool D3ModHideoutGo(ACDID);
+    bool D3ModHideoutGoWaypoint(ACDID, int32);
     if (D3ModHideoutIsWaypoint(nWaypointNumber))
-        return D3ModHideoutGo(idACDPlayer);]=])
+        return D3ModHideoutGoWaypoint(idACDPlayer, nWaypointNumber);]=])
+    # A zone of the player's: how many monsters it has, and no chest on top of the things in it.
+    d3_patch_source_lines("X/Server/Marker/SMarker.cpp"
+        [=[    POS posSpawnGroupIndexes = tLevelArea.listSpawnGroupIndexes.GetHeadPosition();]=]
+        [=[    float D3ModZoneDensity(SNO);
+    flSpawnDensityMult *= D3ModZoneDensity(LevelAreaGetSNO(idLevelArea));
+    POS posSpawnGroupIndexes = tLevelArea.listSpawnGroupIndexes.GetHeadPosition();]=])
+    d3_patch_source_lines("X/Server/Marker/SMarker.cpp"
+        [=[    uint32 dwActorAddFlags = 0x10;]=]
+        [=[    float D3ModZoneDensity(SNO);
+    if (D3ModZoneDensity(tInstance.snoLevelAreaOrig) <= 0)
+        return TRUE;
+    uint32 dwActorAddFlags = 0x10;]=])
+    d3_patch_source_lines("X/Common/Marker/Marker.cpp"
+        [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());]=]
+        [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());
+        bool D3ModZoneSkips(SWorldID, SSceneID, SNO, int32, const SNOName &);
+        if (D3ModZoneSkips(idSWorld, idSScene, snoMarkerSet, nMarkerIndex, snoname))
+            continue;]=])
+    d3_patch_source_lines("X/Common/DRLGEncounters.cpp"
+        [=[                tGizmoPlace.snoLevelArea = snoLevelArea;]=]
+        [=[                tGizmoPlace.snoLevelArea = snoLevelArea;
+                bool D3ModZoneKeepsClear(SNO, SSceneID, float, float);
+                if (D3ModZoneKeepsClear(snoLevelArea, tGizmoPlace.idSScene, tGizmoPlace.transform.wp.x, tGizmoPlace.transform.wp.y))
+                    continue;]=])
     d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
         [=[    if (snoHub == SNO_NONE)]=]
         [=[    SNO D3ModHideoutHome(SNO, const ActorCommonData &);
@@ -1689,6 +1874,12 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
     {
         return;
     }]=])
+    # A zone's door to the town is labelled with the town of the zone's act.
+    d3_patch_source_lines("X/Common/PortalCommon.cpp"
+        [=[    SigmaMemoryCopy(tACD.ptResolvedDest, &tDest, sizeof(ResolvedPortalDestination));]=]
+        [=[    SigmaMemoryCopy(tACD.ptResolvedDest, &tDest, sizeof(ResolvedPortalDestination));
+    void D3ModZoneDoor(const ActorCommonData &, ResolvedPortalDestination &);
+    D3ModZoneDoor(tACD, *tACD.ptResolvedDest);]=])
     # Tyrael in a town takes that act's bounties; the hideout's takes every act's.
     d3_patch_source_lines("X/Server/SNPC.cpp"
         [=[    Actor * ptActor = ActorTryToGet((ActorID)tACDNPC.idOwner);

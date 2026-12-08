@@ -749,6 +749,29 @@ the stash. Choose mods in the game.
     spot the hero stands on and `at <x> <y>` moves it there. `hideout/files` holds game data: do not
     share it.
 
+  - **Your own zones**: "Zone builder" in the Mods menu, under Cheats. Start a new one with an act
+    and a tileset: it opens with one tile and no monsters. Indoor tilesets can also start with a
+    random layout of 8, 16 or 30 tiles, with a boss at the far end. Add tiles as in the hideout, then say
+    where you arrive, and if you like put down a waypoint, a boss (one of the rift guardians) and up
+    to four ways out, to the hideout, the town or another zone. Choose whose monsters live there
+    ("Monsters of": their elites, chests and shrines come too), how many, a name, and the spot on the
+    act's map. **Finish** makes it a zone at once, with its pin on that act's map. The list of zones
+    also takes you to one, or opens it to change. One you leave unfinished is kept. When its boss
+    dies, the screen says that the zone is cleared.
+  - **Act VI**: choose it as a new zone's act and the zone goes on a map page of its own, which has
+    only your zones and the hideout. Open it from the world map, where Act VI appears with its first
+    zone. It is in adventure mode only, as the world map is; in the story, the list of zones takes
+    you there. For everything but the map, such a zone is in the act of its monsters: that is the
+    town its way out leads to.
+  - **Zone files**: `zones/<name>.txt` in the save folder, with names and positions only, so you can
+    share them; `zones/drafts` has the unfinished ones, and `<name>.before` is a zone as it was
+    before the last change. A comment in `src/mods/hideout.cpp` says what the lines mean. A file that
+    cannot be used is left out, and the log says why.
+  - **Zones' limits**: tiles bring the doors they have in the game, and such a door leads where it does
+    there. With the fewest monsters chosen, some that lie in wait in a tile are still there. Where the
+    game puts one of several small pieces into an outdoor tile, the builder picks one by where the
+    tile is put; the zone's file names it (`piece`), so it can be changed there.
+
   In the source: `src/mods/hideout.cpp` and `src/mods/hideout_builder.cpp` (the builder's screen);
   turn it off with `-DD3_MOD_HIDEOUT=`.
 
