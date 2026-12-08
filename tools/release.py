@@ -511,13 +511,13 @@ def warm_up(data):
 def prepare_switch(data, folder):
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
+    use_data_folder(data)   # before the early return too: it points mp.PS4_WORK at the data folder
     if built.exists() and exe.exists() and built.read_text() == stamp([folder]):
         # Linked again all the same: language packs added to the copy since (issue 122) need no
         # rebuild, only their archives beside the game's.
         link_archives([folder])
         progress.stage(1.0, 1.0, "Already built")
         return
-    use_data_folder(data)
     if built.exists():
         built.unlink()
     check_tools(switch=True)
@@ -855,6 +855,7 @@ def prepare(args):
     folders = copy_folders(args.game, args.update)
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
+    use_data_folder(data)   # before the early return too: it points mp.PS4_WORK at the data folder
     if built.exists() and exe.exists() and built.read_text() == stamp(folders):
         # Space an earlier setup could not give back (a drive too full to compact the pack).
         mp.compact_pack(data / "pack")
@@ -863,7 +864,6 @@ def prepare(args):
         progress.stage(1.0, 1.0, "Already built")
         return
 
-    use_data_folder(data)
     if built.exists():
         built.unlink()
     check_tools()
