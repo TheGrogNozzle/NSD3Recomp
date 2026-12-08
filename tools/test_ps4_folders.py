@@ -112,6 +112,32 @@ class PS4FoldersTest(unittest.TestCase):
         listed = (out / "listed" / "ps4game-files.txt").read_text()
         self.assertIn("romfs/CPKs/jpJP_Common.cpk\t", listed)
 
+    def test_list_drops_older_links(self):
+        # Issue #132: a game an older setup hard-linked is listed instead, its links removed,
+        # and the player's copy untouched.
+        game = self.switch_with_packs()
+        romfs = str(game / "romfs")
+        out = self.root / "linked"
+        link_folder(cpk_sources([romfs]), str(out / "romfs" / "CPKs"), hard=True)
+        (out / "romfs" / "CPKs" / "mine.txt").write_text("player's own")
+        list_in_place([romfs], str(out), str(out / "romfs"))
+        left = sorted(os.listdir(out / "romfs" / "CPKs"))
+        self.assertEqual(left, ["mine.txt"])
+        self.assertEqual((game / "romfs" / "CPKs" / "Common.cpk").read_bytes(), b"game")
+        self.assertIn("romfs/CPKs/Common.cpk\t", (out / "ps4game-files.txt").read_text())
+
+    def test_list_keeps_last_copy(self):
+        # A hard link that is the only copy left of an archive (the copy deleted since) is kept.
+        game = self.switch_with_packs()
+        romfs = str(game / "romfs")
+        out = self.root / "linked"
+        link_folder(cpk_sources([romfs]), str(out / "romfs" / "CPKs"), hard=True)
+        os.remove(game / "romfs" / "CPKs" / "Common.cpk")
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            list_in_place([romfs], str(out), str(out / "romfs"))
+        self.assertEqual(sorted(os.listdir(out / "romfs" / "CPKs")), [".ps4game-made", "Common.cpk"])
+        self.assertIn("only copy", said.getvalue())
+
     def test_read_sfo(self):
         game = self.folder("CUSA00242", "gd")
         self.assertEqual(read_sfo(game), {"APP_VER": "01.00", "CATEGORY": "gd", "TITLE_ID": "CUSA00242",

@@ -295,6 +295,61 @@ static DWORD ListCopy(int argc, wchar_t ** argv, HANDLE out)
     return Run(python, line, g_here, out, out);
 }
 
+// Not under RecompLauncher, before each start: whether every archive the game folder's list
+// names (tools/ps4/ps4game.py, ps4game-files.txt) is still where the setup found it. The game
+// reads them from the player's copy (issue #132: no links), so a copy that was moved or deleted
+// opens the setup window instead of a game that can't read its data. `missing` gets the first
+// archive not found. An archive inside a .zar is looked for as the .zar itself.
+static char * ReadSmall(const wchar_t * path);
+static wchar_t * FromUtf8(const char * s, int len);
+
+static int CopyMoved(wchar_t * missing, size_t size)
+{
+    wchar_t folder[LONG_PATH], path[LONG_PATH];
+    missing[0] = 0;
+    if (!GetEnvironmentVariableW(L"D3_GAME_DIR", folder, LONG_PATH))
+    {
+        _snwprintf(folder, LONG_PATH, L"%ls\\work\\game", g_data);
+    }
+    _snwprintf(path, LONG_PATH, L"%ls\\ps4game-files.txt", folder);
+    char * list = ReadSmall(path);
+    if (!list)
+    {
+        return 0;
+    }
+    int moved = 0;
+    for (char * line = list; *line && !moved;)
+    {
+        char * end = line + strcspn(line, "\r\n");
+        char * tab = memchr(line, '\t', (size_t)(end - line));
+        if (line[0] != '#' && tab && tab + 1 < end)
+        {
+            wchar_t * src = FromUtf8(tab + 1, (int)(end - tab - 1));
+            if (src)
+            {
+                // "D:/PS4/CUSA00242.zar/CPKs/Act1.cpk": the .zar holds it.
+                for (size_t i = 0; src[i]; i++)
+                {
+                    if (_wcsnicmp(src + i, L".zar", 4) == 0 && (src[i + 4] == L'/' || src[i + 4] == L'\\'))
+                    {
+                        src[i + 4] = 0;
+                        break;
+                    }
+                }
+                if (GetFileAttributesW(src) == INVALID_FILE_ATTRIBUTES)
+                {
+                    _snwprintf(missing, size, L"%ls", src);
+                    moved = 1;
+                }
+                free(src);
+            }
+        }
+        line = end + strspn(end, "\r\n");
+    }
+    free(list);
+    return moved;
+}
+
 // A Switch build (<data>\build\switch.txt, written by the setup step), before each start: the
 // shaders the game met last time are translated (tools/release.py --shaders), so they draw.
 static void TranslateShaders(HANDLE out)
@@ -2093,6 +2148,25 @@ static int Play(int argc, wchar_t ** argv)
                    L"files are kept.",
                    release ? release : L"a new release", g_data, was);
         free(release);
+        Message(text);
+        if (!SetupReady() || !SetupWindow())
+        {
+            return 1;
+        }
+        by = BuiltBy(built, 1024);
+    }
+    static wchar_t missing[LONG_PATH];
+    if (GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES && !launcher && CopyMoved(missing, LONG_PATH))
+    {
+        // The player's copy was moved or deleted since setup (issue #132): the setup window, with
+        // the last setup's folders filled in, to pick where it is now.
+        static wchar_t text[LONG_PATH + 1024];
+        _snwprintf(text, LONG_PATH + 1024,
+                   L"Your game copy is no longer where it was set up from:\n%ls\nis missing.\n\n"
+                   L"The game reads its archives from your copy, so it can't start without it. The setup window "
+                   L"opens next: pick the folders where your copy is now and press Set up. Your converted files "
+                   L"are kept.",
+                   missing);
         Message(text);
         if (!SetupReady() || !SetupWindow())
         {

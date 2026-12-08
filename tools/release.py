@@ -29,9 +29,9 @@ build("ps4")), with everything it makes in the data folder: RecompLauncher's {da
 (RECOMPLAUNCHER_DATA), else `recompdata` beside the program.
 
     decomp/    a copy of the release's decomp, with the game data generated from your copy
-    work/      the game folder (links to your archives; under RecompLauncher, a list of
-               their paths), the metadata, the shader programs and their translations
-    pack/      the files converted from your copy (about 30 GB)
+    work/      the game folder (a list of where your archives are: the game reads them from
+               your copy), the metadata, the shader programs and their translations
+    pack/      the files converted from your copy (about 15 GB)
     build/     the build; build/d3.exe is the game
     saves/     the game's saves and mods.txt
     logs/      the game's output (NSD3Recomp.exe writes it)
@@ -511,13 +511,13 @@ def warm_up(data):
 def prepare_switch(data, folder):
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
+    use_data_folder(data)   # before the early return too: it points mp.PS4_WORK at the data folder
     if built.exists() and exe.exists() and built.read_text() == stamp([folder]):
         # Linked again all the same: language packs added to the copy since (issue 122) need no
         # rebuild, only their archives beside the game's.
         link_archives([folder])
         progress.stage(1.0, 1.0, "Already built")
         return
-    use_data_folder(data)
     if built.exists():
         built.unlink()
     check_tools(switch=True)
@@ -525,7 +525,7 @@ def prepare_switch(data, folder):
     progress.stage(0.01, 0.03, "Copying the game's source")
     decomp = copy_decomp(data, "switch")
 
-    progress.stage(0.03, 0.04, "Linking your archives")
+    progress.stage(0.03, 0.04, "Listing your archives")
     link_archives([folder])
 
     progress.stage(0.04, 0.15, "Reading the game data from your copy's program")
@@ -656,10 +656,12 @@ def link_archives(folders):
     linking = [sys.executable, ROOT / "tools" / "ps4" / "ps4game.py"]
     for folder in folders:
         linking += ["--ps4", folder]
-    # Under RecompLauncher, a list of the archives' paths and no links: Play writes it again
-    # from the copy the launcher passes (tools/release/launcher.c, NSD3Recomp.sh).
-    if os.environ.get("RECOMPLAUNCHER_DATA"):
-        linking.append("--list")
+    # A list of the archives' paths and no links (issue #132: a hard-linked archive shows twice
+    # in Explorer, and a player can't tell the copy is still needed). Under RecompLauncher, Play
+    # writes it again from the copy the launcher passes; without it, Play checks that the listed
+    # archives are still there (tools/release/launcher.c, NSD3Recomp.sh). Links an older setup
+    # made are removed.
+    linking.append("--list")
     if not mp.run(linking + ["--out", mp.PS4_WORK / "game"]):
         raise Stop("Could not set up the game folder: the lines above say why.")
 
@@ -853,13 +855,15 @@ def prepare(args):
     folders = copy_folders(args.game, args.update)
     built = data / "built.txt"
     exe = data / "build" / mp.EXE
+    use_data_folder(data)   # before the early return too: it points mp.PS4_WORK at the data folder
     if built.exists() and exe.exists() and built.read_text() == stamp(folders):
         # Space an earlier setup could not give back (a drive too full to compact the pack).
         mp.compact_pack(data / "pack")
+        # Listed again all the same: a game an older release linked drops its links (#132).
+        link_archives(folders)
         progress.stage(1.0, 1.0, "Already built")
         return
 
-    use_data_folder(data)
     if built.exists():
         built.unlink()
     check_tools()
@@ -867,7 +871,7 @@ def prepare(args):
     progress.stage(0.01, 0.03, "Copying the game's source")
     mp.PS4_DECOMP = copy_decomp(data)
 
-    progress.stage(0.03, 0.05, "Linking your archives")
+    progress.stage(0.03, 0.05, "Listing your archives")
     link_archives(folders)
 
     progress.stage(0.05, 0.10, "Reading the game data from your copy")
@@ -937,8 +941,8 @@ def server_configure(data):
     command += ["-DD3_HEADLESS_HOST=ON", f"-DD3_SAVE_DIR={data / SERVER_SAVE}"]
     if (game_build / SWITCH_MARK).exists():
         # The Switch build reads the copy's program (exefs/main) where the game was set up from.
-        # The game keeps playing when that folder is moved (work/game links its archives), so the
-        # server then takes the game's own extraction from it (issue #52).
+        # A copy set up by an older release keeps playing when that folder is moved (work/game
+        # linked its archives), so the server then takes the game's own extraction from it (#52).
         copy = mp.cache_value(game_build, "D3_GAME_DIR")
         generated = game_build / "generated"
         if not (copy and os.path.isfile(os.path.join(copy, "exefs", "main"))):

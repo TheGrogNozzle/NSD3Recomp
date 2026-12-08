@@ -39,7 +39,7 @@ script=$here/src/recomp/tools/release.py
 title="Diablo III (NSD3Recomp)"
 export PYTHONUTF8=1 PYTHONDONTWRITEBYTECODE=1
 
-mode=play data= game= update= server= switch_copy= ps4_copy=
+mode=play data= game= update= server= switch_copy= ps4_copy= ask=
 for arg in "$@"; do
     case $arg in
         --prepare) mode=prepare ;;
@@ -156,8 +156,30 @@ sys.exit(json.load(open(sys.argv[1]))["release"] != open(sys.argv[2]).read().str
 EOF
 }
 
+# Not under RecompLauncher: the first archive the game folder's list (ps4game-files.txt,
+# tools/ps4/ps4game.py) names that is no longer there. The game reads them from the player's
+# copy (issue #132: no links), so a copy moved or deleted since setup is asked for again.
+copy_moved() {
+    [ -z "$RECOMPLAUNCHER_DATA" ] && [ -x "$python" ] || return 1
+    list=${D3_GAME_DIR:-$data/work/game}/ps4game-files.txt
+    [ -f "$list" ] || return 1
+    "$python" - "$list" <<'EOF'
+import os, re, sys
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.startswith("#") or "\t" not in line:
+        continue
+    src = line.rstrip("\r\n").split("\t", 1)[1]
+    found = re.search(r"\.zar(?=[/\\])", src, re.IGNORECASE)   # an archive inside a .zar: the .zar
+    src = src[:found.end()] if found else src
+    if not os.path.exists(src):
+        print(src)
+        sys.exit(0)
+sys.exit(1)
+EOF
+}
+
 setup() {
-    if [ -z "$game" ] && folders=$(last_folders); then
+    if [ -z "$game" ] && [ -z "$ask" ] && folders=$(last_folders); then
         game=$(printf '%s\n' "$folders" | sed -n 1p)
         update=$(printf '%s\n' "$folders" | sed -n 2p)
     fi
@@ -402,6 +424,16 @@ case $mode in
         setup
         ;;
     play)
+        if built && missing=$(copy_moved); then
+            message info "Your game copy is no longer where it was set up from:
+$missing is missing.
+
+The game reads its archives from your copy, so it can't start without it. Choose where your
+copy is now; your converted files are kept." || true
+            ask=1 game= update=
+            setup || exit 1
+            built || exit 1
+        fi
         if ! built; then
             setup || exit 1
             built || exit 1

@@ -29,8 +29,8 @@ and is never changed.
   This guide calls them `C:\Games\PS4\CUSA00242` and `C:\Games\PS4\CUSA00242-patch`. Yours
   can be anywhere, with any names. The project can't give you these files or tell you where
   to get them: they have to come from your own console.
-- **About 45 GB free** on the drive you put the game on. The converted game data alone is
-  about 30 GB.
+- **About 25 GB free** on the drive you put the game on. The converted game data is about
+  15 GB; the rest the game reads from your PS4 copy, so keep the copy.
 - **Windows 10 or 11**, 64-bit.
 - **A graphics card with Vulkan 1.3.** Any recent NVIDIA, AMD or Intel card with up-to-date
   drivers has it. If you aren't sure, update your graphics driver first.
@@ -57,7 +57,7 @@ Nothing else: the compiler and every other tool the setup needs come in the down
 > setup fails. Always extract it first.
 >
 > **Don't put it in `Program Files`**, `C:\Windows` or another folder that needs an
-> administrator's permission to change. The setup writes about 40 GB next to the program, and
+> administrator's permission to change. The setup writes about 15 GB next to the program, and
 > Windows doesn't allow that there. Your own folders (`C:\Games`, `D:\Games`, Documents) are
 > fine. A short path such as `C:\Games\NSD3Recomp` also avoids Windows' limits on long paths.
 
@@ -201,7 +201,7 @@ command prompt, the setup's console window fills with text as the game is compil
 
 | Progress | What it says | What's happening |
 |---|---|---|
-| 0 – 0.10 | Checking your PS4 copy, Copying the game's source, Linking your archives, Reading the game data from your copy | Quick preparations |
+| 0 – 0.10 | Checking your PS4 copy, Copying the game's source, Listing your archives, Reading the game data from your copy | Quick preparations |
 | 0.10 – 0.40 | Building the game (first pass) | Compiling the game |
 | 0.40 – 0.80 | Converting textures, effects, models, sounds… (with counts such as `1,685 of 33,710`) | Converting your copy's data; the longest part. At its start the setup runs the game once to read its data layouts, and it closes by itself |
 | 0.80 – 0.85 | Translating the shaders | Converting the PS4's graphics programs |
@@ -288,10 +288,10 @@ folder (with RecompLauncher, in its own data folder instead):
 |---|---|
 | `recompdata\saves` | Your saves, and `mods.txt` (the Mods menu's choices). **Back this up.** |
 | `recompdata\logs` | `d3.log`, what the game printed the last time it ran (and `d3-1.log` to `d3-3.log` for the three times before). Attach it to bug reports. |
-| `recompdata\pack` | Your copy's data, converted (about 30 GB) |
+| `recompdata\pack` | Your copy's textures and models, converted (about 15 GB) |
 | `recompdata\build` | The built game, `d3.exe` |
 | `recompdata\cache` | The graphics shaders the game has translated so far, kept so they're quicker next time |
-| `recompdata\work`, `recompdata\decomp` | The setup's working files |
+| `recompdata\work`, `recompdata\decomp` | The setup's working files, and a list of where your PS4 archives are (the game reads them from your copy, nothing is stored twice) |
 
 The game reads your PS4 archives from where they are, so **keep your PS4 folders where they
 are** after the setup: the game needs them to play.
@@ -323,7 +323,7 @@ From a shortcut or a command prompt, the setup ends with **The setup stopped (th
 say why). Press Enter to close this window.** There, the console window is the record: before
 pressing Enter, scroll up to read the last lines above that message. Some common ones:
 
-- **"Converting your copy needs about 40 GB free"**: free up space on that drive, or move the
+- **"Converting your copy needs about 20 GB free"**: free up space on that drive, or move the
   `NSD3Recomp` folder to a drive with more space. Then run the setup again.
 - **"Could not read your copy's metadata"**: the update folder is probably not the one for game
   version 2.7.7 (update 1.47), or one of the two folders is wrong. Check the folders in the
