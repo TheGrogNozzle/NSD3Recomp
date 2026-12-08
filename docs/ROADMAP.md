@@ -25,7 +25,7 @@ Released on 2026-12-08. New since v0.4.27:
   and lights, gets a pin on its act's map, and can have a boss (with a "cleared" banner), up to four
   exits and a random layout for indoor tilesets. Once you make an Act VI zone, a sixth act page
   appears on the world map in adventure mode. Nothing from the game is shipped: each game builds its
-  zones from its own data. See `docs/MODS.md`. Tested on Windows with PS4 and Switch data. Not
+  zones from its own data. The new guide [docs/ZONES.md](ZONES.md) walks through the builder, zone files and Act VI. Tested on Windows with PS4 and Switch data. Not
   tested: co-op (zones are host-only for now, like the hideout), Mac and Linux, zones in Acts III
   to V, and the story-mode way into Act VI.
 - **Cheats and theme status files update on Windows**
