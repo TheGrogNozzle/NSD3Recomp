@@ -47,6 +47,8 @@
 #include "X/Common/Definitions/ActDefinition.h"
 #include "X/Common/Definitions/Definitions.h"
 #include "X/Common/Definitions/GlobalDefinition.h"
+#include "X/Common/Definitions/LevelAreaDefinition.h"
+#include "X/Common/Definitions/StringListDefinition.h"
 #include "X/Common/Definitions/WorldDefinition.h"
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/InactiveMarker.h"
@@ -103,12 +105,15 @@ SNO ActGetLevelAreaByWaypointIndex(int32 nIndex);  // X/Common/Act.cpp
 void SGameACDChangeWorld(ACDID idACD, SNO snoWorld, uint32 uEntranceGUID, PlayerWarpReason eReason, float flWarpFadeInSecs,
                          const Player * ptLeadPlayer);  // X/Server/SGame.cpp
 Act LevelAreaGetAct(SNO snoLevelArea);             // X/Common/Definitions/LevelAreaDefinition.cpp
+void ActCacheWaypoints(const Act eAct);            // X/Common/Act.cpp
+const char * D3ModCheatsSpawnBoss(ActorCommonData & tHero, const char * szActor, const Vector3D & wpAt);  // src/mods/cheats.cpp
 struct CachedWaypoint  // X/Common/Act.cpp
 {
     Act eSourceAct;
     WaypointInfo tInfo;
 };
 typedef blz::vector<CachedWaypoint, blz::allocator<CachedWaypoint> > CachedWaypointArray;
+const CachedWaypointArray & ActGetCachedWaypointArray();  // X/Common/Act.cpp
 struct MarkerSetTranslation;
 void MarkersCreateInstancesFromMarkerSetSNO(SWorldID idSWorld, const PRTransform & transformSceneToWorld, SSceneID idSScene, SNO snoMarkerSet, const MarkerSetTranslation * ptTranslate, uint32 dwMarkersetCreateOptions, uint16 nAdventureParentIndex);  // X/Common/Marker/Marker.cpp
 void InactiveMarkerFree(InactiveBaseMarker * ptInactiveMarker);  // X/Common/InactiveMarker.cpp
@@ -233,6 +238,9 @@ struct Placed
     float x = 0, y = 0, flAngle = 0, flScale = 0, z = 0;
     bool bHasZ = false;
     bool bStart = false;
+    bool bBoss = false;      // a zone's only, as are these: no marker, the mod adds it (ZoneUpdate)
+    std::string sTo;         // where a way out leads: a zone's file, "hideout" or "town"
+    int nExit = 0;           // which of the builder's ways out it is, from 1
 };
 
 struct Layout
@@ -241,6 +249,8 @@ struct Layout
     std::string sSpawnLike;  // a zone's only, as are these
     int nAct = 0;
     float flDensity = 1;
+    bool bPin = false;       // on the act's map at a place of the player's choice
+    int nPinX = 0, nPinY = 0;
     std::vector<Scene> aScenes;
     std::vector<Placed> aPlaced;
 };
@@ -334,6 +344,21 @@ private:
     SNOElement * m_pt = NULL;
 };
 
+const char * const kExitActor = "Dungeon_Stone_Portal";  // a zone's way out
+
+// Whether a name has some letters in it, small or capital.
+bool HasText(const char * sz, const char * szWhat)
+{
+    for (; *sz; sz++)
+    {
+        if (strncasecmp(sz, szWhat, strlen(szWhat)) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string Folder() { return std::string(d3_save_dir()) + "/hideout"; }
 
 bool Parse(std::istream & f, Layout & tLayout)
@@ -375,6 +400,35 @@ bool Parse(std::istream & f, Layout & tLayout)
             float fl = 0;
             bOk = s >> fl && fl >= 0 && fl <= 10;
             tLayout.flDensity = bOk ? fl : 1;
+        }
+        else if (sWord == "pin")
+        {
+            bOk = tLayout.bPin = !!(s >> tLayout.nPinX >> tLayout.nPinY);
+        }
+        else if (sWord == "boss")
+        {
+            Placed t;
+            t.bBoss = true;
+            bOk = !!(s >> t.sActor >> t.x >> t.y >> t.flAngle);
+            if (bOk)
+            {
+                tLayout.aPlaced.push_back(t);
+            }
+        }
+        else if (sWord == "exit")
+        {
+            Placed t;
+            t.sActor = kExitActor;
+            bOk = !!(s >> t.sTo >> t.x >> t.y >> t.flAngle);
+            if (bOk)
+            {
+                t.nExit = 1;
+                for (const Placed & p : tLayout.aPlaced)
+                {
+                    t.nExit += p.nExit != 0;
+                }
+                tLayout.aPlaced.push_back(t);
+            }
         }
         else if (sWord == "scene")
         {
@@ -917,6 +971,7 @@ void Light(const Scene & tScene, std::vector<Placed> & aOut)
 }
 
 int StationOf(const std::string & sActor);
+void ExitTo(const std::string & sTo, uint32 & uWorld, uint32 & uLevelArea, uint32 & uStart);
 
 // The markers for the layout's things that stand on a scene. A station whose spot has no floor (its
 // tile was swapped for another) stands on the nearest there is.
@@ -932,7 +987,7 @@ std::vector<MarkerData> MarkersFor(const Layout & tLayout, const Scene & tScene)
     for (const Placed & p : aPlaced)
     {
         SNO snoActor = SNOFileLookupGUID(ACTOR_SNO, p.sActor.c_str());
-        if (snoActor == SNO_NONE || !Inside(tScene, p.x, p.y))
+        if (snoActor == SNO_NONE || !Inside(tScene, p.x, p.y) || p.bBoss)
         {
             continue;
         }
@@ -955,6 +1010,19 @@ std::vector<MarkerData> MarkersFor(const Layout & tLayout, const Scene & tScene)
             memcpy(&uScale, &flScale, 4);
             t.aTags.erase(std::remove_if(t.aTags.begin(), t.aTags.end(), [](const Tag & g) { return g.uKey == 0x80000; }), t.aTags.end());
             t.aTags.push_back({1, 0x80000, uScale});
+        }
+        if (!p.sTo.empty())
+        {
+            uint32 uWorld, uLevelArea, uStart;
+            ExitTo(p.sTo, uWorld, uLevelArea, uStart);
+            const bool bTown = p.sTo == "town";
+            t.aTags.push_back({0, 0x80a01, bTown ? 4u : 0u});  // PORTAL_RESOLVE_METHOD: the act's town, or the world below
+            if (!bTown)
+            {
+                t.aTags.push_back({2, 0x80a02, uWorld});      // PORTAL_SPECIFIED_WORLD
+                t.aTags.push_back({7, 0x80a03, uStart});      // PORTAL_ENTRANCE_NUMBER
+                t.aTags.push_back({2, 0x80a05, uLevelArea});  // PORTAL_DEST_LEVEL_AREA
+            }
         }
         t.snoActor = snoActor;
         t.uHash = gNextHash++;
@@ -1087,13 +1155,16 @@ void Build()
 // ---- Zones: hostile places of the player's own ----
 //
 // Each file <save folder>/zones/<name>.txt is one (the text below is written there as cathedral-test.txt
-// when there is none), in the layout's words and three more:
+// when there is none), in the layout's words and some more:
 //
 //     spawnlike <level area>      whose monsters, elites, chests and shrines the zone has
 //     act <1 to 5>                on which act's map it is (without: the act of that level area)
 //     density <number>            how many monsters, 0 to 10: 1 as many as there. The total follows it less
 //                                 than in step (0.4 gave 0.66 times as many, 2 gave 1.75). Elites, which
 //                                 the game counts by the piece, stay as many.
+//     pin <x> <y>                 where on that map (without: the emptiest place)
+//     boss <actor> <x> <y> <angle>            stands there once a hero comes near
+//     exit <to> <x> <y> <angle>   a way out to another zone (its file's name), "hideout" or "town"
 //
 // "world" may be a random dungeon here: its sky, weather, music and rules for events are used. A zone
 // differs from the hideout in that its level area is no town and borrows the other's monsters
@@ -1101,8 +1172,10 @@ void Build()
 // everything on them; only those our things stand on are copies, with one marker set more. The game puts
 // no chest or shrine within kClear of those things.
 const uint32 kZoneSno = kFirstSno + 5000;  // past the hideout's and its spare ones
-const uint32 kZoneSnos = 1000;             // a zone's numbers: its world, its level area, two for each scene
-const size_t kMaxZones = 40;
+const uint32 kZoneSnos = 200;              // a zone's numbers: its world, a level area for each act, then kZoneCopies pairs
+const uint32 kZoneCopies = 60;             // a scene and its marker set, for those our things stand on
+const int kMaxZones = 40;                  // read at the start
+const int kZoneSlots = 64;                 // the others are for those finished in the builder meanwhile
 const float kClear = 18;                   // a waypoint's plate is about 10 from middle to edge
 const char * const kDefaultZone = R"(# A zone (src/mods/hideout.cpp says what the lines mean).
 title The Forsaken Nave
@@ -1159,38 +1232,51 @@ start 545 400 90
 place Waypoint 560 425 0
 )";
 
+// Its numbers are set aside at the start. A slot is filled in once, by the server's thread, and
+// counts for the others when bReady says so; a zone that is changed in the builder gets a new slot,
+// as the game may still use the old one's files.
 struct Zone
 {
     Layout tLayout;
-    std::string sName, sWorld, sLevelArea;
+    std::string sName, sLevelArea;
     uint32 uWorld = 0, uLevelArea = 0;
     Act eAct = ACT_1;
-    bool bReady = false;
+    std::atomic<bool> bReady{false}, bGone{false};
 };
-std::vector<Zone> gZones;  // as the files' names sort; none come or go after the start
+Zone gZones[kZoneSlots];
+std::atomic<int> gZoneCount;
 
 const Zone * ZoneByLevelArea(SNO snoLevelArea)
 {
-    for (const Zone & t : gZones)
+    const int nSlot = (int)(((uint32)snoLevelArea - kZoneSno) / kZoneSnos);
+    return (uint32)snoLevelArea >= kZoneSno && nSlot < gZoneCount && gZones[nSlot].bReady && (uint32)snoLevelArea == gZones[nSlot].uLevelArea ? &gZones[nSlot] : NULL;
+}
+
+const Zone * ZoneByWorld(SNO snoWorld)
+{
+    const int nSlot = (int)(((uint32)snoWorld - kZoneSno) / kZoneSnos);
+    return (uint32)snoWorld >= kZoneSno && nSlot < gZoneCount && gZones[nSlot].bReady && (uint32)snoWorld == gZones[nSlot].uWorld ? &gZones[nSlot] : NULL;
+}
+
+// The one a file's name stands for now, made or still to be made.
+Zone * ZoneByName(const std::string & sName)
+{
+    for (int i = gZoneCount - 1; i >= 0; i--)
     {
-        if (t.bReady && (uint32)snoLevelArea == t.uLevelArea)
+        if (!gZones[i].bGone && strcasecmp(gZones[i].sName.c_str(), sName.c_str()) == 0)
         {
-            return &t;
+            return &gZones[i];
         }
     }
     return NULL;
 }
 
-const Zone * ZoneByWorld(SNO snoWorld)
+void ExitTo(const std::string & sTo, uint32 & uWorld, uint32 & uLevelArea, uint32 & uStart)
 {
-    for (const Zone & t : gZones)
-    {
-        if (t.bReady && (uint32)snoWorld == t.uWorld)
-        {
-            return &t;
-        }
-    }
-    return NULL;
+    const Zone * pt = ZoneByName(sTo);
+    uWorld = pt ? pt->uWorld : kWorldSno;
+    uLevelArea = pt ? pt->uLevelArea : kLevelAreaSno;
+    uStart = pt ? kZoneStart : kTownStart;
 }
 
 // The world: the template's surroundings and event rules, with the zone's scenes.
@@ -1333,73 +1419,99 @@ bool HasThings(const Layout & tLayout, const Scene & t)
     return false;
 }
 
-void RegisterZones()
+std::string ZonesFolder() { return std::string(d3_save_dir()) + "/zones"; }
+
+// The names of a folder's text files, without the ending.
+std::vector<std::string> TextFiles(const std::string & sFolder)
 {
-    const std::string sFolder = std::string(d3_save_dir()) + "/zones";
-    mkdir(sFolder.c_str(), 0755);
     std::vector<std::string> aNames;
-    auto List = [&] {
-        if (DIR * ptDir = opendir(sFolder.c_str()))
-        {
-            while (const dirent * ptEntry = readdir(ptDir))
-            {
-                const std::string s = ptEntry->d_name;
-                if (s.size() > 4 && strcasecmp(s.c_str() + s.size() - 4, ".txt") == 0)
-                {
-                    aNames.push_back(s.substr(0, s.size() - 4));
-                }
-            }
-            closedir(ptDir);
-        }
-    };
-    List();
-    if (aNames.empty())
+    if (DIR * ptDir = opendir(sFolder.c_str()))
     {
-        std::ofstream(sFolder + "/cathedral-test.txt") << kDefaultZone;
-        List();
+        while (const dirent * ptEntry = readdir(ptDir))
+        {
+            const std::string s = ptEntry->d_name;
+            if (s.size() > 4 && strcasecmp(s.c_str() + s.size() - 4, ".txt") == 0)
+            {
+                aNames.push_back(s.substr(0, s.size() - 4));
+            }
+        }
+        closedir(ptDir);
     }
     std::sort(aNames.begin(), aNames.end());
+    return aNames;
+}
+
+// Reads a zone's file into the next slot. NULL when it cannot be used.
+Zone * ReadZone(const std::string & sName)
+{
+    Layout tLayout;
+    std::ifstream f(ZonesFolder() + "/" + sName + ".txt");
+    if (!Parse(f, tLayout) || tLayout.sSpawnLike.empty())
+    {
+        fprintf(stderr, "zone: %s.txt needs a world, a spawnlike and scenes\n", sName.c_str());
+        return NULL;
+    }
+    if (gZoneCount >= kZoneSlots)
+    {
+        fprintf(stderr, "zone: no room for %s.txt until the next start\n", sName.c_str());
+        return NULL;
+    }
+    const int nSlot = gZoneCount;
+    Zone & t = gZones[nSlot];
+    t.tLayout = tLayout;
+    if (t.tLayout.sTitle.empty())
+    {
+        t.tLayout.sTitle = sName;
+    }
+    const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, t.tLayout.sSpawnLike.c_str());
+    t.eAct = t.tLayout.nAct ? (Act)((t.tLayout.nAct - 1) * 100) : snoLike != SNO_NONE ? LevelAreaGetAct(snoLike) : ACT_1;
+    if (t.eAct == ACT_INVALID)
+    {
+        t.eAct = ACT_1;
+    }
+    const int nAct = (int)t.eAct / 100;
+    t.sName = sName;
+    t.sLevelArea = "A" + std::to_string(nAct + 1) + "_D3Mod_Zone_" + std::to_string(nSlot + 1);
+    t.uWorld = kZoneSno + (uint32)nSlot * kZoneSnos;
+    t.uLevelArea = t.uWorld + 1 + (uint32)nAct;
+    gZoneCount = nSlot + 1;
+    return &t;
+}
+
+// Sets every slot's numbers aside, and reads the files. LevelAreaGetAct reads the act off a level
+// area's name, so each slot has one for each act.
+void RegisterZones()
+{
+    for (int i = 0; i < kZoneSlots; i++)
+    {
+        const uint32 uWorld = kZoneSno + (uint32)i * kZoneSnos;
+        const std::string sNumber = "_D3Mod_Zone_" + std::to_string(i + 1);
+        SNOFileAddEntry(SNOTOC::TT_CORE, WORLD_SNO, uWorld, ("W" + sNumber).c_str());
+        for (uint32 n = 0; n < 5; n++)
+        {
+            SNOFileAddEntry(SNOTOC::TT_CORE, LEVELAREA_SNO, uWorld + 1 + n, ("A" + std::to_string(n + 1) + sNumber).c_str());
+        }
+        for (uint32 n = 0; n < kZoneCopies; n++)
+        {
+            AddSceneEntry(uWorld + 10 + n * 2);
+        }
+    }
+    const std::string sFolder = ZonesFolder();
+    mkdir(sFolder.c_str(), 0755);
+    std::vector<std::string> aNames = TextFiles(sFolder);
+    if (aNames.empty() && TextFiles(sFolder + "/drafts").empty())
+    {
+        std::ofstream(sFolder + "/cathedral-test.txt") << kDefaultZone;
+        aNames = TextFiles(sFolder);
+    }
     for (const std::string & sName : aNames)
     {
-        Zone t;
-        std::ifstream f(sFolder + "/" + sName + ".txt");
-        if (!Parse(f, t.tLayout) || t.tLayout.sSpawnLike.empty())
+        if (gZoneCount >= kMaxZones)
         {
-            fprintf(stderr, "zone: %s.txt needs a world, a spawnlike and scenes\n", sName.c_str());
+            fprintf(stderr, "zone: %s.txt is one zone too many\n", sName.c_str());
             continue;
         }
-        if (gZones.size() >= kMaxZones || t.tLayout.aScenes.size() > (kZoneSnos - 2) / 2)
-        {
-            fprintf(stderr, "zone: %s.txt is one zone too many or has too many scenes\n", sName.c_str());
-            continue;
-        }
-        if (t.tLayout.sTitle.empty())
-        {
-            t.tLayout.sTitle = sName;
-        }
-        const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, t.tLayout.sSpawnLike.c_str());
-        t.eAct = t.tLayout.nAct ? (Act)((t.tLayout.nAct - 1) * 100) : snoLike != SNO_NONE ? LevelAreaGetAct(snoLike) : ACT_1;
-        if (t.eAct == ACT_INVALID)
-        {
-            t.eAct = ACT_1;
-        }
-        // The names are numbered, as the file's may have anything in it.
-        const std::string sNumber = std::to_string(gZones.size() + 1);
-        t.sName = sName;
-        t.sWorld = "D3Mod_Zone_" + sNumber;
-        t.sLevelArea = "A" + std::to_string((int)t.eAct / 100 + 1) + "_D3Mod_Zone_" + sNumber;  // LevelAreaGetAct reads the act off it
-        t.uWorld = kZoneSno + (uint32)gZones.size() * kZoneSnos;
-        t.uLevelArea = t.uWorld + 1;
-        SNOFileAddEntry(SNOTOC::TT_CORE, WORLD_SNO, t.uWorld, t.sWorld.c_str());
-        SNOFileAddEntry(SNOTOC::TT_CORE, LEVELAREA_SNO, t.uLevelArea, t.sLevelArea.c_str());
-        uint32 uNext = t.uLevelArea + 1;
-        for (Scene & tScene : t.tLayout.aScenes)
-        {
-            tScene.uScene = uNext++;  // if it turns out to need a copy
-            tScene.uMarkers = uNext++;
-            AddSceneEntry(tScene.uScene);
-        }
-        gZones.push_back(t);
+        ReadZone(sName);
     }
 }
 
@@ -1408,7 +1520,7 @@ void BuildZone(Zone & tZone)
     Layout & tLayout = tZone.tLayout;
     const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, tLayout.sSpawnLike.c_str());
     bool bOk = true;
-    int nOurs = 0;
+    uint32 nOurs = 0;
     for (size_t i = 0; i < tLayout.aScenes.size();)
     {
         if (!ReadScene(tLayout.aScenes[i]))
@@ -1440,6 +1552,13 @@ void BuildZone(Zone & tZone)
             t.uScene = (uint32)t.snoSource;
             continue;
         }
+        if (nOurs == kZoneCopies)
+        {
+            fprintf(stderr, "zone: %s: not made, as more than %u of its scenes have things on them\n", tZone.sName.c_str(), kZoneCopies);
+            return;
+        }
+        t.uScene = tZone.uWorld + 10 + nOurs * 2;
+        t.uMarkers = t.uScene + 1;
         SetSource(t.uScene, t.snoSource);
         bOk = bOk && Save(MARKERSET_SNO, t.uMarkers, BuildMarkerSet(t.uMarkers, MarkersFor(tLayout, t), t)) && Save(SCENE_SNO, t.uScene, CopyScene(t, true));
         nOurs++;
@@ -1451,7 +1570,44 @@ void BuildZone(Zone & tZone)
         SetSource(tZone.uLevelArea, snoLike);  // its monsters are loaded with it
         tZone.bReady = Save(LEVELAREA_SNO, tZone.uLevelArea, aLevelArea) && Save(WORLD_SNO, tZone.uWorld, aWorld);
     }
-    fprintf(stderr, "zone: %s: %s, act %d, density %g, %zu scenes, %d of them with things of ours\n", tZone.sName.c_str(), tZone.bReady ? "ready" : "not made", (int)tZone.eAct / 100 + 1, tLayout.flDensity, tLayout.aScenes.size(), nOurs);
+    fprintf(stderr, "zone: %s: %s, act %d, density %g, %zu scenes, %u of them with things of ours\n", tZone.sName.c_str(), tZone.bReady ? "ready" : "not made", (int)tZone.eAct / 100 + 1, tLayout.flDensity, tLayout.aScenes.size(), nOurs);
+}
+}  // namespace
+
+// ---- The workshop: where the builder makes a zone ----
+//
+// A world like the hideout's, with no monsters, which holds the zone in hand: the draft. The game
+// keeps a world it has made, so each zone that is taken in hand gets the next of these numbers.
+namespace
+{
+const uint32 kWorkshopArea = kFirstSno + 4000;
+const uint32 kWorkshopSno = kWorkshopArea + 1;
+const uint32 kWorkshops = 50;
+uint32 gWorkshops;         // used so far
+Layout gDraft;
+std::string gDraftName;    // its file's, in zones/drafts: the zone's it came from, or new-<number>
+std::string gDraftBoss;    // the boss to put down, also when none is yet
+uint32 gDraftWorld;
+bool gOnDraft;             // the hero is there, not in the hideout (the server's thread)
+
+bool IsWorkshop(SNO snoWorld)
+{
+    return (uint32)snoWorld >= kWorkshopSno && (uint32)snoWorld < kWorkshopSno + kWorkshops;
+}
+
+// What the builder changes.
+Layout & Edited()
+{
+    return gOnDraft ? gDraft : gLayout;
+}
+
+void RegisterWorkshop()
+{
+    SNOFileAddEntry(SNOTOC::TT_CORE, LEVELAREA_SNO, kWorkshopArea, "A1_D3Mod_Workshop");
+    for (uint32 i = 0; i < kWorkshops; i++)
+    {
+        SNOFileAddEntry(SNOTOC::TT_CORE, WORLD_SNO, kWorkshopSno + i, ("D3Mod_Workshop_" + std::to_string(i + 1)).c_str());
+    }
 }
 }  // namespace
 
@@ -1461,6 +1617,7 @@ void D3ModHideoutRegister()
     if (d3_mod_start_on("hideout") && gLayout.aScenes.empty())
     {
         Register();
+        RegisterWorkshop();
         RegisterZones();
     }
 }
@@ -1472,9 +1629,14 @@ void D3ModHideoutBuild()
     if (d3_mod_start_on("hideout") && !gReady)
     {
         Build();
-        for (size_t i = 0; gReady && i < gZones.size(); i++)
+        for (int i = 0; gReady && i < gZoneCount; i++)
         {
             BuildZone(gZones[i]);
+        }
+        if (gReady)
+        {
+            SetSource(kWorkshopArea, SNOFileLookupGUID(LEVELAREA_SNO, "X1_Westm_Hub"));
+            Save(LEVELAREA_SNO, kWorkshopArea, BuildLevelArea(kWorkshopArea));
         }
     }
 }
@@ -1567,11 +1729,16 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
         aWaypoints.push_back(tMine);
     }
     // Each zone: on its act's map, by the place it takes after or else the town.
-    for (const Zone & t : gZones)
+    for (int z = 0; z < gZoneCount; z++)
     {
+        const Zone & t = gZones[z];
+        if (!t.bReady || t.bGone)
+        {
+            continue;
+        }
         const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, t.tLayout.sSpawnLike.c_str());
         int32 nBy = -1;
-        for (int32 i = 0; t.bReady && i < nGame; i++)
+        for (int32 i = 0; i < nGame; i++)
         {
             if (aWaypoints[i].eSourceAct == t.eAct && (nBy < 0 || aWaypoints[i].tInfo.snoLevelArea == snoLike))
             {
@@ -1587,7 +1754,15 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
         tMine.tInfo.snoWorld = (SNO)t.uWorld;
         tMine.tInfo.snoLevelArea = (SNO)t.uLevelArea;
         tMine.tInfo.snoQuestRange = SNO_NONE;
-        tMine.tInfo.pointMapLocation = EmptiestPlace(aWaypoints, aWaypoints[nBy]);
+        if (t.tLayout.bPin)
+        {
+            tMine.tInfo.pointMapLocation.x = t.tLayout.nPinX;
+            tMine.tInfo.pointMapLocation.y = t.tLayout.nPinY;
+        }
+        else
+        {
+            tMine.tInfo.pointMapLocation = EmptiestPlace(aWaypoints, aWaypoints[nBy]);
+        }
         fprintf(stderr, "zone: %s: on act %d's map at %d, %d\n", t.sName.c_str(), (int)t.eAct / 100 + 1, tMine.tInfo.pointMapLocation.x, tMine.tInfo.pointMapLocation.y);
         aWaypoints.push_back(tMine);
     }
@@ -1603,7 +1778,7 @@ bool D3ModHideoutIsWaypoint(int32 nWaypoint)
 bool D3ModHideoutClosedTo(SWorldID idSWorld, const Player & tPlayer)
 {
     return gReady && !SPlayerIsLocal(tPlayer) && idSWorld != SWORLDID_INVALID &&
-        (WorldCommonGetWorldSNO(idSWorld) == (SNO)kWorldSno || ZoneByWorld(WorldCommonGetWorldSNO(idSWorld)));
+        (WorldCommonGetWorldSNO(idSWorld) == (SNO)kWorldSno || IsWorkshop(WorldCommonGetWorldSNO(idSWorld)) || ZoneByWorld(WorldCommonGetWorldSNO(idSWorld)));
 }
 
 // Where a hero's town portal leads: from the hideout itself, to the town, which is the way out when
@@ -1620,7 +1795,8 @@ SNO D3ModHideoutHome(SNO snoHub, const ActorCommonData & tACDHero)
 bool D3ModHideoutCalm()
 {
     const ActorCommonData * ptACD = gReady ? ACDTryToGet(LocalPlayerACDGet()) : NULL;
-    return ptACD && WorldCommonGetWorldSNO(ptACD->GetPlace().idSWorld) == (SNO)kWorldSno;
+    const SNO snoWorld = ptACD ? WorldCommonGetWorldSNO(ptACD->GetPlace().idSWorld) : SNO_NONE;
+    return snoWorld == (SNO)kWorldSno || IsWorkshop(snoWorld);
 }
 
 // What Tyrael says in the hideout to hand out the reward for an act's bounties, if they are done.
@@ -1641,7 +1817,7 @@ SNO D3ModHideoutTurnIn(const ActorCommonData & tACDNPC, int32 nAct)
 // as the first, the town's.
 int32 D3ModHideoutWaypoint(SNO snoLevelArea, int32 nWaypoint)
 {
-    return nWaypoint == -1 && ((uint32)snoLevelArea == kLevelAreaSno || ZoneByLevelArea(snoLevelArea)) && gReady ? 0 : nWaypoint;
+    return nWaypoint == -1 && ((uint32)snoLevelArea == kLevelAreaSno || (uint32)snoLevelArea == kWorkshopArea || ZoneByLevelArea(snoLevelArea)) && gReady ? 0 : nWaypoint;
 }
 
 namespace
@@ -1651,10 +1827,41 @@ const char * const kMachine = "a2dun_Zolt_Centerpiece_A";
 std::atomic<bool> gHere, gAskedToOpen;
 }  // namespace
 
+static bool sGo(ACDID idACDPlayer, bool bReady, uint32 uWorld, uint32 uStart);
+
+// A zone's way out: to the zone as it is now, which may have changed since this one's files were
+// made. In the workshop it leads nowhere.
+static bool ExitUsed(const ActorCommonData & tACDGizmo, const ActorCommonData * ptACDOperator)
+{
+    const WorldPlace & tPlace = tACDGizmo.GetPlace();
+    const Zone * pt = ZoneByWorld(WorldCommonGetWorldSNO(tPlace.idSWorld));
+    for (size_t i = 0; pt && i < pt->tLayout.aPlaced.size(); i++)
+    {
+        const Placed & p = pt->tLayout.aPlaced[i];
+        if (p.sTo.empty() || hypotf(p.x - tPlace.wp.x, p.y - tPlace.wp.y) > 8)
+        {
+            continue;
+        }
+        if (p.sTo == "town" || !ptACDOperator)
+        {
+            return false;
+        }
+        uint32 uWorld, uLevelArea, uStart;
+        ExitTo(p.sTo, uWorld, uLevelArea, uStart);
+        return sGo(ptACDOperator->id, true, uWorld, uStart);
+    }
+    return pt == NULL;
+}
+
 // Something is used, on the server. True when that was all.
 bool D3ModHideoutOperate(ActorCommonData & tACDGizmo, ActorCommonData * ptACDOperator)
 {
-    if (!gReady || WorldCommonGetWorldSNO(tACDGizmo.GetPlace().idSWorld) != (SNO)kWorldSno || tACDGizmo.GetActorSNO() != SNOFileLookupGUID(ACTOR_SNO, kMachine))
+    const SNO snoWorld = gReady ? WorldCommonGetWorldSNO(tACDGizmo.GetPlace().idSWorld) : SNO_NONE;
+    if (gReady && (IsWorkshop(snoWorld) || ZoneByWorld(snoWorld)) && tACDGizmo.GetActorSNO() == SNOFileLookupGUID(ACTOR_SNO, kExitActor))
+    {
+        return ExitUsed(tACDGizmo, ptACDOperator);
+    }
+    if (snoWorld != (SNO)kWorldSno || tACDGizmo.GetActorSNO() != SNOFileLookupGUID(ACTOR_SNO, kMachine))
     {
         return false;
     }
@@ -1676,13 +1883,17 @@ const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
     }
     if (gReady && szLabel && strstr(szLabel, "_D3Mod_Zone_") && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
     {
-        for (const Zone & t : gZones)
+        for (int i = 0; i < gZoneCount; i++)
         {
-            if (t.sLevelArea == szLabel)
+            if (gZones[i].bReady && gZones[i].sLevelArea == szLabel)
             {
-                return t.tLayout.sTitle.c_str();
+                return gZones[i].tLayout.sTitle.c_str();
             }
         }
+    }
+    if (gReady && szLabel && strcmp(szLabel, "A1_D3Mod_Workshop") == 0 && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
+    {
+        return "Zone Workshop";
     }
     if (!gReady || !szLabel || strcmp(szLabel, kLevelArea) != 0 || snoStringList != GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
     {
@@ -1728,24 +1939,28 @@ bool D3ModHideoutGo(ACDID idACDPlayer)
     return sGo(idACDPlayer, gReady, kWorldSno, kTownStart);
 }
 
+// The <nZone>th of the zones there are, from 0, or NULL.
+static const Zone * sZoneByNumber(int nZone)
+{
+    for (int i = 0; i < gZoneCount; i++)
+    {
+        if (gZones[i].bReady && !gZones[i].bGone && nZone-- == 0)
+        {
+            return &gZones[i];
+        }
+    }
+    return NULL;
+}
+
 // <szZone>: its file's name, its number from 1, or nothing for the first.
 bool D3ModZoneGo(ACDID idACDPlayer, const char * szZone)
 {
-    for (size_t i = 0; i < gZones.size(); i++)
+    const Zone * pt = *szZone ? ZoneByName(szZone) : sZoneByNumber(0);
+    if (!pt || !pt->bReady)
     {
-        const Zone & t = gZones[i];
-        if (t.bReady && (!*szZone || strcasecmp(szZone, t.sName.c_str()) == 0 || std::to_string(i + 1) == szZone))
-        {
-            return sGo(idACDPlayer, true, t.uWorld, kZoneStart);
-        }
+        pt = sZoneByNumber(atoi(szZone) - 1);
     }
-    return false;
-}
-
-// The zones' names for the Mods menu, by their numbers less one; NULL past the last.
-const char * D3ModZoneTitle(int nZone)
-{
-    return nZone >= 0 && (size_t)nZone < gZones.size() ? gZones[nZone].tLayout.sTitle.c_str() : NULL;
+    return pt && sGo(idACDPlayer, true, pt->uWorld, kZoneStart);
 }
 
 // How many times the monsters of the level area it borrows from a level area is to have.
@@ -1803,8 +2018,19 @@ struct Request
         REMOVE,
         CLEAR,
         PLACE_STATION,
-        REMOVE_STATION
+        REMOVE_STATION,
+        NEW_ZONE,     // nStation: the act, 1 to 5; nValue: the tileset
+        EDIT_ZONE,    // sTile: the file's name
+        GO_ZONE,      // likewise
+        SET_MONSTERS, // sTile: the level area
+        SET_DENSITY,  // flAngle
+        SET_BOSS,     // sTile: the actor, or nothing
+        SET_TITLE,    // sTile
+        SET_PIN,      // tSpot
+        SET_EXIT,     // nStation: which, from 1; sTile: where to
+        FINISH        // nStation: whether to go there
     } eKind = NONE;
+    int nValue = 0;
     std::string sTile;
     int nStation = 0;
     float flAngle = 0;
@@ -1822,6 +2048,9 @@ std::atomic<const std::vector<Tileset> *> gCatalogue;
 std::map<std::string, int> gMasks;      // scene -> EXIT_*
 std::map<std::string, Scene> gRead;     // scenes read so far, without a place
 std::map<std::string, uint32> gSlots;   // what a spare slot was given to
+std::map<std::string, std::vector<SNO>> gTileWorlds;  // scene -> the random dungeons it is in
+std::atomic<const std::vector<Area> *> gAreas;
+std::atomic<unsigned> gZonesChanged;
 
 bool gPreview;
 Scene gPreviewScene;
@@ -1972,6 +2201,7 @@ void ReadCatalogue()
     PooledSNONameList listWorlds(GetSnoNameListPool());
     SNOFileEnumerateSNOsForGroup(WORLD_SNO, &listWorlds);
     std::map<SNO, int> tTiles;
+    std::map<SNO, std::vector<SNO>> tWorlds;
     int nWorlds = 0;
     for (POS pos = listWorlds.GetHeadPosition(); pos;)
     {
@@ -1990,6 +2220,8 @@ void ReadCatalogue()
         {
             continue;
         }
+        const std::string sWorld = SNOToString(WORLD_SNO, snoWorld, FALSE).str();
+        const bool bPlain = !HasText(sWorld.c_str(), "_LR_") && !HasText(sWorld.c_str(), "SetDung");  // no rift or set dungeon, which have rules of their own
         nWorlds++;
         Bytes aServer = f.Array(b, 0x10);
         for (size_t s = 0; s + 0x90 <= aServer.size(); s += 0x90)
@@ -2005,6 +2237,14 @@ void ReadCatalogue()
                     if (snoScene == SNO_NONE)
                     {
                         continue;
+                    }
+                    if (bPlain)
+                    {
+                        std::vector<SNO> & a = tWorlds[snoScene];
+                        if (a.empty() || a.back() != snoWorld)
+                        {
+                            a.push_back(snoWorld);
+                        }
                     }
                     int nMask = nType >= 0 && nType <= 15 ? nType : -1;
                     auto it = tTiles.insert({snoScene, nMask}).first;
@@ -2037,6 +2277,7 @@ void ReadCatalogue()
             }
         }
         gMasks[t.sName] = t.nMask;
+        gTileWorlds[t.sName] = tWorlds[kv.first];
         std::string sKey = ptSet ? std::to_string(ptSet->nAct) + ptSet->szLabel : "7";
         size_t uCut = ptSet ? strlen(ptSet->szPrefix) : 0;
         while (uCut < t.sName.size() && t.sName[uCut] == '_')
@@ -2058,6 +2299,55 @@ void ReadCatalogue()
     }
     fprintf(stderr, "hideout builder: %zu tiles in %zu tilesets, from %d worlds\n", tTiles.size(), paSets->size(), nWorlds);
     gCatalogue = paSets;
+}
+
+// The places of the game's that have monsters, by act and name; one of each name, with the most kinds.
+void ReadAreas()
+{
+    PooledSNONameList listAreas(GetSnoNameListPool());
+    SNOFileEnumerateSNOsForGroup(LEVELAREA_SNO, &listAreas);
+    std::map<std::pair<int, std::string>, std::pair<int, std::string>> tBest;
+    for (POS pos = listAreas.GetHeadPosition(); pos;)
+    {
+        const SNO sno = listAreas.GetNext(pos).snoHandle;
+        const std::string sName = SNOToString(LEVELAREA_SNO, sno, FALSE).str();
+        const Act eAct = (uint32)sno < kFirstSno ? LevelAreaGetAct(sno) : ACT_INVALID;
+        if (eAct == ACT_INVALID || HasText(sName.c_str(), "_LR_") || HasText(sName.c_str(), "p6_RoF") || HasText(sName.c_str(), "SetDung"))
+        {
+            continue;
+        }
+        GameFile f(LEVELAREA_SNO, sno);
+        CRefString sLabel;
+        if (!f || !StringListFetch(GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS), sName.c_str(), sLabel) || !*sLabel.str() || strchr(sLabel.str(), '[') || strchr(sLabel.str(), '{'))
+        {
+            continue;
+        }
+        int nGroups = 0;
+        Bytes aPopulations = f.Array(f.Array(f.Read(0, 0x28), 0x20), 0x358);
+        for (size_t o = 0; o + 0x98 <= aPopulations.size(); o += 0x98)
+        {
+            nGroups += Get<int32>(aPopulations, o + 0x6c);
+        }
+        auto & tOld = tBest[{(int)eAct / 100 + 1, sLabel.str()}];
+        if (nGroups > tOld.first)
+        {
+            tOld = {nGroups, sName};
+        }
+    }
+    std::vector<Area> * pa = new std::vector<Area>;  // for as long as the game runs
+    for (const auto & kv : tBest)
+    {
+        if (kv.second.first)
+        {
+            Area t;
+            t.nAct = kv.first.first;
+            t.sLabel = kv.first.second;
+            t.sName = kv.second.second;
+            pa->push_back(t);
+        }
+    }
+    fprintf(stderr, "zone builder: %zu places with monsters\n", pa->size());
+    gAreas = pa;
 }
 
 // The floor's height by a place on the edge two scenes share, in the world. Floors stop a little
@@ -2151,16 +2441,86 @@ void AddJoins(const Scene & a, const Scene & b, std::vector<Join> & aOut)
     }
 }
 
+// What a zone has in place of a town's services.
+const char * const kThings[] = {"Where you arrive", "Waypoint", "Boss", "Way out 1", "Way out 2", "Way out 3", "Way out 4"};
+enum
+{
+    THING_START,
+    THING_WAYPOINT,
+    THING_BOSS,
+    THING_EXIT,
+    THINGS = sizeof kThings / sizeof kThings[0]
+};
+
+int ThingOf(const Placed & p)
+{
+    return p.bStart ? THING_START : p.bBoss ? THING_BOSS : p.nExit ? THING_EXIT + p.nExit - 1 : strcasecmp(p.sActor.c_str(), "Waypoint") == 0 ? THING_WAYPOINT : -1;
+}
+
+std::string BossLabel(const std::string & sActor)
+{
+    for (const Boss & t : Bosses())
+    {
+        if (strcasecmp(t.szActor, sActor.c_str()) == 0)
+        {
+            return t.szName;
+        }
+    }
+    return sActor;
+}
+
+std::string TitleOf(const std::string & sTo)
+{
+    const Zone * pt = ZoneByName(sTo);
+    return pt ? pt->tLayout.sTitle : sTo == "town" ? "the act's town" : "the hideout";
+}
+
+std::vector<Station> Things()
+{
+    std::vector<Station> aOut(THINGS);
+    for (int i = 0; i < THINGS; i++)
+    {
+        aOut[i].szName = kThings[i];
+    }
+    aOut[THING_BOSS].sNote = BossLabel(gDraftBoss);
+    for (const Placed & p : gDraft.aPlaced)
+    {
+        const int n = ThingOf(p);
+        const Scene * pt = n >= 0 && n < THINGS ? SceneAt(gDraft, p.x, p.y) : NULL;
+        if (pt)
+        {
+            Station & s = aOut[n];
+            s.bPlaced = true;
+            s.x = p.x;
+            s.y = p.y;
+            s.flAngle = p.flAngle;
+            if (Height(*pt, p.x - pt->x, p.y - pt->y, s.z))
+            {
+                s.z += pt->z;
+            }
+            if (!p.sTo.empty())
+            {
+                s.sNote = "to " + TitleOf(p.sTo);
+            }
+        }
+    }
+    return aOut;
+}
+
 std::vector<Station> Stations()
 {
+    if (gOnDraft)
+    {
+        return Things();
+    }
     std::vector<Station> aOut(kStationCount);
     for (int i = 0; i < kStationCount; i++)
     {
         Station & s = aOut[i];
         s.szName = kStations[i].szName;
-        for (const Placed & p : gLayout.aPlaced)
+        for (const Placed & p : Edited().aPlaced)
         {
-            const Scene * pt = s.bPlaced || strcasecmp(p.sActor.c_str(), kStations[i].atParts[0].szActor) != 0 ? NULL : SceneAt(gLayout, p.x, p.y);
+            const Scene * pt = s.bPlaced || strcasecmp(p.sActor.c_str(), kStations[i].atParts[0].szActor) != 0 ? NULL : SceneAt(Edited(), p.x, p.y);
             if (pt)
             {
                 s.bPlaced = true;
@@ -2186,18 +2546,18 @@ void PublishLayout()
     std::vector<Station> aStations = Stations();
     std::vector<Join> aJoins;
     std::vector<Scene> aGround;
-    for (size_t i = 0; i < gLayout.aScenes.size(); i++)
+    for (size_t i = 0; i < Edited().aScenes.size(); i++)
     {
         for (size_t k = 0; k < i; k++)
         {
-            AddJoins(gLayout.aScenes[i], gLayout.aScenes[k], aJoins);
+            AddJoins(Edited().aScenes[i], Edited().aScenes[k], aJoins);
         }
-        if (!gLayout.aScenes[i].bFill)
+        if (!Edited().aScenes[i].bFill)
         {
-            aGround.push_back(gLayout.aScenes[i]);
+            aGround.push_back(Edited().aScenes[i]);
         }
     }
-    for (const Scene & t : gLayout.aScenes)
+    for (const Scene & t : Edited().aScenes)
     {
         Piece p;
         p.sName = t.sName;
@@ -2220,11 +2580,11 @@ void PublishLayout()
 void PublishPreview()
 {
     std::vector<Join> aJoins;
-    for (size_t i = 0; gPreview && i < gLayout.aScenes.size(); i++)
+    for (size_t i = 0; gPreview && i < Edited().aScenes.size(); i++)
     {
         if (!gHidden.count((uint32)i))
         {
-            AddJoins(gPreviewScene, gLayout.aScenes[i], aJoins);
+            AddJoins(gPreviewScene, Edited().aScenes[i], aJoins);
         }
     }
     std::lock_guard<std::mutex> tLock(gSharedMutex);
@@ -2246,7 +2606,7 @@ bool Overlap(const Scene & a, const Scene & b)
 
 bool HasStart(const Scene & t)
 {
-    for (const Placed & p : gLayout.aPlaced)
+    for (const Placed & p : Edited().aPlaced)
     {
         if (p.bStart && Inside(t, p.x, p.y))
         {
@@ -2261,7 +2621,7 @@ std::string SlotKey(const Scene & t, const std::vector<MarkerData> & aMarkers)
 {
     std::ostringstream s;
     s << t.sName;
-    for (const Placed & p : gLayout.aPlaced)
+    for (const Placed & p : Edited().aPlaced)
     {
         if (Inside(t, p.x, p.y))
         {
@@ -2289,7 +2649,7 @@ bool GiveSlot(Scene & t)
         t.uScene = (uint32)t.snoSource;
         return true;
     }
-    std::vector<MarkerData> aMarkers = MarkersFor(gLayout, t);
+    std::vector<MarkerData> aMarkers = MarkersFor(Edited(), t);
     const std::string sKey = SlotKey(t, aMarkers);
     auto it = gSlots.find(sKey);
     if (it != gSlots.end())
@@ -2354,9 +2714,9 @@ bool Align(Scene & t, const Scene & o, int nDir, const std::set<uint32> & tHidde
         const float flSlide = (i + 1) / 2 * (i % 2 ? 10.0f : -10.0f);
         (bNS ? c.y : c.x) += flSlide;
         bool bRoom = true;
-        for (size_t k = 0; k < gLayout.aScenes.size() && bRoom; k++)
+        for (size_t k = 0; k < Edited().aScenes.size() && bRoom; k++)
         {
-            bRoom = tHidden.count((uint32)k) || !Overlap(c, gLayout.aScenes[k]);
+            bRoom = tHidden.count((uint32)k) || !Overlap(c, Edited().aScenes[k]);
         }
         if (!bRoom)
         {
@@ -2425,9 +2785,9 @@ bool MakePreview(const Request & q, float flHeroX, float flHeroY)
         return false;
     }
     std::set<uint32> tHidden;
-    for (size_t i = 0; i < gLayout.aScenes.size(); i++)
+    for (size_t i = 0; i < Edited().aScenes.size(); i++)
     {
-        const Scene & o = gLayout.aScenes[i];
+        const Scene & o = Edited().aScenes[i];
         if (!Overlap(t, o) && !(Inside(o, s.cx, s.cy) && !o.bFill))
         {
             continue;
@@ -2453,7 +2813,7 @@ bool MakePreview(const Request & q, float flHeroX, float flHeroY)
         tHidden.insert((uint32)i);
     }
     // Tilesets have their floors at different heights: make the two sides of the way in level.
-    for (const Scene & o : gLayout.aScenes)
+    for (const Scene & o : Edited().aScenes)
     {
         const float flIn = 5;
         float flTheirs, flOurs;
@@ -2486,10 +2846,482 @@ void ClearPreview()
     gHidden.clear();
 }
 
+std::string DraftsFolder() { return ZonesFolder() + "/drafts"; }
+
+// A zone as its file has it. <sWorld> "auto": to be chosen when it is finished.
+std::string ZoneText(const Layout & tLayout, const std::string & sWorld)
+{
+    std::ostringstream s;
+    s << "# A zone, as the builder left it (src/mods/hideout.cpp says what the lines mean).\n"
+      << "title " << tLayout.sTitle << "\nact " << tLayout.nAct << "\nworld " << sWorld << "\nspawnlike " << tLayout.sSpawnLike << "\ndensity " << tLayout.flDensity << "\n";
+    if (tLayout.bPin)
+    {
+        s << "pin " << tLayout.nPinX << " " << tLayout.nPinY << "\n";
+    }
+    s << "\n";
+    for (const Scene & t : tLayout.aScenes)
+    {
+        s << "scene " << t.sName << " " << t.x << " " << t.y;
+        if (t.z != 0)
+        {
+            s << " " << t.z;
+        }
+        s << (t.bFill ? " fill\n" : "\n");
+    }
+    s << "\n";
+    std::vector<Placed> aPlaced = tLayout.aPlaced;
+    std::stable_sort(aPlaced.begin(), aPlaced.end(), [](const Placed & a, const Placed & b) { return a.nExit < b.nExit; });
+    for (const Placed & p : aPlaced)
+    {
+        if (p.bStart)
+        {
+            s << "start";
+        }
+        else if (p.bBoss)
+        {
+            s << "boss " << p.sActor;
+        }
+        else if (!p.sTo.empty())
+        {
+            s << "exit " << p.sTo;
+        }
+        else
+        {
+            s << "place " << p.sActor;
+        }
+        s << " " << p.x << " " << p.y << " " << p.flAngle;
+        if (p.bHasZ)
+        {
+            s << " " << p.flScale << " " << p.z;
+        }
+        else if (p.flScale > 0)
+        {
+            s << " " << p.flScale;
+        }
+        s << "\n";
+    }
+    return s.str();
+}
+
+// In one go, so that a file is never half there.
+bool WriteText(const std::string & sFile, const std::string & sText)
+{
+    std::ofstream f(sFile + ".new", std::ios::binary | std::ios::trunc);
+    f << sText;
+    f.close();
+    if (!f)
+    {
+        return false;
+    }
+    remove(sFile.c_str());
+    return rename((sFile + ".new").c_str(), sFile.c_str()) == 0;
+}
+
+void WriteDraft()
+{
+    mkdir(DraftsFolder().c_str(), 0755);
+    if (!WriteText(DraftsFolder() + "/" + gDraftName + ".txt", ZoneText(gDraft, gDraft.sWorld)))
+    {
+        Tell("Cannot write the zone's draft: it lasts until the game ends");
+    }
+}
+
+// The zones and drafts there are, the one in hand, and the maps, for the screen.
+void PublishZones()
+{
+    std::vector<ZoneEntry> aZones;
+    std::set<std::string> tDrafts;
+    for (const std::string & sName : TextFiles(DraftsFolder()))
+    {
+        tDrafts.insert(sName);
+    }
+    for (int i = 0; i < gZoneCount; i++)
+    {
+        const Zone & t = gZones[i];
+        if (!t.bGone)
+        {
+            ZoneEntry e;
+            e.sName = t.sName;
+            e.sTitle = t.tLayout.sTitle;
+            e.nAct = (int)t.eAct / 100 + 1;
+            e.bReady = t.bReady;
+            e.bDraft = tDrafts.erase(t.sName) != 0;
+            aZones.push_back(e);
+        }
+    }
+    for (const std::string & sName : tDrafts)
+    {
+        Layout t;
+        std::ifstream f(DraftsFolder() + "/" + sName + ".txt");
+        if (Parse(f, t))
+        {
+            ZoneEntry e;
+            e.sName = sName;
+            e.sTitle = t.sTitle;
+            e.nAct = t.nAct;
+            e.bDraft = true;
+            aZones.push_back(e);
+        }
+    }
+    ZoneInfo tZone;
+    tZone.bOn = gOnDraft;
+    if (gOnDraft)
+    {
+        tZone.sName = gDraftName;
+        tZone.sTitle = gDraft.sTitle;
+        tZone.nAct = gDraft.nAct;
+        tZone.sMonsters = gDraft.sSpawnLike;
+        tZone.flDensity = gDraft.flDensity;
+        tZone.sBoss = gDraftBoss;
+        tZone.bPin = gDraft.bPin;
+        tZone.nPinX = gDraft.nPinX;
+        tZone.nPinY = gDraft.nPinY;
+        const CachedWaypointArray & aWaypoints = ActGetCachedWaypointArray();
+        for (int32 i = 0; i < (int32)aWaypoints.size(); i++)
+        {
+            const CachedWaypoint & t = aWaypoints[i];
+            const Zone * pt = ZoneByLevelArea(t.tInfo.snoLevelArea);
+            if ((int)t.eSourceAct / 100 + 1 == gDraft.nAct && !(pt && pt->sName == gDraftName))
+            {
+                MapSpot m;
+                m.sName = LevelAreaGetLocalizedName(t.tInfo.snoLevelArea).str();
+                m.x = t.tInfo.pointMapLocation.x;
+                m.y = t.tInfo.pointMapLocation.y;
+                tZone.aMap.push_back(m);
+            }
+        }
+    }
+    std::vector<Station> aStations = Stations();
+    std::lock_guard<std::mutex> tLock(gSharedMutex);
+    gStatus.tZone = tZone;
+    gStatus.aZones.swap(aZones);
+    gStatus.aStations.swap(aStations);
+    gStatus.uLayout++;
+}
+
+// The world whose sky, weather, music and events suit a zone: the random dungeon that has the most of
+// its tiles, and the oldest of those.
+std::string WorldFor(const Layout & tLayout)
+{
+    std::map<SNO, int> tCount;
+    for (const Scene & t : tLayout.aScenes)
+    {
+        for (SNO sno : gTileWorlds[t.sName])
+        {
+            tCount[sno]++;
+        }
+    }
+    SNO snoBest = SNO_NONE;
+    int nBest = 0;
+    for (const auto & kv : tCount)
+    {
+        if (kv.second > nBest)
+        {
+            nBest = kv.second;
+            snoBest = kv.first;
+        }
+    }
+    return snoBest == SNO_NONE ? "a1trDun_Level04" : SNOToString(WORLD_SNO, snoBest, FALSE).str();
+}
+
+// Moves all of a layout, by the game's grid.
+void Shift(Layout & tLayout, float x, float y)
+{
+    for (Scene & t : tLayout.aScenes)
+    {
+        t.x += x;
+        t.y += y;
+    }
+    for (Placed & p : tLayout.aPlaced)
+    {
+        p.x += x;
+        p.y += y;
+    }
+}
+
+void Bounds(const Layout & tLayout, float & x0, float & y0, float & x1, float & y1)
+{
+    x0 = y0 = 1e9f;
+    x1 = y1 = -1e9f;
+    for (const Scene & t : tLayout.aScenes)
+    {
+        x0 = std::min(x0, t.x);
+        y0 = std::min(y0, t.y);
+        x1 = std::max(x1, t.x + t.w);
+        y1 = std::max(y1, t.y + t.h);
+    }
+}
+
+// Takes a zone in hand: a workshop of its own, and the hero in it.
+bool OpenDraft(const Layout & tLayout, const std::string & sName, ACDID idACDHero)
+{
+    if (gWorkshops >= kWorkshops)
+    {
+        Tell("That was a lot of zones: start the game again to work on more");
+        return false;
+    }
+    Layout t = tLayout;
+    bool bStart = false;
+    for (size_t i = 0; i < t.aScenes.size();)
+    {
+        t.aScenes[i].aCells.clear();
+        if (!ReadScene(t.aScenes[i]))
+        {
+            t.aScenes.erase(t.aScenes.begin() + i);
+            continue;
+        }
+        t.aScenes[i].bLit = !t.aScenes[i].bFill;  // in the workshop only
+        i++;
+    }
+    for (const Placed & p : t.aPlaced)
+    {
+        bStart = bStart || (p.bStart && SceneAt(t, p.x, p.y));
+    }
+    if (t.aScenes.empty() || !bStart)
+    {
+        Tell("This zone has no place to arrive at");
+        return false;
+    }
+    float x0, y0, x1, y1;
+    Bounds(t, x0, y0, x1, y1);
+    if (x1 - x0 > kWorldSize - 100 || y1 - y0 > kWorldSize - 100)
+    {
+        Tell("This zone is too big for the builder");
+        return false;
+    }
+    const float flMiddle = kWorldSize / 2 - kMargin;
+    Shift(t, roundf((flMiddle - (x0 + x1) / 2) / 10) * 10, roundf((flMiddle - (y0 + y1) / 2) / 10) * 10);
+    gOnDraft = true;
+    gDraft = t;
+    gDraftName = sName;
+    gDraftBoss.clear();
+    for (const Placed & p : gDraft.aPlaced)
+    {
+        gDraftBoss = p.bBoss ? p.sActor : gDraftBoss;
+    }
+    for (Scene & tScene : gDraft.aScenes)
+    {
+        if (!GiveSlot(tScene))
+        {
+            return false;
+        }
+    }
+    gDraftWorld = kWorkshopSno + gWorkshops;
+    Layout tWorld = gDraft;
+    tWorld.sWorld = gLayout.sWorld;  // with a fixed layout, as that has to be
+    const Bytes aWorld = BuildWorld(tWorld, gDraftWorld, kWorkshopArea);
+    SetSource(gDraftWorld, SNOFileLookupGUID(WORLD_SNO, tWorld.sWorld.c_str()));
+    if (aWorld.empty() || !Save(WORLD_SNO, gDraftWorld, aWorld))
+    {
+        Tell("Cannot write the workshop's files");
+        return false;
+    }
+    gWorkshops++;
+    fprintf(stderr, "zone builder: %s in hand, in workshop %u\n", sName.c_str(), gWorkshops);
+    return sGo(idACDHero, true, gDraftWorld, kZoneStart);
+}
+
+// One tile of a tileset, with as many ways on as there is, and the hero on it.
+bool NewZone(int nAct, int nTileset, ACDID idACDHero)
+{
+    const std::vector<Tileset> & aSets = *gCatalogue.load();
+    if (nTileset < 0 || nTileset >= (int)aSets.size() || nAct < 1 || nAct > 5)
+    {
+        return false;
+    }
+    Layout t;
+    int nBest = -1;
+    for (const Tile & tTile : aSets[nTileset].aTiles)
+    {
+        const int nScore = tTile.nMask > 0 ? __builtin_popcount(tTile.nMask) : 0;
+        if (nScore <= nBest)
+        {
+            continue;
+        }
+        Scene tScene;
+        tScene.sName = tTile.sName;
+        Placed tStart;
+        tStart.sActor = "Start_Location_0";
+        tStart.bStart = true;
+        tStart.flAngle = 90;
+        if (!ReadScene(tScene) || tScene.w <= 0)
+        {
+            continue;
+        }
+        tStart.x = tScene.w / 2;
+        tStart.y = tScene.h / 2;
+        if (!NearestGround(tScene, tStart.x, tStart.y, tStart.z))
+        {
+            continue;
+        }
+        tStart.x = roundf(tStart.x);
+        tStart.y = roundf(tStart.y);
+        tStart.z = 0;
+        nBest = nScore;
+        t.aScenes.assign(1, tScene);
+        t.aPlaced.assign(1, tStart);
+    }
+    if (t.aScenes.empty())
+    {
+        Tell("None of these tiles has a floor to start on");
+        return false;
+    }
+    const char * const aszLike[] = {"A1_trDun_Level04", "A2_dun_Zolt_Level01", "A3_dun_Keep_Level04", "A4_dun_Spire_01", "X1_Catacombs_Level01"};
+    t.sTitle = "A New Zone";
+    t.sWorld = "auto";
+    t.nAct = nAct;
+    t.sSpawnLike = aszLike[nAct - 1];
+    std::string sName;
+    for (int i = 1;; i++)
+    {
+        sName = "new-" + std::to_string(i);
+        if (!std::ifstream(DraftsFolder() + "/" + sName + ".txt") && !std::ifstream(ZonesFolder() + "/" + sName + ".txt"))
+        {
+            break;
+        }
+    }
+    if (!OpenDraft(t, sName, idACDHero))
+    {
+        return false;
+    }
+    WriteDraft();
+    return true;
+}
+
+bool EditZone(const std::string & sName, ACDID idACDHero)
+{
+    Layout t;
+    std::ifstream fDraft(DraftsFolder() + "/" + sName + ".txt");
+    std::ifstream fZone(ZonesFolder() + "/" + sName + ".txt");
+    if (!Parse(fDraft ? fDraft : fZone, t))
+    {
+        Tell("This zone's file cannot be read");
+        return false;
+    }
+    if (t.sTitle.empty())
+    {
+        t.sTitle = sName;
+    }
+    if (!t.nAct)
+    {
+        const Zone * pt = ZoneByName(sName);
+        t.nAct = pt ? (int)pt->eAct / 100 + 1 : 1;
+    }
+    return OpenDraft(t, sName, idACDHero);
+}
+
+// A file's name for a title that no other zone has.
+std::string FileName(const std::string & sTitle)
+{
+    std::string s;
+    for (char c : sTitle)
+    {
+        if (isalnum((unsigned char)c))
+        {
+            s += (char)tolower((unsigned char)c);
+        }
+        else if (!s.empty() && s.back() != '-' && c != '\'')
+        {
+            s += '-';
+        }
+    }
+    while (!s.empty() && s.back() == '-')
+    {
+        s.pop_back();
+    }
+    s = s.empty() || s == "town" || s == "hideout" ? "zone" : s;
+    std::string sFree = s;
+    for (int i = 2; std::ifstream(ZonesFolder() + "/" + sFree + ".txt"); i++)
+    {
+        sFree = s + "-" + std::to_string(i);
+    }
+    return sFree;
+}
+
+// Writes the zone's file and adds it to the running game.
+void FinishZone(bool bGo, ACDID idACDHero)
+{
+    Layout t = gDraft;
+    bool bStart = false;
+    for (const Placed & p : t.aPlaced)
+    {
+        const Scene * pt = SceneAt(t, p.x, p.y);
+        bStart = bStart || (p.bStart && pt);
+    }
+    if (!bStart)
+    {
+        Tell("Put down where you arrive first");
+        return;
+    }
+    if (gZoneCount >= kZoneSlots)
+    {
+        Tell("That was a lot of zones: start the game again and finish this one then");
+        return;
+    }
+    float x0, y0, x1, y1;
+    Bounds(t, x0, y0, x1, y1);
+    Shift(t, -x0, -y0);
+    const bool bKnown = (bool)std::ifstream(ZonesFolder() + "/" + gDraftName + ".txt");
+    const std::string sName = bKnown ? gDraftName : FileName(t.sTitle);
+    const std::string sFile = ZonesFolder() + "/" + sName + ".txt";
+    if (bKnown)
+    {
+        std::ifstream f(sFile, std::ios::binary);
+        std::stringstream sOld;
+        sOld << f.rdbuf();
+        f.close();
+        if (!WriteText(ZonesFolder() + "/" + sName + ".before", sOld.str()))
+        {
+            Tell("Cannot keep a copy of the zone as it was, so it stays so");
+            return;
+        }
+    }
+    if (!WriteText(sFile, ZoneText(t, t.sWorld == "auto" ? WorldFor(t) : t.sWorld)))
+    {
+        Tell("Cannot write the zone's file");
+        return;
+    }
+    Zone * ptOld = ZoneByName(sName);
+    Zone * ptNew = ReadZone(sName);
+    if (ptNew)
+    {
+        BuildZone(*ptNew);
+    }
+    if (!ptNew || !ptNew->bReady)
+    {
+        if (ptNew)
+        {
+            ptNew->bGone = true;
+        }
+        Tell("The zone is saved, but the game cannot make it: the log says why");
+        return;
+    }
+    if (ptOld)
+    {
+        ptOld->bGone = true;
+    }
+    remove((DraftsFolder() + "/" + gDraftName + ".txt").c_str());
+    gDraftName = sName;
+    ActCacheWaypoints(GameGetCurrentAct());
+    gZonesChanged++;
+    const char * const aszActs[] = {"I", "II", "III", "IV", "V"};
+    Tell(t.sTitle + " is on Act " + aszActs[t.nAct - 1] + "'s map");
+    PublishZones();
+    if (bGo)
+    {
+        sGo(idACDHero, true, ptNew->uWorld, kZoneStart);
+    }
+}
+
 // Writes layout.txt: the text it was read from, with the scenes and the placed things as they are
 // now. Lines that still hold stay as they were.
 void WriteLayout()
 {
+    if (gOnDraft)
+    {
+        WriteDraft();
+        return;
+    }
     std::stringstream sIn;
     if (gMine)
     {
@@ -2503,7 +3335,7 @@ void WriteLayout()
                "# Delete this file to go back to the one the mod comes with.\n" << szBody;
     }
     std::string sOut, sLine, sScenes;
-    for (const Scene & t : gLayout.aScenes)
+    for (const Scene & t : Edited().aScenes)
     {
         char sz[256], szHeight[32] = "";
         if (t.z != 0)
@@ -2513,7 +3345,7 @@ void WriteLayout()
         snprintf(sz, sizeof sz, "scene %s %g %g%s%s%s\n", t.sName.c_str(), t.x, t.y, szHeight, t.bFill ? " fill" : "", t.bLit ? " lit" : "");
         sScenes += sz;
     }
-    std::vector<Placed> aLeft = gLayout.aPlaced;
+    std::vector<Placed> aLeft = Edited().aPlaced;
     while (std::getline(sIn, sLine))
     {
         std::istringstream s(sLine);
@@ -2567,15 +3399,15 @@ void WriteLayout()
 void KeepPreview()
 {
     std::vector<Scene> aScenes;
-    for (size_t i = 0; i < gLayout.aScenes.size(); i++)
+    for (size_t i = 0; i < Edited().aScenes.size(); i++)
     {
         if (!gHidden.count((uint32)i))
         {
-            aScenes.push_back(gLayout.aScenes[i]);
+            aScenes.push_back(Edited().aScenes[i]);
         }
     }
     aScenes.push_back(gPreviewScene);
-    gLayout.aScenes.swap(aScenes);
+    Edited().aScenes.swap(aScenes);
     gPreview = false;
     gHidden.clear();
     gDirty = true;
@@ -2587,10 +3419,10 @@ void KeepPreview()
 void RemoveAt(float x, float y, float flHeroX, float flHeroY)
 {
     int nFound = -1;
-    for (size_t i = 0; i < gLayout.aScenes.size(); i++)
+    for (size_t i = 0; i < Edited().aScenes.size(); i++)
     {
-        const Scene & t = gLayout.aScenes[i];
-        if (Inside(t, x, y) && (nFound < 0 || gLayout.aScenes[nFound].bFill))
+        const Scene & t = Edited().aScenes[i];
+        if (Inside(t, x, y) && (nFound < 0 || Edited().aScenes[nFound].bFill))
         {
             nFound = (int)i;
         }
@@ -2600,17 +3432,22 @@ void RemoveAt(float x, float y, float flHeroX, float flHeroY)
         Tell("Nothing to remove here");
         return;
     }
-    const Scene t = gLayout.aScenes[nFound];
+    const Scene t = Edited().aScenes[nFound];
     if (!t.bFill && Inside(t, flHeroX, flHeroY))
     {
         Tell("You are standing here: step off the tile first");
         return;
     }
-    for (const Placed & p : gLayout.aPlaced)
+    for (const Placed & p : Edited().aPlaced)
     {
         if (t.bFill || !Inside(t, p.x, p.y))
         {
             continue;
+        }
+        if (gOnDraft && ThingOf(p) >= 0)
+        {
+            Tell(std::string(kThings[ThingOf(p)]) + " is on this tile: move it first");
+            return;
         }
         const int nStation = StationOf(p.sActor);
         if (p.bStart || nStation >= 0 || strcasecmp(p.sActor.c_str(), "hearthPortal") == 0)
@@ -2621,10 +3458,10 @@ void RemoveAt(float x, float y, float flHeroX, float flHeroY)
     }
     if (!t.bFill)  // its furniture goes with it
     {
-        std::vector<Placed> & a = gLayout.aPlaced;
+        std::vector<Placed> & a = Edited().aPlaced;
         a.erase(std::remove_if(a.begin(), a.end(), [&](const Placed & p) { return Inside(t, p.x, p.y); }), a.end());
     }
-    gLayout.aScenes.erase(gLayout.aScenes.begin() + nFound);
+    Edited().aScenes.erase(Edited().aScenes.begin() + nFound);
     gDirty = true;
     Tell("Removed " + t.sName);
     WriteLayout();
@@ -2635,11 +3472,11 @@ void RemoveAt(float x, float y, float flHeroX, float flHeroY)
 // services are made again (Sync).
 void StationsChanged(const std::vector<Placed> & aWas)
 {
-    Layout tWas = gLayout;
+    Layout tWas = Edited();
     tWas.aPlaced = aWas;
-    for (Scene & t : gLayout.aScenes)
+    for (Scene & t : Edited().aScenes)
     {
-        if (!t.bFill && SlotKey(t, MarkersFor(tWas, t)) != SlotKey(t, MarkersFor(gLayout, t)) && !GiveSlot(t))
+        if (!t.bFill && SlotKey(t, MarkersFor(tWas, t)) != SlotKey(t, MarkersFor(Edited(), t)) && !GiveSlot(t))
         {
             break;
         }
@@ -2651,21 +3488,72 @@ void StationsChanged(const std::vector<Placed> & aWas)
 
 void TakeStation(int nStation)
 {
-    std::vector<Placed> & a = gLayout.aPlaced;
+    std::vector<Placed> & a = Edited().aPlaced;
+    if (gOnDraft)
+    {
+        a.erase(std::remove_if(a.begin(), a.end(), [&](const Placed & p) { return ThingOf(p) == nStation; }), a.end());
+        return;
+    }
     a.erase(std::remove_if(a.begin(), a.end(), [&](const Placed & p) { return StationOf(p.sActor) == nStation; }), a.end());
 }
 
-bool SetStation(int nStation, float x, float y, float flAngle)
+bool SetThing(int nThing, float x, float y, float flAngle)
 {
-    const StationKind & tKind = kStations[nStation];
-    const Scene * pt = SceneAt(gLayout, x, y);
+    const Scene * pt = SceneAt(gDraft, x, y);
     float z;
     if (!pt || !Height(*pt, x - pt->x, y - pt->y, z))
     {
         Tell("There is no floor to stand on here");
         return false;
     }
-    const std::vector<Placed> aWas = gLayout.aPlaced;
+    Placed t;
+    t.sActor = nThing == THING_START ? "Start_Location_0" : nThing == THING_WAYPOINT ? "Waypoint" : kExitActor;
+    t.bStart = nThing == THING_START;
+    if (nThing == THING_BOSS)
+    {
+        gDraftBoss = gDraftBoss.empty() ? Bosses()[0].szActor : gDraftBoss;
+        t.sActor = gDraftBoss;
+        t.bBoss = true;
+    }
+    else if (nThing >= THING_EXIT)
+    {
+        t.nExit = nThing - THING_EXIT + 1;
+        t.sTo = "hideout";
+        for (const Placed & p : gDraft.aPlaced)
+        {
+            t.sTo = p.nExit == t.nExit ? p.sTo : t.sTo;
+        }
+    }
+    t.x = roundf(x * 10) / 10;
+    t.y = roundf(y * 10) / 10;
+    t.flAngle = flAngle;
+    const std::vector<Placed> aWas = gDraft.aPlaced;
+    TakeStation(nThing);
+    gDraft.aPlaced.push_back(t);
+    Tell(std::string(kThings[nThing]) + " placed");
+    StationsChanged(aWas);
+    return true;
+}
+
+bool SetStation(int nStation, float x, float y, float flAngle)
+{
+    if (nStation < 0 || nStation >= (gOnDraft ? (int)THINGS : kStationCount))
+    {
+        return false;
+    }
+    if (gOnDraft)
+    {
+        return SetThing(nStation, x, y, flAngle);
+    }
+    const StationKind & tKind = kStations[nStation];
+    const Scene * pt = SceneAt(Edited(), x, y);
+    float z;
+    if (!pt || !Height(*pt, x - pt->x, y - pt->y, z))
+    {
+        Tell("There is no floor to stand on here");
+        return false;
+    }
+    const std::vector<Placed> aWas = Edited().aPlaced;
     TakeStation(nStation);
     const float flCos = cosf(flAngle * 3.14159265f / 180), flSin = sinf(flAngle * 3.14159265f / 180);
     for (const StationPart & t : tKind.atParts)
@@ -2679,7 +3567,7 @@ bool SetStation(int nStation, float x, float y, float flAngle)
         p.x = x + t.flAhead * flCos - t.flSide * flSin;
         p.y = y + t.flAhead * flSin + t.flSide * flCos;
         p.flAngle = remainderf(flAngle + t.flTurn, 360);
-        const Scene * ptOn = SceneAt(gLayout, p.x, p.y);
+        const Scene * ptOn = SceneAt(Edited(), p.x, p.y);
         if (!ptOn || !Height(*ptOn, p.x - ptOn->x, p.y - ptOn->y, z))
         {
             float flX = p.x - pt->x, flY = p.y - pt->y;
@@ -2689,7 +3577,7 @@ bool SetStation(int nStation, float x, float y, float flAngle)
         }
         p.x = roundf(p.x * 10) / 10;  // as layout.txt will have them
         p.y = roundf(p.y * 10) / 10;
-        gLayout.aPlaced.push_back(p);
+        Edited().aPlaced.push_back(p);
     }
     Tell(std::string(tKind.szName) + " placed");
     StationsChanged(aWas);
@@ -2698,15 +3586,72 @@ bool SetStation(int nStation, float x, float y, float flAngle)
 
 void DropStation(int nStation)
 {
-    const std::vector<Placed> aWas = gLayout.aPlaced;
-    TakeStation(nStation);
-    if (gLayout.aPlaced.size() == aWas.size())
+    if (nStation < 0 || nStation >= (gOnDraft ? (int)THINGS : kStationCount))
     {
-        Tell(std::string(kStations[nStation].szName) + " is not placed");
         return;
     }
-    Tell(std::string(kStations[nStation].szName) + " removed");
+    const std::string sName = gOnDraft ? kThings[nStation] : kStations[nStation].szName;
+    if (gOnDraft && nStation == THING_START)
+    {
+        Tell("A zone needs a place to arrive at: move it instead");
+        return;
+    }
+    const std::vector<Placed> aWas = Edited().aPlaced;
+    TakeStation(nStation);
+    if (Edited().aPlaced.size() == aWas.size())
+    {
+        Tell(sName + " is not placed");
+        return;
+    }
+    Tell(sName + " removed");
     StationsChanged(aWas);
+}
+
+// What the screen sets about the zone in hand, other than where things are.
+void SetZone(const Request & q)
+{
+    const std::vector<Placed> aWas = gDraft.aPlaced;
+    switch (q.eKind)
+    {
+    case Request::SET_MONSTERS:
+        gDraft.sSpawnLike = q.sTile;
+        break;
+    case Request::SET_DENSITY:
+        gDraft.flDensity = q.flAngle;
+        break;
+    case Request::SET_TITLE:
+        gDraft.sTitle = q.sTile;
+        break;
+    case Request::SET_PIN:
+        gDraft.bPin = true;
+        gDraft.nPinX = (int)q.tSpot.x;
+        gDraft.nPinY = (int)q.tSpot.y;
+        Tell("The pin is there now");
+        break;
+    case Request::SET_BOSS:
+        gDraftBoss = q.sTile;
+        for (Placed & p : gDraft.aPlaced)
+        {
+            p.sActor = p.bBoss && !q.sTile.empty() ? q.sTile : p.sActor;
+        }
+        if (q.sTile.empty())
+        {
+            TakeStation(THING_BOSS);
+        }
+        break;
+    case Request::SET_EXIT:
+        for (Placed & p : gDraft.aPlaced)
+        {
+            p.sTo = p.nExit == q.nStation ? q.sTile : p.sTo;
+        }
+        StationsChanged(aWas);  // writes the draft too
+        PublishZones();
+        return;
+    default:
+        return;
+    }
+    WriteDraft();
+    PublishZones();
 }
 
 // The services' actors, by the marker set they came from.
@@ -2722,11 +3667,11 @@ bool OurMarkers(SNO sno)
 void Sync(SWorldID idSWorld)
 {
     std::vector<const Scene *> aWant;
-    for (size_t i = 0; i < gLayout.aScenes.size(); i++)
+    for (size_t i = 0; i < Edited().aScenes.size(); i++)
     {
         if (!gPreview || !gHidden.count((uint32)i))
         {
-            aWant.push_back(&gLayout.aScenes[i]);
+            aWant.push_back(&Edited().aScenes[i]);
         }
     }
     if (gPreview)
@@ -2787,7 +3732,8 @@ void Sync(SWorldID idSWorld)
     while (Actor * ptActor = ActorDataArrayIterate(tActorIt))
     {
         const SNO snoSet = ptActor->tMarkerOwner.snoMarkerSet;
-        if (!OurMarkers(snoSet))
+        const ActorCommonData * ptACD = OurMarkers(snoSet) ? ACDTryToGet(ptActor->idACD) : NULL;
+        if (!ptACD || ptACD->GetPlace().idSWorld != idSWorld)  // the hideout and the workshop may share one
         {
             continue;
         }
@@ -2873,7 +3819,7 @@ void Sync(SWorldID idSWorld)
         tSpec.pointGridLocation.y = (int32)(t.y + kMargin) / 10;
         for (int k = 0; k < 4; k++)
         {
-            tSpec.arSnoLevelAreas[k] = k == 0 && !t.bFill ? (SNO)kLevelAreaSno : SNO_NONE;
+            tSpec.arSnoLevelAreas[k] = k == 0 && !t.bFill ? (SNO)(gOnDraft ? kWorkshopArea : kLevelAreaSno) : SNO_NONE;
         }
         WorldCacheSceneValues((SNO)t.uScene, tSpec.tCachedValues);
         LabelListPooled listLabels(MemoryPoolsGetDATAIDListPool());
@@ -2889,6 +3835,47 @@ void Sync(SWorldID idSWorld)
 }
 }  // namespace
 
+// A zone's boss is added once a hero comes near its spot, once for each time the game makes the zone.
+static void ZoneUpdate(ActorCommonData & tHero)
+{
+    static std::set<int32> stDone;
+    static uint32 suTime;
+    const uint32 uTime = GameGetServerTime();
+    if (uTime < suTime)  // another game
+    {
+        stDone.clear();
+    }
+    suTime = uTime;
+    const WorldPlace & tPlace = tHero.GetPlace();
+    const Zone * pt = ZoneByWorld(WorldCommonGetWorldSNO(tPlace.idSWorld));
+    if (!pt || stDone.count((int32)tPlace.idSWorld))
+    {
+        return;
+    }
+    for (const Placed & p : pt->tLayout.aPlaced)
+    {
+        if (!p.bBoss || hypotf(p.x - tPlace.wp.x, p.y - tPlace.wp.y) > 90)
+        {
+            continue;
+        }
+        stDone.insert((int32)tPlace.idSWorld);
+        Vector3D wp = tPlace.wp;
+        wp.x = p.x;
+        wp.y = p.y;
+        for (const Scene & t : pt->tLayout.aScenes)
+        {
+            float z;
+            if (!t.bFill && Inside(t, p.x, p.y) && Height(t, p.x - t.x, p.y - t.y, z))
+            {
+                wp.z = t.z + z;
+            }
+        }
+        const char * szWhy = D3ModCheatsSpawnBoss(tHero, p.sActor.c_str(), wp);
+        fprintf(stderr, "zone: %s: boss %s at %g, %g: %s\n", pt->sName.c_str(), p.sActor.c_str(), p.x, p.y, szWhy ? szWhy : "there");
+        return;
+    }
+}
+
 // Once a server update, with a hero in a game (src/mods/cheats.cpp).
 void D3ModHideoutUpdate(ActorCommonData & tHero)
 {
@@ -2899,9 +3886,12 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
     static unsigned suUpdates;
     static SWorldID sidWorld = SWORLDID_INVALID;
     const WorldPlace & tPlace = tHero.GetPlace();
-    const bool bHere = WorldCommonGetWorldSNO(tPlace.idSWorld) == (SNO)kWorldSno;
+    const SNO snoWorld = WorldCommonGetWorldSNO(tPlace.idSWorld);
+    gOnDraft = gDraftWorld && (uint32)snoWorld == gDraftWorld;
+    const bool bHere = snoWorld == (SNO)kWorldSno || gOnDraft;
     const float x = tPlace.wp.x - kMargin, y = tPlace.wp.y - kMargin;
-    gHere = bHere;
+    gHere = snoWorld == (SNO)kWorldSno;
+    ZoneUpdate(tHero);
     std::vector<Request> aRequests;
     bool bRead;
     {
@@ -2922,7 +3912,15 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
     if (bRead)
     {
         ReadCatalogue();
+        ReadAreas();
         PublishLayout();
+        PublishZones();
+    }
+    if (sidWorld != tPlace.idSWorld && gCatalogue.load())  // from the one place to the other
+    {
+        ClearPreview();
+        PublishLayout();
+        PublishZones();
     }
     for (size_t i = 0; i < aRequests.size(); i++)
     {
@@ -2966,6 +3964,39 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
             ClearPreview();
             DropStation(q.nStation);
             break;
+        case Request::NEW_ZONE:
+        case Request::EDIT_ZONE:
+            ClearPreview();
+            PublishPreview();
+            if (gCatalogue.load())
+            {
+                q.eKind == Request::NEW_ZONE ? NewZone(q.nStation, q.nValue, tHero.id) : EditZone(q.sTile, tHero.id);
+            }
+            return;  // the hero is on the way
+        case Request::GO_ZONE:
+            ClearPreview();
+            PublishPreview();
+            D3ModZoneGo(tHero.id, q.sTile.c_str());
+            return;
+        case Request::FINISH:
+            ClearPreview();
+            PublishPreview();
+            if (gOnDraft)
+            {
+                FinishZone(q.nStation != 0, tHero.id);
+            }
+            return;
+        case Request::SET_MONSTERS:
+        case Request::SET_DENSITY:
+        case Request::SET_BOSS:
+        case Request::SET_TITLE:
+        case Request::SET_PIN:
+        case Request::SET_EXIT:
+            if (gOnDraft)
+            {
+                SetZone(q);
+            }
+            break;
         default:
             ClearPreview();
             break;
@@ -2987,7 +4018,7 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
 // whatever its scenes (X/Common/DRLGWorld.cpp).
 void D3ModHideoutOrigin(SNO snoWorld, int32 & x, int32 & y)
 {
-    if ((uint32)snoWorld == kWorldSno)
+    if ((uint32)snoWorld == kWorldSno || IsWorkshop(snoWorld))
     {
         x = y = -(int32)kMargin;
     }
@@ -2995,7 +4026,7 @@ void D3ModHideoutOrigin(SNO snoWorld, int32 & x, int32 & y)
 
 void D3ModHideoutSize(SNO snoWorld, int32 & x, int32 & y)
 {
-    if ((uint32)snoWorld == kWorldSno)
+    if ((uint32)snoWorld == kWorldSno || IsWorkshop(snoWorld))
     {
         x = y = (int32)kWorldSize;
     }
@@ -3004,7 +4035,8 @@ void D3ModHideoutSize(SNO snoWorld, int32 & x, int32 & y)
 // What to take off a world position for the layout's, for the cheats "where" and "at".
 float D3ModHideoutMargin(SWorldID idSWorld)
 {
-    return WorldCommonGetWorldSNO(idSWorld) == (SNO)kWorldSno ? kMargin : 0.0f;
+    const SNO snoWorld = WorldCommonGetWorldSNO(idSWorld);
+    return snoWorld == (SNO)kWorldSno || IsWorkshop(snoWorld) ? kMargin : 0.0f;
 }
 
 namespace D3Hideout
@@ -3099,10 +4131,7 @@ static void sAskStation(Request::Kind eKind, int nStation, float x, float y, flo
     q.tSpot.y = y;
     q.flAngle = flAngle;
     std::lock_guard<std::mutex> tLock(gSharedMutex);
-    if (nStation >= 0 && nStation < kStationCount)
-    {
-        gRequests.push_back(q);
-    }
+    gRequests.push_back(q);  // SetStation and DropStation look at the number
 }
 
 void PlaceStation(int nStation, float x, float y, float flAngle)
@@ -3113,5 +4142,77 @@ void PlaceStation(int nStation, float x, float y, float flAngle)
 void RemoveStation(int nStation)
 {
     sAskStation(Request::REMOVE_STATION, nStation, 0, 0, 0);
+}
+
+// ---- Zones ----
+
+const std::vector<Area> * Areas()
+{
+    return gAreas.load();
+}
+
+const std::vector<Boss> & Bosses()
+{
+    static const std::vector<Boss> saBosses = {
+        {"X1_LR_Boss_Angel_Corrupt_A", "Corrupted angel"},
+        {"X1_LR_Boss_RatKing_A", "Rat king"},
+        {"X1_LR_Boss_MistressofPain", "Spider mistress"},
+        {"X1_LR_Boss_TerrorDemon_A", "Terror demon"},
+        {"X1_LR_Boss_DeathMaiden", "Death maiden"},
+        {"X1_LR_Boss_Dark_Angel", "Dark angel"},
+        {"X1_LR_Boss_SandMonster", "Sand dweller"},
+        {"X1_LR_Boss_morluSpellcaster_Ice", "Ice Morlu"},
+        {"X1_LR_Boss_morluSpellcaster_Fire", "Fire Morlu"},
+        {"X1_LR_Boss_SkeletonSummoner_C", "Skeleton summoner"},
+        {"X1_LR_Boss_Snakeman_Melee_Belial", "Serpent of Belial"},
+        {"X1_LR_Boss_Succubus_A", "Succubus"},
+        {"X1_LR_Boss_creepMob_A", "Creeping mob"},
+        {"X1_LR_Boss_demonFlyerMega", "Great winged demon"},
+        {"X1_LR_Boss_sniperAngel", "Exarch"},
+        {"X1_LR_Boss_westmarchBrute", "Westmarch brute"},
+        {"X1_LR_Boss_BigRed_Izual", "Frozen hulk"},
+        {"x1_LR_Boss_SkeletonKing", "Skeleton King"},
+        {"x1_LR_Boss_Butcher", "Butcher"},
+        {"X1_LR_Boss_ZoltunKulle", "Zoltun Kulle"},
+        {"x1_LR_Boss_Despair", "Rakanoth"},
+    };
+    return saBosses;
+}
+
+unsigned ZonesChanged()
+{
+    return gZonesChanged.load();
+}
+
+static void sAskZone(Request::Kind eKind, const std::string & sWhat, int n = 0, int nValue = 0, float fl = 0)
+{
+    Request q;
+    q.eKind = eKind;
+    q.sTile = sWhat;
+    q.nStation = n;
+    q.nValue = nValue;
+    q.flAngle = fl;
+    std::lock_guard<std::mutex> tLock(gSharedMutex);
+    gRequests.push_back(q);
+}
+
+void NewZone(int nAct, int nTileset) { sAskZone(Request::NEW_ZONE, "", nAct, nTileset); }
+void EditZone(const std::string & sName) { sAskZone(Request::EDIT_ZONE, sName); }
+void GoZone(const std::string & sName) { sAskZone(Request::GO_ZONE, sName); }
+void SetMonsters(const std::string & sArea) { sAskZone(Request::SET_MONSTERS, sArea); }
+void SetDensity(float flDensity) { sAskZone(Request::SET_DENSITY, "", 0, 0, flDensity); }
+void SetBoss(const std::string & sActor) { sAskZone(Request::SET_BOSS, sActor); }
+void SetTitle(const std::string & sTitle) { sAskZone(Request::SET_TITLE, sTitle); }
+void SetExit(int nExit, const std::string & sTo) { sAskZone(Request::SET_EXIT, sTo, nExit); }
+void Finish(bool bGo) { sAskZone(Request::FINISH, "", bGo); }
+
+void SetPin(int x, int y)
+{
+    Request q;
+    q.eKind = Request::SET_PIN;
+    q.tSpot.x = (float)x;
+    q.tSpot.y = (float)y;
+    std::lock_guard<std::mutex> tLock(gSharedMutex);
+    gRequests.push_back(q);
 }
 }  // namespace D3Hideout

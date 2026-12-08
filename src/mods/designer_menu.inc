@@ -37,10 +37,10 @@
 #include <string.h>
 #include <time.h>
 void D3ModCheatsQueue(const char *);    // src/mods/cheats.cpp
-const char * D3ModZoneTitle(int) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
 void D3ModThemeRequest(const char *);   // src/mods/theme.cpp
 bool D3ModThemeHas(const char *);       // src/mods/theme.cpp
 void D3ModHideoutBuilderOpen() __attribute__((weak));  // src/mods/hideout_builder.cpp, built in with Loose Files
+void D3ModZoneBuilderOpen() __attribute__((weak));     // likewise
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CHARACTER;  // X/Client/UserInterface/UIGlobals.cpp
 extern UIID UIDLG_CONSOLEDESIGNERMENU_GAME;
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CONSOLE;
@@ -168,10 +168,11 @@ static void D3ModDesignerCommand(LPCSTR szCommand)
         fprintf(stderr, "mods menu: %s\n", szCommand + 6);
         return;
     }
-    if (strcmp(szCommand, "hideout builder") == 0 && D3ModHideoutBuilderOpen)
+    const bool bZones = strcmp(szCommand, "zone builder") == 0;
+    if ((bZones || strcmp(szCommand, "hideout builder") == 0) && D3ModHideoutBuilderOpen)
     {
         ::Console::Screens::CloseScreenSet(TRUE, FALSE);
-        D3ModHideoutBuilderOpen();
+        bZones ? D3ModZoneBuilderOpen() : D3ModHideoutBuilderOpen();
         fprintf(stderr, "mods menu: %s\n", szCommand);
         return;
     }
@@ -311,13 +312,7 @@ void CharacterFollowerListDataSource::Initialize()
     {
         sAdd(m_consoleCommandOptionItems, "Go to your hideout", "cheat hideout");
         sAdd(m_consoleCommandOptionItems, "Hideout builder", "hideout builder");
-        for (int32 i = 0; D3ModZoneTitle && i < 5 && D3ModZoneTitle(i); i++)  // the waypoint maps have them all
-        {
-            CRefString sText, sCommand;
-            sText.Format("Go to %s", D3ModZoneTitle(i));
-            sCommand.Format("cheat zone %d", i + 1);
-            sAdd(m_consoleCommandOptionItems, sText, sCommand);
-        }
+        sAdd(m_consoleCommandOptionItems, "Zone builder", "zone builder");
     }
     sAdd(m_consoleCommandOptionItems, "Spawn Rime (ice Morlu)", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice boss");
     sAdd(m_consoleCommandOptionItems, "Spawn a champion pack", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice champion");

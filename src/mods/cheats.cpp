@@ -1024,6 +1024,12 @@ std::vector<std::string> gQueue;  // from the designer menu (src/mods/designer_m
 
 }  // namespace
 
+// A boss at a place of the hero's world, for a zone (src/mods/hideout.cpp). NULL, or what was wrong.
+const char * D3ModCheatsSpawnBoss(ActorCommonData & tHero, const char * szActor, const Vector3D & wpAt)
+{
+    return Spawn(tHero, szActor, "boss", (Team)10, 0.0f, &wpAt) == ACDID_INVALID ? "the game would not add it" : NULL;
+}
+
 // Where the last spawned actor is now, for the Dev Tools' free camera (D3_FREECAM_AT=spawn,
 // dev.cpp), as the last server update saw it; false when there was none. Any thread.
 bool D3ModLastSpawn(float * pflXYZ)

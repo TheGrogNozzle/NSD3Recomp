@@ -53,8 +53,48 @@ struct Spot
 struct Station
 {
     const char * szName = "";
+    std::string sNote;  // a zone's thing: which boss, or where the way out leads
     bool bPlaced = false;
     float x = 0, y = 0, z = 0, flAngle = 0;
+};
+
+// One of the game's places with monsters, for a zone to have them too.
+struct Area
+{
+    int nAct = 0;
+    std::string sName, sLabel;
+};
+
+struct Boss
+{
+    const char * szActor, * szName;
+};
+
+// One of the player's zones, or one that is not finished.
+struct ZoneEntry
+{
+    std::string sName, sTitle;  // sName: its file's
+    int nAct = 0;
+    bool bReady = false;        // it can be gone to
+    bool bDraft = false;        // there are changes that are not in it yet
+};
+
+struct MapSpot
+{
+    std::string sName;
+    int x = 0, y = 0;
+};
+
+// The zone in hand, when the hero is in its workshop and not in the hideout.
+struct ZoneInfo
+{
+    bool bOn = false;
+    std::string sName, sTitle, sMonsters, sBoss;
+    int nAct = 0;
+    float flDensity = 1;
+    bool bPin = false;
+    int nPinX = 0, nPinY = 0;
+    std::vector<MapSpot> aMap;  // what else is on its act's map
 };
 
 // Where two pieces meet, or where one's floor ends at another's wall.
@@ -77,6 +117,8 @@ struct Status
     bool bPreview = false;  // a tile that is not kept yet is shown
     Piece tPreview;
     std::vector<Join> aPreviewJoins;  // and how it meets those beside it
+    ZoneInfo tZone;
+    std::vector<ZoneEntry> aZones;
     std::string sMessage;
     unsigned uMessage = 0;  // goes up with each message
 };
@@ -93,6 +135,27 @@ bool AskedToOpen();  // since the last call: the hero used the machine in the hi
 bool Ground(float x, float y, float & z);  // the floor's height there, or false
 void PlaceStation(int nStation, float x, float y, float flAngle);
 void RemoveStation(int nStation);
+
+// Zones. The stations are then the things of kThings (src/mods/hideout.cpp): where heroes arrive, the
+// waypoint, the boss and the ways out.
+enum
+{
+    THING_BOSS_ROW = 2,
+    THING_EXIT_ROW = 3
+};
+const std::vector<Area> * Areas();  // NULL until the server has read them
+const std::vector<Boss> & Bosses();
+unsigned ZonesChanged();            // goes up when one is added: the maps are to be read again
+void NewZone(int nAct, int nTileset);
+void EditZone(const std::string & sName);
+void GoZone(const std::string & sName);
+void SetMonsters(const std::string & sArea);
+void SetDensity(float flDensity);
+void SetBoss(const std::string & sActor);
+void SetTitle(const std::string & sTitle);
+void SetPin(int x, int y);
+void SetExit(int nExit, const std::string & sTo);  // from 1; a zone's file, "hideout" or "town"
+void Finish(bool bGo);
 
 // The layout's place in the world, which has room on every side: world = layout + this.
 const float kMargin = 1000.0f;

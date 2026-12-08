@@ -740,6 +740,21 @@ the stash. Choose mods in the game.
     spot the hero stands on and `at <x> <y>` moves it there. `hideout/files` holds game data: do not
     share it.
 
+  - **Your own zones**: "Zone builder" in the Mods menu, under Cheats. Start a new one with an act
+    and a tileset: it opens with one tile and no monsters. Add tiles as in the hideout, then say
+    where you arrive, and if you like put down a waypoint, a boss (one of the rift guardians) and up
+    to four ways out, to the hideout, the town or another zone. Choose whose monsters live there
+    ("Monsters of": their elites, chests and shrines come too), how many, a name, and the spot on the
+    act's map. **Finish** makes it a zone at once, with its pin on that act's map. The list of zones
+    also takes you to one, or opens it to change. One you leave unfinished is kept.
+  - **Zone files**: `zones/<name>.txt` in the save folder, with names and positions only, so you can
+    share them; `zones/drafts` has the unfinished ones, and `<name>.before` is a zone as it was
+    before the last change. A comment in `src/mods/hideout.cpp` says what the lines mean. A file that
+    cannot be used is left out, and the log says why.
+  - **Zones' limits**: tiles bring the groups of monsters and the doors they have in the game, also
+    with the fewest monsters chosen, and such a door leads where it does in the game. Some outdoor
+    tiles have a square hole, where the game puts one of several small pieces.
+
   In the source: `src/mods/hideout.cpp` and `src/mods/hideout_builder.cpp` (the builder's screen);
   turn it off with `-DD3_MOD_HIDEOUT=`.
 

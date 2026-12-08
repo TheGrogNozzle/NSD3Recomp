@@ -20,6 +20,13 @@
 // of its own: either stick moves it, d-pad left and right turn it (the mouse: a click and the
 // wheel), A puts the station there and X takes it away.
 //
+// Zones (the Mods menu's "Zone builder") are made with the same screen. Its first page lists the
+// player's zones; a new one starts with an act and one tile of a tileset, in a world of its own with
+// no monsters (src/mods/hideout.cpp's workshop). There the first page has the zone's own rows above the
+// tiles: its things (where heroes arrive, waypoint, boss, ways out), whose monsters and how many, its
+// name, its place on the act's map, and Finish. In the list of things Y says which boss it is or where
+// a way out leads.
+//
 // Where two tiles meet, a green line on the ground is a way through and an orange one is a floor
 // that ends at the other tile's wall.
 //
@@ -63,6 +70,7 @@ void CinematographyCutTo(const PRTransform & transform);                   // X/
 void AppRenderLayerHide(int32 nFlag, BOOL bValue);                         // X/Common/Game.cpp
 void AppDrawFlagSet(int32 nFlag, BOOL bValue);                             // X/Common/Game.cpp
 void D3ModCheatsQueue(const char * szLine);                                // src/mods/cheats.cpp
+void ActCacheWaypoints(const Act eAct);                                    // X/Common/Act.cpp
 
 extern "C" {
 // src/host/window.h
@@ -107,9 +115,32 @@ enum Level
     LEVEL_TILE,
     LEVEL_STATIONS,  // the list of them
     LEVEL_PLACING,   // the same list, with the cursor for the picked one
+    LEVEL_ZONES,     // the player's zones, and a new one
+    LEVEL_ZONE,      // one of them: go there or change it
+    LEVEL_NEW_ACT,
+    LEVEL_NEW_SET,
+    LEVEL_AREA_ACT,  // the zone in hand: whose monsters, by act
+    LEVEL_AREA,
+    LEVEL_DENSITY,
+    LEVEL_BOSS,
+    LEVEL_EXIT,      // where a way out leads
+    LEVEL_NAME,
+    LEVEL_PIN,
+    LEVEL_FINISH,
     LEVELS
 };
-const int kStationsRow = 100;
+// Rows of the first page that are no act.
+enum
+{
+    ROW_STATIONS = 100,
+    ROW_AREA,
+    ROW_DENSITY,
+    ROW_NAME,
+    ROW_PIN,
+    ROW_FINISH
+};
+const float kDensities[] = {0, 0.25f, 0.5f, 1, 1.5f, 2, 3, 5};
+const char * const kDensityNames[] = {"Only those of the tiles", "Very few", "Few", "As usual", "More", "Many", "Very many", "A horde"};
 const char * const kActs[] = {"", "Act I", "Act II", "Act III", "Act IV", "Act V", "Later additions"};
 
 struct Row
@@ -129,6 +160,12 @@ struct Cell
 struct Builder
 {
     bool bWanted = false;  // the menu asked; it opens once the hero is in the hideout
+    bool bZones = false;       // at the list of zones
+    bool bWantZone = false;    // or once the hero is in a zone's workshop
+    bool bWasZone = false;
+    std::vector<std::string> aNames;  // to choose from
+    float flPinX = 600, flPinY = 500;
+    unsigned uZonesSeen = 0;
     bool bOn = false;
     bool bLetGo = false;   // closed, with a button still down that the game should not see
     double flAsked = 0;
@@ -173,6 +210,36 @@ double Now()
     timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+bool OnTiles() { return st.nLevel <= LEVEL_TILE; }
+bool OnStations() { return st.nLevel == LEVEL_STATIONS || st.nLevel == LEVEL_PLACING; }
+bool OnZone() { return st.tStatus.tZone.bOn; }
+
+const char * DensityName(float fl)
+{
+    int nBest = 0;
+    for (int i = 0; i < (int)(sizeof kDensities / sizeof kDensities[0]); i++)
+    {
+        nBest = fabsf(kDensities[i] - fl) < fabsf(kDensities[nBest] - fl) ? i : nBest;
+    }
+    return kDensityNames[nBest];
+}
+
+// Names for a zone, as a controller cannot type one. Its file's title line takes any.
+void MakeNames()
+{
+    static const char * const saFirst[] = {"Forsaken", "Sunken", "Howling", "Ashen", "Silent", "Weeping", "Gilded", "Shattered", "Crimson", "Hollow", "Drowned", "Forgotten", "Burning", "Frozen", "Withered", "Nameless"};
+    static const char * const saSecond[] = {"Halls", "Depths", "Passage", "Vault", "Crypt", "Reach", "Labyrinth", "Sanctum", "Warren", "Descent", "Cloister", "Wastes", "Hollows", "Pits", "Causeway", "Refuge"};
+    st.aNames.clear();
+    while (st.aNames.size() < 12)
+    {
+        const std::string sName = std::string("The ") + saFirst[rand() % 16] + " " + saSecond[rand() % 16];
+        if (std::find(st.aNames.begin(), st.aNames.end(), sName) == st.aNames.end())
+        {
+            st.aNames.push_back(sName);
+        }
+    }
 }
 
 int Opposite(int nDir)
@@ -339,16 +406,121 @@ void MakeRows()
     st.bNoneFits = false;
     st.aRows.clear();
     char sz[96];
-    if (st.nLevel >= LEVEL_STATIONS)
+    auto Add = [](const std::string & sText, const std::string & sNote, int nValue) {
+        Row r;
+        r.sText = sText;
+        r.sNote = sNote;
+        r.nValue = nValue;
+        st.aRows.push_back(r);
+    };
+    const ZoneInfo & tZone = st.tStatus.tZone;
+    const std::vector<Area> * paAreas = Areas();
+    if (OnStations())
     {
         for (size_t i = 0; i < st.tStatus.aStations.size(); i++)
         {
-            Row r;
-            r.sText = st.tStatus.aStations[i].szName;
-            r.sNote = st.tStatus.aStations[i].bPlaced ? "placed" : "not placed";
-            r.nValue = (int)i;
-            st.aRows.push_back(r);
+            const Station & t = st.tStatus.aStations[i];
+            Add(t.szName, !t.bPlaced ? "not placed" : t.sNote.empty() ? "placed" : t.sNote, (int)i);
         }
+    }
+    else if (st.nLevel == LEVEL_ZONES)
+    {
+        Add("New zone", "", -1);
+        for (size_t i = 0; i < st.tStatus.aZones.size(); i++)
+        {
+            const ZoneEntry & t = st.tStatus.aZones[i];
+            Add(t.sTitle, std::string(t.nAct >= 1 && t.nAct <= 5 ? kActs[t.nAct] : "") + (t.bDraft ? ", not finished" : t.bReady ? "" : ", cannot be made"), (int)i);
+        }
+    }
+    else if (st.nLevel == LEVEL_ZONE)
+    {
+        const int n = st.anValue[LEVEL_ZONES];
+        if (n >= 0 && n < (int)st.tStatus.aZones.size())
+        {
+            if (st.tStatus.aZones[n].bReady)
+            {
+                Add("Go there", "", 1);
+            }
+            Add(st.tStatus.aZones[n].bDraft ? "Go on with it" : "Change it", "", 0);
+        }
+    }
+    else if (st.nLevel == LEVEL_NEW_ACT || st.nLevel == LEVEL_AREA_ACT)
+    {
+        for (int i = 1; i <= 5; i++)
+        {
+            int nCount = 0;
+            for (size_t k = 0; st.nLevel == LEVEL_AREA_ACT && paAreas && k < paAreas->size(); k++)
+            {
+                nCount += (*paAreas)[k].nAct == i;
+            }
+            snprintf(sz, sizeof sz, "%d places", nCount);
+            Add(kActs[i], nCount ? sz : "", i);
+        }
+    }
+    else if (st.nLevel == LEVEL_NEW_SET)
+    {
+        for (int nPass = 0; nPass < 2; nPass++)  // the act's own first, then the others
+        {
+            for (size_t i = 0; i < pa->size(); i++)
+            {
+                if (((*pa)[i].nAct == st.anValue[LEVEL_NEW_ACT]) == (nPass == 0))
+                {
+                    Add((*pa)[i].sLabel, nPass ? kActs[(*pa)[i].nAct] : "", (int)i);
+                }
+            }
+        }
+    }
+    else if (st.nLevel == LEVEL_AREA)
+    {
+        for (size_t i = 0; paAreas && i < paAreas->size(); i++)
+        {
+            if ((*paAreas)[i].nAct == st.anValue[LEVEL_AREA_ACT])
+            {
+                Add((*paAreas)[i].sLabel, strcasecmp((*paAreas)[i].sName.c_str(), tZone.sMonsters.c_str()) == 0 ? "chosen" : "", (int)i);
+            }
+        }
+    }
+    else if (st.nLevel == LEVEL_DENSITY)
+    {
+        for (int i = 0; i < (int)(sizeof kDensities / sizeof kDensities[0]); i++)
+        {
+            Add(kDensityNames[i], kDensities[i] == tZone.flDensity ? "chosen" : "", i);
+        }
+    }
+    else if (st.nLevel == LEVEL_BOSS)
+    {
+        for (size_t i = 0; i < Bosses().size(); i++)
+        {
+            Add(Bosses()[i].szName, tZone.sBoss == Bosses()[i].szActor ? "chosen" : "", (int)i);
+        }
+    }
+    else if (st.nLevel == LEVEL_EXIT)
+    {
+        Add("The hideout", "", -1);
+        Add("The act's town", "", -2);
+        for (size_t i = 0; i < st.tStatus.aZones.size(); i++)
+        {
+            if (st.tStatus.aZones[i].bReady && st.tStatus.aZones[i].sName != tZone.sName)
+            {
+                Add(st.tStatus.aZones[i].sTitle, "zone", (int)i);
+            }
+        }
+    }
+    else if (st.nLevel == LEVEL_NAME)
+    {
+        Add("Other names", "", -1);
+        for (size_t i = 0; i < st.aNames.size(); i++)
+        {
+            Add(st.aNames[i], st.aNames[i] == tZone.sTitle ? "chosen" : "", (int)i);
+        }
+    }
+    else if (st.nLevel == LEVEL_FINISH)
+    {
+        Add("Finish and go there", "", 1);
+        Add("Finish and stay here", "", 0);
+    }
+    else if (st.nLevel == LEVEL_PIN)
+    {
     }
     else if (st.nLevel == 0)
     {
@@ -357,12 +529,21 @@ void MakeRows()
         {
             nPlaced += t.bPlaced;
         }
-        Row r;
-        r.sText = "Stations";
         snprintf(sz, sizeof sz, "%d of %zu placed", nPlaced, st.tStatus.aStations.size());
-        r.sNote = sz;
-        r.nValue = kStationsRow;
-        st.aRows.push_back(r);
+        Add(OnZone() ? "Start, waypoint, boss, ways out" : "Stations", sz, ROW_STATIONS);
+        if (OnZone())
+        {
+            std::string sMonsters = tZone.sMonsters;
+            for (size_t i = 0; paAreas && i < paAreas->size(); i++)
+            {
+                sMonsters = strcasecmp((*paAreas)[i].sName.c_str(), tZone.sMonsters.c_str()) == 0 ? (*paAreas)[i].sLabel : sMonsters;
+            }
+            Add("Monsters of", sMonsters, ROW_AREA);
+            Add("How many", DensityName(tZone.flDensity), ROW_DENSITY);
+            Add("Name", tZone.sTitle, ROW_NAME);
+            Add("Place on the map", tZone.bPin ? "chosen" : "wherever there is room", ROW_PIN);
+            Add("Finish", "", ROW_FINISH);
+        }
         for (int nAct = 1; nAct <= 6; nAct++)
         {
             int nSets = 0, nTiles = 0;
@@ -454,7 +635,7 @@ void MakeRows()
             }
         }
     }
-    // Stay on the same thing where it is still there.
+    // Stay on the same thing where it is still there. Choices start at the one that holds.
     for (size_t i = 0; i < st.aRows.size(); i++)
     {
         if (st.aRows[i].nValue == nWas)
@@ -490,6 +671,13 @@ void GoTo(int nLevel)
     st.aRows.clear();
     st.nTop = 0;
     MakeRows();
+    if (nLevel == LEVEL_AREA || nLevel == LEVEL_DENSITY || nLevel == LEVEL_BOSS)
+    {
+        for (size_t i = 0; i < st.aRows.size(); i++)
+        {
+            st.anPick[nLevel] = st.aRows[i].sNote == "chosen" ? (int)i : st.anPick[nLevel];
+        }
+    }
     NoPreview();
     if (nLevel == 3)
     {
@@ -520,9 +708,153 @@ void PlaceHere()
     PlaceStation(st.anValue[LEVEL_STATIONS], st.flStationX, st.flStationY, st.flTurn);
 }
 
+void Start();
+void Stop(bool bGame);
+
+// Closes the screen until the hero is in a zone's workshop.
+void Wait()
+{
+    Stop(true);
+    st.bWanted = st.bWantZone = true;
+    st.flAsked = Now();
+    st.uMessageSeen = st.tStatus.uMessage;
+}
+
+// The pages about zones. False on the others.
+bool AcceptZone(int nValue)
+{
+    const std::vector<ZoneEntry> & aZones = st.tStatus.aZones;
+    switch (st.nLevel)
+    {
+    case LEVEL_ZONES:
+        st.anValue[LEVEL_ZONES] = nValue;
+        st.anPick[nValue < 0 ? LEVEL_NEW_ACT : LEVEL_ZONE] = 0;
+        GoTo(nValue < 0 ? LEVEL_NEW_ACT : LEVEL_ZONE);
+        return true;
+    case LEVEL_ZONE:
+    {
+        const std::string sName = aZones[st.anValue[LEVEL_ZONES]].sName;
+        if (nValue)
+        {
+            Stop(true);
+            GoZone(sName);
+        }
+        else
+        {
+            Wait();
+            EditZone(sName);
+        }
+        return true;
+    }
+    case LEVEL_NEW_ACT:
+    case LEVEL_AREA_ACT:
+        st.anValue[st.nLevel] = nValue;
+        st.anPick[st.nLevel + 1] = 0;
+        GoTo(st.nLevel + 1);
+        return true;
+    case LEVEL_NEW_SET:
+        Wait();
+        NewZone(st.anValue[LEVEL_NEW_ACT], nValue);
+        return true;
+    case LEVEL_AREA:
+        SetMonsters((*Areas())[nValue].sName);
+        GoTo(0);
+        return true;
+    case LEVEL_DENSITY:
+        SetDensity(kDensities[nValue]);
+        GoTo(0);
+        return true;
+    case LEVEL_BOSS:
+        SetBoss(Bosses()[nValue].szActor);
+        GoTo(LEVEL_STATIONS);
+        return true;
+    case LEVEL_EXIT:
+        SetExit(st.anValue[LEVEL_EXIT], nValue == -1 ? "hideout" : nValue == -2 ? "town" : aZones[nValue].sName);
+        GoTo(LEVEL_STATIONS);
+        return true;
+    case LEVEL_NAME:
+        if (nValue < 0)
+        {
+            MakeNames();
+            st.bRowsOld = true;
+            return true;
+        }
+        SetTitle(st.aNames[nValue]);
+        GoTo(0);
+        return true;
+    case LEVEL_FINISH:
+        GoTo(0);
+        if (nValue)
+        {
+            Stop(true);
+        }
+        Finish(nValue != 0);
+        return true;
+    case 0:
+        switch (nValue)
+        {
+        case ROW_AREA:
+            GoTo(LEVEL_AREA_ACT);
+            return true;
+        case ROW_DENSITY:
+            GoTo(LEVEL_DENSITY);
+            return true;
+        case ROW_NAME:
+            MakeNames();
+            GoTo(LEVEL_NAME);
+            return true;
+        case ROW_PIN:
+            if (st.tStatus.tZone.bPin)
+            {
+                st.flPinX = (float)st.tStatus.tZone.nPinX;
+                st.flPinY = (float)st.tStatus.tZone.nPinY;
+            }
+            GoTo(LEVEL_PIN);
+            return true;
+        case ROW_FINISH:
+            st.anPick[LEVEL_FINISH] = 0;
+            GoTo(LEVEL_FINISH);
+            return true;
+        }
+        return false;
+    default:
+        return false;
+    }
+}
+
+// Y in the list of a zone's things: which boss, and where a way out leads.
+void ChooseThing()
+{
+    const int nRow = st.anPick[LEVEL_STATIONS];
+    if (!OnZone() || nRow >= (int)st.tStatus.aStations.size())
+    {
+        return;
+    }
+    if (nRow == THING_BOSS_ROW)
+    {
+        GoTo(LEVEL_BOSS);
+    }
+    else if (nRow >= THING_EXIT_ROW && st.tStatus.aStations[nRow].bPlaced)
+    {
+        st.anValue[LEVEL_EXIT] = nRow - THING_EXIT_ROW + 1;
+        st.anPick[LEVEL_EXIT] = 0;
+        GoTo(LEVEL_EXIT);
+    }
+}
+
 void Accept()
 {
+    if (st.nLevel == LEVEL_PIN)
+    {
+        SetPin((int)st.flPinX, (int)st.flPinY);
+        GoTo(0);
+        return;
+    }
     if (st.aRows.empty())
+    {
+        return;
+    }
+    if (AcceptZone(st.aRows[st.anPick[st.nLevel]].nValue))
     {
         return;
     }
@@ -549,7 +881,7 @@ void Accept()
         GoTo(LEVEL_PLACING);
         return;
     }
-    if (st.nLevel == 0 && st.aRows[st.anPick[0]].nValue == kStationsRow)
+    if (st.nLevel == 0 && st.aRows[st.anPick[0]].nValue == ROW_STATIONS)
     {
         GoTo(LEVEL_STATIONS);
         return;
@@ -567,7 +899,16 @@ void Accept()
 
 void Start()
 {
-    st.bWanted = false;
+    const bool bZone = OnZone();
+    if (bZone != st.bWasZone || st.bZones || st.bWantZone || st.nLevel >= LEVEL_ZONES)
+    {
+        memset(st.anPick, 0, sizeof st.anPick);
+        st.aRows.clear();
+        st.nTop = 0;
+        st.nLevel = st.bZones && !bZone ? LEVEL_ZONES : 0;
+    }
+    st.bWasZone = bZone;
+    st.bWanted = st.bWantZone = false;
     st.bOn = true;
     st.flLastUpdate = Now();
     st.uLast = ~0ull;  // buttons held when it starts do nothing until let go
@@ -591,7 +932,7 @@ void Start()
 
 void Stop(bool bGame)
 {
-    st.bOn = st.bWanted = false;
+    st.bOn = st.bWanted = st.bWantZone = false;
     NoPreview();
     st.bLetGo = true;
     AppRenderLayerHide(kUILayer, FALSE);
@@ -614,12 +955,32 @@ void Stop(bool bGame)
 
 void Back()
 {
-    if (st.nLevel == 0)
+    switch (st.nLevel)
     {
+    case 0:
+    case LEVEL_ZONES:
         Stop(true);
         return;
+    case LEVEL_TILESET:
+    case LEVEL_SHAPE:
+    case LEVEL_TILE:
+    case LEVEL_PLACING:
+    case LEVEL_ZONE:
+    case LEVEL_NEW_SET:
+    case LEVEL_AREA:
+        GoTo(st.nLevel - 1);
+        return;
+    case LEVEL_NEW_ACT:
+        GoTo(LEVEL_ZONES);
+        return;
+    case LEVEL_BOSS:
+    case LEVEL_EXIT:
+        GoTo(LEVEL_STATIONS);
+        return;
+    default:
+        GoTo(0);
+        return;
     }
-    GoTo(st.nLevel == LEVEL_STATIONS ? 0 : st.nLevel - 1);
 }
 
 // The view: from the south and above, north up, with the cursor's cell in the middle of what the
@@ -732,6 +1093,34 @@ void ReadPadPlacing(const d3_pad_state & pad, unsigned long long uPressed, float
     }
 }
 
+// The pin on the act's map. The map's picture shows this much of its coordinates, and the bounties
+// cover the corner below and right of the last two.
+const float kMapLeft = -100, kMapTop = 0, kMapRight = 1300, kMapBottom = 890, kBountiesX = 1040, kBountiesY = 690;
+
+void MovePin(float x, float y)
+{
+    st.flPinX = std::max(-20.0f, std::min(1220.0f, x));
+    st.flPinY = std::max(80.0f, std::min(st.flPinX > kBountiesX - 40 ? kBountiesY - 40 : 820.0f, y));
+}
+
+void ReadPadPin(const d3_pad_state & pad, unsigned long long uPressed, float flDt)
+{
+    auto Down = [&](int n) { return (float)((pad.buttons >> n) & 1); };
+    auto Pressed = [&](int n) { return ((uPressed >> n) & 1) != 0; };
+    const float flFast = 420 * flDt;
+    const float flRight = Push(pad.leftX) + Push(pad.rightX) + (Down(D3_PAD_RIGHT) - Down(D3_PAD_LEFT)) * 0.5f;
+    const float flUp = Push(pad.leftY) + Push(pad.rightY) + (Down(D3_PAD_UP) - Down(D3_PAD_DOWN)) * 0.5f;
+    MovePin(st.flPinX + flRight * flFast, st.flPinY - flUp * flFast);
+    if (Pressed(D3_PAD_A))
+    {
+        Accept();
+    }
+    else if (Pressed(D3_PAD_B))
+    {
+        Back();
+    }
+}
+
 void ReadPad(float flDt)
 {
     d3_pad_state pad = {};
@@ -747,6 +1136,11 @@ void ReadPad(float flDt)
         ReadPadPlacing(pad, uPressed, flDt);
         return;
     }
+    if (st.nLevel == LEVEL_PIN)
+    {
+        ReadPadPin(pad, uPressed, flDt);
+        return;
+    }
     const bool bUpDown = nDir == EXIT_N || nDir == EXIT_S;
     if (Step(nDir, st.nHeld, st.flRepeat, bUpDown ? 0.35 : 1e9, 0.07))
     {
@@ -754,17 +1148,17 @@ void ReadPad(float flDt)
         {
             Select(st.anPick[st.nLevel] + (nDir == EXIT_N ? -1 : 1));
         }
-        else if (nDir == EXIT_E && st.nLevel != LEVEL_TILE)
+        else if (nDir == EXIT_E && (st.nLevel < LEVEL_TILE || st.nLevel == LEVEL_STATIONS || st.nLevel == LEVEL_NEW_ACT || st.nLevel == LEVEL_AREA_ACT))
         {
             Accept();
         }
-        else if (nDir == EXIT_W && st.nLevel > 0)
+        else if (nDir == EXIT_W && st.nLevel > 0 && st.nLevel != LEVEL_ZONES)
         {
             Back();
         }
     }
     const int nCursor = StickDir(pad.rightX, pad.rightY);
-    if (st.nLevel != LEVEL_STATIONS && Step(nCursor, st.nHeldCursor, st.flRepeatCursor, 0.45, 0.25))
+    if (OnTiles() && Step(nCursor, st.nHeldCursor, st.flRepeatCursor, 0.45, 0.25))
     {
         MoveCursor(nCursor);
     }
@@ -778,12 +1172,16 @@ void ReadPad(float flDt)
     {
         RemoveStation(st.anPick[LEVEL_STATIONS]);
     }
-    else if (Pressed(D3_PAD_X))
+    else if (Pressed(D3_PAD_X) && OnTiles())
     {
         st.flPreviewAt = 0;
         Remove(st.tSpot.cx, st.tSpot.cy);
     }
-    else if (Pressed(D3_PAD_Y))
+    else if (Pressed(D3_PAD_Y) && st.nLevel == LEVEL_STATIONS)
+    {
+        ChooseThing();
+    }
+    else if (Pressed(D3_PAD_Y) && OnTiles())
     {
         st.bFitsOnly = !st.bFitsOnly;
         st.bRowsOld = true;
@@ -935,6 +1333,31 @@ void DrawStations()
     }
 }
 
+// The act's map, without its picture: the places that are on it, and the pin.
+void DrawPin(float flLeft, const Rect2D & rectView)
+{
+    const float flScale = std::min((rectView.right - 24 - flLeft) / (kMapRight - kMapLeft), (rectView.bottom - rectView.top - 90) / (kMapBottom - kMapTop));
+    const float x0 = flLeft + 8, y0 = rectView.top + 60;
+    auto X = [&](float x) { return x0 + (x - kMapLeft) * flScale; };
+    auto Y = [&](float y) { return y0 + (y - kMapTop) * flScale; };
+    Box(x0, y0, X(kMapRight), Y(kMapBottom), RGBAColor(58, 44, 28, 255), kZPanel);
+    Box(X(kBountiesX), Y(kBountiesY), X(kMapRight), Y(kMapBottom), RGBAColor(38, 28, 18, 255), kZPanel - 0.02f);
+    Text(X(kBountiesX) + 10, Y(kBountiesY) + 8, "Bounties", kDim, 11);
+    Text(x0 + 12, y0 - 26, std::string(kActs[st.tStatus.tZone.nAct]) + "'s map", kGold, 18);
+    for (const MapSpot & t : st.tStatus.tZone.aMap)
+    {
+        const float x = X((float)t.x), y = Y((float)t.y);
+        Box(x - 5, y - 5, x + 5, y + 5, kDim, kZMark);
+        Text(t.x > kBountiesX - 40 ? x - 9 - 5.4f * t.sName.size() : x + 9, y - 8, t.sName, kDim, 11);  // left of it near the edge
+    }
+    const float x = X(st.flPinX), y = Y(st.flPinY);
+    Box(x - 8, y - 8, x + 8, y + 8, kGold, kZMark - 0.05f);
+    Box(x - 1, y - 18, x + 1, y + 18, kGold, kZMark - 0.05f);
+    Box(x - 18, y - 1, x + 18, y + 1, kGold, kZMark - 0.05f);
+    const std::string & sTitle = st.tStatus.tZone.sTitle;
+    Text(st.flPinX > 900 ? x - 14 - 8.0f * sTitle.size() : x + 14, y - 22, sTitle, kGold, 14);
+}
+
 template <class R> void GroundBox(const R & r, float flIn, const RGBAColor & rgba)
 {
     const float x0 = r.x + flIn, y0 = r.y + flIn, x1 = r.x + r.w - flIn, y1 = r.y + r.h - flIn;
@@ -952,13 +1375,27 @@ void Draw()
     st.rectPanel = Rect2D(L, T, R, B);
     Box(L, T, R, B, RGBAColor(14, 11, 9, 225), kZPanel);
     Box(R - 1.5f, T, R, B, RGBAColor(150, 112, 60), kZMark);
-    Text(L + 16, T + 12, "Hideout builder", kGold, 22);
+    Text(L + 16, T + 12, OnZone() || st.nLevel >= LEVEL_ZONES ? "Zone builder" : "Hideout builder", kGold, 22);
 
     const std::vector<Tileset> * pa = Catalogue();
-    std::string sPath = "All acts";
-    if (st.nLevel >= LEVEL_STATIONS)
+    const char * const aszPaths[] = {"Your zones", "", "New zone: which act's map is it on?", "New zone: what is the first tile from?", "Monsters of which act?", "", "How many monsters?", "Which boss?", "Where does it lead?", "Name", "Place on the map", "Finish"};
+    std::string sPath = OnZone() ? st.tStatus.tZone.sTitle + ", " + kActs[st.tStatus.tZone.nAct] : "All acts";
+    if (st.nLevel == LEVEL_ZONE)
     {
-        sPath = "Stations";
+        const int n = st.anValue[LEVEL_ZONES];
+        sPath = n >= 0 && n < (int)st.tStatus.aZones.size() ? st.tStatus.aZones[n].sTitle : "";
+    }
+    else if (st.nLevel == LEVEL_AREA)
+    {
+        sPath = std::string("Monsters of ") + kActs[st.anValue[LEVEL_AREA_ACT]];
+    }
+    else if (st.nLevel >= LEVEL_ZONES)
+    {
+        sPath = aszPaths[st.nLevel - LEVEL_ZONES];
+    }
+    else if (OnStations())
+    {
+        sPath = OnZone() ? "Things in the zone" : "Stations";
         if (st.nLevel == LEVEL_PLACING && st.anPick[LEVEL_PLACING] < (int)st.aRows.size())
         {
             sPath += " > " + st.aRows[st.anPick[LEVEL_PLACING]].sText;
@@ -1026,10 +1463,29 @@ void Draw()
     float y = B - 168;
     Box(L + 16, y, R - 16, y + 1, RGBAColor(150, 112, 60, 160), kZMark);
     y += 8;
-    if (st.nLevel >= LEVEL_STATIONS)
+    if (st.nLevel >= LEVEL_ZONES)
+    {
+        const char * const aszHints[] = {"Pick one, or start a new one", "", "The zone gets a pin there", "Tiles of every act can be added later", "", "Their elites, chests and shrines come too", "", "It waits where you put it in the zone", "", "Any other name: the title line of the zone's file", "Either stick or the d-pad moves the pin", "Your zone gets its pin, its monsters and its loot"};
+        Text(L + 16, y, aszHints[st.nLevel - LEVEL_ZONES], kWhite, 13);
+        Text(L + 16, y + 40, Now() - st.flMessage < 6 ? st.tStatus.sMessage : "", kGold, 13);
+        y += 64;
+        Text(L + 16, y, std::string("{icon:button1,1.8} ") + (st.nLevel == LEVEL_PIN ? "Put it here" : "Choose"), kWhite, 13);
+        Text(L + 220, y, std::string("{icon:button2,1.8} ") + (st.nLevel == LEVEL_ZONES ? "Close" : "Back"), kWhite, 13);
+        if (st.nLevel == LEVEL_PIN)
+        {
+            DrawPin(R, rectView);
+        }
+        return;
+    }
+    if (OnStations())
     {
         const bool bPlacing = st.nLevel == LEVEL_PLACING;
-        Text(L + 16, y, !bPlacing ? "Pick a station to place or move" : st.bFloor ? "There is floor here" : "No floor here: move the cursor onto a tile", bPlacing && !st.bFloor ? kAmber : kWhite, 13);
+        const int nRow = st.anPick[st.nLevel];
+        if (OnZone() && !bPlacing && nRow >= THING_BOSS_ROW && nRow < (int)st.tStatus.aStations.size() && (nRow == THING_BOSS_ROW || st.tStatus.aStations[nRow].bPlaced))
+        {
+            Text(L + 220, y + 88, std::string("{icon:button3,1.8} ") + (nRow == THING_BOSS_ROW ? "Which boss" : "Where it leads"), kWhite, 13);
+        }
+        Text(L + 16, y, !bPlacing ? "Pick one to place or move" : st.bFloor ? "There is floor here" : "No floor here: move the cursor onto a tile", bPlacing && !st.bFloor ? kAmber : kWhite, 13);
         Text(L + 16, y + 40, Now() - st.flMessage < 6 ? st.tStatus.sMessage : "", kGold, 13);
         y += 64;
         Text(L + 16, y, std::string("{icon:button1,1.8} ") + (bPlacing ? "Put it here" : "Place or move"), kWhite, 13);
@@ -1077,13 +1533,16 @@ void Draw()
 }
 }  // namespace
 
-// The Mods menu's row. Goes to the hideout first when the hero is elsewhere.
-void D3ModHideoutBuilderOpen()
+// The Mods menu's rows. They go to the hideout first when the hero is elsewhere; in a zone's workshop
+// both open that zone.
+static void sOpen(bool bZones)
 {
     if (st.bOn)
     {
         return;
     }
+    st.bZones = bZones;
+    st.bWantZone = false;
     Open();
     GetStatus(st.tStatus);
     if (!st.tStatus.bHere)
@@ -1092,6 +1551,16 @@ void D3ModHideoutBuilderOpen()
     }
     st.bWanted = true;
     st.flAsked = Now();
+}
+
+void D3ModHideoutBuilderOpen()
+{
+    sOpen(false);
+}
+
+void D3ModZoneBuilderOpen()
+{
+    sOpen(true);
 }
 
 bool D3ModHideoutBuilderOn()
@@ -1124,6 +1593,11 @@ bool D3ModHideoutBuilderUpdate(bool bInGame)
     {
         D3ModHideoutBuilderOpen();
     }
+    if (bInGame && st.uZonesSeen != ZonesChanged())
+    {
+        st.uZonesSeen = ZonesChanged();
+        ActCacheWaypoints(GameGetCurrentAct());  // the server's maps have the new zone already
+    }
     if (!st.bOn && !st.bWanted)
     {
         return false;
@@ -1132,7 +1606,12 @@ bool D3ModHideoutBuilderUpdate(bool bInGame)
     const double flNow = Now();
     if (!st.bOn)
     {
-        if (bInGame && st.tStatus.bHere && flNow - st.flAsked > 0.5)
+        if (st.bWantZone && !OnZone() && st.tStatus.uMessage != st.uMessageSeen)
+        {
+            st.bWantZone = false;  // it did not work: back to the list, which says why
+            st.bZones = true;
+        }
+        if (bInGame && st.tStatus.bHere && (!st.bWantZone || OnZone()) && flNow - st.flAsked > 0.5)
         {
             Start();
         }
@@ -1166,6 +1645,7 @@ bool D3ModHideoutBuilderUpdate(bool bInGame)
             st.tCell.bPiece = false;
         }
         LookAround(0);
+        st.bRowsOld = true;
         if (st.nLevel == LEVEL_PLACING)
         {
             MoveStation(st.flStationX, st.flStationY);
@@ -1274,7 +1754,7 @@ bool D3ModHideoutBuilderMouse(int nType, int nButton, int nWheel, int nX, int nY
             PlaceHere();
             return true;
         }
-        if (st.nLevel == LEVEL_STATIONS)
+        if (!OnTiles())
         {
             return true;
         }
