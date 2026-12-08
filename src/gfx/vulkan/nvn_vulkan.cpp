@@ -3875,6 +3875,27 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     }
 }
 
+// Draws without an index buffer (the game's 2D primitives: skill and potion cooldown sweeps,
+// pie charts, lines and rectangles; GfxPrimitives.cpp sets no index buffer for them). They
+// are drawn as indexed draws over the list 0..count-1, starting at vertex `first`.
+void DrawArrays(void * cb, int primitive, int first, int count)
+{
+    d3_nvn_called("nvnCommandBufferDrawArrays");
+    if (count <= 0 || first < 0)
+    {
+        return;
+    }
+    static std::vector<uint32_t> sequence;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_lock);
+        for (uint32_t i = static_cast<uint32_t>(sequence.size()); i < static_cast<uint32_t>(count); i++)
+        {
+            sequence.push_back(i);
+        }
+        DrawElementsBaseVertex(cb, primitive, 2, count, reinterpret_cast<uint64_t>(sequence.data()), first);
+    }
+}
+
 // ---- finishing early ----
 
 void QueueFinish(void * queue)
@@ -5335,6 +5356,7 @@ extern "C" const d3_nvn_entry d3_nvn_metal_overrides[] = {
     {"nvnProgramSetShaders", (d3_nvn_function)ProgramSetShaders},
     {"nvnCommandBufferBindProgram", (d3_nvn_function)BindProgram},
     {"nvnCommandBufferDrawElementsBaseVertex", (d3_nvn_function)DrawElementsBaseVertex},
+    {"nvnCommandBufferDrawArrays", (d3_nvn_function)DrawArrays},
     {"nvnCommandBufferResetCounter", (d3_nvn_function)ResetCounter},
     {"nvnCommandBufferReportCounter", (d3_nvn_function)ReportCounter},
     {"nvnWindowBuilderSetDefaults", (d3_nvn_function)WindowBuilderSetDefaults},
