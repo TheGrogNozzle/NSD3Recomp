@@ -107,7 +107,6 @@ void ServerQueueClientUpdate();                    // X/Server/Network/Server.cp
 SNO ActGetLevelAreaByWaypointIndex(int32 nIndex);  // X/Common/Act.cpp
 void SGameACDChangeWorld(ACDID idACD, SNO snoWorld, uint32 uEntranceGUID, PlayerWarpReason eReason, float flWarpFadeInSecs,
                          const Player * ptLeadPlayer);  // X/Server/SGame.cpp
-void SGameGetOpenWorldHubWorldForPlayer(const Player & tPlayer, ResolvedPortalDestination & tDest);  // X/Server/SGame.cpp
 SNO ActGetCurrentHubWorldSNO();                    // X/Common/Act.cpp
 Act LevelAreaGetAct(SNO snoLevelArea);             // X/Common/Definitions/LevelAreaDefinition.cpp
 void ActCacheWaypoints(const Act eAct);            // X/Common/Act.cpp
@@ -2187,6 +2186,35 @@ std::atomic<bool> gHere, gAskedToOpen;
 
 static bool sGo(ACDID idACDPlayer, bool bReady, uint32 uWorld, uint32 uStart);
 
+// The town of a zone's act in adventure mode, whichever the hero came from. False in the story,
+// which has one town at a time.
+static bool TownOf(const Zone & t, ResolvedPortalDestination & tDest)
+{
+    if (!GameIsOpenWorld())
+    {
+        return false;
+    }
+    ScopedActDefinitionLockR pdefAct(GlobalSNOGet(GLOBALSNO_ACT_OPEN_WORLD));
+    tDest = pdefAct->aStartLocOverride[t.eAct == ACT_1 ? 0 : t.eAct == ACT_2 ? 1 : t.eAct == ACT_5 ? 3 : 2].tStartLocation;
+    return tDest.snoWorld != SNO_NONE;
+}
+
+// A door's destination, which its label names. The game takes its first act's town for ours.
+void D3ModZoneDoor(const ActorCommonData & tACDGizmo, ResolvedPortalDestination & tDest)
+{
+    const WorldPlace & tPlace = tACDGizmo.GetPlace();
+    const Zone * pt = gReady && tPlace.idSWorld != SWORLDID_INVALID ? ZoneByWorld(WorldCommonGetWorldSNO(tPlace.idSWorld)) : NULL;
+    for (size_t i = 0; pt && i < pt->tLayout.aPlaced.size(); i++)
+    {
+        const Placed & p = pt->tLayout.aPlaced[i];
+        ResolvedPortalDestination tTown;
+        if (p.sTo == "town" && hypotf(p.x - tPlace.wp.x, p.y - tPlace.wp.y) <= 8 && tACDGizmo.GetActorSNO() == SNOFileLookupGUID(ACTOR_SNO, kExitActor) && TownOf(*pt, tTown))
+        {
+            tDest = tTown;
+        }
+    }
+}
+
 // A zone's way out: to the zone as it is now, which may have changed since this one's files were
 // made. In the workshop it leads nowhere.
 static bool ExitUsed(const ActorCommonData & tACDGizmo, const ActorCommonData * ptACDOperator)
@@ -2212,11 +2240,7 @@ static bool ExitUsed(const ActorCommonData & tACDGizmo, const ActorCommonData * 
             // As a town portal finds it. The game's own use of such a door first asks about leaving
             // "the current dungeon".
             ResolvedPortalDestination tDest;
-            if (GameIsOpenWorld())
-            {
-                SGameGetOpenWorldHubWorldForPlayer(*ptPlayer, tDest);
-            }
-            else
+            if (!TownOf(*pt, tDest))
             {
                 tDest.snoWorld = ActGetCurrentHubWorldSNO();
                 tDest.uEntranceGUID = kTownStart;
@@ -3587,7 +3611,8 @@ bool ForRandom(const Tile & t)
 
 // Lays out nTiles tiles of a set at random, on a grid, so that every opening meets another: first
 // which cells there are and how they join, then for each a tile with just those openings. The hero
-// arrives in a dead end beside a waypoint, and a boss waits in the cell that is farthest from it.
+// arrives in a dead end beside a waypoint, and a boss waits in the cell that is farthest from it, or
+// each in the next cell that has room: some dead ends (trDun_Cave_N_01) are no more than the opening.
 bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
 {
     typedef std::vector<std::pair<Scene, int>> Choices;  // with their openings
@@ -3622,10 +3647,28 @@ bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
         int nDir, nBack, dx, dy;
     };
     const Way aWays[] = {{EXIT_N, EXIT_S, -1, 0}, {EXIT_S, EXIT_N, 1, 0}, {EXIT_E, EXIT_W, 0, 1}, {EXIT_W, EXIT_E, 0, -1}};
-    std::vector<int> anHave[16];
+    const float kRoom = 2500;  // 50 by 50: more is no better
+    std::vector<int> anHave[16], anRoomy[16];
+    float aflRoom[16] = {};    // what the tiles in anRoomy have, up to kRoom
     for (size_t i = 0; i < pa->size(); i++)
     {
         anHave[(*pa)[i].second & 15].push_back((int)i);
+        float flFloor = 0;
+        for (const Scene::Cell & c : (*pa)[i].first.aCells)
+        {
+            flFloor += (c.x1 - c.x0) * (c.y1 - c.y0);
+        }
+        flFloor = std::min(flFloor, kRoom);
+        const int nMask = (*pa)[i].second & 15;
+        if (flFloor > aflRoom[nMask])
+        {
+            aflRoom[nMask] = flFloor;
+            anRoomy[nMask].clear();
+        }
+        if (flFloor == aflRoom[nMask])
+        {
+            anRoomy[nMask].push_back((int)i);
+        }
     }
     for (int nTry = 0; nTry < 2000; nTry++)
     {
@@ -3673,23 +3716,36 @@ bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
         {
             continue;
         }
-        const std::pair<int, int> tStart = aEnds[Dice((int)aEnds.size())];
-        std::map<std::pair<int, int>, int> tSteps;
-        std::vector<std::pair<int, int>> aWalk(1, tStart);
-        tSteps[tStart] = 0;
-        for (size_t i = 0; i < aWalk.size(); i++)
-        {
-            const std::pair<int, int> tAt = aWalk[i];
-            for (const Way & tWay : aWays)
+        auto Walk = [&](const std::pair<int, int> & tFrom) {  // every cell, the nearest first
+            std::vector<std::pair<int, int>> aWalk(1, tFrom);
+            std::set<std::pair<int, int>> tSeen(aWalk.begin(), aWalk.end());
+            for (size_t i = 0; i < aWalk.size(); i++)
             {
-                const std::pair<int, int> tTo(tAt.first + tWay.dx, tAt.second + tWay.dy);
-                if ((tCells[tAt] & tWay.nDir) && !tSteps.count(tTo))
+                const std::pair<int, int> tAt = aWalk[i];
+                for (const Way & tWay : aWays)
                 {
-                    tSteps[tTo] = tSteps[tAt] + 1;
-                    aWalk.push_back(tTo);
+                    const std::pair<int, int> tTo(tAt.first + tWay.dx, tAt.second + tWay.dy);
+                    if ((tCells[tAt] & tWay.nDir) && tSeen.insert(tTo).second)
+                    {
+                        aWalk.push_back(tTo);
+                    }
                 }
             }
-        }
+            return aWalk;
+        };
+        // The first with the most room, in the half of the walk that is nearest its beginning.
+        auto Roomiest = [&](const std::vector<std::pair<int, int>> & aWalk) {
+            std::pair<int, int> tBest = aWalk[0];
+            for (size_t i = 1; i < aWalk.size() / 2; i++)
+            {
+                tBest = aflRoom[tCells[aWalk[i]]] > aflRoom[tCells[tBest]] ? aWalk[i] : tBest;
+            }
+            return tBest;
+        };
+        const std::pair<int, int> tStart = Roomiest(Walk(aEnds[Dice((int)aEnds.size())]));
+        std::vector<std::pair<int, int>> aBack = Walk(tStart);
+        std::reverse(aBack.begin(), aBack.end());
+        const std::pair<int, int> tBoss = Roomiest(aBack);
         tLayout.aScenes.clear();
         tLayout.aPlaced.clear();
         auto Put = [&](const Scene & tScene, const char * szActor, float x, float y) {
@@ -3706,7 +3762,7 @@ bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
         };
         for (const auto & kv : tCells)
         {
-            const std::vector<int> & an = anHave[kv.second];
+            const std::vector<int> & an = (kv.first == tStart || kv.first == tBoss ? anRoomy : anHave)[kv.second];
             Scene tScene = (*pa)[an[Dice((int)an.size())]].first;
             tScene.x = kv.first.first * flSize;
             tScene.y = kv.first.second * flSize;
@@ -3726,7 +3782,7 @@ bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
                     tLayout.aPlaced.push_back(tBest);
                 }
             }
-            if (kv.first == aWalk.back())
+            if (kv.first == tBoss)
             {
                 tLayout.aPlaced.push_back(Put(tScene, Bosses()[Dice((int)Bosses().size())].szActor, tScene.x + flSize / 2, tScene.y + flSize / 2));
                 tLayout.aPlaced.back().bBoss = true;

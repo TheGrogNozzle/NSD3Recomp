@@ -1874,6 +1874,12 @@ void UIWaypointMap::SetupWorldControls(
     {
         return;
     }]=])
+    # A zone's door to the town is labelled with the town of the zone's act.
+    d3_patch_source_lines("X/Common/PortalCommon.cpp"
+        [=[    SigmaMemoryCopy(tACD.ptResolvedDest, &tDest, sizeof(ResolvedPortalDestination));]=]
+        [=[    SigmaMemoryCopy(tACD.ptResolvedDest, &tDest, sizeof(ResolvedPortalDestination));
+    void D3ModZoneDoor(const ActorCommonData &, ResolvedPortalDestination &);
+    D3ModZoneDoor(tACD, *tACD.ptResolvedDest);]=])
     # Tyrael in a town takes that act's bounties; the hideout's takes every act's.
     d3_patch_source_lines("X/Server/SNPC.cpp"
         [=[    Actor * ptActor = ActorTryToGet((ActorID)tACDNPC.idOwner);

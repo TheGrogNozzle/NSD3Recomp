@@ -18,6 +18,7 @@
 //
 // The entry points keep the Metal driver's names (d3_nvn_metal_overrides, ..._start),
 // which the do-nothing driver (../null/nvn_null.cpp) looks for.
+#include "compat/d3_host_malloc.h"
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
 #include "host/startup.h"
@@ -53,6 +54,7 @@
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -3154,8 +3156,10 @@ void WritePipelineCache()
     {
         return;
     }
-    std::vector<char> data(size);
-    if (vkGetPipelineCacheData(g_device, g_pipelineCache, &size, data.data()) != VK_SUCCESS)
+    // On the host's heap: this is tens of megabytes, and the game ends itself when its own heap,
+    // which operator new is here, has no such piece left.
+    std::unique_ptr<void, void (*)(void *)> data(d3_host_malloc(size), [](void * p) { d3_host_free(p); });
+    if (!data || vkGetPipelineCacheData(g_device, g_pipelineCache, &size, data.get()) != VK_SUCCESS)
     {
         return;
     }
@@ -3165,7 +3169,7 @@ void WritePipelineCache()
     {
         return;
     }
-    bool ok = fwrite(data.data(), 1, size, f) == size;
+    bool ok = fwrite(data.get(), 1, size, f) == size;
     ok = fclose(f) == 0 && ok;
     std::error_code ignored;
     if (ok)
