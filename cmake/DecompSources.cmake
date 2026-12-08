@@ -1666,6 +1666,18 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
         [=[    float D3ModZoneDensity(SNO);
     flSpawnDensityMult *= D3ModZoneDensity(LevelAreaGetSNO(idLevelArea));
     POS posSpawnGroupIndexes = tLevelArea.listSpawnGroupIndexes.GetHeadPosition();]=])
+    d3_patch_source_lines("X/Server/Marker/SMarker.cpp"
+        [=[    uint32 dwActorAddFlags = 0x10;]=]
+        [=[    float D3ModZoneDensity(SNO);
+    if (D3ModZoneDensity(tInstance.snoLevelAreaOrig) <= 0)
+        return TRUE;
+    uint32 dwActorAddFlags = 0x10;]=])
+    d3_patch_source_lines("X/Common/Marker/Marker.cpp"
+        [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());]=]
+        [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());
+        bool D3ModZoneSkips(SWorldID, SSceneID, SNO, int32, const SNOName &);
+        if (D3ModZoneSkips(idSWorld, idSScene, snoMarkerSet, nMarkerIndex, snoname))
+            continue;]=])
     d3_patch_source_lines("X/Common/DRLGEncounters.cpp"
         [=[                tGizmoPlace.snoLevelArea = snoLevelArea;]=]
         [=[                tGizmoPlace.snoLevelArea = snoLevelArea;

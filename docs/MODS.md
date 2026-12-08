@@ -753,9 +753,10 @@ the stash. Choose mods in the game.
     share them; `zones/drafts` has the unfinished ones, and `<name>.before` is a zone as it was
     before the last change. A comment in `src/mods/hideout.cpp` says what the lines mean. A file that
     cannot be used is left out, and the log says why.
-  - **Zones' limits**: tiles bring the groups of monsters and the doors they have in the game, also
-    with the fewest monsters chosen, and such a door leads where it does in the game. Some outdoor
-    tiles have a square hole, where the game puts one of several small pieces.
+  - **Zones' limits**: tiles bring the doors they have in the game, and such a door leads where it does
+    there. With the fewest monsters chosen, some that lie in wait in a tile are still there. Where the
+    game puts one of several small pieces into an outdoor tile, the builder picks one by where the
+    tile is put; the zone's file names it (`piece`), so it can be changed there.
 
   In the source: `src/mods/hideout.cpp` and `src/mods/hideout_builder.cpp` (the builder's screen);
   turn it off with `-DD3_MOD_HIDEOUT=`.

@@ -146,7 +146,7 @@ enum
     ROW_FINISH
 };
 const float kDensities[] = {0, 0.25f, 0.5f, 1, 1.5f, 2, 3, 5};
-const char * const kDensityNames[] = {"Only those of the tiles", "Very few", "Few", "As usual", "More", "Many", "Very many", "A horde"};
+const char * const kDensityNames[] = {"Hardly any", "Very few", "Few", "As usual", "More", "Many", "Very many", "A horde"};
 const char * const kActs[] = {"", "Act I", "Act II", "Act III", "Act IV", "Act V", "Later additions"};
 
 struct Row

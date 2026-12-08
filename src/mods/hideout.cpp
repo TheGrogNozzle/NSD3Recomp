@@ -25,6 +25,7 @@
 //     title <text>                          the area's name
 //     scene <name> <x> <y> [<z>] [fill] [lit]   a scene's corner; fill: scenery only;
 //                                           lit: with lanterns over its floor (the builder's are)
+//                                           piece <name>: what fills the hole some outdoor tiles have
 //     start <x> <y> <angle>                 where heroes arrive
 //     place <actor> <x> <y> <angle> [scale [z]]
 //
@@ -57,6 +58,7 @@
 #include "X/Common/SNO/SNOGroups.h"
 #include "X/Common/Player.h"
 #include "X/Common/SceneCommon.h"
+#include "X/Common/Marker/MarkerType.h"
 #include "X/Common/Target.h"
 #include "X/Common/World.h"
 #include "X/Server/Actors/Actors.h"
@@ -105,6 +107,8 @@ void ServerQueueClientUpdate();                    // X/Server/Network/Server.cp
 SNO ActGetLevelAreaByWaypointIndex(int32 nIndex);  // X/Common/Act.cpp
 void SGameACDChangeWorld(ACDID idACD, SNO snoWorld, uint32 uEntranceGUID, PlayerWarpReason eReason, float flWarpFadeInSecs,
                          const Player * ptLeadPlayer);  // X/Server/SGame.cpp
+void SGameGetOpenWorldHubWorldForPlayer(const Player & tPlayer, ResolvedPortalDestination & tDest);  // X/Server/SGame.cpp
+SNO ActGetCurrentHubWorldSNO();                    // X/Common/Act.cpp
 Act LevelAreaGetAct(SNO snoLevelArea);             // X/Common/Definitions/LevelAreaDefinition.cpp
 void ActCacheWaypoints(const Act eAct);            // X/Common/Act.cpp
 ACDID D3ModCheatsSpawnBoss(ActorCommonData & tHero, const char * szActor, const Vector3D & wpAt);  // src/mods/cheats.cpp
@@ -231,6 +235,12 @@ struct Scene
         float x0, y0, z0, x1, y1, z1;
     };
     std::vector<Cell> aCells;
+    // Some outdoor tiles have a hole which the game fills with one of several pieces: small scenes.
+    std::string sPiece;
+    SNO snoPiece = SNO_NONE, snoSlot = SNO_NONE;  // snoSlot: what the tile's marker for it names
+    uint32 uPiece = 0;                            // the copy's number, or the game's own for a zone's
+    float px = 0, py = 0, pz = 0;                 // where in the tile
+    std::vector<uint8> aPieceLabels;              // which events it may have
 };
 
 struct Placed
@@ -446,6 +456,10 @@ bool Parse(std::istream & f, Layout & tLayout)
                 {
                     t.bLit = true;
                 }
+                else if (sFill == "piece")
+                {
+                    bOk = bOk && s >> t.sPiece;
+                }
                 else
                 {
                     t.z = strtof(sFill.c_str(), NULL);
@@ -515,6 +529,7 @@ enum
 {
     MARKER = 0x58,
     M_HASH = 0x0,
+    M_TYPE = 0x8,
     M_ROTATION = 0xc,   // x, y, z, w
     M_POSITION = 0x1c,
     M_SNONAME = 0x28,
@@ -661,8 +676,20 @@ Scene * SceneAt(Layout & tLayout, float x, float y)
 }
 
 // MarkerSetDefinition (X/Common/Definitions/MarkerSetDefinition.h): 0xc8 bytes.
-Bytes BuildMarkerSet(uint32 uSno, const std::vector<MarkerData> & aMarkers, const Scene & tScene)
+// <bSlot>: with the marker for the tile's piece, for a copy that does not have the tile's own.
+Bytes BuildMarkerSet(uint32 uSno, std::vector<MarkerData> aMarkers, const Scene & tScene, bool bSlot = true)
 {
+    const size_t uSlot = bSlot && tScene.snoPiece != SNO_NONE ? aMarkers.size() : (size_t)-1;
+    if (uSlot != (size_t)-1)
+    {
+        MarkerData t;
+        t.snoActor = tScene.snoSlot;
+        t.uHash = 0x48430000;
+        t.x = tScene.px;
+        t.y = tScene.py;
+        t.z = tScene.pz;
+        aMarkers.push_back(t);
+    }
     Bytes b(0xc8);
     Put<uint32>(b, 0, uSno);
     Bytes aData(aMarkers.size() * MARKER);
@@ -681,7 +708,8 @@ Bytes BuildMarkerSet(uint32 uSno, const std::vector<MarkerData> & aMarkers, cons
         Put<float>(b, o + M_POSITION, t.x);
         Put<float>(b, o + M_POSITION + 4, t.y);
         Put<float>(b, o + M_POSITION + 8, t.z);
-        Put<int32>(b, o + M_SNONAME, ACTOR_SNO);
+        Put<int32>(b, o + M_TYPE, i == uSlot ? MARKERTYPE_SCENE_LOCATION : 0);
+        Put<int32>(b, o + M_SNONAME, i == uSlot ? SCENEGROUP_SNO : ACTOR_SNO);
         Put<int32>(b, o + M_SNONAME + 4, t.snoActor);
         Bytes aTags(4 + t.aTags.size() * 12);
         Put<uint32>(aTags, 0, (uint32)t.aTags.size());
@@ -732,6 +760,239 @@ bool ReadScene(Scene & tScene)
         }
     }
     return true;
+}
+
+struct SubPiece
+{
+    SNO sno;
+    Bytes aLabels;
+};
+std::map<SNO, std::vector<SubPiece>> gPieces;  // a tile -> what its hole may be filled with
+
+// From every world's clusters (X/Common/Clusters.h): which tiles are in one, and the pieces the
+// game has for it when there is nothing special.
+void ReadPieces()
+{
+    PooledSNONameList listWorlds(GetSnoNameListPool());
+    SNOFileEnumerateSNOsForGroup(WORLD_SNO, &listWorlds);
+    for (POS pos = listWorlds.GetHeadPosition(); pos;)
+    {
+        const SNO snoWorld = listWorlds.GetNext(pos).snoHandle;
+        if ((uint32)snoWorld >= kFirstSno)
+        {
+            continue;
+        }
+        GameFile f(WORLD_SNO, snoWorld);
+        if (!f)
+        {
+            continue;
+        }
+        const Bytes aServer = f.Array(f.Read(0, 0x20), 0x10);
+        if (aServer.size() != 0x90)
+        {
+            continue;
+        }
+        std::map<uint32, std::vector<SubPiece>> tClusters;
+        const Bytes aClusters = f.Array(aServer, 0x50);
+        const uint32 CLUSTER = 0xb8, ENTRY = 0x20;
+        for (size_t c = 0; c + CLUSTER <= aClusters.size(); c += CLUSTER)
+        {
+            std::vector<SubPiece> & a = tClusters[Get<uint32>(aClusters, c + 0x80)];
+            const Bytes aEntries = f.Array(aClusters, c + 0xb0);
+            for (size_t e = 0; e + ENTRY <= aEntries.size(); e += ENTRY)
+            {
+                const SNO sno = Get<int32>(aEntries, e);
+                if (Get<int32>(aEntries, e + 4) > 0 && SNOFileExists(SCENE_SNO, sno))
+                {
+                    a.push_back({sno, f.Array(aEntries, e + 0x18)});
+                }
+            }
+        }
+        auto Use = [&](SNO snoTile, uint32 uCluster) {
+            const auto it = tClusters.find(uCluster);
+            if (snoTile == SNO_NONE || it == tClusters.end())
+            {
+                return;
+            }
+            std::vector<SubPiece> & a = gPieces[snoTile];
+            for (const SubPiece & t : it->second)
+            {
+                if (std::none_of(a.begin(), a.end(), [&](const SubPiece & o) { return o.sno == t.sno; }))
+                {
+                    a.push_back(t);
+                }
+            }
+        };
+        if (tClusters.empty())
+        {
+            continue;
+        }
+        const Bytes aParams = f.Array(aServer, 0x0);
+        for (size_t p = 0; p + 0x78 <= aParams.size(); p += 0x78)
+        {
+            const Bytes aTiles = f.Array(aParams, p);
+            for (size_t t = 0; t + 0x50 <= aTiles.size(); t += 0x50)
+            {
+                Use(Get<int32>(aTiles, t + 8), Get<uint32>(aTiles, t + 0x48));
+            }
+        }
+        const Bytes aChunks = f.Array(f.Array(aServer, 0x10), 0);
+        for (size_t c = 0; c + 0x100 <= aChunks.size(); c += 0x100)
+        {
+            Use(Get<int32>(aChunks, c + 4), Get<uint32>(aChunks, c + 0xac));
+        }
+    }
+    for (auto & kv : gPieces)
+    {
+        // Ways down to places that are not there are only for a tile that has nothing else.
+        std::vector<SubPiece> aPlain;
+        for (const SubPiece & t : kv.second)
+        {
+            const CRefString sName = SNOToString(SCENE_SNO, t.sno, FALSE);
+            bool bPlain = true;
+            for (const char * szWhat : {"Entrance", "Waypoint", "Dungeon", "Cellar"})
+            {
+                bPlain = bPlain && !HasText(sName.str(), szWhat);
+            }
+            if (bPlain)
+            {
+                aPlain.push_back(t);
+            }
+        }
+        if (!aPlain.empty())
+        {
+            kv.second.swap(aPlain);
+        }
+    }
+    fprintf(stderr, "hideout: %zu tiles have a piece put in\n", gPieces.size());
+}
+
+// Finds a tile's hole and the piece for it: the one its line names, or else the <uPick>th. Its floor
+// counts as the tile's from then on.
+void AddPiece(Scene & t, uint32 uPick = 0)
+{
+    if (t.bFill)
+    {
+        return;
+    }
+    bool bSlot = false;
+    GameFile f(SCENE_SNO, t.snoSource);
+    const Bytes aSets = f.Array(f.Read(0, 0x218), 0x120);
+    for (size_t o = 0; o + 4 <= aSets.size() && !bSlot; o += 4)
+    {
+        GameFile fSet(MARKERSET_SNO, Get<int32>(aSets, o));
+        if (!fSet)
+        {
+            continue;
+        }
+        const Bytes bSet = fSet.Read(0, 0xc8);
+        const Bytes aSpecial = fSet.Array(bSet, 0xb4);
+        for (size_t i = 0; i + 2 <= aSpecial.size() && !bSlot; i += 2)
+        {
+            const Bytes m = fSet.Read(Get<uint32>(bSet, 0xc) + Get<uint16>(aSpecial, i) * MARKER, MARKER);
+            if (Get<int32>(m, M_TYPE) == MARKERTYPE_SCENE_LOCATION)
+            {
+                bSlot = true;
+                t.px = floorf(Get<float>(m, M_POSITION) / 2.5f) * 2.5f;
+                t.py = floorf(Get<float>(m, M_POSITION + 4) / 2.5f) * 2.5f;
+                t.pz = Get<float>(m, M_POSITION + 8);
+                t.snoSlot = Get<int32>(m, M_SNONAME + 4);
+            }
+        }
+    }
+    if (!bSlot)
+    {
+        t.sPiece.clear();
+        return;
+    }
+    static bool sbRead;
+    if (!sbRead)
+    {
+        sbRead = true;
+        ReadPieces();
+    }
+    const std::vector<SubPiece> & a = gPieces[t.snoSource];
+    Scene p;
+    p.sName = t.sPiece;
+    if (p.sName.empty() || SNOFileLookupGUID(SCENE_SNO, p.sName.c_str()) == SNO_NONE)
+    {
+        if (a.empty())
+        {
+            return;  // the game leaves it as it is too
+        }
+        p.sName = SNOToString(SCENE_SNO, a[uPick % a.size()].sno, FALSE).str();
+    }
+    if (!ReadScene(p))
+    {
+        return;
+    }
+    t.sPiece = p.sName;
+    t.snoPiece = p.snoSource;
+    t.uPiece = (uint32)p.snoSource;
+    t.aPieceLabels.clear();
+    for (const SubPiece & o : a)
+    {
+        if (o.sno == t.snoPiece)
+        {
+            t.aPieceLabels = o.aLabels;
+        }
+    }
+    for (Scene::Cell & c : p.aCells)
+    {
+        c.x0 += t.px;
+        c.x1 += t.px;
+        c.y0 += t.py;
+        c.y1 += t.py;
+        c.z0 += t.pz;
+        c.z1 += t.pz;
+    }
+    t.aCells.insert(t.aCells.begin(), p.aCells.begin(), p.aCells.end());
+}
+
+// The clusters of a world of ours: one for each tile with a piece, with that piece in it. The tile's
+// chunk has the same number.
+uint32 ClusterOf(const Layout & tLayout, const Scene & t)
+{
+    return t.snoPiece == SNO_NONE ? (uint32)-1 : (uint32)(&t - tLayout.aScenes.data()) + 1;
+}
+
+void PutClusters(Bytes & b, uint32 uServer, const Layout & tLayout)
+{
+    const uint32 CLUSTER = 0xb8;
+    Bytes aClusters;
+    std::vector<const Scene *> aWith;
+    for (const Scene & t : tLayout.aScenes)
+    {
+        if (t.snoPiece == SNO_NONE)
+        {
+            continue;
+        }
+        Bytes c(CLUSTER);
+        snprintf((char *)c.data(), 0x80, "Piece %zu", aWith.size() + 1);
+        Put<uint32>(c, 0x80, ClusterOf(tLayout, t));
+        Put<int32>(c, 0x98, -1);  // no condition
+        Put<int32>(c, 0xa0, 1);
+        aClusters.insert(aClusters.end(), c.begin(), c.end());
+        aWith.push_back(&t);
+    }
+    for (uint32 o = 0x38; o < 0x58; o += 4)  // nSceneClusterIDNext, tSceneClusterSet
+    {
+        Put<uint32>(b, uServer + o, 0);
+    }
+    Put<int32>(b, uServer + 0x38, (int32)tLayout.aScenes.size() + 1);
+    Put<int32>(b, uServer + 0x40, (int32)aWith.size());
+    PutArray(b, uServer + 0x50, aClusters);
+    const uint32 uClusters = Get<uint32>(b, uServer + 0x50);
+    for (size_t i = 0; i < aWith.size(); i++)
+    {
+        Bytes e(0x20);
+        Put<uint32>(e, 0, aWith[i]->uPiece);
+        Put<int32>(e, 4, 10);
+        Put<int32>(e, 8, (int32)(aWith[i]->aPieceLabels.size() / 8));
+        const uint32 uGroup = uClusters + (uint32)i * CLUSTER + 0x98;
+        PutArray(b, uGroup + 0x18, e);
+        PutArray(b, Get<uint32>(b, uGroup + 0x18) + 0x18, aWith[i]->aPieceLabels);
+    }
 }
 
 // <bAll>: with everything of its own, as a zone's.
@@ -814,6 +1075,7 @@ Bytes BuildWorld(const Layout & tLayout, uint32 uSno, uint32 uLevelArea)
         {
             Put<int32>(c, o, -1);
         }
+        Put<uint32>(c, 0xac, ClusterOf(tLayout, t));
         aMine.insert(aMine.end(), c.begin(), c.end());
     }
     Put<uint32>(b, 0, uSno);
@@ -826,11 +1088,7 @@ Bytes BuildWorld(const Layout & tLayout, uint32 uSno, uint32 uLevelArea)
     Put<uint64>(b, uServer + 0x0, 0);    // serDRLGParams
     Put<uint32>(b, uServer + 0x20, 0);   // tLabelRuleSet
     Put<uint64>(b, uServer + 0x30, 0);   // its array, when there is one
-    Put<uint32>(b, uServer + 0x38, 0);
-    for (uint32 o = 0x40; o < 0x58; o += 4)  // tSceneClusterSet
-    {
-        Put<uint32>(b, uServer + o, 0);
-    }
+    PutClusters(b, uServer, tLayout);
     Put<int32>(b, uServer + 0x74, -1);   // snoScript
     Put<uint64>(b, uServer + 0x88, 0);   // serWeatherSNOs
     PutArray(b, uServer + 0x10, aParams);
@@ -972,6 +1230,7 @@ void Light(const Scene & tScene, std::vector<Placed> & aOut)
 }
 
 int StationOf(const std::string & sActor);
+bool GivePiece(Scene & t);
 void ExitTo(const std::string & sTo, uint32 & uWorld, uint32 & uLevelArea, uint32 & uStart);
 
 // The markers for the layout's things that stand on a scene. A station whose spot has no floor (its
@@ -1109,6 +1368,8 @@ void Build()
         {
             t.uScene = (uint32)t.snoSource;
         }
+        AddPiece(t);
+        GivePiece(t);
         i++;
     }
 
@@ -1312,7 +1573,7 @@ Bytes BuildZoneWorld(const Zone & tZone)
             Put<int32>(c, o, -1);
         }
         Put<int32>(c, 0x70, -1);  // nSceneChunk
-        Put<int32>(c, 0xac, -1);  // uClusterID
+        Put<uint32>(c, 0xac, ClusterOf(tLayout, t));
         if (!t.bFill)
         {
             Put<uint32>(c, 0x30, tZone.uLevelArea);
@@ -1326,7 +1587,9 @@ Bytes BuildZoneWorld(const Zone & tZone)
     // Which events a level has is up to these rules. One that has to come true (the way down) would
     // have the game give up on the zone, elites and all, when no tile here can have it.
     const uint32 LABEL_RULE = 0xb0, LABEL_ENTRY = 0x14;
-    Bytes aRules = f.Array(aServer, 0x30);
+    // Those of a place that is always the same, or of a rift, are about its own story.
+    const bool bRules = Get<int32>(b, 0xc) && !HasText(tLayout.sWorld.c_str(), "_LR_");
+    Bytes aRules = bRules ? f.Array(aServer, 0x30) : Bytes();
     std::vector<Bytes> aEntries;
     for (size_t o = 0; o + LABEL_RULE <= aRules.size(); o += LABEL_RULE)
     {
@@ -1345,15 +1608,20 @@ Bytes BuildZoneWorld(const Zone & tZone)
     const uint32 uServer = Get<uint32>(b, 0x10);
     Put<uint64>(b, uServer + 0x0, 0);  // serDRLGParams
     PutArray(b, uServer + 0x30, aRules);
+    if (!bRules)
+    {
+        Put<int32>(b, uServer + 0x20, 0);
+        for (uint32 o = 0x68; o < 0x74; o += 4)  // arLootrunTiers
+        {
+            Put<int32>(b, uServer + o, -1);
+        }
+    }
     const uint32 uRules = Get<uint32>(b, uServer + 0x30);
     for (size_t i = 0; i < aEntries.size(); i++)
     {
         PutArray(b, uRules + i * LABEL_RULE + 0xa8, aEntries[i]);
     }
-    for (uint32 o = 0x38; o < 0x58; o += 4)  // nSceneClusterIDNext, tSceneClusterSet
-    {
-        Put<uint32>(b, uServer + o, 0);
-    }
+    PutClusters(b, uServer, tLayout);
     Put<int32>(b, uServer + 0x74, -1);  // snoScript
     Put<uint64>(b, uServer + 0x88, 0);  // serWeatherSNOs
     PutArray(b, uServer + 0x10, Bytes(0x18));  // SceneParams
@@ -1529,6 +1797,7 @@ void BuildZone(Zone & tZone)
             tLayout.aScenes.erase(tLayout.aScenes.begin() + i);
             continue;
         }
+        AddPiece(tLayout.aScenes[i]);
         i++;
     }
     bool bStart = false;
@@ -1561,7 +1830,7 @@ void BuildZone(Zone & tZone)
         t.uScene = tZone.uWorld + 10 + nOurs * 2;
         t.uMarkers = t.uScene + 1;
         SetSource(t.uScene, t.snoSource);
-        bOk = bOk && Save(MARKERSET_SNO, t.uMarkers, BuildMarkerSet(t.uMarkers, MarkersFor(tLayout, t), t)) && Save(SCENE_SNO, t.uScene, CopyScene(t, true));
+        bOk = bOk && Save(MARKERSET_SNO, t.uMarkers, BuildMarkerSet(t.uMarkers, MarkersFor(tLayout, t), t, false)) && Save(SCENE_SNO, t.uScene, CopyScene(t, true));
         nOurs++;
     }
     const Bytes aWorld = BuildZoneWorld(tZone), aLevelArea = BuildZoneLevelArea(tZone, snoLike);
@@ -1843,12 +2112,34 @@ static bool ExitUsed(const ActorCommonData & tACDGizmo, const ActorCommonData * 
         {
             continue;
         }
-        if (p.sTo == "town" || !ptACDOperator)
+        const Player * ptPlayer = ptACDOperator ? PlayerGetByACD(ptACDOperator->id) : NULL;
+        if (!ptPlayer)
         {
             return false;
         }
         uint32 uWorld, uLevelArea, uStart;
         ExitTo(p.sTo, uWorld, uLevelArea, uStart);
+        if (p.sTo == "town")
+        {
+            // As a town portal finds it. The game's own use of such a door first asks about leaving
+            // "the current dungeon".
+            ResolvedPortalDestination tDest;
+            if (GameIsOpenWorld())
+            {
+                SGameGetOpenWorldHubWorldForPlayer(*ptPlayer, tDest);
+            }
+            else
+            {
+                tDest.snoWorld = ActGetCurrentHubWorldSNO();
+                tDest.uEntranceGUID = kTownStart;
+            }
+            if (tDest.snoWorld == SNO_NONE)
+            {
+                return false;
+            }
+            uWorld = (uint32)tDest.snoWorld;
+            uStart = tDest.uEntranceGUID;
+        }
         return sGo(ptACDOperator->id, true, uWorld, uStart);
     }
     return pt == NULL;
@@ -1971,6 +2262,20 @@ float D3ModZoneDensity(SNO snoLevelArea)
     return pt ? pt->tLayout.flDensity : 1.0f;
 }
 
+// Whether a zone with fewer monsters goes without one of its tiles' own groups. It is the same ones
+// each time they are looked at.
+bool D3ModZoneSkips(SWorldID idSWorld, SSceneID idSScene, SNO snoMarkerSet, int32 nMarker, const SNOName & snoname)
+{
+    const Zone * pt = gReady && idSWorld != SWORLDID_INVALID && GameActiveGameCommonDataIsServer() ? ZoneByWorld(WorldCommonGetWorldSNO(idSWorld)) : NULL;
+    if (!pt || pt->tLayout.flDensity >= 1 || (uint32)snoMarkerSet >= kFirstSno || !(snoname.snoGroup == ENCOUNTER_SNO || (snoname.snoGroup == ACTOR_SNO && ActorGetType(snoname) == ACTORTYPE_MONSTER)))
+    {
+        return false;
+    }
+    uint32 u = (uint32)snoMarkerSet * 2654435761u ^ (uint32)idSScene * 40503u ^ (uint32)nMarker * 2246822519u;
+    u ^= u >> 15;
+    return (u * 3266489917u >> 16) % 1000 >= pt->tLayout.flDensity * 1000;
+}
+
 // Whether a place for a chest, shrine or the like, at x, y of a scene, is too near a thing of ours.
 bool D3ModZoneKeepsClear(SNO snoLevelArea, SSceneID idSScene, float x, float y)
 {
@@ -2050,6 +2355,7 @@ std::map<std::string, int> gMasks;      // scene -> EXIT_*
 std::map<std::string, Scene> gRead;     // scenes read so far, without a place
 std::map<std::string, uint32> gSlots;   // what a spare slot was given to
 std::map<std::string, std::vector<SNO>> gTileWorlds;  // scene -> the random dungeons it is in
+std::map<std::string, std::set<SNO>> gTilePlaces;     // scene -> the places it is in, or else the rifts
 std::atomic<const std::vector<Area> *> gAreas;
 std::atomic<unsigned> gZonesChanged;
 std::string gCleared;  // the zone whose boss just died, for the screen to say so; under gSharedMutex
@@ -2204,6 +2510,7 @@ void ReadCatalogue()
     SNOFileEnumerateSNOsForGroup(WORLD_SNO, &listWorlds);
     std::map<SNO, int> tTiles;
     std::map<SNO, std::vector<SNO>> tWorlds;
+    std::map<SNO, std::set<SNO>> tPlaces, tRifts;
     int nWorlds = 0;
     for (POS pos = listWorlds.GetHeadPosition(); pos;)
     {
@@ -2218,14 +2525,19 @@ void ReadCatalogue()
             continue;
         }
         Bytes b = f.Read(0, 0x20);
-        if (!Get<int32>(b, 0xc))  // bDRLG
-        {
-            continue;
-        }
         const std::string sWorld = SNOToString(WORLD_SNO, snoWorld, FALSE).str();
         const bool bPlain = !HasText(sWorld.c_str(), "_LR_") && !HasText(sWorld.c_str(), "SetDung");  // no rift or set dungeon, which have rules of their own
-        nWorlds++;
         Bytes aServer = f.Array(b, 0x10);
+        if (!Get<int32>(b, 0xc))  // bDRLG
+        {
+            const Bytes aChunks = aServer.size() == 0x90 ? f.Array(f.Array(aServer, 0x10), 0) : Bytes();
+            for (size_t c = 0; bPlain && c + 0x100 <= aChunks.size(); c += 0x100)
+            {
+                tPlaces[Get<int32>(aChunks, c + 4)].insert(snoWorld);
+            }
+            continue;
+        }
+        nWorlds++;
         for (size_t s = 0; s + 0x90 <= aServer.size(); s += 0x90)
         {
             Bytes aParams = f.Array(aServer, s);
@@ -2247,6 +2559,10 @@ void ReadCatalogue()
                         {
                             a.push_back(snoWorld);
                         }
+                    }
+                    else if (HasText(sWorld.c_str(), "_LR_"))
+                    {
+                        tRifts[snoScene].insert(snoWorld);
                     }
                     int nMask = nType >= 0 && nType <= 15 ? nType : -1;
                     auto it = tTiles.insert({snoScene, nMask}).first;
@@ -2280,6 +2596,7 @@ void ReadCatalogue()
         }
         gMasks[t.sName] = t.nMask;
         gTileWorlds[t.sName] = tWorlds[kv.first];
+        gTilePlaces[t.sName] = tPlaces[kv.first].empty() ? tRifts[kv.first] : tPlaces[kv.first];
         std::string sKey = ptSet ? std::to_string(ptSet->nAct) + ptSet->szLabel : "7";
         size_t uCut = ptSet ? strlen(ptSet->szPrefix) : 0;
         while (uCut < t.sName.size() && t.sName[uCut] == '_')
@@ -2651,6 +2968,10 @@ bool GiveSlot(Scene & t)
         t.uScene = (uint32)t.snoSource;
         return true;
     }
+    if (!GivePiece(t))
+    {
+        return false;
+    }
     std::vector<MarkerData> aMarkers = MarkersFor(Edited(), t);
     const std::string sKey = SlotKey(t, aMarkers);
     auto it = gSlots.find(sKey);
@@ -2679,6 +3000,25 @@ bool GiveSlot(Scene & t)
     }
     gSpareNext += 2;
     gSlots[sKey] = t.uScene;
+    return true;
+}
+
+// A tile's piece needs a copy too, without the monsters.
+bool GivePiece(Scene & t)
+{
+    if (t.snoPiece == SNO_NONE)
+    {
+        return true;
+    }
+    Scene p;
+    p.sName = t.sPiece;
+    p.x = p.y = -1e6f;  // nothing of ours stands on it
+    if (!ReadScene(p) || !GiveSlot(p))
+    {
+        return false;
+    }
+    t.uPiece = p.uScene;
+    t.aPieceLabels.clear();
     return true;
 }
 
@@ -2777,6 +3117,7 @@ bool MakePreview(const Request & q, float flHeroX, float flHeroY)
     t.bFill = q.bFill;
     t.bLit = !q.bFill;
     const Spot & s = q.tSpot;
+    AddPiece(t, (uint32)(int)(s.x / 10) * 7 + (uint32)(int)(s.y / 10) * 3);  // another at each spot
     t.x = s.x - (s.nDir == EXIT_N ? t.w : s.nDir == EXIT_S ? 0 : t.w / 2);
     t.y = s.y - (s.nDir == EXIT_W ? t.h : s.nDir == EXIT_E ? 0 : t.h / 2);
     t.x = roundf(t.x / 10) * 10;  // the game's grid for a world of mixed sizes
@@ -2868,7 +3209,7 @@ std::string ZoneText(const Layout & tLayout, const std::string & sWorld)
         {
             s << " " << t.z;
         }
-        s << (t.bFill ? " fill\n" : "\n");
+        s << (t.bFill ? " fill" : "") << (t.sPiece.empty() ? "" : " piece " + t.sPiece) << "\n";
     }
     s << "\n";
     std::vector<Placed> aPlaced = tLayout.aPlaced;
@@ -3002,7 +3343,8 @@ void PublishZones()
 }
 
 // The world whose sky, weather, music and events suit a zone: the random dungeon that has the most of
-// its tiles, and the oldest of those.
+// its tiles, and the oldest of those. Outdoors there is mostly none, and it is the place they are from,
+// or a rift for those only rifts have.
 std::string WorldFor(const Layout & tLayout)
 {
     std::map<SNO, int> tCount;
@@ -3011,6 +3353,16 @@ std::string WorldFor(const Layout & tLayout)
         for (SNO sno : gTileWorlds[t.sName])
         {
             tCount[sno]++;
+        }
+    }
+    if (tCount.empty())
+    {
+        for (const Scene & t : tLayout.aScenes)
+        {
+            for (SNO sno : gTilePlaces[t.sName])
+            {
+                tCount[sno]++;
+            }
         }
     }
     SNO snoBest = SNO_NONE;
@@ -3073,6 +3425,7 @@ bool OpenDraft(const Layout & tLayout, const std::string & sName, ACDID idACDHer
             continue;
         }
         t.aScenes[i].bLit = !t.aScenes[i].bFill;  // in the workshop only
+        AddPiece(t.aScenes[i]);
         i++;
     }
     for (const Placed & p : t.aPlaced)
@@ -3522,12 +3875,12 @@ void WriteLayout()
     std::string sOut, sLine, sScenes;
     for (const Scene & t : Edited().aScenes)
     {
-        char sz[256], szHeight[32] = "";
+        char sz[512], szHeight[32] = "";
         if (t.z != 0)
         {
             snprintf(szHeight, sizeof szHeight, " %g", t.z);
         }
-        snprintf(sz, sizeof sz, "scene %s %g %g%s%s%s\n", t.sName.c_str(), t.x, t.y, szHeight, t.bFill ? " fill" : "", t.bLit ? " lit" : "");
+        snprintf(sz, sizeof sz, "scene %s %g %g%s%s%s%s%s\n", t.sName.c_str(), t.x, t.y, szHeight, t.bFill ? " fill" : "", t.bLit ? " lit" : "", t.sPiece.empty() ? "" : " piece ", t.sPiece.c_str());
         sScenes += sz;
     }
     std::vector<Placed> aLeft = Edited().aPlaced;
@@ -4013,6 +4366,11 @@ void Sync(SWorldID idSWorld)
         {
             Tell("The game has no room for another tile");
             break;
+        }
+        if (t.snoPiece != SNO_NONE)
+        {
+            WorldCacheSceneValues((SNO)t.uPiece, tSpec.tCachedValues);
+            SSceneAdd((SNO)t.uPiece, tSpec, idSWorld, PRTransform(cgqIdentity, Vector3D(t.x + kMargin + t.px, t.y + kMargin + t.py, t.z + t.pz)), id, t.snoSlot, (SNO)t.uMarkers, 0, listLabels, FALSE);
         }
         SceneCommonDataActivate(id);
     }
