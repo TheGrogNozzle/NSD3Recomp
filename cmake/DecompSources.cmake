@@ -2404,6 +2404,12 @@ d3_patch_source_lines("X/Common/ActorInventory.cpp"
             }
         }
         }]=])
+# When several followers leave at once, a game script fades some of them out (FadeOut), which tells the
+# client to keep the body and let it fade. The client never fades a follower, so the body stayed
+# standing there for good. A follower's body goes away with it.
+d3_patch_source_lines("X/Client/RActors/RActors.cpp"
+    [=[        if (tACD.AttributesGetInt(FastAttribKey(ATTRIBUTE_DELETED_ON_SERVER)) == 1)]=]
+    [=[        if (tACD.AttributesGetInt(FastAttribKey(ATTRIBUTE_DELETED_ON_SERVER)) == 1 && !ACDIsHireling(tACD))]=])
 # The client writes the hero's save, with the skills of the followers that are out.
 d3_patch_source_lines("X/Client/CHero.cpp"
     [=[    ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
