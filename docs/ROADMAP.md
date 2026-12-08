@@ -6,7 +6,21 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.26
+## Latest release: v0.4.27
+
+Released on 2026-12-08. New since v0.4.26:
+
+- **Skill cooldown sweeps are drawn again**
+  ([#139](https://github.com/loremipsum1077/NSD3Recomp/pull/139), fixes
+  [#137](https://github.com/loremipsum1077/NSD3Recomp/issues/137)). After you used a skill, its
+  hotbar icon showed only a small orange dot instead of the orange sweep that fills in as the
+  cooldown runs. Neither renderer (Vulkan on Windows and Linux, Metal on macOS) drew the game's
+  shapes that come without an index list, so they were silently dropped. They are drawn now. That
+  also brings back the rotating wedge on skills with charges, and the game's other simple shapes
+  (pie charts, lines and rectangles). Tested on Windows (Vulkan) and macOS (Metal) with PS4 and
+  Switch data; the potion's cooldown sweep is untested.
+
+## v0.4.26
 
 Released on 2026-12-08. New since v0.4.25:
 
