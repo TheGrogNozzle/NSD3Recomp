@@ -6,7 +6,30 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.27
+## Latest release: v0.4.28
+
+Released on 2026-12-08. New since v0.4.27:
+
+- **Opening the stash no longer closes the game with Simplified Chinese text on Switch data**
+  (decomp fix, for [#138](https://github.com/loremipsum1077/NSD3Recomp/issues/138)). With the
+  Switch copy's text set to Chinese (Simplified), the game stopped with "Game check failed: line
+  1586" as soon as it had to name a magic item, for example on opening the stash. The game's item
+  naming had no rule for the Switch's own Simplified Chinese language, so it now uses the same rules
+  as the other Simplified Chinese. Tested on Windows with Switch data (stash, compare, bag and
+  vendor item names in Chinese) and with English Switch and PS4 data; Mac untested.
+- **Player-made zones and Act VI (beta)**
+  ([#141](https://github.com/loremipsum1077/NSD3Recomp/pull/141), builds on the hideout from
+  [#67](https://github.com/loremipsum1077/NSD3Recomp/issues/67)). Build hostile zones from your own
+  copy's tiles with the zone builder (F8 > Cheats > Zone builder), or write them as text files in
+  `<save folder>/zones/`. A zone borrows another area's monsters, keeps its tiles' chests, shrines
+  and lights, gets a pin on its act's map, and can have a boss (with a "cleared" banner), up to four
+  exits and a random layout for indoor tilesets. Once you make an Act VI zone, a sixth act page
+  appears on the world map in adventure mode. Nothing from the game is shipped: each game builds its
+  zones from its own data. See `docs/MODS.md`. Tested on Windows with PS4 and Switch data. Not
+  tested: co-op (zones are host-only for now, like the hideout), Mac and Linux, zones in Acts III
+  to V, and the story-mode way into Act VI.
+
+## v0.4.27
 
 Released on 2026-12-08. New since v0.4.26:
 
