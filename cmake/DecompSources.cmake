@@ -853,8 +853,8 @@ d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
               "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
 # The mods' settings are pages of the game's own Options menu too (#10), after Controller:
-# "Mods: Gameplay", "Mods: Looks", "Mods: World and events", "Mods: Classes", "Mods: Controls" and "Mods: Keyboard
-# and mouse", drawn by the menu's own
+# "Mods: Gameplay", "Mods: Looks", "Mods: World and events", "Mods: Classes", "Mods: Controls", "Mods: Keyboard
+# and mouse" and "Mods: Accessibility", drawn by the menu's own
 # list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
 set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
 d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &); void D3ModOptionsAddRows(SelectionArray &, int32);  // src/mods/options_page.inc

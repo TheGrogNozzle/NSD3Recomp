@@ -1,7 +1,7 @@
 # Mods
 
 Every mod is off until you switch it on, in the game: **Options > Mods: Gameplay**,
-**Mods: Looks**, **Mods: World and events** and **Mods: Classes**. The PC's display settings
+**Mods: Looks**, **Mods: World and events**, **Mods: Classes** and **Mods: Accessibility**. The PC's display settings
 (render size, frame cap, vsync, texture and shadow detail and the like) are on the game's own
 **Options > Video** page, after its brightness and subtitles, and LAN play is on **Multiplayer**. Cheats, quests and season themes are on the
 pause menu's **Mods** entry (or `F8`, or both sticks pressed in). Most changes take effect at
@@ -380,9 +380,10 @@ the stash. Choose mods in the game.
     the party's frames, the target bar, the minimap and the quest tracker. Menus,
     the inventory and the pause menu still show. Changed in Options, it shows once
     Options is closed.
-  - `NoHitFlash`: monsters (and anything else the game flashes when it is hit) no longer
-    flash bright for a moment when hit, for players sensitive to flashing light (issue
-    #133). The hit still shakes the monster as usual. It changes at once.
+  - `NoHitFlash` (on the **Mods: Accessibility** page): monsters (and anything else the
+    game flashes when it is hit) no longer flash bright for a moment when hit, for players
+    sensitive to flashing light (issue #133). The hit still shakes the monster as usual.
+    It changes at once.
   - `CoopEffects`: two to four players on one screen keep every spell effect. When a
     second local player joins, the game turns on its low-effects mode, which drops the
     effects marked to go on consoles; with this it never does (PvP still uses it).

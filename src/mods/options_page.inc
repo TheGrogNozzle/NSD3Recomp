@@ -9,8 +9,8 @@
 // The Options menu's first list (Gameplay, Video, Sound, Multiplayer, Controller) gets more
 // entries: "Mods: Gameplay", "Mods: Looks" and "Mods: World and events" (src/mods/mod_rows.h),
 // "Mods: Classes", which lists the classes that have mods of their own; choosing one
-// (Crusader) opens its page, and B goes back to the classes; "Mods: Controls"; and "Mods: Keyboard and
-// mouse", whose key rows take the next key pressed once chosen. Each opens a list drawn
+// (Crusader) opens its page, and B goes back to the classes; "Mods: Controls"; "Mods: Keyboard and
+// mouse", whose key rows take the next key pressed once chosen; and "Mods: Accessibility". Each opens a list drawn
 // by the game's own Options code: an on/off setting is a checkbox, a setting with several
 // values a selector that left and right step through, as the game's volume rows do. A change
 // is saved to mods.txt and takes effect at once; a setting that needs the next start says
@@ -91,6 +91,7 @@ const ModPage sgarModPages[] = {
     D3_MOD_PAGE("Video", kD3ModVideoRows, PARENT_GAME, VIDEO),
     D3_MOD_PAGE("Multiplayer", kD3ModMultiplayerRows, PARENT_GAME, MULTIPLAYER),
     {"Mods: Keyboard and mouse", NULL, 0, -1, -1},  // PAGE_KEYS: its rows are the sKeys* below
+    D3_MOD_PAGE("Mods: Accessibility", kD3ModAccessibilityRows, -1, -1),
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
