@@ -585,8 +585,9 @@ the stash. Choose mods in the game.
     is saved in, as on PC. The stash never shrinks.
   - **Adventure Mode from the start** (setting `adventure_mode`; issue #129): Adventure
     Mode can be picked for every hero, as on a seasonal hero, without finishing the story
-    once first. Nothing is saved, so turning it off locks Adventure Mode again until the
-    story is finished. `IsAdventureModeLocked` in `cmake/DecompSources.cmake`.
+    once first. The account isn't changed: after turning it off, a hero already in
+    Adventure Mode can continue there until you pick Campaign, and then it is locked again
+    until the story is finished. `IsAdventureModeLocked` in `cmake/DecompSources.cmake`.
   - **Nephalem Glory always on** (setting `glory`): the console's Nephalem Glory bonus (the
     globes elites drop) is started on every hero in the host's game that lacks it, and
     refreshed before it runs out.
