@@ -6,7 +6,36 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.25
+## Latest release: v0.4.26
+
+Released on 2026-12-08. New since v0.4.25:
+
+- **PS4 installs no longer link the game's archives, so they look their real size**
+  ([#134](https://github.com/loremipsum1077/NSD3Recomp/pull/134), fixes
+  [#132](https://github.com/loremipsum1077/NSD3Recomp/issues/132)). The setup used to hard-link
+  your PS4 copy's archives into `recompdata`, and Windows Explorer counts a hard-linked file twice,
+  so a ~63 GB install showed as about 110 GB. The game now reads the archives straight from your
+  copy, and `recompdata` holds only the converted files (about 15 GB). Running the setup again on an
+  older install removes its links and leaves your copy untouched. Because the game reads from your
+  copy, keep it where it is: if you move or delete it, NSD3Recomp names the missing archive and opens
+  the setup so you can point it at the new place. Also fixed: adding a Switch language pack to an
+  existing install wrote into the release's own folder instead of the data folder. Tested on Windows
+  with PS4 data; Linux, macOS and Switch data are untested.
+- **No hit flash, on a new Mods: Accessibility page**
+  ([#135](https://github.com/loremipsum1077/NSD3Recomp/pull/135), for
+  [#133](https://github.com/loremipsum1077/NSD3Recomp/issues/133)). For players sensitive to flashing
+  light, a new row turns off the bright white flash monsters show when hit. It is off by default and
+  takes effect at once. The page is in Options after Mods: Keyboard and mouse, and in the F10
+  overlay. Skill effects stay as bright as before. Tested on Windows with PS4 and Switch data.
+- **Follower armour slots work again**
+  (NSDiablo3Decomp 929973b, fixes
+  [#131](https://github.com/loremipsum1077/NSD3Recomp/issues/131)). On the follower screen the eight
+  armour slots that 2.7.7 added (head, shoulders, chest, hands, belt, legs, feet, wrists) listed every
+  item and none could be equipped. Each now lists only its own items, and they equip and stay on
+  after a restart. Tested on Windows with PS4 data and the Templar; the Scoundrel, the Enchantress
+  and Switch data are untested.
+
+## v0.4.25
 
 Released on 2026-12-08. New since v0.4.24:
 
