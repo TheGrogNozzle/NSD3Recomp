@@ -300,6 +300,9 @@ static DWORD ListCopy(int argc, wchar_t ** argv, HANDLE out)
 // reads them from the player's copy (issue #132: no links), so a copy that was moved or deleted
 // opens the setup window instead of a game that can't read its data. `missing` gets the first
 // archive not found. An archive inside a .zar is looked for as the .zar itself.
+static char * ReadSmall(const wchar_t * path);
+static wchar_t * FromUtf8(const char * s, int len);
+
 static int CopyMoved(wchar_t * missing, size_t size)
 {
     wchar_t folder[LONG_PATH], path[LONG_PATH];
