@@ -6,7 +6,18 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.28
+## Latest release: v0.4.29
+
+Released on 2026-12-08. New since v0.4.28:
+
+- **Gold and item pickup text the right size with PS4 data**
+  (decomp fix, for [#144](https://github.com/loremipsum1077/NSD3Recomp/issues/144)). With the PS4
+  copy, floating pickup text drew too big and fell sideways instead of floating up, because setup
+  picked the wrong particle for it. Setup now uses the console game's own names for 43 fixed slots
+  (pickup text, bounty and rift reward classes, hit flash, some particles, sounds and tutorials).
+  PS4 players: let setup run again after updating so it rebuilds with the corrected names.
+
+## v0.4.28
 
 Released on 2026-12-08. New since v0.4.27:
 
