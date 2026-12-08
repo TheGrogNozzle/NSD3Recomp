@@ -2269,6 +2269,8 @@ id<MTLTexture> CopyOfDepth(id<MTLTexture> depth)
     return g_depthCopy;
 }
 
+bool g_hostIndices;     // set while DrawArrays draws from its own index list
+
 void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, uint64_t indices, int baseVertex)
 {
     (void)cb;
@@ -2415,6 +2417,11 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         id<MTLRenderCommandEncoder> pass = Pass();
         NSUInteger offset = 0;
         id<MTLBuffer> indexBuffer = BufferAt(indices, static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
+        if (pass && !indexBuffer && g_hostIndices)
+        {
+            // DrawArrays' index list is the driver's own memory, not a game pool.
+            indexBuffer = Snapshot(reinterpret_cast<const void *>(indices), static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
+        }
         if (!pass || !indexBuffer)
         {
             g_stats[kNoBuffer]++;
@@ -2647,6 +2654,26 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         g_stats[kDrawn]++;
         g_stats[kDrawnPs4] += g_usePs4;
     }
+}
+
+// Draws without an index buffer (the game's 2D primitives: skill and potion cooldown sweeps,
+// pie charts, lines and rectangles; GfxPrimitives.cpp sets no index buffer for them). They
+// are drawn as indexed draws over the list 0..count-1, starting at vertex `first`.
+void DrawArrays(void * cb, int primitive, int first, int count)
+{
+    d3_nvn_called("nvnCommandBufferDrawArrays");
+    if (count <= 0 || first < 0)
+    {
+        return;
+    }
+    static std::vector<uint32_t> sequence;
+    for (uint32_t i = static_cast<uint32_t>(sequence.size()); i < static_cast<uint32_t>(count); i++)
+    {
+        sequence.push_back(i);
+    }
+    g_hostIndices = true;
+    DrawElementsBaseVertex(cb, primitive, 2, count, reinterpret_cast<uint64_t>(sequence.data()), first);
+    g_hostIndices = false;
 }
 
 // ---- finishing early ----
@@ -3756,6 +3783,7 @@ extern "C" const d3_nvn_entry d3_nvn_metal_overrides[] = {
     {"nvnProgramSetShaders", (d3_nvn_function)ProgramSetShaders},
     {"nvnCommandBufferBindProgram", (d3_nvn_function)BindProgram},
     {"nvnCommandBufferDrawElementsBaseVertex", (d3_nvn_function)DrawElementsBaseVertex},
+    {"nvnCommandBufferDrawArrays", (d3_nvn_function)DrawArrays},
     {"nvnCommandBufferResetCounter", (d3_nvn_function)ResetCounter},
     {"nvnCommandBufferReportCounter", (d3_nvn_function)ReportCounter},
     {"nvnWindowBuilderSetDefaults", (d3_nvn_function)WindowBuilderSetDefaults},
