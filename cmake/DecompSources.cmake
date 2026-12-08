@@ -2404,6 +2404,19 @@ d3_patch_source_lines("X/Common/ActorInventory.cpp"
             }
         }
         }]=])
+# The client writes the hero's save, with the skills of the followers that are out.
+d3_patch_source_lines("X/Client/CHero.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData& tACDHireling = ACDGet(idACDHireling);
+        HirelingClass eClass = HirelingGetClass(tACDHireling);]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(ptPlayer->idPlayerACD), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+        ActorCommonData& tACDHireling = ACDGet((ACDID)arnD3Followers[iD3Follower]);
+        HirelingClass eClass = HirelingGetClass(tACDHireling);]=])
 # Follower screen: in the ring of slots, the triggers switch which follower it shows (and dresses).
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
     [=[void PlayerFollowerScreen::HandleButtonInput(const int32 nControllerIndex, const InputButton eInputButton)]=]
@@ -2445,6 +2458,7 @@ foreach(_d3_trigger LEFT RIGHT)
             UpdateRingIcons();
             sD3ModFollowerSpecialIcon(PlayerGetHireling(GetPlayer()->idPlayerACD));
             OnRequestedUpdate();
+            Refresh();
             break;
         }")
 endforeach()
