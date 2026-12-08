@@ -319,6 +319,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Switch wings, Cucco, Triforce frame, Ganondorf transmog; PS3 wings."},
     {"Console bonus items", "on bonus_items",
      "The consoles' pre-order, promo and collector's rewards, and 3 more hero slots."},
+    {"Adventure Mode from the start", "on adventure_mode",
+     "Every hero can pick Adventure Mode without finishing the story first."},
     {"Unlock all cosmetics", "on all_cosmetics",
      "Every wing, pet, portrait frame and pennant in the game. Kept if turned off."},
     {"Unlock all transmog", "on all_transmog",
