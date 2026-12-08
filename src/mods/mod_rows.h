@@ -243,6 +243,13 @@ static const char * const kD3ModCrusaderRows[][3] = {
      "Steed Charge's horse in Whimsyshire's rainbow."},
 };
 
+// Accessibility: the Options menu's "Mods: Accessibility", for players who need the game to
+// look or play differently (issue #133).
+static const char * const kD3ModAccessibilityRows[][3] = {
+    {"No hit flash", "item qol NoHitFlash",
+     "Monsters don't flash bright when hit, for players sensitive to flashing light."},
+};
+
 // Gameplay.
 static const char * const kD3ModGameplayRows[][3] = {
     {"Run speed", "set run_speed 1|1.5|2|3",

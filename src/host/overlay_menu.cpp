@@ -433,6 +433,7 @@ void Load()
     AddBuiltIn("Video", kD3ModVideoRows);
     AddBuiltIn("Multiplayer", kD3ModMultiplayerRows);
     AddBuiltIn("Crusader", kD3ModCrusaderRows);
+    AddBuiltIn("Accessibility", kD3ModAccessibilityRows);
     g_builtIn = g_pages.size();
 
     const std::string folder = MenuFolder();
