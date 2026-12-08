@@ -1796,6 +1796,20 @@ d3_patch_source_lines("X/Common/ActorInventory.cpp" [=[int32 ACDInventoryGetNumU
     return MAX_STASH_TABS_CONSOLE;]=])
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/unlocks.cpp")
 
+# Adventure Mode from the start (setting adventure_mode; issue #129): the hero and game-settings
+# screens ask IsAdventureModeLocked, which keeps Adventure Mode shut for a normal hero until the
+# account has finished the story once (account flag 0x4, 0x200 for hardcore; seasonal heroes are
+# never locked). With the setting on it is never locked, as for a seasonal hero. The account is
+# not changed: turned off, a hero last played in Adventure Mode can still continue there, but
+# picking Campaign locks it again until the story is finished.
+d3_patch_source_lines("X/Client/UserInterface/Console/OnlineActions.cpp" [=[BOOL IsAdventureModeLocked(const D3::Account::Digest & tAccountDigest, BOOL bHardcore, BOOL bSeasonal)
+{
+    if (bSeasonal)]=] [=[BOOL IsAdventureModeLocked(const D3::Account::Digest & tAccountDigest, BOOL bHardcore, BOOL bSeasonal)
+{
+    if (d3_mod_on("adventure_mode"))
+        return FALSE;
+    if (bSeasonal)]=])
+
 # Local co-op saves (always built; setting coop_saves): SignIn names the player before it asks
 # the user picker for an account, so src/nn/account/account.cpp can answer with the profile
 # bound to that player's controller, each with a save folder of its own, rather than player 1's.
