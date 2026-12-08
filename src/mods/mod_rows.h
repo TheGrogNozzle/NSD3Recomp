@@ -344,6 +344,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "Opens the stash's tabs without buying them; 13 is the PC's size. Kept if turned off."},
     {"Nephalem Glory always on", "on glory",
      "Keeps the Nephalem Glory bonus on heroes without picking up its globes."},
+    {"All followers at once", "on all_followers",
+     "The Templar, Scoundrel and Enchantress fight beside you together. Triggers switch them on the follower screen."},
     {"PvP matches and Griffyth", "on pvp",
      "1.0's PvP announcer and rewards, and Griffyth, its merchant, in New Tristram."},
     {"Deckard Cain's gems", "on*! vendor",
