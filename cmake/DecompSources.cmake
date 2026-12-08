@@ -2453,6 +2453,70 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
         }
         return;]=])
 d3_patch_source("X/Server/SHireling.cpp" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/followers_spawn.inc\"")
+# HUD: alone, the game draws its one follower's portrait, name, level and health in party slot 2.
+# Every follower out gets one: one follower stays in slot 2, several take slots 1 to 3 in the
+# game's order (Templar, Scoundrel, Enchantress), so they keep their places when the follower
+# screen switches.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[void UpdateForHireling(
+    Player * ptPlayer,
+    const ActorCommonData & tACDHireling)
+{
+    DisplayInfo & tInfo = sgtHUDGlobals.tMultiPlayers[HIRELING_HUD_SLOT];]=]
+    [=[static int32 snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
+
+void UpdateForHireling(
+    Player * ptPlayer,
+    const ActorCommonData & tACDHireling)
+{
+    DisplayInfo & tInfo = sgtHUDGlobals.tMultiPlayers[snD3FollowerHUDSlot];]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[        if (ptACDHireling) {
+            UpdateForHireling(ptPlayer, *ptACDHireling);
+        }
+    }
+    for (int32 i = 0; i < 4; i++) {
+        BOOL fShow = i < nNumPlayers;
+        if (i == HIRELING_HUD_SLOT && ptACDHireling) {
+            fShow = TRUE;
+        }]=]
+    [=[        if (ptACDHireling) {
+            int arnD3Followers[8];
+            int nD3Followers = D3ModFollowersList((int)ptPlayer->idPlayerACD, arnD3Followers, 8);
+            const ActorCommonData * aptD3Followers[3];
+            int32 nD3Shown = 0;
+            for (int32 nD3Class = 1; nD3Class <= 3; nD3Class++) {  // Templar, Scoundrel, Enchantress
+                for (int iD3 = 0; iD3 < nD3Followers && nD3Shown < 3; iD3++) {
+                    const ActorCommonData * ptD3 = ACDTryToGet((ACDID)arnD3Followers[iD3]);
+                    if (ptD3 && (int32)ACDGetHirelingClass(*ptD3) == nD3Class) {
+                        aptD3Followers[nD3Shown++] = ptD3;
+                        break;
+                    }
+                }
+            }
+            if (nD3Shown <= 1) {
+                snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
+                UpdateForHireling(ptPlayer, *ptACDHireling);
+                afD3FollowerSlot[HIRELING_HUD_SLOT] = TRUE;
+            } else {
+                for (int32 iD3 = 0; iD3 < nD3Shown; iD3++) {
+                    snD3FollowerHUDSlot = 1 + iD3;
+                    UpdateForHireling(ptPlayer, *aptD3Followers[iD3]);
+                    afD3FollowerSlot[1 + iD3] = TRUE;
+                }
+                snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
+            }
+        }
+    }
+    for (int32 i = 0; i < 4; i++) {
+        BOOL fShow = i < nNumPlayers;
+        if (afD3FollowerSlot[i]) {
+            fShow = TRUE;
+        }]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[    ActorCommonData * ptACDHireling = NULL;]=]
+    [=[    ActorCommonData * ptACDHireling = NULL;
+    BOOL afD3FollowerSlot[4] = { FALSE, FALSE, FALSE, FALSE };]=])
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/followers.cpp")
 
 # Adventure Mode from the start (setting adventure_mode; issue #129): the hero and game-settings
