@@ -1,7 +1,7 @@
 # Mods
 
 Every mod is off until you switch it on, in the game: **Options > Mods: Gameplay**,
-**Mods: Looks**, **Mods: World and events**, **Mods: Classes** and **Mods: Accessibility**. The PC's display settings
+**Mods: Looks**, **Mods: World and events**, **Mods: Classes**, **Mods: Accessibility** and **Mods: HUD**. The PC's display settings
 (render size, frame cap, vsync, texture and shadow detail and the like) are on the game's own
 **Options > Video** page, after its brightness and subtitles, and LAN play is on **Multiplayer**. Cheats, quests and season themes are on the
 pause menu's **Mods** entry (or `F8`, or both sticks pressed in). Most changes take effect at
@@ -73,7 +73,8 @@ All are off by default.
 
 **The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
 lists **Mods: Gameplay**, **Mods: Looks**, **Mods: World and events**, **Mods: Classes**,
-**Mods: Controls** and **Mods: Keyboard and mouse** after Controller.
+**Mods: Controls**, **Mods: Keyboard and mouse**, **Mods: Accessibility** and **Mods: HUD**
+after Controller.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
 Every row explains itself in the box below the list while it is chosen (issue #53).
 The pages:
@@ -120,6 +121,9 @@ The pages:
   SDL's names in lower case with `_` for a space) and `mouse_buttons` (such as
   `left=walk,right=a,middle=x,back=none,forward=zr`). `src/host/keys.cpp`,
   `src/mods/mouse.cpp`.
+- **HUD**: **Buff countdown** shows the remaining seconds (for example `12s`) above buff
+  icons; **Countdown color** picks white or gold, both with a black outline. Infinite buffs
+  show no number. Settings `buff_countdown`, `buff_countdown_color`; issue #149.
 
 A setting the game only reads as it starts (render size, the season, LAN play, the sharper
 textures and shadows, among others) says so in its description, and its name has a ` *`
