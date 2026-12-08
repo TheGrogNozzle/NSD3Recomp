@@ -177,7 +177,12 @@ void WriteFile(const std::string & path, const std::string & text)
     }
     fwrite(text.data(), 1, text.size(), file);
     fclose(file);
-    rename(temporary.c_str(), path.c_str());
+    // On Windows rename() does not replace a file that is there, so that one goes first.
+    if (rename(temporary.c_str(), path.c_str()) != 0)
+    {
+        remove(path.c_str());
+        rename(temporary.c_str(), path.c_str());
+    }
 }
 
 std::vector<std::string> gLog;
