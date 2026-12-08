@@ -139,7 +139,12 @@ void sWriteFile(const std::string & sPath, const std::string & sText)
     }
     fwrite(sText.data(), 1, sText.size(), ptFile);
     fclose(ptFile);
-    rename(sTemporary.c_str(), sPath.c_str());
+    // On Windows rename() does not replace a file that is there, so that one goes first.
+    if (rename(sTemporary.c_str(), sPath.c_str()) != 0)
+    {
+        remove(sPath.c_str());
+        rename(sTemporary.c_str(), sPath.c_str());
+    }
 }
 
 std::string sReadLine(const std::string & sPath)
