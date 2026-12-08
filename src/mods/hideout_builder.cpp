@@ -57,6 +57,7 @@
 #include <time.h>
 
 #include <algorithm>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -71,6 +72,10 @@ void AppRenderLayerHide(int32 nFlag, BOOL bValue);                         // X/
 void AppDrawFlagSet(int32 nFlag, BOOL bValue);                             // X/Common/Game.cpp
 void D3ModCheatsQueue(const char * szLine);                                // src/mods/cheats.cpp
 void ActCacheWaypoints(const Act eAct);                                    // X/Common/Act.cpp
+namespace UIFloatingMessage
+{
+void Show(LPCSTR uszMessage, uint32 dwDuration);  // X/Client/UserInterface/Interface/UIGame.cpp
+}
 
 extern "C" {
 // src/host/window.h
@@ -119,6 +124,7 @@ enum Level
     LEVEL_ZONE,      // one of them: go there or change it
     LEVEL_NEW_ACT,
     LEVEL_NEW_SET,
+    LEVEL_NEW_SIZE,
     LEVEL_AREA_ACT,  // the zone in hand: whose monsters, by act
     LEVEL_AREA,
     LEVEL_DENSITY,
@@ -229,12 +235,13 @@ const char * DensityName(float fl)
 // Names for a zone, as a controller cannot type one. Its file's title line takes any.
 void MakeNames()
 {
+    static std::mt19937 s((unsigned)time(NULL));
     static const char * const saFirst[] = {"Forsaken", "Sunken", "Howling", "Ashen", "Silent", "Weeping", "Gilded", "Shattered", "Crimson", "Hollow", "Drowned", "Forgotten", "Burning", "Frozen", "Withered", "Nameless"};
     static const char * const saSecond[] = {"Halls", "Depths", "Passage", "Vault", "Crypt", "Reach", "Labyrinth", "Sanctum", "Warren", "Descent", "Cloister", "Wastes", "Hollows", "Pits", "Causeway", "Refuge"};
     st.aNames.clear();
     while (st.aNames.size() < 12)
     {
-        const std::string sName = std::string("The ") + saFirst[rand() % 16] + " " + saSecond[rand() % 16];
+        const std::string sName = std::string("The ") + saFirst[s() % 16] + " " + saSecond[s() % 16];
         if (std::find(st.aNames.begin(), st.aNames.end(), sName) == st.aNames.end())
         {
             st.aNames.push_back(sName);
@@ -469,6 +476,13 @@ void MakeRows()
                 }
             }
         }
+    }
+    else if (st.nLevel == LEVEL_NEW_SIZE)
+    {
+        Add("One tile", "to build on", 1);
+        Add("Random, small", "8 tiles", 8);
+        Add("Random, medium", "16 tiles", 16);
+        Add("Random, large", "30 tiles", 30);
     }
     else if (st.nLevel == LEVEL_AREA)
     {
@@ -753,8 +767,19 @@ bool AcceptZone(int nValue)
         GoTo(st.nLevel + 1);
         return true;
     case LEVEL_NEW_SET:
+        if (!CanBeRandom((*Catalogue())[nValue]))
+        {
+            Wait();
+            NewZone(st.anValue[LEVEL_NEW_ACT], nValue, 1);
+            return true;
+        }
+        st.anValue[LEVEL_NEW_SET] = nValue;
+        st.anPick[LEVEL_NEW_SIZE] = 0;
+        GoTo(LEVEL_NEW_SIZE);
+        return true;
+    case LEVEL_NEW_SIZE:
         Wait();
-        NewZone(st.anValue[LEVEL_NEW_ACT], nValue);
+        NewZone(st.anValue[LEVEL_NEW_ACT], st.anValue[LEVEL_NEW_SET], nValue);
         return true;
     case LEVEL_AREA:
         SetMonsters((*Areas())[nValue].sName);
@@ -967,6 +992,7 @@ void Back()
     case LEVEL_PLACING:
     case LEVEL_ZONE:
     case LEVEL_NEW_SET:
+    case LEVEL_NEW_SIZE:
     case LEVEL_AREA:
         GoTo(st.nLevel - 1);
         return;
@@ -1378,7 +1404,7 @@ void Draw()
     Text(L + 16, T + 12, OnZone() || st.nLevel >= LEVEL_ZONES ? "Zone builder" : "Hideout builder", kGold, 22);
 
     const std::vector<Tileset> * pa = Catalogue();
-    const char * const aszPaths[] = {"Your zones", "", "New zone: which act's map is it on?", "New zone: what is the first tile from?", "Monsters of which act?", "", "How many monsters?", "Which boss?", "Where does it lead?", "Name", "Place on the map", "Finish"};
+    const char * const aszPaths[] = {"Your zones", "", "New zone: which act's map is it on?", "New zone: what are its tiles from?", "New zone: how does it start?", "Monsters of which act?", "", "How many monsters?", "Which boss?", "Where does it lead?", "Name", "Place on the map", "Finish"};
     std::string sPath = OnZone() ? st.tStatus.tZone.sTitle + ", " + kActs[st.tStatus.tZone.nAct] : "All acts";
     if (st.nLevel == LEVEL_ZONE)
     {
@@ -1465,7 +1491,7 @@ void Draw()
     y += 8;
     if (st.nLevel >= LEVEL_ZONES)
     {
-        const char * const aszHints[] = {"Pick one, or start a new one", "", "The zone gets a pin there", "Tiles of every act can be added later", "", "Their elites, chests and shrines come too", "", "It waits where you put it in the zone", "", "Any other name: the title line of the zone's file", "Either stick or the d-pad moves the pin", "Your zone gets its pin, its monsters and its loot"};
+        const char * const aszHints[] = {"Pick one, or start a new one", "", "The zone gets a pin there", "Tiles of every act can be added later", "A random one has a boss, and can be changed", "", "Their elites, chests and shrines come too", "", "It waits where you put it in the zone", "", "Any other name: the title line of the zone's file", "Either stick or the d-pad moves the pin", "Your zone gets its pin, its monsters and its loot"};
         Text(L + 16, y, aszHints[st.nLevel - LEVEL_ZONES], kWhite, 13);
         Text(L + 16, y + 40, Now() - st.flMessage < 6 ? st.tStatus.sMessage : "", kGold, 13);
         y += 64;
@@ -1592,6 +1618,11 @@ bool D3ModHideoutBuilderUpdate(bool bInGame)
     if (AskedToOpen() && bInGame)
     {
         D3ModHideoutBuilderOpen();
+    }
+    const std::string sCleared = bInGame ? TakeCleared() : "";
+    if (!sCleared.empty())
+    {
+        UIFloatingMessage::Show((sCleared + " cleared").c_str(), 300);
     }
     if (bInGame && st.uZonesSeen != ZonesChanged())
     {

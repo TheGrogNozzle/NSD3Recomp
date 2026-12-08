@@ -741,12 +741,14 @@ the stash. Choose mods in the game.
     share it.
 
   - **Your own zones**: "Zone builder" in the Mods menu, under Cheats. Start a new one with an act
-    and a tileset: it opens with one tile and no monsters. Add tiles as in the hideout, then say
+    and a tileset: it opens with one tile and no monsters. Indoor tilesets can also start with a
+    random layout of 8, 16 or 30 tiles, with a boss at the far end. Add tiles as in the hideout, then say
     where you arrive, and if you like put down a waypoint, a boss (one of the rift guardians) and up
     to four ways out, to the hideout, the town or another zone. Choose whose monsters live there
     ("Monsters of": their elites, chests and shrines come too), how many, a name, and the spot on the
     act's map. **Finish** makes it a zone at once, with its pin on that act's map. The list of zones
-    also takes you to one, or opens it to change. One you leave unfinished is kept.
+    also takes you to one, or opens it to change. One you leave unfinished is kept. When its boss
+    dies, the screen says that the zone is cleared.
   - **Zone files**: `zones/<name>.txt` in the save folder, with names and positions only, so you can
     share them; `zones/drafts` has the unfinished ones, and `<name>.before` is a zone as it was
     before the last change. A comment in `src/mods/hideout.cpp` says what the lines mean. A file that

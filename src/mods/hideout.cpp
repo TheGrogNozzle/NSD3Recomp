@@ -78,6 +78,7 @@
 #include <atomic>
 #include <fstream>
 #include <map>
+#include <random>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -106,7 +107,7 @@ void SGameACDChangeWorld(ACDID idACD, SNO snoWorld, uint32 uEntranceGUID, Player
                          const Player * ptLeadPlayer);  // X/Server/SGame.cpp
 Act LevelAreaGetAct(SNO snoLevelArea);             // X/Common/Definitions/LevelAreaDefinition.cpp
 void ActCacheWaypoints(const Act eAct);            // X/Common/Act.cpp
-const char * D3ModCheatsSpawnBoss(ActorCommonData & tHero, const char * szActor, const Vector3D & wpAt);  // src/mods/cheats.cpp
+ACDID D3ModCheatsSpawnBoss(ActorCommonData & tHero, const char * szActor, const Vector3D & wpAt);  // src/mods/cheats.cpp
 struct CachedWaypoint  // X/Common/Act.cpp
 {
     Act eSourceAct;
@@ -2051,6 +2052,7 @@ std::map<std::string, uint32> gSlots;   // what a spare slot was given to
 std::map<std::string, std::vector<SNO>> gTileWorlds;  // scene -> the random dungeons it is in
 std::atomic<const std::vector<Area> *> gAreas;
 std::atomic<unsigned> gZonesChanged;
+std::string gCleared;  // the zone whose boss just died, for the screen to say so; under gSharedMutex
 
 bool gPreview;
 Scene gPreviewScene;
@@ -3121,8 +3123,182 @@ bool OpenDraft(const Layout & tLayout, const std::string & sName, ACDID idACDHer
     return sGo(idACDHero, true, gDraftWorld, kZoneStart);
 }
 
-// One tile of a tileset, with as many ways on as there is, and the hero on it.
-bool NewZone(int nAct, int nTileset, ACDID idACDHero)
+// 0 to n - 1.
+int Dice(int n)
+{
+    static std::mt19937 s((unsigned)time(NULL));
+    return (int)(s() % (unsigned)n);
+}
+
+// Whether a random layout may have a tile: not one with a door of the game's in it, which leads out of
+// the zone, nor the Archives' rooms of another realm.
+bool ForRandom(const Tile & t)
+{
+    for (const char * sz : {"exit", "entrance", "portal", "shadow_realm"})
+    {
+        if (HasText(t.sName.c_str(), sz))
+        {
+            return false;
+        }
+    }
+    return t.nMask > 0;
+}
+
+// Lays out nTiles tiles of a set at random, on a grid, so that every opening meets another: first
+// which cells there are and how they join, then for each a tile with just those openings. The hero
+// arrives in a dead end beside a waypoint, and a boss waits in the cell that is farthest from it.
+bool RandomLayout(const Tileset & tSet, int nTiles, Layout & tLayout)
+{
+    typedef std::vector<std::pair<Scene, int>> Choices;  // with their openings
+    std::map<int, Choices> tBySize;
+    for (const Tile & t : tSet.aTiles)
+    {
+        if (!ForRandom(t))
+        {
+            continue;
+        }
+        Scene tScene;
+        tScene.sName = t.sName;
+        float x = 0, y = 0, z = 0;
+        if (ReadScene(tScene) && tScene.w > 0 && tScene.w == tScene.h && NearestGround(tScene, x, y, z))
+        {
+            tBySize[(int)tScene.w].push_back(std::make_pair(tScene, t.nMask));
+        }
+    }
+    const Choices * pa = NULL;
+    for (const auto & kv : tBySize)
+    {
+        pa = !pa || kv.second.size() > pa->size() ? &kv.second : pa;
+    }
+    if (!pa)
+    {
+        return false;
+    }
+    const float flSize = (*pa)[0].first.w;
+    const int nSide = std::min(8, (int)((kWorldSize - 100) / flSize));
+    struct Way
+    {
+        int nDir, nBack, dx, dy;
+    };
+    const Way aWays[] = {{EXIT_N, EXIT_S, -1, 0}, {EXIT_S, EXIT_N, 1, 0}, {EXIT_E, EXIT_W, 0, 1}, {EXIT_W, EXIT_E, 0, -1}};
+    std::vector<int> anHave[16];
+    for (size_t i = 0; i < pa->size(); i++)
+    {
+        anHave[(*pa)[i].second & 15].push_back((int)i);
+    }
+    for (int nTry = 0; nTry < 2000; nTry++)
+    {
+        std::map<std::pair<int, int>, int> tCells;  // and their openings
+        std::vector<std::pair<int, int>> aOrder(1, std::make_pair(nSide / 2, nSide / 2));
+        tCells[aOrder[0]] = 0;
+        for (int nStep = 0; nStep < 1000 && (int)aOrder.size() < nTiles; nStep++)
+        {
+            // Mostly on from the last cells, which makes passages rather than a block.
+            const int nBack = Dice(3) ? std::min(3, (int)aOrder.size()) : (int)aOrder.size();
+            const std::pair<int, int> tFrom = aOrder[aOrder.size() - 1 - Dice(nBack)];
+            const Way & tWay = aWays[Dice(4)];
+            const std::pair<int, int> tTo(tFrom.first + tWay.dx, tFrom.second + tWay.dy);
+            if (tTo.first < 0 || tTo.second < 0 || tTo.first >= nSide || tTo.second >= nSide)
+            {
+                continue;
+            }
+            const bool bNew = !tCells.count(tTo);
+            if (!bNew && Dice(8))
+            {
+                continue;  // a way round now and then
+            }
+            if (anHave[(tCells[tFrom] | tWay.nDir) & 15].empty())
+            {
+                continue;
+            }
+            tCells[tFrom] |= tWay.nDir;
+            tCells[tTo] |= tWay.nBack;
+            if (bNew)
+            {
+                aOrder.push_back(tTo);
+            }
+        }
+        bool bGood = (int)aOrder.size() == nTiles;
+        std::vector<std::pair<int, int>> aEnds;
+        for (const auto & kv : tCells)
+        {
+            bGood = bGood && !anHave[kv.second].empty();
+            if (__builtin_popcount(kv.second) == 1)
+            {
+                aEnds.push_back(kv.first);
+            }
+        }
+        if (!bGood || aEnds.empty())
+        {
+            continue;
+        }
+        const std::pair<int, int> tStart = aEnds[Dice((int)aEnds.size())];
+        std::map<std::pair<int, int>, int> tSteps;
+        std::vector<std::pair<int, int>> aWalk(1, tStart);
+        tSteps[tStart] = 0;
+        for (size_t i = 0; i < aWalk.size(); i++)
+        {
+            const std::pair<int, int> tAt = aWalk[i];
+            for (const Way & tWay : aWays)
+            {
+                const std::pair<int, int> tTo(tAt.first + tWay.dx, tAt.second + tWay.dy);
+                if ((tCells[tAt] & tWay.nDir) && !tSteps.count(tTo))
+                {
+                    tSteps[tTo] = tSteps[tAt] + 1;
+                    aWalk.push_back(tTo);
+                }
+            }
+        }
+        tLayout.aScenes.clear();
+        tLayout.aPlaced.clear();
+        auto Put = [&](const Scene & tScene, const char * szActor, float x, float y) {
+            Placed p;
+            p.sActor = szActor;
+            p.flAngle = 90;
+            p.x = x - tScene.x;
+            p.y = y - tScene.y;
+            float z;
+            NearestGround(tScene, p.x, p.y, z);
+            p.x = roundf(tScene.x + p.x);
+            p.y = roundf(tScene.y + p.y);
+            return p;
+        };
+        for (const auto & kv : tCells)
+        {
+            const std::vector<int> & an = anHave[kv.second];
+            Scene tScene = (*pa)[an[Dice((int)an.size())]].first;
+            tScene.x = kv.first.first * flSize;
+            tScene.y = kv.first.second * flSize;
+            if (kv.first == tStart)
+            {
+                const Placed p = Put(tScene, "Start_Location_0", tScene.x + flSize / 2, tScene.y + flSize / 2);
+                tLayout.aPlaced.push_back(p);
+                tLayout.aPlaced.back().bStart = true;
+                Placed tBest = p;
+                for (int i = 0; i < 8; i++)  // beside it, where there is the most room
+                {
+                    const Placed o = Put(tScene, "Waypoint", p.x + 22 * cosf(i * 0.785398f), p.y + 22 * sinf(i * 0.785398f));
+                    tBest = hypotf(o.x - p.x, o.y - p.y) > hypotf(tBest.x - p.x, tBest.y - p.y) + 1 ? o : tBest;
+                }
+                if (hypotf(tBest.x - p.x, tBest.y - p.y) >= 12)
+                {
+                    tLayout.aPlaced.push_back(tBest);
+                }
+            }
+            if (kv.first == aWalk.back())
+            {
+                tLayout.aPlaced.push_back(Put(tScene, Bosses()[Dice((int)Bosses().size())].szActor, tScene.x + flSize / 2, tScene.y + flSize / 2));
+                tLayout.aPlaced.back().bBoss = true;
+            }
+            tLayout.aScenes.push_back(tScene);
+        }
+        return true;
+    }
+    return false;
+}
+
+// One tile of a tileset, with as many ways on as there is, or nTiles at random, and the hero there.
+bool NewZone(int nAct, int nTileset, int nTiles, ACDID idACDHero)
 {
     const std::vector<Tileset> & aSets = *gCatalogue.load();
     if (nTileset < 0 || nTileset >= (int)aSets.size() || nAct < 1 || nAct > 5)
@@ -3131,8 +3307,17 @@ bool NewZone(int nAct, int nTileset, ACDID idACDHero)
     }
     Layout t;
     int nBest = -1;
+    if (nTiles > 1 && !RandomLayout(aSets[nTileset], nTiles, t))
+    {
+        Tell("These tiles do not make a random zone of that size");
+        return false;
+    }
     for (const Tile & tTile : aSets[nTileset].aTiles)
     {
+        if (nTiles > 1)
+        {
+            break;
+        }
         const int nScore = tTile.nMask > 0 ? __builtin_popcount(tTile.nMask) : 0;
         if (nScore <= nBest)
         {
@@ -3838,7 +4023,7 @@ void Sync(SWorldID idSWorld)
 // A zone's boss is added once a hero comes near its spot, once for each time the game makes the zone.
 static void ZoneUpdate(ActorCommonData & tHero)
 {
-    static std::set<int32> stDone;
+    static std::map<int32, ACDID> stDone;  // the worlds whose boss was added, and the boss while it lives
     static uint32 suTime;
     const uint32 uTime = GameGetServerTime();
     if (uTime < suTime)  // another game
@@ -3848,8 +4033,24 @@ static void ZoneUpdate(ActorCommonData & tHero)
     suTime = uTime;
     const WorldPlace & tPlace = tHero.GetPlace();
     const Zone * pt = ZoneByWorld(WorldCommonGetWorldSNO(tPlace.idSWorld));
-    if (!pt || stDone.count((int32)tPlace.idSWorld))
+    if (!pt)
     {
+        return;
+    }
+    const auto it = stDone.find((int32)tPlace.idSWorld);
+    if (it != stDone.end())
+    {
+        const ActorCommonData * ptBoss = it->second == ACDID_INVALID ? NULL : ACDTryToGet(it->second);
+        if (ptBoss && !ptBoss->IsAlive())
+        {
+            fprintf(stderr, "zone: %s: cleared\n", pt->sName.c_str());
+            std::lock_guard<std::mutex> tLock(gSharedMutex);
+            gCleared = pt->tLayout.sTitle;
+        }
+        if (!ptBoss || !ptBoss->IsAlive())
+        {
+            it->second = ACDID_INVALID;
+        }
         return;
     }
     for (const Placed & p : pt->tLayout.aPlaced)
@@ -3858,7 +4059,6 @@ static void ZoneUpdate(ActorCommonData & tHero)
         {
             continue;
         }
-        stDone.insert((int32)tPlace.idSWorld);
         Vector3D wp = tPlace.wp;
         wp.x = p.x;
         wp.y = p.y;
@@ -3870,8 +4070,9 @@ static void ZoneUpdate(ActorCommonData & tHero)
                 wp.z = t.z + z;
             }
         }
-        const char * szWhy = D3ModCheatsSpawnBoss(tHero, p.sActor.c_str(), wp);
-        fprintf(stderr, "zone: %s: boss %s at %g, %g: %s\n", pt->sName.c_str(), p.sActor.c_str(), p.x, p.y, szWhy ? szWhy : "there");
+        const ACDID idBoss = D3ModCheatsSpawnBoss(tHero, p.sActor.c_str(), wp);
+        stDone[(int32)tPlace.idSWorld] = idBoss;
+        fprintf(stderr, "zone: %s: boss %s at %g, %g: %s\n", pt->sName.c_str(), p.sActor.c_str(), p.x, p.y, idBoss == ACDID_INVALID ? "the game would not add it" : "there");
         return;
     }
 }
@@ -3970,7 +4171,7 @@ void D3ModHideoutUpdate(ActorCommonData & tHero)
             PublishPreview();
             if (gCatalogue.load())
             {
-                q.eKind == Request::NEW_ZONE ? NewZone(q.nStation, q.nValue, tHero.id) : EditZone(q.sTile, tHero.id);
+                q.eKind == Request::NEW_ZONE ? NewZone(q.nStation, q.nValue, (int)q.flAngle, tHero.id) : EditZone(q.sTile, tHero.id);
             }
             return;  // the hero is on the way
         case Request::GO_ZONE:
@@ -4179,6 +4380,25 @@ const std::vector<Boss> & Bosses()
     return saBosses;
 }
 
+// Whether it has a dead end for each side, which the open country's do not.
+bool CanBeRandom(const Tileset & tSet)
+{
+    int nEnds = 0;
+    for (const Tile & t : tSet.aTiles)
+    {
+        nEnds |= ForRandom(t) && __builtin_popcount(t.nMask) == 1 ? t.nMask : 0;
+    }
+    return nEnds == (EXIT_N | EXIT_S | EXIT_E | EXIT_W);
+}
+
+std::string TakeCleared()
+{
+    std::lock_guard<std::mutex> tLock(gSharedMutex);
+    std::string s;
+    s.swap(gCleared);
+    return s;
+}
+
 unsigned ZonesChanged()
 {
     return gZonesChanged.load();
@@ -4196,7 +4416,7 @@ static void sAskZone(Request::Kind eKind, const std::string & sWhat, int n = 0, 
     gRequests.push_back(q);
 }
 
-void NewZone(int nAct, int nTileset) { sAskZone(Request::NEW_ZONE, "", nAct, nTileset); }
+void NewZone(int nAct, int nTileset, int nTiles) { sAskZone(Request::NEW_ZONE, "", nAct, nTileset, (float)nTiles); }
 void EditZone(const std::string & sName) { sAskZone(Request::EDIT_ZONE, sName); }
 void GoZone(const std::string & sName) { sAskZone(Request::GO_ZONE, sName); }
 void SetMonsters(const std::string & sArea) { sAskZone(Request::SET_MONSTERS, sArea); }

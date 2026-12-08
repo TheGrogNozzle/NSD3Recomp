@@ -145,8 +145,10 @@ enum
 };
 const std::vector<Area> * Areas();  // NULL until the server has read them
 const std::vector<Boss> & Bosses();
+bool CanBeRandom(const Tileset & tSet);
+std::string TakeCleared();          // the zone whose boss just died, once
 unsigned ZonesChanged();            // goes up when one is added: the maps are to be read again
-void NewZone(int nAct, int nTileset);
+void NewZone(int nAct, int nTileset, int nTiles);  // one tile, or that many at random
 void EditZone(const std::string & sName);
 void GoZone(const std::string & sName);
 void SetMonsters(const std::string & sArea);
