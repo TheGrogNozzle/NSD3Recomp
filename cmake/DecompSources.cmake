@@ -2406,7 +2406,7 @@ d3_patch_source_lines("X/Common/ActorInventory.cpp"
         }]=])
 # Follower screen: in the ring of slots, the triggers switch which follower it shows (and dresses).
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
-    [=[void PlayerFollowerScreen::OnSetActive(BOOL bActive)]=]
+    [=[void PlayerFollowerScreen::HandleButtonInput(const int32 nControllerIndex, const InputButton eInputButton)]=]
     [=[static void sD3ModFollowerSpecialIcon(ACDID idACDFollower)
 {
     LPCSTR szTextureName = GetFollowerSpecialTextureName(idACDFollower);
@@ -2418,7 +2418,7 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
     tButton.SetTextureFrame(BS_MOUSEOVER, tTexFrameSelected);
 }
 
-void PlayerFollowerScreen::OnSetActive(BOOL bActive)]=])
+void PlayerFollowerScreen::HandleButtonInput(const int32 nControllerIndex, const InputButton eInputButton)]=])
 foreach(_d3_trigger LEFT RIGHT)
     if(_d3_trigger STREQUAL "LEFT")
         set(_d3_step -1)
