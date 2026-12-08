@@ -22,12 +22,14 @@ later run replaces only its own. If that fails too (the archives are on another 
 archive and where it goes is listed in OUT/ps4game-files.txt, and the game reads the archives
 from where they are (src/nn/fs/fs.cpp follows that list).
 
-With --list it makes that list and no links. --refresh rechecks the player's selected copy
-before replacing the list at Play.
-RecompLauncher's setup and Play use it (tools/release.py, tools/release/launcher.c and
-NSD3Recomp.sh): Play writes the list again from the copy the launcher passes, so a copy the
-player moved and picked again is read from its new place, and moving the game copies no
-archives (hard links would be copied in full).
+With --list it makes that list and no links, and removes the links an older run made there.
+--refresh rechecks the player's selected copy before replacing the list at Play.
+The release's setup always lists (tools/release.py; issue #132: Windows Explorer counted a
+hard-linked archive twice, once in the copy and once in the game folder, and a player could
+not tell that the copy was still needed). Under RecompLauncher, Play writes the list again from
+the copy the launcher passes (tools/release/launcher.c and NSD3Recomp.sh), so a copy the player
+moved and picked again is read from its new place; without it, Play checks the list and opens
+the setup when the copy has moved. Links are left for developers' own builds (tools/mods.py).
 """
 import argparse
 import os
@@ -147,13 +149,56 @@ def link_folder(sources, dst, hard=False):
 LISTED = 'ps4game-files.txt'
 
 
+def drop_links(dst, chosen):
+    """Remove the links an older setup made in dst (symbolic links, and the hard links its
+    .ps4game-made names), now that the archives are listed instead (issue #132: Explorer counts a
+    hard-linked archive once in the PS4 copy and again in the game folder). A hard link is
+    removed only while another name keeps its data: the player's copy has the archive (it is
+    listed), or the file has another link. One that is the last copy of its data is kept and
+    said. Returns the names removed."""
+    record = os.path.join(dst, MADE)
+    if not os.path.isdir(dst):
+        return []
+    made = set()
+    if os.path.exists(record):
+        with open(record) as f:
+            made = {line.strip() for line in f if line.strip()}
+    dropped, kept = [], []
+    for name in sorted(os.listdir(dst)):
+        path = os.path.join(dst, name)
+        if os.path.islink(path):
+            os.remove(path)
+            dropped.append(name)
+        elif name in made and os.path.isfile(path):
+            src = chosen.get(name)
+            other = os.stat(path).st_nlink > 1
+            if other or (src and os.path.exists(src)):
+                os.remove(path)
+                dropped.append(name)
+            else:
+                kept.append(name)
+    if kept:
+        print('%s: kept %d archive(s) that are the only copy left of their data (%s); delete them yourself '
+              'if your copy has them again' % (dst, len(kept), ', '.join(kept)))
+        with open(record, 'w') as f:
+            f.write(''.join(n + '\n' for n in kept))
+    elif os.path.exists(record):
+        os.remove(record)
+    return dropped
+
+
 def list_in_place(folders, out, romfs):
-    """No links allowed: list each archive and where it goes in OUT/ps4game-files.txt, which the
-    game follows (it opens the archive where it is), and make the folders it lists them in."""
+    """List each archive and where it goes in OUT/ps4game-files.txt, which the game follows (it
+    opens the archive where it is), and make the folders it lists them in. Links an older setup
+    made there are removed (drop_links)."""
     places = [(os.path.join('romfs', 'CPKs'), choose(cpk_sources(folders))),
               (os.path.join('romfs', 'Update', 'CPKs'), choose([os.path.join(f, 'Update', 'CPKs') for f in folders]))]
-    for place, _ in places:
+    dropped = 0
+    for place, chosen in places:
+        dropped += len(drop_links(os.path.join(out, place), chosen))
         os.makedirs(os.path.join(out, place), exist_ok=True)
+    if dropped:
+        print('%s: removed %d links an older setup made (nothing of your copy is deleted)' % (out, dropped))
     with open(os.path.join(out, LISTED), 'w') as f:
         f.write('# Each line: where the archive goes (under %s), a tab, the archive. The game reads\n'
                 '# each archive from where it is (src/nn/fs/fs.cpp).\n' % out)

@@ -69,17 +69,19 @@ folder):
 
     recompdata\saves\   your saves, and mods.txt (the Mods menu's choices)
     recompdata\logs\    the game's output, for bug reports
-    recompdata\pack\    the files converted from your copy (about 30 GB)
+    recompdata\pack\    the files converted from your copy (about 15 GB)
     recompdata\build\   the built game
     recompdata\cache\   the game's translated shaders, made as it plays
 
 Deleting recompdata\ resets the install: the next setup starts from the beginning.
 
-Links
------
-The game reads your PS4 archives where they are. With Developer Mode on (Settings > System >
-For developers), or your copy on the same drive as this folder, it links to them; otherwise it
-keeps a list of where they are. Keep your copy where it is: the game needs it to play.
+Your PS4 copy
+------------
+The game reads your PS4 archives where they are: recompdata keeps only a list of where they
+are, so nothing of your copy is stored twice. Keep your copy: the game needs it to play. If you
+move it, the setup window opens when you next play: pick where it is now. A game set up by
+an older release may have made links to your archives instead, which Explorer counts a second
+time in recompdata; setting it up again with this release removes them.
 
 Playing together on a network
 -----------------------------

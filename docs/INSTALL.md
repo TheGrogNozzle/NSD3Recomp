@@ -54,7 +54,11 @@ textures.)
 - **Windows 10 or 11**, or **x86-64 Linux** with glibc 2.35 or newer (SteamOS, Ubuntu 22.04,
   Debian 12, Fedora 36, Arch, or newer).
 
-Keep the PS4 copy where it is after setup: the game reads its archives from there.
+Keep the PS4 copy after setup: the game reads its archives from there, and `recompdata` keeps
+only a list of where they are, so nothing is stored twice. If you move the copy, the setup window
+opens the next time you play: pick where it is now. (A game set up by an older release made links
+to the archives instead, which Windows Explorer counts a second time in `recompdata`; setting it
+up again removes them. See [issue 132](https://github.com/loremipsum1077/NSD3Recomp/issues/132).)
 
 ## With a Switch copy
 
@@ -380,10 +384,10 @@ RecompLauncher's data folder):
 |---|---|
 | `recompdata/saves/` | your heroes and settings, and `mods.txt` (the Mods menu's choices) |
 | `recompdata/logs/` | `d3.log` (the game's output; the last three runs are kept as `d3-1.log` and so on) and, on Linux, `setup.log` |
-| `recompdata/pack/` | the files converted from your PS4 copy (about 30 GB) |
+| `recompdata/pack/` | the files converted from your PS4 copy (about 15 GB: textures and models) |
 | `recompdata/build/` | the built game |
 | `recompdata/cache/` | shaders translated while you play, so later runs are smoother |
-| `recompdata/work/` | the links to your PS4 archives and the game data read from them |
+| `recompdata/work/` | a list of where your PS4 archives are, and the game data read from them |
 
 Back up `recompdata/saves/` to keep your heroes. **Deleting `recompdata`** resets the install:
 the next start sets everything up again from your PS4 copy.
