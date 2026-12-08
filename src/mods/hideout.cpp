@@ -233,6 +233,7 @@ struct Placed
 struct Layout
 {
     std::string sWorld, sTitle;
+    std::string sSpawnLike;  // a zone's only
     std::vector<Scene> aScenes;
     std::vector<Placed> aPlaced;
 };
@@ -351,6 +352,10 @@ bool Parse(std::istream & f, Layout & tLayout)
         else if (sWord == "title")
         {
             std::getline(s >> std::ws, tLayout.sTitle);
+        }
+        else if (sWord == "spawnlike")
+        {
+            bOk = !!(s >> tLayout.sSpawnLike);
         }
         else if (sWord == "scene")
         {
@@ -655,7 +660,8 @@ bool ReadScene(Scene & tScene)
     return true;
 }
 
-Bytes CopyScene(const Scene & tScene)
+// <bAll>: with everything of its own, as a zone's.
+Bytes CopyScene(const Scene & tScene, bool bAll = false)
 {
     GameFile f(SCENE_SNO, tScene.snoSource);
     Bytes b = f.Read(0, 0x218);
@@ -679,6 +685,11 @@ Bytes CopyScene(const Scene & tScene)
     for (size_t o = 0; o + 4 <= aSets.size(); o += 4)
     {
         SNO sno = Get<int32>(aSets, o);
+        if (bAll && sno != SNO_NONE)
+        {
+            Keep(sno);
+            continue;
+        }
         for (const char * szWhat : {"", " (Lighting)", " (Props)"})
         {
             if (sno != SNO_NONE && sno == SNOFileLookupGUID(MARKERSET_SNO, (tScene.sName + szWhat).c_str()))
@@ -1048,6 +1059,278 @@ void Build()
     gReady = bOk;
     fprintf(stderr, "hideout: %s, %zu scenes, %d things placed (layout: %s)\n", bOk ? "ready" : "not made", tLayout.aScenes.size(), nPlaced, gMine ? "layout.txt" : "the default");
 }
+
+// ---- The test zone: a hostile place of the player's own (a trial, one zone only) ----
+//
+// <save folder>/zones/cathedral-test.txt, written from the text below when there is none, in the
+// layout's words and one more:
+//
+//     spawnlike <level area>      whose monsters, elites, chests and shrines the zone has
+//
+// "world" may be a random dungeon here: its sky, weather, music and rules for events are used. The
+// zone differs from the hideout in that its level area is no town and borrows the other's monsters
+// (snoLevelAreaOverrideForSpawns) and chests, and in that its scenes are the game's own, with
+// everything on them; only those our things stand on are copies, with one marker set more.
+const char * const kZoneWorld = "D3Mod_Zone";
+const char * const kZoneLevelArea = "A1_D3Mod_Zone";
+const uint32 kZoneSno = kFirstSno + 5000;  // past the hideout's and its spare ones
+const uint32 kZoneLevelAreaSno = kZoneSno + 1;
+const char * const kDefaultZone = R"(# A test zone (src/mods/hideout.cpp says what the lines mean).
+title The Forsaken Nave
+world a1trDun_Level04
+spawnlike A1_trDun_Level04
+
+# The way in, then a ring of eight rooms around a nave, and a wing to the east.
+scene trDun_Cath_E_Entrance_02 480 240
+scene trDun_Cath_NSW_01 480 480
+scene trDun_Cath_SE_02 240 480
+scene trDun_Cath_NE_Hall_01 720 480
+scene trDun_Cath_SEW_02 240 720
+scene trDun_Cath_NS_01 480 720
+scene trDun_Cath_NEW_01 720 720
+scene trDun_Cath_SW_Hall_01 240 960
+scene trDun_Cath_NSE_01 480 960
+scene trDun_Cath_NW_Hall_01 720 960
+scene trDun_Cath_EW_02 480 1200
+scene trDun_Cath_W_01 480 1440
+
+# Dark stone around it, as around every cathedral level.
+scene trDun_Cath_01_Filler 0 0 fill
+scene trDun_Cath_01_Filler 0 240 fill
+scene trDun_Cath_01_Filler 0 480 fill
+scene trDun_Cath_01_Filler 0 720 fill
+scene trDun_Cath_01_Filler 0 960 fill
+scene trDun_Cath_01_Filler 0 1200 fill
+scene trDun_Cath_01_Filler 0 1440 fill
+scene trDun_Cath_01_Filler 0 1680 fill
+scene trDun_Cath_01_Filler 240 0 fill
+scene trDun_Cath_01_Filler 240 240 fill
+scene trDun_Cath_01_Filler 240 1200 fill
+scene trDun_Cath_01_Filler 240 1440 fill
+scene trDun_Cath_01_Filler 240 1680 fill
+scene trDun_Cath_01_Filler 480 0 fill
+scene trDun_Cath_01_Filler 480 1680 fill
+scene trDun_Cath_01_Filler 720 0 fill
+scene trDun_Cath_01_Filler 720 240 fill
+scene trDun_Cath_01_Filler 720 1200 fill
+scene trDun_Cath_01_Filler 720 1440 fill
+scene trDun_Cath_01_Filler 720 1680 fill
+scene trDun_Cath_01_Filler 960 0 fill
+scene trDun_Cath_01_Filler 960 240 fill
+scene trDun_Cath_01_Filler 960 480 fill
+scene trDun_Cath_01_Filler 960 720 fill
+scene trDun_Cath_01_Filler 960 960 fill
+scene trDun_Cath_01_Filler 960 1200 fill
+scene trDun_Cath_01_Filler 960 1440 fill
+scene trDun_Cath_01_Filler 960 1680 fill
+
+start 545 400 90
+place Waypoint 560 425 0
+)";
+
+Layout gZone;
+bool gZoneReady;
+
+// The world: the template's surroundings and event rules, with the zone's scenes.
+Bytes BuildZoneWorld(const Layout & tLayout)
+{
+    GameFile f(WORLD_SNO, SNOFileLookupGUID(WORLD_SNO, tLayout.sWorld.c_str()));
+    if (!f)
+    {
+        fprintf(stderr, "zone: no world %s in this game's data\n", tLayout.sWorld.c_str());
+        return Bytes();
+    }
+    Bytes b = f.Read(0, 0xc0);
+    Bytes aServer = f.Array(b, 0x10);
+    if (aServer.size() != 0x90)
+    {
+        fprintf(stderr, "zone: %s is not as expected\n", tLayout.sWorld.c_str());
+        return Bytes();
+    }
+    Bytes aChunks;
+    for (const Scene & t : tLayout.aScenes)
+    {
+        Bytes c(0x100);  // SceneChunk
+        Put<int32>(c, 0x0, SCENE_SNO);
+        Put<uint32>(c, 0x4, t.uScene);
+        Put<float>(c, 0x14, 1.0f);  // no turn
+        Put<float>(c, 0x18, t.x);
+        Put<float>(c, 0x1c, t.y);
+        Put<float>(c, 0x20, t.z);
+        for (uint32 o = 0x30; o < 0x6c; o += 4)  // SceneSpecInitialize: level areas to nDRLGIndex
+        {
+            Put<int32>(c, o, -1);
+        }
+        Put<int32>(c, 0x70, -1);  // nSceneChunk
+        Put<int32>(c, 0xac, -1);  // uClusterID
+        if (!t.bFill)
+        {
+            Put<uint32>(c, 0x30, kZoneLevelAreaSno);
+        }
+        // The door back, where a tile has one, leads to the hideout.
+        Put<uint32>(c, 0x40, kWorldSno);
+        Put<uint32>(c, 0x44, kTownStart);
+        Put<uint32>(c, 0x48, kLevelAreaSno);
+        aChunks.insert(aChunks.end(), c.begin(), c.end());
+    }
+    // Which events a level has is up to these rules. One that has to come true (the way down) would
+    // have the game give up on the zone, elites and all, when no tile here can have it.
+    const uint32 LABEL_RULE = 0xb0, LABEL_ENTRY = 0x14;
+    Bytes aRules = f.Array(aServer, 0x30);
+    std::vector<Bytes> aEntries;
+    for (size_t o = 0; o + LABEL_RULE <= aRules.size(); o += LABEL_RULE)
+    {
+        Bytes a = f.Array(aRules, o + 0xa8);
+        for (size_t e = 0; e + LABEL_ENTRY <= a.size(); e += LABEL_ENTRY)
+        {
+            Put<uint32>(a, e + 4, Get<uint32>(a, e + 4) & ~4u);  // LABEL_ENTRY_FLAG_MUST_SPAWN
+        }
+        aEntries.push_back(a);
+    }
+    Put<uint32>(b, 0, kZoneSno);
+    Put<int32>(b, 0xc, 0);    // bDRLG: the layout is ours
+    Put<uint64>(b, 0x20, 0);  // serMarkerSets
+    Put<uint32>(b, 0xb8, (Get<uint32>(b, 0xb8) & ~(1u << WDF_SCENE_VALUES_CACHED)) | (1u << WDF_WORLD_USES_NON_UNIFORM_SCENE_SIZES));
+    PutArray(b, 0x10, aServer);
+    const uint32 uServer = Get<uint32>(b, 0x10);
+    Put<uint64>(b, uServer + 0x0, 0);  // serDRLGParams
+    PutArray(b, uServer + 0x30, aRules);
+    const uint32 uRules = Get<uint32>(b, uServer + 0x30);
+    for (size_t i = 0; i < aEntries.size(); i++)
+    {
+        PutArray(b, uRules + i * LABEL_RULE + 0xa8, aEntries[i]);
+    }
+    for (uint32 o = 0x38; o < 0x58; o += 4)  // nSceneClusterIDNext, tSceneClusterSet
+    {
+        Put<uint32>(b, uServer + o, 0);
+    }
+    Put<int32>(b, uServer + 0x74, -1);  // snoScript
+    Put<uint64>(b, uServer + 0x88, 0);  // serWeatherSNOs
+    PutArray(b, uServer + 0x10, Bytes(0x18));  // SceneParams
+    const uint32 uParams = Get<uint32>(b, uServer + 0x10);
+    PutArray(b, uParams, aChunks);
+    Put<int32>(b, uParams + 8, (int32)tLayout.aScenes.size());
+    return b;
+}
+
+// The level area: an empty one that points to another for its monsters. Pointing to it for the chests
+// and shrines too (snoLevelAreaOverrideForGizmoLocs) gives none, as that is for two areas of one
+// world, so their lists are copied.
+Bytes BuildZoneLevelArea(SNO snoLike)
+{
+    GameFile f(LEVELAREA_SNO, snoLike);
+    Bytes b = BuildLevelArea(kZoneLevelAreaSno);
+    if (!f || b.empty())
+    {
+        fprintf(stderr, "zone: no level area %s in this game's data\n", gZone.sSpawnLike.c_str());
+        return Bytes();
+    }
+    const uint32 uTown = (1u << 1) | (1u << 2);  // LEVEL_AREA_FLAG_TOWN, LEVEL_AREA_FLAG_HUB_TOWN
+    Put<uint32>(b, 0xc, Get<uint32>(f.Read(0, 0x28), 0xc) & ~uTown);
+    const uint32 uServer = Get<uint32>(b, 0x20);
+    Put<int32>(b, uServer + 0x348, snoLike);  // snoLevelAreaOverrideForSpawns
+    Put<int32>(b, uServer + 0x0, SNO_NONE);   // snoLevelAreaOverrideForGizmoLocs
+    Bytes aServer = f.Array(f.Read(0, 0x28), 0x20);
+    const SNO snoChests = Get<int32>(aServer, 0x0);
+    GameFile fOther(LEVELAREA_SNO, snoChests);
+    GameFile & fChests = fOther ? fOther : f;
+    if (fOther)
+    {
+        aServer = fOther.Array(fOther.Read(0, 0x28), 0x20);
+    }
+    const uint32 LOC_TYPES = 52, LOC_TYPE = 0x10, LOC_ENTRY = 0x28;  // X/Common/GizmoLocs.h
+    for (uint32 i = 0; i < LOC_TYPES; i++)
+    {
+        const uint32 o = 0x8 + i * LOC_TYPE + 0x8;  // serEntry
+        Bytes aEntries = fChests.Array(aServer, o);
+        std::vector<Bytes> aChoices;
+        for (size_t e = 0; e + LOC_ENTRY <= aEntries.size(); e += LOC_ENTRY)
+        {
+            aChoices.push_back(fChests.Array(aEntries, e + 0x20));
+        }
+        PutArray(b, uServer + o, aEntries);
+        const uint32 uEntries = Get<uint32>(b, uServer + o);
+        for (size_t e = 0; e < aChoices.size(); e++)
+        {
+            PutArray(b, uEntries + e * LOC_ENTRY + 0x20, aChoices[e]);
+        }
+    }
+    return b;
+}
+
+bool HasThings(const Layout & tLayout, const Scene & t)
+{
+    for (const Placed & p : tLayout.aPlaced)
+    {
+        if (Inside(t, p.x, p.y))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void RegisterZone()
+{
+    const std::string sFolder = std::string(d3_save_dir()) + "/zones", sFile = sFolder + "/cathedral-test.txt";
+    mkdir(sFolder.c_str(), 0755);
+    if (!std::ifstream(sFile))
+    {
+        std::ofstream(sFile) << kDefaultZone;
+    }
+    std::ifstream f(sFile);
+    if (!Parse(f, gZone) || gZone.sSpawnLike.empty())
+    {
+        fprintf(stderr, "zone: cathedral-test.txt needs a world, a spawnlike and scenes\n");
+        gZone = Layout();
+        return;
+    }
+    SNOFileAddEntry(SNOTOC::TT_CORE, WORLD_SNO, kZoneSno, kZoneWorld);
+    SNOFileAddEntry(SNOTOC::TT_CORE, LEVELAREA_SNO, kZoneLevelAreaSno, kZoneLevelArea);
+    uint32 uNext = kZoneLevelAreaSno + 1;
+    for (Scene & t : gZone.aScenes)
+    {
+        t.uScene = uNext++;  // if it turns out to need a copy
+        t.uMarkers = uNext++;
+        AddSceneEntry(t.uScene);
+    }
+}
+
+void BuildZone()
+{
+    const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, gZone.sSpawnLike.c_str());
+    bool bOk = !gZone.aScenes.empty();
+    int nOurs = 0;
+    for (size_t i = 0; bOk && i < gZone.aScenes.size();)
+    {
+        Scene & t = gZone.aScenes[i];
+        if (!ReadScene(t))
+        {
+            gZone.aScenes.erase(gZone.aScenes.begin() + i);
+            continue;
+        }
+        if (t.bFill || !HasThings(gZone, t))
+        {
+            t.uScene = (uint32)t.snoSource;
+        }
+        else
+        {
+            SetSource(t.uScene, t.snoSource);
+            bOk = Save(MARKERSET_SNO, t.uMarkers, BuildMarkerSet(t.uMarkers, MarkersFor(gZone, t), t)) && Save(SCENE_SNO, t.uScene, CopyScene(t, true));
+            nOurs++;
+        }
+        i++;
+    }
+    Bytes aWorld = bOk ? BuildZoneWorld(gZone) : Bytes();
+    Bytes aLevelArea = bOk ? BuildZoneLevelArea(snoLike) : Bytes();
+    if (!aWorld.empty() && !aLevelArea.empty())
+    {
+        SetSource(kZoneSno, SNOFileLookupGUID(WORLD_SNO, gZone.sWorld.c_str()));
+        SetSource(kZoneLevelAreaSno, snoLike);  // its monsters are loaded with it
+        gZoneReady = Save(LEVELAREA_SNO, kZoneLevelAreaSno, aLevelArea) && Save(WORLD_SNO, kZoneSno, aWorld);
+    }
+    fprintf(stderr, "zone: %s, %zu scenes, %d of them with things of ours\n", gZoneReady ? "ready" : "not made", gZone.aScenes.size(), nOurs);
+}
 }  // namespace
 
 // Once the game's file list is read (src/mods/loose_files.cpp).
@@ -1056,6 +1339,7 @@ void D3ModHideoutRegister()
     if (d3_mod_start_on("hideout") && gLayout.aScenes.empty())
     {
         Register();
+        RegisterZone();
     }
 }
 
@@ -1066,6 +1350,10 @@ void D3ModHideoutBuild()
     if (d3_mod_start_on("hideout") && !gReady)
     {
         Build();
+        if (gReady)
+        {
+            BuildZone();
+        }
     }
 }
 
@@ -1094,6 +1382,42 @@ SNO D3ModHideoutSource(SNO sno)
     return it == gSource.end() ? sno : it->second;
 }
 
+// The emptiest place on a map around one that is there.
+static IVector2D EmptiestPlace(const CachedWaypointArray & aWaypoints, const CachedWaypoint & tBy)
+{
+    const float kAround = 260;
+    IVector2D pointBest = tBy.tInfo.pointMapLocation;
+    float flBest = 0;
+    for (int x = -400; x <= 400; x += 20)
+    {
+        for (int y = -400; y <= 400; y += 20)
+        {
+            IVector2D point = tBy.tInfo.pointMapLocation;
+            point.x += x;
+            point.y += y;
+            if (hypotf((float)x, (float)y) > kAround || point.x < 200 || point.x > 1000 || point.y < 200 || point.y > 800)
+            {
+                continue;
+            }
+            float flNearest = 1e9f;
+            for (int32 k = 0; k < (int32)aWaypoints.size(); k++)
+            {
+                const CachedWaypoint & t = aWaypoints[k];
+                if (t.eSourceAct == tBy.eSourceAct)  // names are wide and below their places
+                {
+                    flNearest = std::min(flNearest, hypotf((float)(t.tInfo.pointMapLocation.x - point.x), (float)(t.tInfo.pointMapLocation.y - point.y) * 1.3f));
+                }
+            }
+            if (flNearest > flBest)
+            {
+                flBest = flNearest;
+                pointBest = point;
+            }
+        }
+    }
+    return pointBest;
+}
+
 // Adds the hideout to the waypoint maps as they are read: to the story's act, or to each act's in
 // adventure mode, at the emptiest place around the town's.
 void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
@@ -1102,44 +1426,15 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
     {
         return;
     }
-    const int32 nCount = (int32)aWaypoints.size();
-    for (int32 i = 0; i < nCount; i++)
+    const int32 nGame = (int32)aWaypoints.size();
+    for (int32 i = 0; i < nGame; i++)
     {
         const CachedWaypoint tTown = aWaypoints[i];
         if (i > 0 && aWaypoints[i - 1].eSourceAct == tTown.eSourceAct)
         {
             continue;  // an act's first is its town's
         }
-        const float kAround = 260;
-        IVector2D pointBest = tTown.tInfo.pointMapLocation;
-        float flBest = 0;
-        for (int x = -400; x <= 400; x += 20)
-        {
-            for (int y = -400; y <= 400; y += 20)
-            {
-                IVector2D point = tTown.tInfo.pointMapLocation;
-                point.x += x;
-                point.y += y;
-                if (hypotf((float)x, (float)y) > kAround || point.x < 200 || point.x > 1000 || point.y < 200 || point.y > 800)
-                {
-                    continue;
-                }
-                float flNearest = 1e9f;
-                for (int32 k = 0; k < nCount; k++)
-                {
-                    const CachedWaypoint & t = aWaypoints[k];
-                    if (t.eSourceAct == tTown.eSourceAct)  // names are wide and below their places
-                    {
-                        flNearest = std::min(flNearest, hypotf((float)(t.tInfo.pointMapLocation.x - point.x), (float)(t.tInfo.pointMapLocation.y - point.y) * 1.3f));
-                    }
-                }
-                if (flNearest > flBest)
-                {
-                    flBest = flNearest;
-                    pointBest = point;
-                }
-            }
-        }
+        const IVector2D pointBest = EmptiestPlace(aWaypoints, tTown);
         CachedWaypoint tMine = tTown;
         tMine.tInfo.dwFlags |= 3;  // in the story and in adventure mode
         tMine.tInfo.snoWorld = (SNO)kWorldSno;
@@ -1149,17 +1444,40 @@ void D3ModHideoutWaypoints(CachedWaypointArray & aWaypoints)
         fprintf(stderr, "hideout: act %d's map: town at %d, %d, the hideout at %d, %d\n", (int)tTown.eSourceAct, tTown.tInfo.pointMapLocation.x, tTown.tInfo.pointMapLocation.y, pointBest.x, pointBest.y);
         aWaypoints.push_back(tMine);
     }
+    // The zone: on Act I's map, by the place it takes after.
+    const SNO snoLike = SNOFileLookupGUID(LEVELAREA_SNO, gZone.sSpawnLike.c_str());
+    int32 nBy = -1;
+    for (int32 i = 0; gZoneReady && i < nGame; i++)
+    {
+        if (aWaypoints[i].eSourceAct == ACT_1 && (nBy < 0 || aWaypoints[i].tInfo.snoLevelArea == snoLike))
+        {
+            nBy = i;
+        }
+    }
+    if (nBy >= 0)
+    {
+        CachedWaypoint tMine = aWaypoints[nBy];
+        tMine.tInfo.dwFlags |= 3;
+        tMine.tInfo.snoWorld = (SNO)kZoneSno;
+        tMine.tInfo.snoLevelArea = (SNO)kZoneLevelAreaSno;
+        tMine.tInfo.snoQuestRange = SNO_NONE;
+        tMine.tInfo.pointMapLocation = EmptiestPlace(aWaypoints, aWaypoints[nBy]);
+        fprintf(stderr, "zone: on act 1's map at %d, %d\n", tMine.tInfo.pointMapLocation.x, tMine.tInfo.pointMapLocation.y);
+        aWaypoints.push_back(tMine);
+    }
 }
 
 bool D3ModHideoutIsWaypoint(int32 nWaypoint)
 {
-    return gReady && nWaypoint >= 0 && (uint32)ActGetLevelAreaByWaypointIndex(nWaypoint) == kLevelAreaSno;
+    const uint32 uLevelArea = gReady && nWaypoint >= 0 ? (uint32)ActGetLevelAreaByWaypointIndex(nWaypoint) : 0;
+    return uLevelArea == kLevelAreaSno || (gZoneReady && uLevelArea == kZoneLevelAreaSno);
 }
 
 // The hideout is the host's: a guest's copy of the game has other rooms or none.
 bool D3ModHideoutClosedTo(SWorldID idSWorld, const Player & tPlayer)
 {
-    return gReady && !SPlayerIsLocal(tPlayer) && idSWorld != SWORLDID_INVALID && WorldCommonGetWorldSNO(idSWorld) == (SNO)kWorldSno;
+    return gReady && !SPlayerIsLocal(tPlayer) && idSWorld != SWORLDID_INVALID &&
+        (WorldCommonGetWorldSNO(idSWorld) == (SNO)kWorldSno || WorldCommonGetWorldSNO(idSWorld) == (SNO)kZoneSno);
 }
 
 // Where a hero's town portal leads: from the hideout itself, to the town, which is the way out when
@@ -1197,7 +1515,7 @@ SNO D3ModHideoutTurnIn(const ActorCommonData & tACDNPC, int32 nAct)
 // as the first, the town's.
 int32 D3ModHideoutWaypoint(SNO snoLevelArea, int32 nWaypoint)
 {
-    return nWaypoint == -1 && (uint32)snoLevelArea == kLevelAreaSno && gReady ? 0 : nWaypoint;
+    return nWaypoint == -1 && ((uint32)snoLevelArea == kLevelAreaSno || (uint32)snoLevelArea == kZoneLevelAreaSno) && gReady ? 0 : nWaypoint;
 }
 
 namespace
@@ -1230,6 +1548,10 @@ const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
     {
         return "their hideout";  // a host's, as a guest without the mod is asked to join them there
     }
+    if (gZoneReady && szLabel && strcmp(szLabel, kZoneLevelArea) == 0 && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
+    {
+        return gZone.sTitle.c_str();
+    }
     if (!gReady || !szLabel || strcmp(szLabel, kLevelArea) != 0 || snoStringList != GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
     {
         return NULL;
@@ -1243,11 +1565,11 @@ extern "C" int d3_mod_hideout_built(void)
     return 1;
 }
 
-// Sends a hero, and the others on this machine, to the hideout. False when it was not made.
-bool D3ModHideoutGo(ACDID idACDPlayer)
+// Sends a hero, and the others on this machine, to one of our worlds.
+static bool sGo(ACDID idACDPlayer, bool bReady, const char * szWorld)
 {
     const Player * ptPlayer = PlayerGetByACD(idACDPlayer);
-    if (!gReady || !ptPlayer)
+    if (!bReady || !ptPlayer)
     {
         return false;
     }
@@ -1256,8 +1578,25 @@ bool D3ModHideoutGo(ACDID idACDPlayer)
         PlayerDisplayErrorMessage(idACDPlayer, GAMEERROR_PLAYER_NOT_ALLOWED_IN_WORLD);
         return false;
     }
-    PlayerWarpToWorld(idACDPlayer, kWorld, StartingLocationGUIDToName(kTownStart), 0.0f, (PlayerWarpReason)10);
+    PlayerWarpToWorld(idACDPlayer, szWorld, StartingLocationGUIDToName(kTownStart), 0.0f, (PlayerWarpReason)10);
     return true;
+}
+
+// To the hideout, or to the test zone. False when it was not made.
+bool D3ModHideoutGo(ACDID idACDPlayer)
+{
+    return sGo(idACDPlayer, gReady, kWorld);
+}
+
+bool D3ModZoneGo(ACDID idACDPlayer)
+{
+    return sGo(idACDPlayer, gZoneReady, kZoneWorld);
+}
+
+// To the place of a waypoint that D3ModHideoutIsWaypoint says is one of ours.
+bool D3ModHideoutGoWaypoint(ACDID idACDPlayer, int32 nWaypoint)
+{
+    return (uint32)ActGetLevelAreaByWaypointIndex(nWaypoint) == kZoneLevelAreaSno ? D3ModZoneGo(idACDPlayer) : D3ModHideoutGo(idACDPlayer);
 }
 
 // ---- The builder's side: the list of tiles, and changing the running world ----

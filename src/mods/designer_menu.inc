@@ -310,6 +310,7 @@ void CharacterFollowerListDataSource::Initialize()
     {
         sAdd(m_consoleCommandOptionItems, "Go to your hideout", "cheat hideout");
         sAdd(m_consoleCommandOptionItems, "Hideout builder", "hideout builder");
+        sAdd(m_consoleCommandOptionItems, "Go to test zone", "cheat zone");
     }
     sAdd(m_consoleCommandOptionItems, "Spawn Rime (ice Morlu)", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice boss");
     sAdd(m_consoleCommandOptionItems, "Spawn a champion pack", "cheat spawn X1_LR_Boss_MorluSpellcaster_Ice champion");

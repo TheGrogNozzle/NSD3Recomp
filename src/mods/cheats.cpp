@@ -37,6 +37,13 @@
 //                          put the hero next to the nearest living monster it has not
 //                          been sent to yet, once or every so many seconds (a tour of a
 //                          level's monsters, for pictures)
+//       goto <what>        likewise, but to a champion, rare or unique ("elite"), or to anything
+//                          whose actor's name has <what> in it
+//       zone               to the test zone (src/mods/hideout.cpp)
+//       world <name> [start]
+//                          to one of the game's worlds
+//       census             count the monsters, gizmos and items in the hero's world, in the log
+//       weaken             leave the monsters within 60 feet a sliver of life
 // The game answers in <save>/cheats/status.json and lists every item, with its in-game
 // name, in <save>/cheats/items.json.
 #include "X/Common/ActorCommonData.h"
@@ -76,6 +83,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -114,6 +122,7 @@ extern "C" void d3_input_in_game(void);     // src/host/window.cpp
 void D3ModHideoutUpdate(ActorCommonData & tHero) __attribute__((weak));    // likewise
 float D3ModHideoutMargin(SWorldID idSWorld) __attribute__((weak));
 bool D3ModHideoutGo(ACDID idACDPlayer) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
+bool D3ModZoneGo(ACDID idACDPlayer) __attribute__((weak));     // likewise
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
 
 namespace {
@@ -560,7 +569,8 @@ void Fight(ActorCommonData & tHero, const char * szA, const char * szB, float fl
 // been sent to yet (so a repeated goto tours a level's monsters); false when there is none.
 std::set<ACDID> gVisited;
 unsigned gGotoEvery;  // updates between gotos, 0 for none
-bool Goto(ActorCommonData & tHero)
+// <szWhat>: "elite" for champions, rares and uniques only, or a part of an actor's name, monster or not.
+bool Goto(ActorCommonData & tHero, const char * szWhat = "")
 {
     XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
     ACDsIntersectSphere(tHero.GetPlace(), 600.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_NO_ITEMS);
@@ -570,7 +580,20 @@ bool Goto(ActorCommonData & tHero)
     for (POS pos = listACDs.GetHeadPosition(); pos;)
     {
         ActorCommonData * pt = ACDTryToGet((ACDID)listACDs.GetNext(pos));
-        if (!pt || !pt->IsMonster() || !pt->IsAlive() || !pt->IsMonsterTeam() || gVisited.count(pt->id))
+        if (!pt || gVisited.count(pt->id))
+        {
+            continue;
+        }
+        const bool bElite = strcmp(szWhat, "elite") == 0;
+        if (*szWhat && !bElite)
+        {
+            CRefString sName = SNOToString(ACTOR_SNO, pt->GetActorSNO());
+            if (!strstr(sName.str(), szWhat))
+            {
+                continue;
+            }
+        }
+        else if (!pt->IsMonster() || !pt->IsAlive() || !pt->IsMonsterTeam() || (bElite && (pt->eMonsterRarity == MR_NORMAL || pt->eMonsterRarity == MR_RARE_MINION)))
         {
             continue;
         }
@@ -615,9 +638,83 @@ void Where(const ActorCommonData & tHero)
         {
             const Vector3D wpActor = pt->GetPlace().wp;
             CRefString sActor = SNOToString(ACTOR_SNO, pt->GetActorSNO());
-            fprintf(stderr, "cheats:   %s at %.0f %.0f (height %.1f)\n", sActor.str(), wpActor.x - Margin(tHero), wpActor.y - Margin(tHero), wpActor.z);
+            fprintf(stderr, "cheats:   %s at %.0f %.0f (height %.1f) id %08x\n", sActor.str(), wpActor.x - Margin(tHero), wpActor.y - Margin(tHero), wpActor.z, (unsigned)pt->id);
         }
     }
+}
+
+// census: what is in the hero's world just now, by kind (only the parts the hero has been near to
+// are there, unless the rule KEEP_ALL_SCENES_ACTIVE is on).
+void Census(const ActorCommonData & tHero)
+{
+    XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
+    ACDsIntersectSphere(tHero.GetPlace(), 3000.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_ALL);
+    static const char * const kRarity[MR_NUM_RARITIES] = {"normal", "champion", "rare", "minion", "unique", "hireling", "6", "boss"};
+    std::map<std::string, int> tMonsters, tGizmos;
+    int anRarity[MR_NUM_RARITIES] = {}, nItems = 0, nDead = 0, nLevelMin = 999, nLevelMax = 0;
+    for (POS pos = listACDs.GetHeadPosition(); pos;)
+    {
+        ActorCommonData * pt = ACDTryToGet((ACDID)listACDs.GetNext(pos));
+        if (!pt)
+        {
+            continue;
+        }
+        CRefString sActor = SNOToString(ACTOR_SNO, pt->GetActorSNO());
+        if (pt->IsItem())
+        {
+            nItems++;
+            fprintf(stderr, "cheats:   item %s, item level %d\n", sActor.str(), (int)ItemGetItemLevel(pt->hGB.gbid));
+        }
+        else if (pt->IsGizmo())
+        {
+            tGizmos[sActor.str()]++;
+        }
+        else if (pt->IsMonster() && pt->IsMonsterTeam())
+        {
+            if (!pt->IsAlive())
+            {
+                nDead++;
+                continue;
+            }
+            const int nRarity = std::max(0, std::min((int)pt->eMonsterRarity, MR_NUM_RARITIES - 1));
+            const int nLevel = pt->AttributesGetInt(ATTRIBUTE_LEVEL);
+            anRarity[nRarity]++;
+            nLevelMin = std::min(nLevelMin, nLevel);
+            nLevelMax = std::max(nLevelMax, nLevel);
+            tMonsters[std::string(kRarity[nRarity]) + " " + sActor.str()]++;
+        }
+    }
+    char sz[200];
+    snprintf(sz, sizeof(sz), "census: %d normal, %d champions, %d rares, %d minions, %d uniques, %d bosses, level %d to %d, %d dead, %d items",
+        anRarity[MR_NORMAL], anRarity[MR_CHAMPION], anRarity[MR_RARE], anRarity[MR_RARE_MINION], anRarity[MR_UNIQUE], anRarity[MR_BOSS], nLevelMin, nLevelMax, nDead, nItems);
+    Say(sz);
+    for (const auto & kv : tMonsters)
+    {
+        fprintf(stderr, "cheats:   monster %s x%d\n", kv.first.c_str(), kv.second);
+    }
+    for (const auto & kv : tGizmos)
+    {
+        fprintf(stderr, "cheats:   gizmo %s x%d\n", kv.first.c_str(), kv.second);
+    }
+}
+
+// weaken: the monsters within 60 feet have a sliver of their life left, for tests with a hero who
+// has no gear. The hero still has to kill them, so loot and experience are the game's.
+void Weaken(const ActorCommonData & tHero)
+{
+    XPooledDataIDList listACDs(MemoryPoolsGetDATAIDListPool());
+    ACDsIntersectSphere(tHero.GetPlace(), 60.0f, tHero.id, listACDs, ACTOR_SPHERE_TREE_FLAGS_NO_ITEMS);
+    int nCount = 0;
+    for (POS pos = listACDs.GetHeadPosition(); pos;)
+    {
+        ActorCommonData * pt = ACDTryToGet((ACDID)listACDs.GetNext(pos));
+        if (pt && pt->IsMonster() && pt->IsAlive() && pt->IsMonsterTeam())
+        {
+            pt->AttributesSetFloat(ATTRIBUTE_HITPOINTS_CUR, std::min(pt->AttributesGetFloat(ATTRIBUTE_HITPOINTS_CUR), pt->AttributesGetFloat(ATTRIBUTE_HITPOINTS_MAX_TOTAL) * 0.001f));
+            nCount++;
+        }
+    }
+    Say("weakened " + std::to_string(nCount) + " monsters");
 }
 
 void PutAt(ActorCommonData & tHero, float x, float y)
@@ -663,6 +760,24 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     {
         Say(D3ModHideoutGo && D3ModHideoutGo(idACDPlayer) ? "sent to the hideout" : "there is no hideout: turn on the Player hideout mod and start again");
     }
+    else if (strcmp(szLine, "zone") == 0)
+    {
+        Say(D3ModZoneGo && D3ModZoneGo(idACDPlayer) ? "sent to the test zone" : "there is no test zone: it comes with the Player hideout mod");
+    }
+    else if (strcmp(szLine, "census") == 0)
+    {
+        Census(tACD);
+    }
+    else if (strcmp(szLine, "weaken") == 0)
+    {
+        Weaken(tACD);
+    }
+    else if (sscanf(szLine, "world %127s %d", szName, &nValue) >= 1)
+    {
+        // To one of the game's own worlds, by the number of a start in it (172 is most levels' first).
+        PlayerWarpToWorld(idACDPlayer, szName, StartingLocationGUIDToName(nValue ? nValue : 172), 0.0f, (PlayerWarpReason)10);
+        Say(std::string("sent to ") + szName);
+    }
     else if (strcmp(szLine, "where") == 0)
     {
         Where(tACD);
@@ -679,6 +794,10 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
     {
         gGotoEvery = (unsigned)nValue * 60;
         Goto(tACD);
+    }
+    else if (sscanf(szLine, "goto %127s", szName) == 1)
+    {
+        Goto(tACD, szName);
     }
     else if (sscanf(szLine, "cache %d %d", &nAct, &nValue) >= 1)
     {

@@ -1657,9 +1657,9 @@ const CachedWaypointArray & ActGetCachedWaypointArray()]=])
         [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;]=]
         [=[    const WaypointInfo & tInfo = tWaypoints[nWaypointNumber].tInfo;
     bool D3ModHideoutIsWaypoint(int32);
-    bool D3ModHideoutGo(ACDID);
+    bool D3ModHideoutGoWaypoint(ACDID, int32);
     if (D3ModHideoutIsWaypoint(nWaypointNumber))
-        return D3ModHideoutGo(idACDPlayer);]=])
+        return D3ModHideoutGoWaypoint(idACDPlayer, nWaypointNumber);]=])
     d3_patch_source_lines("X/Server/Powers/SpellEffect.cpp"
         [=[    if (snoHub == SNO_NONE)]=]
         [=[    SNO D3ModHideoutHome(SNO, const ActorCommonData &);
