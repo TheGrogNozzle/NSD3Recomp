@@ -28,6 +28,11 @@ Released on 2026-12-08. New since v0.4.27:
   zones from its own data. See `docs/MODS.md`. Tested on Windows with PS4 and Switch data. Not
   tested: co-op (zones are host-only for now, like the hideout), Mac and Linux, zones in Acts III
   to V, and the story-mode way into Act VI.
+- **Cheats and theme status files update on Windows**
+  ([#143](https://github.com/loremipsum1077/NSD3Recomp/pull/143)). On Windows the cheats and theme
+  folders' `status.json`, `items.json` and `themes.json` kept their first version and every later
+  write was left in a `.tmp` file, so pages reading them saw stale data. They are replaced properly
+  now. Tested on Windows with Switch data.
 
 ## v0.4.27
 
