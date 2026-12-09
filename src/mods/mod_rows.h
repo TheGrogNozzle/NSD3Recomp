@@ -162,8 +162,12 @@ static const char * const kD3ModVideoRows[][3] = {
      "3840x2160=3840x2160 (16:9)|1920x1200=1920x1200 (16:10)|2560x1600=2560x1600 (16:10)|2560x1080=2560x1080 (21:9)|"
      "3440x1440=3440x1440 (21:9)|3840x1080=3840x1080 (32:9)|5120x1440=5120x1440 (32:9)",
      "Size and shape drawn. Match your screen's shape for a wider view. Bigger is slower."},
-    {"Frame cap", "set fps_cap -1=60 (console)|30|120|144|165|240|0=none",
+    {"Frame cap", "set fps_cap 30|40|45|-1=60 (console)|120|144|165|240|0=none",
      "Most frames a second. None goes as fast as your PC can (up to 360). Game speed stays the same."},
+    {"Dynamic resolution", "on dynamic_res",
+     "Draws the world smaller in busy fights to keep the frame rate, as on the Switch. HUD stays sharp."},
+    {"Lowest dynamic size", "set dynamic_res_min 50=50%|60=60%|-1=70% (Switch)|85=85%",
+     "How small dynamic resolution may draw the world. Lower keeps the frame rate up but blurs more."},
     {"Vsync", "on vsync",
      "Shows each frame in step with the display so the picture doesn't tear."},
     {"Frame counter", "on fps",
@@ -419,7 +423,8 @@ static const char * const kD3ModWorldRows[][3] = {
 // Whether a row's setting does anything with this renderer, which says what it draws
 // (d3_renderer_filters): 1 the picture filters (looks, ambient occlusion; both renderers),
 // 2 MetalFX and Sharpen (src/gfx/metal/nvn_metal.mm), 4 FSR 1, RCAS sharpening and MSAA,
-// 8 FSR 3 (src/gfx/vulkan/nvn_vulkan.cpp). Headless builds draw none of them.
+// 8 FSR 3 (src/gfx/vulkan/nvn_vulkan.cpp), 16 the GPU's frame time for dynamic resolution
+// (both). Headless builds draw none of them.
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 
 // The hideout is built in only with the Loose Files mod (src/mods/hideout.cpp).
@@ -452,6 +457,10 @@ static inline bool sRowShown(const char * szCommand)
     if (strcmp(tRow.szName, "fsr3") == 0)
     {
         return (nDrawn & 8) != 0;
+    }
+    if (strncmp(tRow.szName, "dynamic_res", 11) == 0)
+    {
+        return (nDrawn & 16) != 0;
     }
     return strncmp(tRow.szName, "filter_", 7) != 0 || strcmp(tRow.szName, "filter_retro") == 0 || (nDrawn & 1);
 }

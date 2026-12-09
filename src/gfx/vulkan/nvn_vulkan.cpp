@@ -5790,7 +5790,16 @@ extern "C" void d3_set_upscale(int) {}      // MetalFX's setting; FSR 1 has its 
 // What the Options menu offers with this renderer (src/mods/mod_rows.h): the picture filters
 // (1) and the Vulkan passes, FSR 1, RCAS and MSAA (4); not MetalFX or the Metal sharpen (2).
 // 8: FSR 3 (src/mods/fsr3.cpp draws the 3D picture smaller and calls d3_fsr3_upscale).
-extern "C" int d3_renderer_filters(void) { return (g_post ? 1 | 4 : 0) | (g_fsr3 ? 8 : 0); }
+extern "C" int d3_renderer_filters(void) { return (g_post ? 1 | 4 : 0) | (g_fsr3 ? 8 : 0) | 16; }  // 16: d3_gpu_frame_us
+
+// The GPU's time for the last finished frame in microseconds (from the frame's timestamp
+// queries), or -1 before the first or where the GPU has no timestamps: the game's dynamic
+// resolution goes by it (src/mods/dynamic_res.cpp).
+extern "C" int d3_gpu_frame_us(void)
+{
+    const double seconds = g_gpuSeconds;
+    return seconds > 0 ? static_cast<int>(seconds * 1e6) : -1;
+}
 
 // FSR 3 (src/mods/fsr3.cpp, which calls this once the game has stretched its 3D picture into the
 // window texture, the current colour target): builds the full-size picture from the 3D picture

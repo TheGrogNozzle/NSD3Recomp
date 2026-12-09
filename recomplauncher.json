@@ -69,6 +69,8 @@
       "id": "fps_cap", "label": "Frame cap", "group": "Display", "help": "The most frames a second the game draws. 60 is the Switch's.",
       "choices": [
         { "label": "30", "set": { "fps_cap": "30" } },
+        { "label": "40", "set": { "fps_cap": "40" } },
+        { "label": "45", "set": { "fps_cap": "45" } },
         { "label": "60 (Switch)", "set": { "fps_cap": "-1" } },
         { "label": "120", "set": { "fps_cap": "120" } },
         { "label": "144", "set": { "fps_cap": "144" } },
@@ -77,6 +79,14 @@
         { "label": "None", "set": { "fps_cap": "0" } }
       ],
       "defaults": { "fps_cap": "-1" }
+    },
+    {
+      "id": "dynamic_res", "label": "Dynamic resolution", "group": "Display", "help": "Draws the world smaller in busy fights to hold the frame rate, as the Switch does. The HUD stays sharp. Good on a Steam Deck.",
+      "choices": [
+        { "label": "Off", "set": { "dynamic_res": "0" } },
+        { "label": "On", "set": { "dynamic_res": "1" } }
+      ],
+      "defaults": { "dynamic_res": "0" }
     },
     {
       "id": "vsync", "label": "V-Sync", "group": "Display", "help": "Shows each frame in step with the display, so it doesn't tear.",

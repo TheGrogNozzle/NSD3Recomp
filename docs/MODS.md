@@ -85,7 +85,8 @@ The pages:
   Challenge Rifts, the PlayStation exclusives, the other editions' cosmetics, the console bonus items,
   the unlocks (all cosmetics, all transmog, a bigger stash, Nephalem Glory always on), PvP, Deckard Cain's gems, Kanai's Cube
   corruption and the developer keys.
-- **Video** (the game's own page, after its rows): render size, frame cap, vsync, the frame
+- **Video** (the game's own page, after its rows): render size, frame cap, dynamic resolution
+  (the Switch's own, drawing the world smaller in busy fights to hold the frame cap), vsync, the frame
   counter, the frame pacing log, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
   ambient occlusion, the controller's button prompts; on the Mac's Metal renderer Sharpen and
   MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 and FSR 3 upscaling, RCAS sharpening and MSAA.

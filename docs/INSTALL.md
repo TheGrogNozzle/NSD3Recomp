@@ -260,6 +260,19 @@ The picture keeps the game's 16:9 shape on the Deck's 16:10 screen, with thin bl
 above and below. The Deck's frame-rate limit and TDP settings in the quick-access menu (the
 **...** button) work as for any game.
 
+### Smoother busy fights on the Deck
+
+Options > Video has the settings that matter most on the Deck's 15 W chip:
+
+- **Dynamic resolution** draws the world smaller in busy fights, as the Switch does, and back
+  to full size when things calm down. The HUD and text stay sharp. **Lowest dynamic size**
+  says how small it may go (the Switch's 70% by default). It aims for the frame cap, so pair it
+  with a cap the Deck can hold: **40** with the Deck's screen at 40 Hz is a good trade-off of
+  smoothness and battery, or **45**/**60**.
+- **MSAA** and **Ambient occlusion** cost the most GPU time; turn them off first if rifts slow down.
+- **FSR 1 upscaling** with a render size below the screen's saves GPU time too. Dynamic
+  resolution does nothing while **FSR 3** is on, since FSR 3 sets the size itself.
+
 ## macOS
 
 For a Mac with Apple silicon (M1 or newer) and macOS 14 Sonoma or newer.
