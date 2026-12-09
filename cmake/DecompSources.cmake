@@ -841,6 +841,7 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
                     idCountdownText = CreateControl<UIText, TextCreationParams>(tNewParams,
                         Vector2D(rectNewText.left - 4.0f, rectNewText.top - 20.0f),
                         Vector2D(rectNewText.Width() + 8.0f, 20.0f));
+                    UI_GetTextFromID(idCountdownText).SetIgnoresClipping(TRUE);
                     tHIndicator.m_idText = idCountdownText;
                 }
                 if (idCountdownText != GetUIIDNone()) {
@@ -3171,9 +3172,19 @@ endif()
 d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[    tTextMonsterHPBar.SetText(usName, FALSE);]=]
     [=[    tTextMonsterHPBar.SetText(usName, FALSE);
-    if (d3_mod_on("pc_fonts")) {
-        tTextMonsterHPBar.SetFont(GlobalSNOGet(GLOBALSNO_FONT_EXOCETLIGHT));
-        tTextMonsterAffixes.SetFont(GlobalSNOGet(GLOBALSNO_FONT_EXOCETLIGHT));
+    {
+        // Remember the layout's own fonts, so turning PC Fonts off puts them back.
+        static SNO s_snoNameFont = SNO_NONE, s_snoAffixFont = SNO_NONE;
+        const SNO snoExo = GlobalSNOGet(GLOBALSNO_FONT_EXOCETLIGHT);
+        if (s_snoNameFont == SNO_NONE && tTextMonsterHPBar.GetFont() != snoExo) s_snoNameFont = tTextMonsterHPBar.GetFont();
+        if (s_snoAffixFont == SNO_NONE && tTextMonsterAffixes.GetFont() != snoExo) s_snoAffixFont = tTextMonsterAffixes.GetFont();
+        if (d3_mod_on("pc_fonts")) {
+            tTextMonsterHPBar.SetFont(snoExo);
+            tTextMonsterAffixes.SetFont(snoExo);
+        } else {
+            if (s_snoNameFont != SNO_NONE) tTextMonsterHPBar.SetFont(s_snoNameFont);
+            if (s_snoAffixFont != SNO_NONE) tTextMonsterAffixes.SetFont(s_snoAffixFont);
+        }
     }]=])
 
 # PC-style corner info (src/mods/mod_rows.h): location, difficulty + level, clock, top right.
@@ -3237,7 +3248,11 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
         }
         struct tm tNow;
         time_t tRaw = time(NULL);
+#ifdef _WIN32
         localtime_s(&tNow, &tRaw);
+#else
+        localtime_r(&tRaw, &tNow);
+#endif
         char szTime[16];
         strftime(szTime, sizeof szTime, "%H:%M", &tNow);
         if (UI_TestID(s_idCorner)) {

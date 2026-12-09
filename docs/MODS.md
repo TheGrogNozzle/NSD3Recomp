@@ -125,9 +125,9 @@ The pages:
 - **HUD** has **Buff Countdown** and **Status** rows that open sub-pages, alongside the other HUD
   rows. **Buff Countdown** has **Enable**, **Countdown Color** (white or gold) and **All Timers
   Inside Icons** (otherwise a first-row timer whose column has a buff icon above it moves inside
-  automatically). **Status** has **Enable** (location, difficulty and hero level in the top right),
+  automatically). **Status** has **Enable** (location, difficulty and monster level in the top right),
   **Show Time** and **Time Format** (24h `18:07` or 12h `6:07 PM`).
-  **Xbox Controller Buttons** shows plain Xbox button letters on the skill bar and Skills menu.
+  **Xbox Controller Buttons** (PS4 data, Xbox button layout) shows plain Xbox button letters on the skill bar and Skills menu, and Blizzard's green A on the pickup prompt over people and things.
   **PC Fonts** uses the game's Exo and Serif fonts for enemy names, floating damage numbers and pickup
   text instead of the console sans-serif one. (WIP) **Anointed Item Level** shows the item's real required
   level in parentheses when Anointed lowers it to 1 (`Required Level 1 (65)`). All off by default;
