@@ -6,7 +6,39 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.34
+## Latest release: v0.4.35
+
+Released on 2026-12-09. New since v0.4.34:
+
+- **Smoother frame rate when the CPU and GPU each take about half the frame**
+  ([#186](https://github.com/loremipsum1077/NSD3Recomp/pull/186), from a Steam Deck retest on
+  [#162](https://github.com/loremipsum1077/NSD3Recomp/issues/162)). The Vulkan renderer only drew
+  the next frame while the GPU worked on the last one when the GPU alone set the pace. When the
+  game's own work and the GPU's together miss the frame, but each would fit alone, it waited for
+  each frame in turn: a Steam Deck at 1080p took 11 ms of game time and 13 ms of GPU time one after
+  the other and ran at about 38 fps, but held 60 when the two were overlapped. It now overlaps them
+  in that case too. On the test PC, 4K with MSAA 4x and ambient occlusion at a 144 cap went from
+  about 130 to 143.5 fps in a fight; lighter settings run as before, with even frame times. Not yet
+  confirmed on a real Steam Deck.
+- **New HUD options** ([#185](https://github.com/loremipsum1077/NSD3Recomp/pull/185), contributed in
+  [#178](https://github.com/loremipsum1077/NSD3Recomp/pull/178) by @TheGrogNozzle, thank you). In
+  Options > Mods: HUD: **Buff Countdown** (seconds left on your buffs), **Status** (location,
+  difficulty, monster level and an optional clock in the top right), **Xbox Controller Buttons**
+  (Xbox button letters with PS4 data), **PC Fonts** (the PC game's fonts for enemy names, damage
+  numbers and pickup text) and **Anointed Item Level** (the real required level of Anointed items).
+  All off by default. See [MODS.md](https://github.com/loremipsum1077/NSD3Recomp/blob/dev/docs/MODS.md).
+- **Challenges and achievements shown once, and Solo Seasonal challenges count** (decomp,
+  [#182](https://github.com/loremipsum1077/NSD3Recomp/issues/182)). Awards for the Solo Seasonal
+  set were saved under the wrong set, so each banner showed twice and Solo Seasonal challenges
+  stayed grey. New awards now go to the right set, and a shared award shows one banner, as in 2.7.7.
+- **Season Journey rewards panel drawn right** (decomp,
+  [#181](https://github.com/loremipsum1077/NSD3Recomp/issues/181)). An empty left panel was always on
+  screen, and on chapters 2 to 4 the rewards ran outside their frame. The left panel now shows only
+  when it holds portraits.
+
+Re-run setup (the launcher does it after an update) to get the decomp fixes.
+
+## v0.4.34
 
 Released on 2026-12-09. New since v0.4.33:
 
@@ -709,7 +741,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.34 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.35 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
