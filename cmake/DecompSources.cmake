@@ -2493,9 +2493,10 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
         return;]=])
 d3_patch_source("X/Server/SHireling.cpp" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/followers_spawn.inc\"")
 # HUD: alone, the game draws its one follower's portrait, name, level and health in party slot 2.
-# Every follower out gets one: one follower stays in slot 2, several take slots 1 to 3 in the
-# game's order (Templar, Scoundrel, Enchantress), so they keep their places when the follower
-# screen switches.
+# Every follower out gets one, in the game's order (Templar, Scoundrel, Enchantress), so they keep
+# their places when the follower screen switches. The first has slot 2, at the top left, as in the
+# game. The others borrow slots 1 and 3, which the game has at the bottom right (on the minimap)
+# and the top right: their frames are moved below the first, and back once followers leave them.
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
     [=[void UpdateForHireling(
     Player * ptPlayer,
@@ -2503,6 +2504,43 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
 {
     DisplayInfo & tInfo = sgtHUDGlobals.tMultiPlayers[HIRELING_HUD_SLOT];]=]
     [=[static int32 snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
+static const int32 scarnD3FollowerSlots[3] = { HIRELING_HUD_SLOT, 1, 3 };
+
+// Puts the frame of scarnD3FollowerSlots[nAt] nAt places below the first, or back where it was.
+static void sD3FollowerFramePlace(int32 nAt, BOOL bFollower) {
+    static BOOL s_abMoved[3];
+    static Vector2D s_avecTL[3];
+    static Vector2D s_avecDim[3];
+    DisplayInfo::OnlineHUD & tHUD = sgtHUDGlobals.tMultiPlayers[scarnD3FollowerSlots[nAt]].tOnline;
+    DisplayInfo::OnlineHUD & tFirst = sgtHUDGlobals.tMultiPlayers[HIRELING_HUD_SLOT].tOnline;
+    if (!UI_TestID(tHUD.idMain) || !UI_TestID(tHUD.idHirelingPortrait) || !UI_TestID(tFirst.idHirelingPortrait)) {
+        return;
+    }
+    UIWindow & tFrame = UI_GetWindowFromID(tHUD.idMain);
+    if (!bFollower) {
+        if (s_abMoved[nAt]) {
+            tFrame.SetRelativePosition(s_avecTL[nAt], s_avecDim[nAt]);
+            s_abMoved[nAt] = FALSE;
+        }
+        return;
+    }
+    if (!s_abMoved[nAt]) {
+        tFrame.GetRelativePosition(s_avecTL[nAt], s_avecDim[nAt]);
+        s_abMoved[nAt] = TRUE;
+    }
+    Rect2D rectFirst, rectPortrait, rectFrame;
+    UI_GetWindowFromID(tFirst.idHirelingPortrait).GetWindowRect(rectFirst);
+    UI_GetWindowFromID(tHUD.idHirelingPortrait).GetWindowRect(rectPortrait);
+    const float flDX = rectFirst.left - rectPortrait.left;
+    const float flDY = rectFirst.top + nAt * rectFirst.Height() * 1.15f - rectPortrait.top;
+    if (Math::Abs(flDX) > 0.5f || Math::Abs(flDY) > 0.5f) {
+        tFrame.GetWindowRect(rectFrame);
+        Vector2D vecTL;
+        vecTL.x = rectFrame.left + flDX;
+        vecTL.y = rectFrame.top + flDY;
+        tFrame.MoveTo(vecTL);
+    }
+}
 
 void UpdateForHireling(
     Player * ptPlayer,
@@ -2533,19 +2571,18 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
                     }
                 }
             }
-            if (nD3Shown <= 1) {
-                snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
-                UpdateForHireling(ptPlayer, *ptACDHireling);
-                afD3FollowerSlot[HIRELING_HUD_SLOT] = TRUE;
-            } else {
-                for (int32 iD3 = 0; iD3 < nD3Shown; iD3++) {
-                    snD3FollowerHUDSlot = 1 + iD3;
-                    UpdateForHireling(ptPlayer, *aptD3Followers[iD3]);
-                    afD3FollowerSlot[1 + iD3] = TRUE;
-                }
-                snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
+            if (nD3Shown == 0) {
+                aptD3Followers[nD3Shown++] = ptACDHireling;
+            }
+            for (int32 iD3 = 0; iD3 < nD3Shown; iD3++) {
+                snD3FollowerHUDSlot = scarnD3FollowerSlots[iD3];
+                UpdateForHireling(ptPlayer, *aptD3Followers[iD3]);
+                afD3FollowerSlot[snD3FollowerHUDSlot] = TRUE;
             }
         }
+    }
+    for (int32 iD3 = 1; iD3 < 3; iD3++) {
+        sD3FollowerFramePlace(iD3, afD3FollowerSlot[scarnD3FollowerSlots[iD3]]);
     }
     for (int32 i = 0; i < 4; i++) {
         BOOL fShow = i < nNumPlayers;
