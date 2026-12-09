@@ -21,7 +21,9 @@
 // in 2.7.7 carries the same community buff table as the community event power. With both on,
 // every buff was given twice, and the anniversary copies show as blank icons with
 // "!!Missing!!" names, since that power's data only describes the event's own buff (issue 152).
-// So while any community buff is on, the anniversary buff stays off; the Darkening of
+// So while any community buff is on, the anniversary buff stays off, and the Anniversary event
+// on its own goes through the community event power as well (its default Dark Alchemy and
+// Nesting Portals, which the anniversary power showed blank); the Darkening of
 // Tristram is opened by another cvar (events.cpp) and stays open.
 //
 // The theme can be changed while the game runs, from the Mods menu (src/mods/designer_menu.inc),
@@ -383,11 +385,14 @@ void sApply(const std::string & sKeys)
     tBuffs.ReadConfig(mapKeyValues);
     // No buffs at all is off: 2.7.7 turns Dark Alchemy and Nesting Portals on by default
     // with any event, so the event itself stays off.
-    BOOL bEvent = !sConfig.empty() && tBuffs.AnyActive();
+    // The Anniversary event on its own still gives those two (the anniversary buff carried them);
+    // they go through the community event power too, which names them (issue 152).
+    const BOOL bAnniversary = d3_mod_start_has("events", "Anniversary") != 0;
+    BOOL bEvent = (!sConfig.empty() || bAnniversary) && tBuffs.AnyActive();
     s_varCommunityEventPerkEnabled.Set(bEvent != FALSE, XVarBase::DIRTY_DEFAULT);
     s_varCommunityEventPerkSeasonOnly.Set(false, XVarBase::DIRTY_DEFAULT);
     // The anniversary buff only repeats the community buffs (issue 152): off while they are on.
-    s_varAnniversaryPerkEnabled.Set(!bEvent && d3_mod_start_has("events", "Anniversary") != 0, XVarBase::DIRTY_DEFAULT);
+    s_varAnniversaryPerkEnabled.Set(!bEvent && bAnniversary, XVarBase::DIRTY_DEFAULT);
     tBuffs.StoreToCvars();
 
     for (Player * ptPlayer = PlayerGetFirstInGame(); ptPlayer != NULL; ptPlayer = PlayerGetNextInGame(ptPlayer))
