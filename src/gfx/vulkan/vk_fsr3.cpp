@@ -691,6 +691,9 @@ void FrameDone(int slot)
 bool Upscale(VkCommandBuffer cb, const Frame & f)
 {
     const int rw = f.renderWidth, rh = f.renderHeight, ow = f.targetWidth, oh = f.targetHeight;
+    // FSR 3's images are sized for the largest render size; the render size may move below it
+    // from frame to frame (the game's dynamic resolution), as AMD's maxRenderSize allows.
+    const int mw = f.maxRenderWidth > rw ? f.maxRenderWidth : rw, mh = f.maxRenderHeight > rh ? f.maxRenderHeight : rh;
     if (!g_started || rw <= 0 || rh <= 0 || ow <= 0 || oh <= 0 || rw > f.color.width || rh > f.color.height ||
         rw > f.depth.width || rh > f.depth.height || !f.color.view || !f.depth.view || !f.target)
     {
@@ -698,14 +701,14 @@ bool Upscale(VkCommandBuffer cb, const Frame & f)
     }
     bool reset = f.reset;
     Images & m = g_images;
-    if (m.renderWidth != rw || m.renderHeight != rh || m.outWidth != ow || m.outHeight != oh)
+    if (m.renderWidth != mw || m.renderHeight != mh || m.outWidth != ow || m.outHeight != oh)
     {
         vkDeviceWaitIdle(g_device);
-        if (!MakeImages(rw, rh, ow, oh))
+        if (!MakeImages(mw, mh, ow, oh))
         {
             return false;
         }
-        fprintf(stderr, "fsr3: %dx%d to %dx%d\n", rw, rh, ow, oh);
+        fprintf(stderr, "fsr3: up to %dx%d to %dx%d\n", mw, mh, ow, oh);
     }
     if (m.fresh)
     {
@@ -773,8 +776,10 @@ bool Upscale(VkCommandBuffer cb, const Frame & f)
     c.jitterOffset[1] = f.jitter[1];
     c.previousFrameRenderSize[0] = c.renderSize[0];
     c.previousFrameRenderSize[1] = c.renderSize[1];
-    c.renderSize[0] = c.maxRenderSize[0] = rw;
-    c.renderSize[1] = c.maxRenderSize[1] = rh;
+    c.renderSize[0] = rw;
+    c.renderSize[1] = rh;
+    c.maxRenderSize[0] = mw;
+    c.maxRenderSize[1] = mh;
     const float aspect = static_cast<float>(rw) / static_cast<float>(rh);
     const float fovY = f.fovY > 0 ? f.fovY : 1.0f;
     c.tanHalfFOV = tanf(atanf(tanf(fovY * 0.5f) * aspect));

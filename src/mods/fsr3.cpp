@@ -30,6 +30,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <chrono>
@@ -52,8 +53,11 @@ struct D3Fsr3Frame
                                 // (x, y within 1 inside it, z 0 at the feet and 1 at the top)
     float heroFloor;            // the z above which a pixel inside counts as the hero, not the ground
     float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
+    int maxRenderWidth, maxRenderHeight;    // the largest renderWidth/Height can be (dynamic resolution shrinks them)
 };
 extern "C" __attribute__((weak)) int d3_fsr3_upscale(const D3Fsr3Frame * ptFrame);
+// The renderer's mip bias for the 3D picture's textures (src/gfx/vulkan/nvn_vulkan.cpp), 0 for none.
+extern "C" __attribute__((weak)) void d3_scene_lod_bias(float flBias);
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 
 namespace {
@@ -65,6 +69,7 @@ int32 sgnCamera = -1;           // the main window's camera
 float sgflJitter[2];            // this frame's, in render pixels
 float sgflJitterClip[2];        // the same in clip space
 int sgnRenderWidth, sgnRenderHeight, sgnFullWidth, sgnFullHeight;
+int sgnMaxWidth, sgnMaxHeight;          // FSR 3's render size before dynamic resolution
 unsigned sgnFrame;
 Matrix4x4 sgmJittered;
 
@@ -257,11 +262,16 @@ void D3ModFsr3Viewport(RWindow & tRWindow, IRect2D & rectViewport3D)
         rectViewport3D.top != 0)
     {
         sgbHavePrevious = false;
+        if (d3_scene_lod_bias && GetRWindowMgr()->GetCurrentRWindowID() == RWindowMainWindow)
+        {
+            d3_scene_lod_bias(0.0f);
+        }
         return;
     }
     // The full size comes from the target itself: the game's own variable resolution may have
-    // shrunk the rect already (it does when the GPU is busy), and shrinking that again would
-    // change the render size, and restart FSR 3, every time it moves.
+    // shrunk the rect already (dynamic resolution, src/mods/dynamic_res.cpp). FSR 3's render
+    // size is the full size over the mode's scale, times the share the game drew (1 when off):
+    // FSR 3 takes a render size that moves from frame to frame below its largest.
     uint32 dwFullWidth = 0, dwFullHeight = 0;
     {
         ScopedTextureDefinitionLockR pdefTex(tRWindow.GetDefaultColorTarget());
@@ -274,9 +284,32 @@ void D3ModFsr3Viewport(RWindow & tRWindow, IRect2D & rectViewport3D)
     }
     sgnFullWidth = nFullWidth;
     sgnFullHeight = nFullHeight;
-    sgnRenderWidth = static_cast<int>(floorf(static_cast<float>(nFullWidth) / flScale + 0.5f));
-    sgnRenderHeight = static_cast<int>(floorf(static_cast<float>(nFullHeight) / flScale + 0.5f));
+    sgnMaxWidth = static_cast<int>(floorf(static_cast<float>(nFullWidth) / flScale + 0.5f));
+    sgnMaxHeight = static_cast<int>(floorf(static_cast<float>(nFullHeight) / flScale + 0.5f));
+    float flShare = static_cast<float>(rectViewport3D.right) / static_cast<float>(nFullWidth);
+    flShare = flShare > 1.0f ? 1.0f : flShare < 0.5f ? 0.5f : flShare;
+    sgnRenderWidth = static_cast<int>(floorf(static_cast<float>(sgnMaxWidth) * flShare + 0.5f));
+    sgnRenderHeight = static_cast<int>(floorf(static_cast<float>(sgnMaxHeight) * flShare + 0.5f));
+    sgnRenderWidth = sgnRenderWidth < 64 ? 64 : sgnRenderWidth;
+    sgnRenderHeight = sgnRenderHeight < 64 ? 64 : sgnRenderHeight;
     rectViewport3D.Set(0, 0, sgnRenderWidth, sgnRenderHeight);
+    // AMD's texture mip bias for a picture rendered below the output size: log2(render / output)
+    // - 1, so textures keep the detail of the full size (issue #162: static detail looked
+    // softer). D3_FSR3_MIP_BIAS=<n> sets it, 0 for none.
+    if (d3_scene_lod_bias)
+    {
+        static const char * szBias = getenv("D3_FSR3_MIP_BIAS");
+        float flBias = 0.0f;
+        if (szBias && *szBias)
+        {
+            flBias = static_cast<float>(atof(szBias));
+        }
+        else if (sgnRenderWidth < nFullWidth)
+        {
+            flBias = log2f(static_cast<float>(sgnRenderWidth) / static_cast<float>(nFullWidth)) - 1.0f;
+        }
+        d3_scene_lod_bias(flBias);
+    }
 
     // AMD's jitter: a Halton (2, 3) sequence, more phases the more the picture is scaled.
     const float flRatio = static_cast<float>(nFullWidth) / static_cast<float>(sgnRenderWidth);
@@ -323,6 +356,10 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
         return;
     }
     sgbActive = false;
+    if (d3_scene_lod_bias)
+    {
+        d3_scene_lod_bias(0.0f);    // the HUD and the rest keep their textures as they are
+    }
     const Camera & cam = CameraManagerGetCamera(sgnCamera);
     double dView[16], dProj[16], dViewProj[16], dInverse[16], dViewInverse[16];
     sToDouble(cam.mView, dView);
@@ -338,7 +375,8 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
     const float flDeltaMs = sgbHavePrevious ? std::chrono::duration<float, std::milli>(tNow - sgtPrevTime).count() : 16.7f;
     // A fresh start when the size changed, after a pause, or when the camera jumped (a
     // waypoint, a new area, a cut).
-    bool bReset = !sgbHavePrevious || sgnPrevWidth != sgnRenderWidth || sgnPrevHeight != sgnRenderHeight || flDeltaMs > 250.0f;
+    // (A render size that moved with dynamic resolution needs no fresh start; a new largest does.)
+    bool bReset = !sgbHavePrevious || sgnPrevWidth != sgnMaxWidth || sgnPrevHeight != sgnMaxHeight || flDeltaMs > 250.0f;
     if (!bReset)
     {
         const double dx = dEye[0] - sgdPrevEye[0], dy = dEye[1] - sgdPrevEye[1], dz = dEye[2] - sgdPrevEye[2];
@@ -352,8 +390,8 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
     sHero(dViewProj, dInverse, bReset, t);
     memcpy(sgdPrevViewProj, dViewProj, sizeof dViewProj);
     memcpy(sgdPrevEye, dEye, sizeof dEye);
-    sgnPrevWidth = sgnRenderWidth;
-    sgnPrevHeight = sgnRenderHeight;
+    sgnPrevWidth = sgnMaxWidth;
+    sgnPrevHeight = sgnMaxHeight;
     sgtPrevTime = tNow;
     sgbHavePrevious = true;
 
@@ -367,6 +405,8 @@ void D3ModFsr3Upscale(RWindow & tRWindow, const IRect2D & rectViewport3D, SNO sn
     }
     t.renderWidth = rectViewport3D.right - rectViewport3D.left;
     t.renderHeight = rectViewport3D.bottom - rectViewport3D.top;
+    t.maxRenderWidth = sgnMaxWidth > t.renderWidth ? sgnMaxWidth : t.renderWidth;
+    t.maxRenderHeight = sgnMaxHeight > t.renderHeight ? sgnMaxHeight : t.renderHeight;
     t.jitter[0] = sgflJitter[0];
     t.jitter[1] = sgflJitter[1];
     for (int i = 0; i < 16; i++)
