@@ -415,8 +415,10 @@ the stash. Choose mods in the game.
     a season's unlocks drop anywhere.
   - `KadalaLegendaries`: every Kadala purchase is a legendary or set item.
 - `-DD3_MOD_FPS_CAP=120`: draw up to that many frames a second instead of the Switch's 60;
-  `0` leaves only the game's own limit of 150 (about 130 to 140 on an M-series Mac at
-  2560x1440). Game time is measured, not counted in frames, so the game plays at the same
+  `0` ("none") goes as fast as the computer can, up to 360 (or the display's rate with vsync).
+  The game's own limiter (150, which counted whole milliseconds and so held Windows at about
+  133) is not run; the renderer's pacing is exact to the microsecond, so 144, 165 and 240 land
+  on their numbers. Game time is measured, not counted in frames, so the game plays at the same
   speed: a scripted fight lasts the same 85 to 88 seconds at 60 and at 130. `D3_FPS_CAP=N`
   when starting the game overrides it.
 - `-DD3_MOD_VSYNC=1`: show each frame in step with the display, so the picture doesn't tear.

@@ -50,7 +50,8 @@ VkPhysicalDeviceMemoryProperties g_memory;
 VkShaderModule g_vertex, g_fragment[kPrograms];
 VkDescriptorSetLayout g_setLayout;
 VkPipelineLayout g_layout;
-VkDescriptorPool g_pool;
+VkDescriptorPool g_pools[kSlots];
+VkDescriptorPool g_pool;                // the slot being recorded's (FrameDone)
 VkSampler g_linear, g_nearest;
 std::map<std::pair<int, VkFormat>, VkPipeline> g_pipelines;
 std::map<VkImage, VkImageView> g_targetViews;     // views for drawing into the window's images
@@ -439,10 +440,14 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     dp.maxSets = 64;
     dp.poolSizeCount = 1;
     dp.pPoolSizes = &size;
-    if (vkCreateDescriptorPool(g_device, &dp, nullptr, &g_pool) != VK_SUCCESS)
+    for (VkDescriptorPool & pool : g_pools)
     {
-        return false;
+        if (vkCreateDescriptorPool(g_device, &dp, nullptr, &pool) != VK_SUCCESS)
+        {
+            return false;
+        }
     }
+    g_pool = g_pools[0];
     VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
@@ -479,7 +484,11 @@ void Stop()
     g_pipelines.clear();
     vkDestroySampler(g_device, g_linear, nullptr);
     vkDestroySampler(g_device, g_nearest, nullptr);
-    vkDestroyDescriptorPool(g_device, g_pool, nullptr);
+    for (VkDescriptorPool & pool : g_pools)
+    {
+        vkDestroyDescriptorPool(g_device, pool, nullptr);
+        pool = VK_NULL_HANDLE;
+    }
     vkDestroyPipelineLayout(g_device, g_layout, nullptr);
     vkDestroyDescriptorSetLayout(g_device, g_setLayout, nullptr);
     vkDestroyShaderModule(g_device, g_vertex, nullptr);
@@ -490,11 +499,12 @@ void Stop()
     g_started = false;
 }
 
-void FrameDone()
+void FrameDone(int slot)
 {
-    if (g_started)
+    if (g_started && slot >= 0 && slot < kSlots)
     {
-        vkResetDescriptorPool(g_device, g_pool, 0);
+        vkResetDescriptorPool(g_device, g_pools[slot], 0);
+        g_pool = g_pools[slot];
     }
 }
 

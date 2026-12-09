@@ -260,9 +260,11 @@ static void CommandBufferSignalEvent(void * commandBuffer, const EventState * ev
 // game. With nothing to display, wait here instead: 60 frames a second (the Switch's
 // rate) divided by the interval the game asked for.
 // The Mods menu's fps_cap setting (D3_MOD_FPS_CAP) paces at N frames a second instead, and
-// 0 not at all; D3_FPS_CAP=N when starting the game does the same whatever the setting. The game's own limit
-// (MaxForegroundFPS, 150) still applies without a cap here. Game time is measured, not
-// counted in frames, so the game plays at the same speed at any rate.
+// 0 at up to kMostFps; D3_FPS_CAP=N when starting the game does the same whatever the setting.
+// The game's own limiter (GfxIdleLoop in Gfx.cpp, MaxForegroundFPS 150) is skipped
+// (cmake/DecompSources.cmake): it counts whole milliseconds and sleeps a millisecond at a
+// time, so it held Windows at about 133 and would fight a cap here. Game time is measured,
+// not counted in frames, so the game plays at the same speed at any rate.
 
 // The vsync setting (D3_MOD_VSYNC; D3_VSYNC=1 or 0 at launch overrides it) has the renderer present
 // in step with the display, which then paces the game at its refresh rate (up to 120 on a
@@ -270,6 +272,13 @@ static void CommandBufferSignalEvent(void * commandBuffer, const EventState * ev
 
 
 static int g_presentInterval = 1;
+
+// "None" still stops here: the game's clocks count milliseconds, and far beyond this a frame
+// could take no time at all by them. A display faster than this with vsync on is not held.
+static const int kMostFps = 360;
+// While the window is minimised nothing is shown: the game keeps running (sound, co-op) at
+// this rate instead of using a whole core. The game's own background limit is not applied.
+static const int kMinimisedFps = 30;
 
 extern "C" int d3_vsync(void)
 {
@@ -285,6 +294,14 @@ static int FpsCap()
     if (cap < 0)
     {
         cap = d3_vsync() ? 0 : 60;  // the display paces, or the Switch's 60
+    }
+    else if (cap == 0 || cap > kMostFps)
+    {
+        cap = d3_vsync() ? 0 : kMostFps;    // "none": the display paces, or as fast as is sensible
+    }
+    if (d3_window_minimized() && (cap == 0 || cap > kMinimisedFps))
+    {
+        cap = kMinimisedFps;
     }
     if (cap != last)
     {

@@ -577,6 +577,13 @@ d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
 # taller screen such as 16:10 the camera would see less to the sides: it sees more above
 # and below instead, the same width as at 16:9 (src/mods/settings_game.cpp). The servers'
 # area around each player, which loads the scenes it may see, takes the wider shape too.
+# Frame rate: the renderer paces presenting (d3_present_pace in src/gfx/null/nvn_null.cpp,
+# the Frame cap row) to the microsecond. The game's own limiter after each present counts
+# whole milliseconds and sleeps one at a time, which held the 150 limit at about 133 frames a
+# second on Windows and capped every higher setting there; it is not run.
+d3_patch_source("X/Client/Gfx/Gfx.cpp"
+    --replace "        GfxIdleLoop( nLastTime, Prefs::GetVideoPrefs().GetForegroundFPSLimit() )$<SEMICOLON>"
+              "        (void)nLastTime$<SEMICOLON>  // paced by the renderer instead (d3_present_pace)")
 d3_patch_source("X/Client/Camera/Camera.cpp"
     --replace "    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aFOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
               "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"

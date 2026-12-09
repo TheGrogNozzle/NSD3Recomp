@@ -6,7 +6,60 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.30
+## Latest release: v0.4.32
+
+Released on 2026-12-09. New since v0.4.31:
+
+- **Smoother on a busy graphics card, and frame caps past 133 fps**
+  ([#165](https://github.com/loremipsum1077/NSD3Recomp/pull/165), for
+  [#157](https://github.com/loremipsum1077/NSD3Recomp/issues/157) and
+  [#161](https://github.com/loremipsum1077/NSD3Recomp/issues/161)). On Vulkan (Windows, Linux), the
+  next frame is now drawn while the graphics card is still finishing the last one, when the card
+  is what holds the game back. At 8K with MSAA 4x on our test PC that is about 22% more frames a
+  second, and the slowest frames take half as long. The game's own frame limiter kept every PC
+  near 133 fps; it is gone, and **Options > Video > Frame cap** adds 144, 165 and 240 ("none" goes
+  up to 360). With vsync off, frames are shown at once, and the game drops to 30 fps while its
+  window is minimised. Metal (Mac, iOS) doesn't keep frames in flight yet.
+- **No blank "Anniversary_Buff_EXPMF" buff icons**
+  ([#166](https://github.com/loremipsum1077/NSD3Recomp/pull/166), for
+  [#152](https://github.com/loremipsum1077/NSD3Recomp/issues/152)). With season themes or the
+  community buff events on together with the Anniversary event, every buff was given twice, and the
+  second copy showed as a blank icon. They now all go under the event's chest icon. Tested with our
+  PS4 copy.
+- **A graphics card reset no longer freezes the picture**
+  ([#170](https://github.com/loremipsum1077/NSD3Recomp/pull/170), for
+  [#169](https://github.com/loremipsum1077/NSD3Recomp/issues/169)). When a draw takes too long,
+  Windows resets the graphics card. The game used to keep running behind the last picture; now it
+  writes `vulkan: the graphics card stopped responding` to `d3.log` and closes the normal way,
+  saving first. Started with `--set gpu_checkpoints=1` on an NVIDIA card, the log also names the
+  shaders of the last draws, so we can find the one at fault.
+
+## v0.4.31
+
+Released on 2026-12-09. New since v0.4.30, both mods off by default:
+
+- **All followers at once** ([#154](https://github.com/loremipsum1077/NSD3Recomp/pull/154),
+  for [#107](https://github.com/loremipsum1077/NSD3Recomp/issues/107)). Turn on **All followers at
+  once** on **Options > Mods: Gameplay** and, once your own follower is out, the Templar, Scoundrel
+  and Enchantress you have met all come out together, each with its own saved gear, skills and level.
+  On the follower screen, with the ring of slots selected, LT and RT switch which follower you see,
+  equip and train. Each follower gets its own portrait and health bar at the top left. Dismiss sends
+  them all away. The game's own rules stay: followers only when playing alone, and none in Greater
+  Rifts, the Challenge Rift or PvP. Saves don't change. Tested on Windows with our PS4 copy and with
+  Switch data. Known issues: a faint dark smear beside the second and third portraits, and sometimes
+  no follower is out after reloading a game (rehire it; gear and skills are kept). The second one
+  also happens with the mod off, so it isn't caused by this mod. Not yet tried: other players
+  joining, and town portals.
+- **Buff countdown** ([#151](https://github.com/loremipsum1077/NSD3Recomp/pull/151), for
+  [#149](https://github.com/loremipsum1077/NSD3Recomp/issues/149)), contributed by
+  @TheGrogNozzle. A new **Options > Mods: HUD** page has **Buff countdown**, which shows the
+  seconds left (for example `12s`) above each buff icon, and **Countdown color** (White or Gold).
+  Buffs without an end show no number. Known issues: with more than 7 buffs, the second row of icons
+  covers the numbers of the first, and a buff already running when you turn the mod on gets no number.
+- One fix that applies with the follower mod off too: a dismissed follower's body now goes away
+  with it.
+
+## v0.4.30
 
 Released on 2026-12-08. New since v0.4.28 (v0.4.29 was tagged but never published, because it
 still had the start-up bug below):
@@ -624,7 +677,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.25 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.32 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations

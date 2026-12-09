@@ -162,8 +162,8 @@ static const char * const kD3ModVideoRows[][3] = {
      "3840x2160=3840x2160 (16:9)|1920x1200=1920x1200 (16:10)|2560x1600=2560x1600 (16:10)|2560x1080=2560x1080 (21:9)|"
      "3440x1440=3440x1440 (21:9)|3840x1080=3840x1080 (32:9)|5120x1440=5120x1440 (32:9)",
      "Size and shape drawn. Match your screen's shape for a wider view. Bigger is slower."},
-    {"Frame cap", "set fps_cap -1=60 (console)|30|120|0=none",
-     "Most frames a second. None leaves the game's own limit of 150. Game speed stays the same."},
+    {"Frame cap", "set fps_cap -1=60 (console)|30|120|144|165|240|0=none",
+     "Most frames a second. None goes as fast as your PC can (up to 360). Game speed stays the same."},
     {"Vsync", "on vsync",
      "Shows each frame in step with the display so the picture doesn't tear."},
     {"Frame counter", "on fps",

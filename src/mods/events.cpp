@@ -3,7 +3,8 @@
 // defaults, so CMake changes the defaults instead (cmake/DecompSources.cmake):
 //
 //   Anniversary  AnniversaryEvent.Status = 1 (event running) opens the Darkening of
-//                Tristram, and Perk.AnniversaryEnabled gives the anniversary buff. Without
+//                Tristram, and Perk.AnniversaryEnabled gives the anniversary buff (which
+//                theme.cpp turns off while any community buff is on, issue 152). Without
 //                the mod the dungeon still opens each January, from the game's own dates.
 //   CowLevel     Perk.EasterEggWorldEnabled, which the server turns into the game flag
 //                TotallyNotACowLevel.

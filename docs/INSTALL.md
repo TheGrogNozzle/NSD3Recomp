@@ -474,6 +474,14 @@ pipelines, reading files), and a summary at the end. Attach the whole log to a b
 say roughly when the stutters happened. The log names no folders or users. Turn it off again
 afterwards; it costs almost nothing, but the log grows by a few lines a minute.
 
+**The picture freezes but the sound goes on.** The graphics card stopped on a draw that took
+too long, and Windows reset it. The game now notices this, writes `vulkan: the graphics card
+stopped responding (device lost ...)` to `d3.log` and closes the normal way, saving first. To
+find which draw it was on an NVIDIA card, start the game once with
+`NSD3Recomp.exe --set gpu_checkpoints=1` (or set `D3_VULKAN_CHECKPOINTS=1`), go back to the same
+place, and attach `d3.log`: its `vulkan: last on the GPU` lines name the shaders. It costs a
+little speed, so start the game normally afterwards.
+
 **Reporting a problem**: open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`
 (and `setup.log` for a setup problem). Never attach game files.

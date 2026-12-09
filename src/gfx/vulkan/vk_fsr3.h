@@ -53,8 +53,10 @@ void Stop();
 // and shaderStorageImageExtendedFormats. False when the GPU has not got them.
 bool Supported(const VkPhysicalDeviceFeatures & have);
 
-// The GPU has finished everything recorded so far: descriptor sets and constants can be reused.
-void FrameDone();
+// The GPU has finished the frame that last used `slot` (0 to kSlots - 1, the renderer's frames in
+// flight): its descriptor sets and constants can be reused, and the passes recorded next use them.
+constexpr int kSlots = 3;
+void FrameDone(int slot = 0);
 
 // Records the passes: `frame.target` gets the upscaled picture. False when they could not run
 // (the caller then leaves the picture as the game drew it).
