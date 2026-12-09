@@ -6,7 +6,24 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.35
+## Latest release: v0.4.36
+
+Released on 2026-12-09. New since v0.4.35:
+
+- **Solo Seasonal challenges from older saves count again**
+  ([#190](https://github.com/loremipsum1077/NSD3Recomp/pull/190), follow-up to
+  [#182](https://github.com/loremipsum1077/NSD3Recomp/issues/182)). v0.4.35 files new awards under
+  the right set, but Solo Seasonal challenges earned on an older version stayed grey, because the
+  game never awards a challenge whose progress is already complete. When a save loads, each such
+  challenge is now recorded as earned, with its original date and no banners. Saves without the
+  problem are left alone.
+- **No-hero dedicated server no longer crashes at start**
+  ([#184](https://github.com/loremipsum1077/NSD3Recomp/pull/184), reported on
+  [#42](https://github.com/loremipsum1077/NSD3Recomp/issues/42)). Host Server with no hero of its
+  own could crash right after "the game server is listening". The server's hero now leaves the party
+  only after the game is made, so the act and quest still come from the save.
+
+## v0.4.35
 
 Released on 2026-12-09. New since v0.4.34:
 
@@ -741,7 +758,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.35 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.36 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
