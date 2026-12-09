@@ -1,33 +1,37 @@
 # Mods
 
-Every mod is off until you switch it on, in the game: **Options > Mods: Gameplay**,
-**Mods: Looks**, **Mods: World and events**, **Mods: Classes**, **Mods: Accessibility** and **Mods: HUD**. The PC's display settings
+Every mod is off until you switch it on, in the game. **Mods**, directly below **Options** on
+the main menu and the pause menu, opens the mod categories: **Gameplay**, **Looks**,
+**World and Events**, **Classes**, **Controls**, **Keyboard and Mouse**, **Accessibility** and
+**HUD**. They are no longer tabs of **Options**. Their labels
+and values are Title Cased, with small words such as "and", "on" and "for" left in lower case,
+as in the game's own labels. The PC's display settings
 (render size, frame cap, vsync, texture and shadow detail and the like) are on the game's own
 **Options > Video** page, after its brightness and subtitles, and LAN play is on **Multiplayer**. Cheats, quests and season themes are on the
-pause menu's **Mods** entry (or `F8`, or both sticks pressed in). Most changes take effect at
+**Designer Menu** entry at the end of the pause menu (or `F8`, or both sticks pressed in). Most changes take effect at
 once; the few read only at start-up say so, and **Restart now** at the end of each page
 applies them.
 
 This page describes each mod in full, with the build option that sets its default. Players
 can ignore the build options: the in-game pages set the same things.
 
-**Looking for something?** Common asks and where they are (all in **Options**):
+**Looking for something?** Common asks and where they are (all in **Mods**, except Cheats):
 
 | You want | Row | Page |
 |---|---|---|
-| Pick up legendaries, or every item, by walking over them | Pick up legendaries / Pick up everything | Mods: Gameplay |
-| A bigger stash, without buying tabs | Bigger stash (5 tabs free, or 13 tabs as on PC) | Mods: Gameplay |
-| Every wing, pet, portrait frame and pennant | Unlock all cosmetics | Mods: Gameplay |
-| Every transmog appearance | Unlock all transmog | Mods: Gameplay |
-| The Switch's and PS3's own wings, Cucco pet, Triforce frame, Ganondorf transmog | Other editions' cosmetics | Mods: Gameplay |
-| Pre-order, promo and collector's edition rewards, and 17 hero slots | Console bonus items | Mods: Gameplay |
-| Nephalem Glory without picking up its globes | Nephalem Glory always on | Mods: Gameplay |
-| The Templar, Scoundrel and Enchantress out together | All followers at once | Mods: Gameplay |
-| God mode, one-hit kills, no resource cost, faster levels | Hero takes no damage / One-hit kills / Unlimited resource / Experience | Mods: Gameplay |
-| Run faster, see further | Run speed / Camera distance | Mods: Gameplay |
-| Level 70, paragon, gold, any item, Kanai's Cube | the Cheats page | pause menu > Mods (F8) |
-| Season themes, seasons offline, events | Season / Season themes | Mods: World and events |
-| Change controller buttons or keys | Mods: Controls / Mods: Keyboard and mouse | |
+| Pick up legendaries, or every item, by walking over them | Pick up legendaries / Pick up everything | Gameplay |
+| A bigger stash, without buying tabs | Bigger stash (5 tabs free, or 13 tabs as on PC) | Gameplay |
+| Every wing, pet, portrait frame and pennant | Unlock all cosmetics | Gameplay |
+| Every transmog appearance | Unlock all transmog | Gameplay |
+| The Switch's and PS3's own wings, Cucco pet, Triforce frame, Ganondorf transmog | Other editions' cosmetics | Gameplay |
+| Pre-order, promo and collector's edition rewards, and 17 hero slots | Console bonus items | Gameplay |
+| Nephalem Glory without picking up its globes | Nephalem Glory always on | Gameplay |
+| The Templar, Scoundrel and Enchantress out together | All followers at once | Gameplay |
+| God mode, one-hit kills, no resource cost, faster levels | Hero takes no damage / One-hit kills / Unlimited resource / Experience | Gameplay |
+| Run faster, see further | Run speed / Camera distance | Gameplay |
+| Level 70, paragon, gold, any item, Kanai's Cube | the Cheats page | pause menu > Designer Menu (F8) |
+| Season themes, seasons offline, events | Season / Season themes | World and Events |
+| Change controller buttons or keys | Controls / Keyboard and Mouse | |
 
 Not there yet: a bigger backpack (#103) and more than one follower at a time (#107).
 
@@ -72,10 +76,11 @@ has every mod's patch; each patched line asks the mod's setting whether to act
 (`src/compat/d3_mod_settings.h`), so mods are switched in the game, not by rebuilding.
 All are off by default.
 
-**The Options menu's Mods pages.** Options (on the main menu, or the pause menu in a game)
-lists **Mods: Gameplay**, **Mods: Looks**, **Mods: World and events**, **Mods: Classes**,
-**Mods: Controls**, **Mods: Keyboard and mouse**, **Mods: Accessibility** and **Mods: HUD**
-after Controller.
+**The Mods menu.** The **Mods** entry below **Options** on the main menu and the pause menu
+opens the categories: **Gameplay**, **Looks**, **World and Events**, **Classes**, **Controls**,
+**Keyboard and Mouse**, **Accessibility** and **HUD**. They use the game's Options widgets but
+are no longer tabs of **Options**. **B** from a category returns to the Mods list; **B** from
+the Mods list returns to the menu it came from.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
 Every row explains itself in the box below the list while it is chosen (issue #53).
 The pages:
@@ -94,7 +99,7 @@ The pages:
 - **Looks**: the picture filters (colour looks, vignette, film grain and the rest), which the
   Metal and Vulkan renderers draw, and the Darkening of Tristram look, which every renderer
   has. Rows a renderer can't draw are left out.
-- **World and events**: the season, the events and the world boss.
+- **World and Events**: the season, the events and the world boss.
 - **Classes**: the classes with mods of their own. Choose one to open its page, and **B** to
   go back to the classes. **Crusader**: the Whimsyshire Steed Charge.
 - **Controls**: which controller button uses the health potion, target lock, Town Portal
@@ -112,7 +117,7 @@ The pages:
   `controls_p4` in `mods.txt`: `switch`, `playstation`, or a layout with changes, such as
   `playstation:potion=rb,skill5=lb` (buttons named as on an Xbox pad: `a b x y lb rb lt rt
   right`). `src/mods/controls.cpp`.
-- **Keyboard and mouse**: the keyboard's keys (it is player 1's controller) and the mouse's
+- **Keyboard and Mouse**: the keyboard's keys (it is player 1's controller) and the mouse's
   buttons. A row for each way the keys push the sticks and each controller button they press
   shows its keys; press accept on it, then the new key (Escape cancels, except on the B
   button's row; F1 to F12 stay hotkeys). A key another row had moves to the changed row's
@@ -155,14 +160,14 @@ pressed together (Back + Start) open a menu of our own over the game, with every
 Options Mods pages and pages you write yourself in a small text file. See
 [OVERLAY.md](OVERLAY.md).
 
-**The Mods menu.** In a game, **Mods** on the pause menu (Minus), above Quit, F8, or both
+**The Designer Menu.** In a game, **Designer Menu** on the pause menu, above Quit, F8, or both
 sticks pressed in together (L3 + R3) opens the rest: **Cheats** (with the Cheat keys row
 on), **Quests**, **Season themes** (every theme in use marked `[on]`; each row turns its theme on or off, so several stack) and **Music**, the
 developer pages described under `D3_MOD_DEV_TOOLS`. Its settings pages moved to Options.
 
 | | |
 |---|---|
-| ![The pause menu, with Mods above Quit](images/mods-menu-pause.jpg) | ![The Mods menu's pages: Cheats, Quests, Gameplay, Picture, World and events, Music](images/mods-menu-pages.jpg) |
+| ![The pause menu, with Designer Menu above Quit](images/mods-menu-pause.jpg) | ![The Mods menu's pages: Cheats, Quests, Gameplay, Picture, World and events, Music](images/mods-menu-pages.jpg) |
 | ![The Gameplay page: run speed, camera distance, the chase camera, the mouse and the quality-of-life changes](images/mods-menu-gameplay.jpg) | ![The Picture page: frame counter, frame cap, vsync, sharpen and the filters](images/mods-menu-picture.jpg) |
 | ![The World and events page: the season and events on the left, the season themes on the right](images/mods-menu-world.jpg) | |
 
@@ -213,7 +218,7 @@ the stash. Choose mods in the game.
   on water. Ambient occlusion is not offered: the game can be made to draw it, but
   the Switch's material shaders never read it. The game's clutter and physics detail
   are already at their highest. Turn it off with `-DD3_MOD_GRAPHICS=`.
-- Picture filters, switched while the game runs from Options > Mods: Looks (the
+- Picture filters, switched while the game runs from Mods > Looks (the
   `filter_*` settings; see `src/mods/filters.cpp`). Colour looks
   (vivid, gritty, noir, sepia, warm, cold, bleach bypass), vignette, film grain, colour
   fringing, scanlines, pixel art, tilt-shift, and three that read the depth buffer:
@@ -263,7 +268,7 @@ the stash. Choose mods in the game.
   always walks away from the camera.
 - `-DD3_MOD_CAMERA_DISTANCE=1.5`: move the in-game camera to that multiple of its
   normal distance from the hero. Turn it off with `-DD3_MOD_CAMERA_DISTANCE=`.
-- `-DD3_MOD_TARGET_MARKER=marker` (Options > Mods: Gameplay > Target marker, issue #55):
+- `-DD3_MOD_TARGET_MARKER=marker` (Mods > Gameplay > Target marker, issue #55):
   how the enemy you target is shown. `outline` (the default) is the consoles' red outline,
   with local co-op's per-player arrow above each player's target; `marker` shows that
   arrow with one player too and drops the outline and its red tint; `both` shows both;
@@ -276,7 +281,7 @@ the stash. Choose mods in the game.
   these). Seasonal heroes belong to the season they were made in, so changing the number
   turns them into normal heroes, as when a season ended online. Leaderboards and the
   other online parts of seasons stay unavailable. Turn it off with `-DD3_MOD_SEASON=`.
-- `-DD3_MOD_SEASON_ROTATE=30` (Options > Mods: World and events > New season every): a
+- `-DD3_MOD_SEASON_ROTATE=30` (Mods > World and Events > New season every): a
   new season starts by itself every 15, 30, 60 or 90 days, at the first start of the game on
   or after its day. The game then rolls the ended season's heroes, stash and Paragon levels
   into the normal ones, as at the end of a season online, and the next theme comes on with
@@ -317,8 +322,8 @@ the stash. Choose mods in the game.
   **Switching themes while you play.** With the mod on (`Pick` builds it with no theme at
   the start), any season's theme can be turned on or off at any time, on every hero in the
   game: from the Mods menu's Season themes page (one row per theme, plus "all off", "the
-  build's" and "only the season's") or the theme rows at the end of Options > Mods: World
-  and events. Choosing one there adds it to the themes already on. The game takes
+  build's" and "only the season's") or the theme rows at the end of Mods > World and Events.
+  Choosing one there adds it to the themes already on. The game takes
   the old theme's powers off and puts the new ones on within a second, through the
   server's own perk code. The choice is kept as the `theme` setting in `<save>/mods.txt`;
   "The build's theme" goes back to the `D3_MOD_THEME` value. Buffs from `D3_MOD_EVENTS` stay on whatever the theme.
@@ -396,7 +401,7 @@ the stash. Choose mods in the game.
     the party's frames, the target bar, the minimap and the quest tracker. Menus,
     the inventory and the pause menu still show. Changed in Options, it shows once
     Options is closed.
-  - `NoHitFlash` (on the **Mods: Accessibility** page): monsters (and anything else the
+  - `NoHitFlash` (on the **Mods > Accessibility** page): monsters (and anything else the
     game flashes when it is hit) no longer flash bright for a moment when hit, for players
     sensitive to flashing light (issue #133). The hit still shakes the monster as usual.
     It changes at once.
@@ -406,7 +411,7 @@ the stash. Choose mods in the game.
   - `MysticStoryOrder`: in the story (not adventure mode) the Mystic stays out of the
     towns of Acts I to IV, and in Act V she joins once her marker's quest is reached,
     after you rescue her. Without it she stands in every town from Act I, as she has
-    since 2.x made her account-wide. On the World and events page.
+    since 2.x made her account-wide. On the World and Events page.
 - Text size (setting `text_size`, on Options > Video, at the next start): `2` (larger)
   is added to the size of every text in the menus and HUD. The game's fonts come in
   fixed sizes, so text takes the next size up that the font has; text that must fit its
@@ -483,7 +488,7 @@ the stash. Choose mods in the game.
   Switch cheat codes you already have, for the effects this build knows. How to use them:
   [Switch cheat codes](#switch-cheat-codes) below. `src/mods/cheat_codes.cpp`, where a new
   code is one line of its table.
-- **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods: Classes >
+- **Whimsyshire Steed Charge** (setting `whimsy_steed`, under **Mods > Classes >
   Crusader**, at the next start): the Crusader's Steed Charge spirit horse, and its rider, in Whimsyshire's bright
   pastel rainbow instead of the skill's blue (or a rune's colour). Bands of pink, lemon,
   mint, sky blue and violet run across it. Only the texture that colours the steed changes,
@@ -591,7 +596,7 @@ the stash. Choose mods in the game.
   off keeps them. `D3_DUMP_COSMETICS=1` logs every cosmetic item in the data and the
   treasure classes that give it (by name hash). `src/mods/edition_cosmetics.cpp`; turn it
   off with `-DD3_MOD_EDITION_COSMETICS=`.
-- **Unlocks** (Options > Mods: Gameplay; issue #100). What they give is saved with the
+- **Unlocks** (Mods > Gameplay; issue #100). What they give is saved with the
   account, so turning them off keeps it. They apply when a hero joins a game, and at once
   when turned on in one. `src/mods/unlocks.cpp`.
   - **Unlock all cosmetics** (setting `all_cosmetics`): every wing, pet, portrait frame and
@@ -613,7 +618,7 @@ the stash. Choose mods in the game.
   - **Nephalem Glory always on** (setting `glory`): the console's Nephalem Glory bonus (the
     globes elites drop) is started on every hero in the host's game that lacks it, and
     refreshed before it runs out.
-- **All followers at once** (setting `all_followers`, Options > Mods: Gameplay, off by
+- **All followers at once** (setting `all_followers`, Mods > Gameplay, off by
   default; issue #107): once your own follower is out, the other followers you have met
   (Templar, Scoundrel, Enchantress) come out beside it, each with its own gear, skills and
   level. Nothing about the save changes: the game already keeps all three. On the follower
@@ -745,7 +750,7 @@ the stash. Choose mods in the game.
   (once you have it), Urshi, the followers, a waypoint and the rift obelisk. The game builds it
   from your own game's scenes as it starts; needs `-DD3_MOD_LOOSE_FILES=1`, which
   the Windows, Linux and macOS releases have from a PS4 copy and a Switch one. In Options it is
-  "Player hideout", under Mods: World and events, and starts off.
+  "Player hideout", under Mods > World and Events, and starts off.
   - **Getting there**: its waypoint is on the map of every act (in the story, once you can use
     another one). The Mods menu (F8) has "Go to your
     hideout" under Cheats (needs `-DD3_MOD_CHEATS=1`), and the cheats command is `hideout`. With
@@ -853,7 +858,7 @@ write, and a known code turns on the mod in this build that does the same thing.
    supported**. Every cheat the game knows is on; there is no per-cheat switch in the game yet.
    To leave one out, delete its lines or put `#` at the start of them.
 
-To turn every code off at once, set Options > **Mods: Gameplay** > **Cheat codes** to off. To
+To turn every code off at once, set **Mods > Gameplay > Cheat codes** to off. To
 stop using them, delete the files.
 
 The codes work only in the game you host. In someone else's game, their settings decide.

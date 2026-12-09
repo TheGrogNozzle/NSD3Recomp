@@ -56,6 +56,9 @@ int d3_season_rotation(int * season, int * days_left);
 void d3_mod_open_menu(int controller);
 // 1 when the Mods menu can open: the game's screens are loaded (in a game).
 int d3_mod_menu_ready(void);
+// Opens the Mods menu of mod categories (the game's Options pages) for a controller.
+// fromPause selects the pause menu's "next screen" path instead of the main menu's.
+void D3ModOpenModsMenu(int controller, int fromPause);
 
 #ifdef __cplusplus
 }
