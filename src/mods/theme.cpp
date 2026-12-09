@@ -17,6 +17,13 @@
 // 2.7.7, Dark Alchemy (the Altar of Rites) and Nesting Portals are always on while any
 // community event runs, so they come with every theme.
 //
+// The Anniversary event (the events setting) gives a second power, Anniversary_Buff_ExpMF, which
+// in 2.7.7 carries the same community buff table as the community event power. With both on,
+// every buff was given twice, and the anniversary copies show as blank icons with
+// "!!Missing!!" names, since that power's data only describes the event's own buff (issue 152).
+// So while any community buff is on, the anniversary buff stays off; the Darkening of
+// Tristram is opened by another cvar (events.cpp) and stays open.
+//
 // The theme can be changed while the game runs, from the Mods menu (src/mods/designer_menu.inc),
 // which sets the theme setting; "default" goes back to the build's, "+<buffs>" toggles one theme. (A request in
 // <save>/theme/request.txt, as the old Mods page wrote, sets it too.) A switch takes the old
@@ -111,9 +118,9 @@ const SeasonTheme * sFindSeason(int nSeason)
 }
 
 // The powers a theme puts on a hero: the community event's own (which carries the buffs
-// that work through attributes) and the nine 2.7.7 features with a power of their own.
+// that work through attributes), the anniversary event's copy of it, and the nine 2.7.7 features with a power of their own.
 const GlobalSNO sareThemePowers[] = {
-    GLOBALSNO_POWERS_COMMUNITY_EVENT_XPMF,
+    GLOBALSNO_POWERS_COMMUNITY_EVENT_XPMF, GLOBALSNO_POWERS_ANNIVERSARY_XPMF,
     GLOBALSNO_UNK_1555, GLOBALSNO_UNK_1556, GLOBALSNO_UNK_1557, GLOBALSNO_UNK_1558, GLOBALSNO_UNK_1559,
     GLOBALSNO_UNK_1560, GLOBALSNO_UNK_1561, GLOBALSNO_UNK_1562, GLOBALSNO_UNK_1563,
 };
@@ -379,6 +386,8 @@ void sApply(const std::string & sKeys)
     BOOL bEvent = !sConfig.empty() && tBuffs.AnyActive();
     s_varCommunityEventPerkEnabled.Set(bEvent != FALSE, XVarBase::DIRTY_DEFAULT);
     s_varCommunityEventPerkSeasonOnly.Set(false, XVarBase::DIRTY_DEFAULT);
+    // The anniversary buff only repeats the community buffs (issue 152): off while they are on.
+    s_varAnniversaryPerkEnabled.Set(!bEvent && d3_mod_start_has("events", "Anniversary") != 0, XVarBase::DIRTY_DEFAULT);
     tBuffs.StoreToCvars();
 
     for (Player * ptPlayer = PlayerGetFirstInGame(); ptPlayer != NULL; ptPlayer = PlayerGetNextInGame(ptPlayer))
@@ -391,6 +400,7 @@ void sApply(const std::string & sKeys)
     fprintf(stderr, "theme: community buffs on: %s%s%s (event %s)\n", sKeys.empty() ? "none" : sKeys.c_str(),
             sEvents.empty() ? "" : ", events ", sEvents.c_str(),
             bEvent ? "active" : "inactive");
+    fprintf(stderr, "theme: anniversary buff %s\n", s_varAnniversaryPerkEnabled.Get() ? "on" : "off");
 }
 
 // Switches to a request (the theme setting's value).
