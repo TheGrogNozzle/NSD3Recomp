@@ -22,6 +22,7 @@ can ignore the build options: the in-game pages set the same things.
 | The Switch's and PS3's own wings, Cucco pet, Triforce frame, Ganondorf transmog | Other editions' cosmetics | Mods: Gameplay |
 | Pre-order, promo and collector's edition rewards, and 17 hero slots | Console bonus items | Mods: Gameplay |
 | Nephalem Glory without picking up its globes | Nephalem Glory always on | Mods: Gameplay |
+| The Templar, Scoundrel and Enchantress out together | All followers at once | Mods: Gameplay |
 | God mode, one-hit kills, no resource cost, faster levels | Hero takes no damage / One-hit kills / Unlimited resource / Experience | Mods: Gameplay |
 | Run faster, see further | Run speed / Camera distance | Mods: Gameplay |
 | Level 70, paragon, gold, any item, Kanai's Cube | the Cheats page | pause menu > Mods (F8) |
@@ -599,6 +600,15 @@ the stash. Choose mods in the game.
   - **Nephalem Glory always on** (setting `glory`): the console's Nephalem Glory bonus (the
     globes elites drop) is started on every hero in the host's game that lacks it, and
     refreshed before it runs out.
+- **All followers at once** (setting `all_followers`, Options > Mods: Gameplay, off by
+  default; issue #107): once your own follower is out, the other followers you have met
+  (Templar, Scoundrel, Enchantress) come out beside it, each with its own gear, skills and
+  level. Nothing about the save changes: the game already keeps all three. On the follower
+  screen the triggers (with the ring of slots selected) switch which follower you dress and
+  train; Dismiss sends them all away. The game's rules still apply: followers only when
+  you play alone, and not in Greater Rifts, the Challenge Rift or PvP. Turned off, the
+  extra followers go back to the stable with their gear within a second.
+  `src/mods/followers.cpp`.
 - `-DD3_MOD_BONUS_ITEMS=1`: the console rewards the port cannot check a licence for. The
   game pairs each console licence with a treasure class (`ConsoleLicenses.cpp`) and gives it
   once per hero when the hero joins a game. The port has no add-on content or PlayStation

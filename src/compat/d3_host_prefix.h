@@ -6,6 +6,21 @@
 // The mods' settings (d3_mod_*), so a mod's patched line can ask for one without declaring it.
 #include "d3_mod_settings.h"
 
+#ifdef __cplusplus
+// All followers at once (src/mods/followers.cpp, setting all_followers; issue #107), for the
+// game's patched lines. Ids are the game's ACDIDs passed as int.
+//   D3ModFollowersList   the hero's followers out now: all of them with the setting on, else the
+//                        game's one (PlayerGetHireling); returns how many.
+//   D3ModFollowersPick   which follower PlayerGetHireling answers with: on the server the hero's
+//                        chosen one, on the client the one the follower screen shows.
+//   D3ModFollowersNext   the class (HirelingClass) the follower screen would show next, or 0.
+//   D3ModFollowersCycle  shows that one; returns its class, or 0 when there is no other.
+int D3ModFollowersList(int idACDPlayer, int * pidACDFollowers, int nMax);
+int D3ModFollowersPick(int idACDPlayer, int idACDFirst);
+int D3ModFollowersNext(int idACDPlayer, int nStep);
+int D3ModFollowersCycle(int idACDPlayer, int nStep);
+#endif
+
 // 64-bit integer types. On the Switch (and Linux) int64_t is `long`; macOS makes it
 // `long long`. Both are 64 bits, but they are different types to the compiler, and
 // the game's source relies on uint64 and `unsigned long` being the same type

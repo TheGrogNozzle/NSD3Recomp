@@ -2048,6 +2048,553 @@ d3_patch_source_lines("X/Common/ActorInventory.cpp" [=[int32 ACDInventoryGetNumU
     return MAX_STASH_TABS_CONSOLE;]=])
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/unlocks.cpp")
 
+# All followers at once (always built; setting all_followers, issue #107; src/mods/followers.cpp).
+# The game keeps one follower out and finds it as the first in the hero's pets
+# (PlayerGetHireling). With the setting on, the other followers the hero has met come out
+# beside it (D3ModFollowersUpdate, from D3ModCheatsUpdate; D3ModFollowersSpawn is appended to
+# SHireling.cpp). The places where every follower counts go through all of them
+# (D3ModFollowersList, which is the game's one follower with the setting off): levelling up,
+# saving their gear and skills, gear and skill changes, being dismissed (the follower screen's
+# Dismiss sends them all away), revived with the hero, sent off for a Greater Rift or a world
+# going away, and the town follower standing aside. PlayerGetHireling answers with
+# D3ModFollowersPick: on the server the hero's chosen follower, on the client the one the
+# follower screen shows; its triggers switch between them.
+d3_patch_source_lines("X/Common/Player.cpp"
+    [=[    return PlayerGetFirstPet(idACDPlayer, PETTYPE_HIRELING, nPos);]=]
+    [=[    const ACDID idD3First = PlayerGetFirstPet(idACDPlayer, PETTYPE_HIRELING, nPos);
+    return idD3First == ACDID_INVALID ? idD3First : (ACDID)D3ModFollowersPick((int)idACDPlayer, (int)idD3First);]=])
+d3_patch_source_lines("X/Server/Experience.cpp"
+    [=[            ACDID idACDHireling = PlayerGetHireling(tACD.id);
+            ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+            if (ptACDHireling)
+            {
+                SHirelingLevelUp(*ptACDHireling, nLevel);
+                if (fUpdateClient)
+                {
+                    sPlayerLevelUpPower(ptACDHireling->id, GlobalSNOGet(GLOBALSNO_POWERS_LEVELUP));
+                }
+            }]=]
+    [=[            int arnD3Followers[8];
+            const int nD3Followers = D3ModFollowersList((int)(tACD.id), arnD3Followers, 8);
+            for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+            {
+            ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+            ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+            if (ptACDHireling)
+            {
+                SHirelingLevelUp(*ptACDHireling, nLevel);
+                if (fUpdateClient)
+                {
+                    sPlayerLevelUpPower(ptACDHireling->id, GlobalSNOGet(GLOBALSNO_POWERS_LEVELUP));
+                }
+            }
+            }]=])
+d3_patch_source_lines("X/Server/SHireling.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(tPlayer.idPlayerACD);
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+        HirelingClass eClass = HirelingGetClass(tACDHireling);
+
+
+        sGetInfoFromACD(tPlayer.tHirelingStable.tHireling[eClass].tInfo, tACDHireling);
+    }]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(tPlayer.idPlayerACD), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+    ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+        HirelingClass eClass = HirelingGetClass(tACDHireling);
+
+
+        sGetInfoFromACD(tPlayer.tHirelingStable.tHireling[eClass].tInfo, tACDHireling);
+    }
+    }]=])
+d3_patch_source_lines("X/Server/SHireling.cpp"
+    [=[        ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+        ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+
+        if (ptACDHireling && ptACDHireling->IsAlive())
+        {
+            if (eHirelingClass != HC_NONE && HirelingGetClass(*ptACDHireling) != eHirelingClass)
+                continue;
+
+            const WorldLocation & tWorldLocHireling = ptACDHireling->GetWorldLocation();
+            if (tWorldLocOrigin.idSWorld == tWorldLocHireling.idSWorld)
+            {
+
+                if (ACDGetDistanceSquared(tACDOrigin, *ptACDHireling, FALSE) < flRangeSq)
+                {
+
+                    idValidHirelings[nCount++] = ptACDHireling->id;
+                }
+            }
+        }]=]
+    [=[        int arnD3Followers[8];
+        const int nD3Followers = D3ModFollowersList((int)(ptPlayer->idPlayerACD), arnD3Followers, 8);
+        for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+        {
+        ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+        ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+
+        if (ptACDHireling && ptACDHireling->IsAlive())
+        {
+            if (eHirelingClass != HC_NONE && HirelingGetClass(*ptACDHireling) != eHirelingClass)
+                continue;
+
+            const WorldLocation & tWorldLocHireling = ptACDHireling->GetWorldLocation();
+            if (tWorldLocOrigin.idSWorld == tWorldLocHireling.idSWorld)
+            {
+
+                if (ACDGetDistanceSquared(tACDOrigin, *ptACDHireling, FALSE) < flRangeSq)
+                {
+
+                    idValidHirelings[nCount++] = ptACDHireling->id;
+                }
+            }
+        }
+        }]=])
+d3_patch_source_lines("X/Server/SHireling.cpp"
+    [=[                    idValidHirelings[nCount++] = ptACDHireling->id;]=]
+    [=[                    if (nCount < 4) idValidHirelings[nCount++] = ptACDHireling->id;]=])
+d3_patch_source_lines("X/Server/SHireling.cpp"
+    [=[    if (eClass == eHirelingClass)
+        return idACDCurrentHireling;]=]
+    [=[    if (eClass == eHirelingClass)
+        return idACDCurrentHireling;
+    if (eType == HT_NORMAL)
+    {
+        int arnD3Followers[8];
+        const int nD3Followers = D3ModFollowersList((int)tACDPlayer.id, arnD3Followers, 8);
+        for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+        {
+            ActorCommonData * ptD3Follower = ACDTryToGet((ACDID)arnD3Followers[iD3Follower]);
+            if (ptD3Follower && HirelingGetClass(*ptD3Follower) == eHirelingClass)
+            {
+                SHirelingSetActive(tACDPlayer.id, eHirelingClass, TRUE);
+                return ptD3Follower->id;
+            }
+        }
+    }]=])
+d3_patch_source_lines("X/Common/Hireling.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(tPlayer.idPlayerACD);
+    if (idACDHireling != ACDID_INVALID)
+    {
+        if (bMoveToStable)
+        {
+            sHirelingCheatItemsForHireling(idACDHireling, tPlayer);
+        }
+        else
+        {
+            sHirelingUnCheatItemsForHireling(idACDHireling, tPlayer);
+        }
+    }]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(tPlayer.idPlayerACD), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+    ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+    if (idACDHireling != ACDID_INVALID)
+    {
+        if (bMoveToStable)
+        {
+            sHirelingCheatItemsForHireling(idACDHireling, tPlayer);
+        }
+        else
+        {
+            sHirelingUnCheatItemsForHireling(idACDHireling, tPlayer);
+        }
+    }
+    }]=])
+d3_patch_source_lines("X/Server/SNPC.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(tACDPlayer.id);
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+        NPCHandleDismissal(tACDHireling, bPlayerDismissed, bDisplayChatMessage);
+    }]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(tACDPlayer.id), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+    ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+        NPCHandleDismissal(tACDHireling, bPlayerDismissed, bDisplayChatMessage);
+    }
+    }]=])
+d3_patch_source_lines("X/Server/SNPC.cpp"
+    [=[            ACDID idACDCurrentHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+            ActorCommonData * ptACDCurrentHireling = ACDTryToGet(idACDCurrentHireling);
+            if (ptACDCurrentHireling)
+            {
+                HirelingClass eClass = HirelingGetClass(*ptACDCurrentHireling); if (eClass == eHirelingClass) return TRUE;
+            }]=]
+    [=[            int arnD3Followers[8];
+            const int nD3Followers = D3ModFollowersList((int)ptPlayer->idPlayerACD, arnD3Followers, 8);
+            for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+            {
+            ActorCommonData * ptACDCurrentHireling = ACDTryToGet((ACDID)arnD3Followers[iD3Follower]);
+            if (ptACDCurrentHireling)
+            {
+                HirelingClass eClass = HirelingGetClass(*ptACDCurrentHireling); if (eClass == eHirelingClass) return TRUE;
+            }
+            }]=])
+d3_patch_source_lines("X/Server/SNPC.cpp"
+    [=[                PowerStart(tACDPet.id, GlobalSNOGet(GLOBALSNO_POWERS_HIRELING_DISMISS), tTarget);]=]
+    [=[                PowerStart(tACDPet.id, GlobalSNOGet(GLOBALSNO_POWERS_HIRELING_DISMISS), tTarget);
+                {
+                    // All followers at once: the others leave with it.
+                    int arnD3Followers[8];
+                    const int nD3Followers = D3ModFollowersList((int)tACDPlayer.id, arnD3Followers, 8);
+                    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+                    {
+                        const ACDID idD3Follower = (ACDID)arnD3Followers[iD3Follower];
+                        if (idD3Follower != tACDPet.id && ACDTryToGet(idD3Follower))
+                        {
+                            Target tD3Target;
+                            tD3Target.InitializeFromACD(idD3Follower, FALSE, FALSE);
+                            PowerStart(idD3Follower, GlobalSNOGet(GLOBALSNO_POWERS_HIRELING_DISMISS), tD3Target);
+                        }
+                    }
+                }]=])
+d3_patch_source_lines("X/Server/System/SNephalemRift.cpp"
+    [=[            ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+            if (idACDHireling != ACDID_INVALID)
+            {
+                ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+                if (ACDIsHireling(tACDHireling))
+                {
+                    NPCHandleDismissal(tACDHireling, FALSE, TRUE);
+                }
+            }]=]
+    [=[            int arnD3Followers[8];
+            const int nD3Followers = D3ModFollowersList((int)(ptPlayer->idPlayerACD), arnD3Followers, 8);
+            for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+            {
+            ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+            if (idACDHireling != ACDID_INVALID)
+            {
+                ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+                if (ACDIsHireling(tACDHireling))
+                {
+                    NPCHandleDismissal(tACDHireling, FALSE, TRUE);
+                }
+            }
+            }]=])
+d3_patch_source_lines("X/Server/SWorld.cpp"
+    [=[        ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+        if (idACDHireling != ACDID_INVALID)
+        {
+            ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+            if (ACDIsHireling(tACDHireling))
+            {
+                if (tACDHireling.GetPlace().idSWorld == idSWorld)
+                {
+                    NPCHandleDismissal(tACDHireling, FALSE, TRUE);
+                }
+                else
+                {
+                    ACDID idACDHeadStone = GetLastHeadstoneACD(tACDHireling);
+                    ActorCommonData * ptACDHeadStone = ACDTryToGet(idACDHeadStone);
+                    if (ptACDHeadStone && ptACDHeadStone->GetPlace().idSWorld == idSWorld)
+                        DeleteLastHeadstone(tACDHireling);
+                }
+            }
+        }]=]
+    [=[        int arnD3Followers[8];
+        const int nD3Followers = D3ModFollowersList((int)(ptPlayer->idPlayerACD), arnD3Followers, 8);
+        for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+        {
+        ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+        if (idACDHireling != ACDID_INVALID)
+        {
+            ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+            if (ACDIsHireling(tACDHireling))
+            {
+                if (tACDHireling.GetPlace().idSWorld == idSWorld)
+                {
+                    NPCHandleDismissal(tACDHireling, FALSE, TRUE);
+                }
+                else
+                {
+                    ACDID idACDHeadStone = GetLastHeadstoneACD(tACDHireling);
+                    ActorCommonData * ptACDHeadStone = ACDTryToGet(idACDHeadStone);
+                    if (ptACDHeadStone && ptACDHeadStone->GetPlace().idSWorld == idSWorld)
+                        DeleteLastHeadstone(tACDHireling);
+                }
+            }
+        }
+        }]=])
+d3_patch_source_lines("X/Server/AI/BrainComponents.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(idACD);
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+        if (!tACDHireling.IsAlive())
+            BrainAPIDoResurrect((ActorID)tACDHireling.idOwner, FALSE);
+    }]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(idACD), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+    ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData & tACDHireling = ACDGet(idACDHireling);
+        if (!tACDHireling.IsAlive())
+            BrainAPIDoResurrect((ActorID)tACDHireling.idOwner, FALSE);
+    }
+    }]=])
+d3_patch_source_lines("X/Server/SHero.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+    ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+    if (ptACDHireling)
+    {
+        ACDInventoryDeleteAll(*ptACDHireling);
+    }]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(ptPlayer->idPlayerACD), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+    ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+    ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+    if (ptACDHireling)
+    {
+        ACDInventoryDeleteAll(*ptACDHireling);
+    }
+    }]=])
+d3_patch_source_lines("X/Common/ActorInventory.cpp"
+    [=[        ACDID idACDHireling = PlayerGetHireling(tPlayer.idPlayerACD);
+        ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+        if (ptACDHireling)
+        {
+            if (ptACDHireling->dwFlags & (1 << ACD_QUEUE_INVENTORY_EQUIPMENT_OR_SKILL_CHANGED_BIT))
+            {
+                sACDInventoryHandleEquipmentOrSkillChanges(*ptACDHireling);
+            }
+
+
+            if (ptACDHireling->dwFlags & (1 << ACD_QUEUE_SKILL_CHANGED_BIT))
+            {
+                sACDInventoryHandleSkillChanges(*ptACDHireling);
+            }
+        }]=]
+    [=[        int arnD3Followers[8];
+        const int nD3Followers = D3ModFollowersList((int)(tPlayer.idPlayerACD), arnD3Followers, 8);
+        for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+        {
+        ACDID idACDHireling = (ACDID)arnD3Followers[iD3Follower];
+        ActorCommonData * ptACDHireling = ACDTryToGet(idACDHireling);
+        if (ptACDHireling)
+        {
+            if (ptACDHireling->dwFlags & (1 << ACD_QUEUE_INVENTORY_EQUIPMENT_OR_SKILL_CHANGED_BIT))
+            {
+                sACDInventoryHandleEquipmentOrSkillChanges(*ptACDHireling);
+            }
+
+
+            if (ptACDHireling->dwFlags & (1 << ACD_QUEUE_SKILL_CHANGED_BIT))
+            {
+                sACDInventoryHandleSkillChanges(*ptACDHireling);
+            }
+        }
+        }]=])
+# When several followers leave at once, a game script fades some of them out (FadeOut), which tells the
+# client to keep the body and let it fade. The client never fades a follower, so the body stayed
+# standing there for good. A follower's body goes away with it.
+d3_patch_source_lines("X/Client/RActors/RActors.cpp"
+    [=[        if (tACD.AttributesGetInt(FastAttribKey(ATTRIBUTE_DELETED_ON_SERVER)) == 1)]=]
+    [=[        if (tACD.AttributesGetInt(FastAttribKey(ATTRIBUTE_DELETED_ON_SERVER)) == 1 && !ACDIsHireling(tACD))]=])
+# The client writes the hero's save, with the skills of the followers that are out.
+d3_patch_source_lines("X/Client/CHero.cpp"
+    [=[    ACDID idACDHireling = PlayerGetHireling(ptPlayer->idPlayerACD);
+    if (idACDHireling != ACDID_INVALID)
+    {
+        ActorCommonData& tACDHireling = ACDGet(idACDHireling);
+        HirelingClass eClass = HirelingGetClass(tACDHireling);]=]
+    [=[    int arnD3Followers[8];
+    const int nD3Followers = D3ModFollowersList((int)(ptPlayer->idPlayerACD), arnD3Followers, 8);
+    for (int iD3Follower = 0; iD3Follower < nD3Followers; iD3Follower++)
+    {
+        ActorCommonData& tACDHireling = ACDGet((ACDID)arnD3Followers[iD3Follower]);
+        HirelingClass eClass = HirelingGetClass(tACDHireling);]=])
+# Follower screen: in the ring of slots, the triggers switch which follower it shows (and dresses).
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
+    [=[void PlayerFollowerScreen::HandleButtonInput(const int32 nControllerIndex, const InputButton eInputButton)]=]
+    [=[// The handler runs on every frame a trigger is held (it also scrolls text): one switch a press.
+// Cleared in OnUpdate once the trigger is up.
+static BOOL s_bD3LEFTTriggerUsed;
+static BOOL s_bD3RIGHTTriggerUsed;
+
+static void sD3ModFollowerSpecialIcon(ACDID idACDFollower)
+{
+    LPCSTR szTextureName = GetFollowerSpecialTextureName(idACDFollower);
+    ImageTextureFrame tTexFrame(CRefString().Format("UI:%s", szTextureName));
+    ImageTextureFrame tTexFrameSelected(CRefString().Format("UI:%sSelected", szTextureName));
+    UIButton & tButton = UI_GetButtonFromID(UIIDCreateFromParent(UIBTN_FOLLOWER_CONSOLE_INVENTORY_SLOT_5, ".LayoutRoot.Button"));
+    tButton.SetAllTextureFrames(tTexFrame);
+    tButton.SetTextureFrameDisabled(tTexFrame);
+    tButton.SetTextureFrame(BS_MOUSEOVER, tTexFrameSelected);
+}
+
+void PlayerFollowerScreen::HandleButtonInput(const int32 nControllerIndex, const InputButton eInputButton)]=])
+foreach(_d3_trigger LEFT RIGHT)
+    if(_d3_trigger STREQUAL "LEFT")
+        set(_d3_step -1)
+    else()
+        set(_d3_step 1)
+    endif()
+    d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
+        "    case BUTTON_${_d3_trigger}_TRIGGER:"
+        "    case BUTTON_${_d3_trigger}_TRIGGER:
+        if (m_eState == SELECTING_RING && D3ModFollowersNext((int)GetPlayer()->idPlayerACD, ${_d3_step}) != 0)
+        {
+            if (s_bD3${_d3_trigger}TriggerUsed)
+                break;
+            s_bD3${_d3_trigger}TriggerUsed = TRUE;
+            D3ModFollowersCycle((int)GetPlayer()->idPlayerACD, ${_d3_step});
+            ::Console::UIRActorManager::ForceRActorRecreate();
+            SoundManager::PlaySound(GlobalSNOGet(GLOBALSNO_SOUND_SELECT_GENERIC), cgtPSODefaults);
+            OnOpen();
+            UpdateRingIcons();
+            sD3ModFollowerSpecialIcon(PlayerGetHireling(GetPlayer()->idPlayerACD));
+            OnRequestedUpdate();
+            Refresh();
+            break;
+        }")
+endforeach()
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
+    [=[void PlayerFollowerScreen::OnUpdate()
+{]=]
+    [=[void PlayerFollowerScreen::OnUpdate()
+{
+    if (!::Console::ControllerUtils::IsButtonDown(GetControllerIndex(), BUTTON_LEFT_TRIGGER))
+        s_bD3LEFTTriggerUsed = FALSE;
+    if (!::Console::ControllerUtils::IsButtonDown(GetControllerIndex(), BUTTON_RIGHT_TRIGGER))
+        s_bD3RIGHTTriggerUsed = FALSE;]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleFollower.cpp"
+    [=[            tActionManager.SetAction(::Console::CONTROLLER_INPUT_BUTTON_4, ACTION_DISMISS, StringListFetch("Pets:PetDismiss").str());
+        return;]=]
+    [=[            tActionManager.SetAction(::Console::CONTROLLER_INPUT_BUTTON_4, ACTION_DISMISS, StringListFetch("Pets:PetDismiss").str());
+        const int nD3Previous = D3ModFollowersNext((int)GetPlayer()->idPlayerACD, -1);
+        const int nD3Next = D3ModFollowersNext((int)GetPlayer()->idPlayerACD, 1);
+        if (nD3Previous != 0 && nD3Next != 0)
+        {
+            CRefString sD3Previous = UIHireling::GetNameForHirelingClass((HirelingClass)nD3Previous, FALSE);
+            CRefString sD3Next = UIHireling::GetNameForHirelingClass((HirelingClass)nD3Next, FALSE);
+            tActionManager.SetAction(::Console::CONTROLLER_INPUT_LEFT_TRIGGER, ACTION_SCROLL_LIST, sD3Previous);
+            tActionManager.SetAction(::Console::CONTROLLER_INPUT_RIGHT_TRIGGER, ACTION_SCROLL_LIST, sD3Next);
+        }
+        return;]=])
+d3_patch_source("X/Server/SHireling.cpp" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/followers_spawn.inc\"")
+# HUD: alone, the game draws its one follower's portrait, name, level and health in party slot 2.
+# Every follower out gets one, in the game's order (Templar, Scoundrel, Enchantress), so they keep
+# their places when the follower screen switches. The first has slot 2, at the top left, as in the
+# game. The others borrow slots 1 and 3, which the game has at the bottom right (on the minimap)
+# and the top right: their frames are moved below the first, and back once followers leave them.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[void UpdateForHireling(
+    Player * ptPlayer,
+    const ActorCommonData & tACDHireling)
+{
+    DisplayInfo & tInfo = sgtHUDGlobals.tMultiPlayers[HIRELING_HUD_SLOT];]=]
+    [=[static int32 snD3FollowerHUDSlot = HIRELING_HUD_SLOT;
+static const int32 scarnD3FollowerSlots[3] = { HIRELING_HUD_SLOT, 1, 3 };
+
+// Puts the frame of scarnD3FollowerSlots[nAt] nAt places below the first, or back where it was.
+static void sD3FollowerFramePlace(int32 nAt, BOOL bFollower) {
+    static BOOL s_abMoved[3];
+    static Vector2D s_avecTL[3];
+    static Vector2D s_avecDim[3];
+    DisplayInfo::OnlineHUD & tHUD = sgtHUDGlobals.tMultiPlayers[scarnD3FollowerSlots[nAt]].tOnline;
+    DisplayInfo::OnlineHUD & tFirst = sgtHUDGlobals.tMultiPlayers[HIRELING_HUD_SLOT].tOnline;
+    if (!UI_TestID(tHUD.idMain) || !UI_TestID(tHUD.idHirelingPortrait) || !UI_TestID(tFirst.idHirelingPortrait)) {
+        return;
+    }
+    UIWindow & tFrame = UI_GetWindowFromID(tHUD.idMain);
+    if (!bFollower) {
+        if (s_abMoved[nAt]) {
+            tFrame.SetRelativePosition(s_avecTL[nAt], s_avecDim[nAt]);
+            s_abMoved[nAt] = FALSE;
+        }
+        return;
+    }
+    if (!s_abMoved[nAt]) {
+        tFrame.GetRelativePosition(s_avecTL[nAt], s_avecDim[nAt]);
+        s_abMoved[nAt] = TRUE;
+    }
+    Rect2D rectFirst, rectPortrait, rectFrame;
+    UI_GetWindowFromID(tFirst.idHirelingPortrait).GetWindowRect(rectFirst);
+    UI_GetWindowFromID(tHUD.idHirelingPortrait).GetWindowRect(rectPortrait);
+    const float flDX = rectFirst.left - rectPortrait.left;
+    const float flDY = rectFirst.top + nAt * rectFirst.Height() * 1.15f - rectPortrait.top;
+    if (Math::Abs(flDX) > 0.5f || Math::Abs(flDY) > 0.5f) {
+        tFrame.GetWindowRect(rectFrame);
+        Vector2D vecTL;
+        vecTL.x = rectFrame.left + flDX;
+        vecTL.y = rectFrame.top + flDY;
+        tFrame.MoveTo(vecTL);
+    }
+}
+
+void UpdateForHireling(
+    Player * ptPlayer,
+    const ActorCommonData & tACDHireling)
+{
+    DisplayInfo & tInfo = sgtHUDGlobals.tMultiPlayers[snD3FollowerHUDSlot];]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[        if (ptACDHireling) {
+            UpdateForHireling(ptPlayer, *ptACDHireling);
+        }
+    }
+    for (int32 i = 0; i < 4; i++) {
+        BOOL fShow = i < nNumPlayers;
+        if (i == HIRELING_HUD_SLOT && ptACDHireling) {
+            fShow = TRUE;
+        }]=]
+    [=[        if (ptACDHireling) {
+            int arnD3Followers[8];
+            int nD3Followers = D3ModFollowersList((int)ptPlayer->idPlayerACD, arnD3Followers, 8);
+            const ActorCommonData * aptD3Followers[3];
+            int32 nD3Shown = 0;
+            for (int32 nD3Class = 1; nD3Class <= 3; nD3Class++) {  // Templar, Scoundrel, Enchantress
+                for (int iD3 = 0; iD3 < nD3Followers && nD3Shown < 3; iD3++) {
+                    const ActorCommonData * ptD3 = ACDTryToGet((ACDID)arnD3Followers[iD3]);
+                    if (ptD3 && (int32)ACDGetHirelingClass(*ptD3) == nD3Class) {
+                        aptD3Followers[nD3Shown++] = ptD3;
+                        break;
+                    }
+                }
+            }
+            if (nD3Shown == 0) {
+                aptD3Followers[nD3Shown++] = ptACDHireling;
+            }
+            for (int32 iD3 = 0; iD3 < nD3Shown; iD3++) {
+                snD3FollowerHUDSlot = scarnD3FollowerSlots[iD3];
+                UpdateForHireling(ptPlayer, *aptD3Followers[iD3]);
+                afD3FollowerSlot[snD3FollowerHUDSlot] = TRUE;
+            }
+        }
+    }
+    for (int32 iD3 = 1; iD3 < 3; iD3++) {
+        sD3FollowerFramePlace(iD3, afD3FollowerSlot[scarnD3FollowerSlots[iD3]]);
+    }
+    for (int32 i = 0; i < 4; i++) {
+        BOOL fShow = i < nNumPlayers;
+        if (afD3FollowerSlot[i]) {
+            fShow = TRUE;
+        }]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[    ActorCommonData * ptACDHireling = NULL;]=]
+    [=[    ActorCommonData * ptACDHireling = NULL;
+    BOOL afD3FollowerSlot[4] = { FALSE, FALSE, FALSE, FALSE };]=])
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/followers.cpp")
+
 # Adventure Mode from the start (setting adventure_mode; issue #129): the hero and game-settings
 # screens ask IsAdventureModeLocked, which keeps Adventure Mode shut for a normal hero until the
 # account has finished the story once (account flag 0x4, 0x200 for hardcore; seasonal heroes are
