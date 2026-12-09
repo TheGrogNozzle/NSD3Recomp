@@ -281,16 +281,49 @@ if(D3_HEADLESS_HOST)
         [=[    uint32 dwMinFrameMs = sgtAppGlobals.dwMinFrameMs;
     if (dwMinFrameMs == 0)
         dwMinFrameMs = 16;]=])
-    # A server with no hero leaves the party once its game has started, so its save hero does
+    # A server with no hero leaves the party once its game has been made, so its save hero does
     # not take one of the four places. The party and its connections stay with this copy.
-    d3_patch_source_lines("X/Client/Console/ConsoleParty.cpp" [=[        StartGameForPeer(NULL);]=]
-        [=[        StartGameForPeer(NULL);
-        if (getenv("D3_SERVER_NO_HERO"))
-        {
-            for (int32 i = GetFirstLocalPlayerIndex(); i != -1; i = GetFirstLocalPlayerIndex())
-                RemovePlayer(i);
-            fprintf(stderr, "server: the server's own hero left the party (%d players)\n", (int)m_uNumPlayers);
-        }]=])
+    # It leaves only after SGameInitializeGame has read the host's hero (act and quest to resume):
+    # leaving at StartGame, before the queued start ran, made that read the party's player -1,
+    # whose leftover bytes were taken as an address (issue 42, crash in bdCommonAddr::isLoopback).
+    d3_patch_source_lines("X/Client/Console/Online.cpp" [=[#include "../Gfx/GfxVB.h"]=] [=[#include "../Gfx/GfxVB.h"
+#include <stdio.h>]=])
+    # With no local player left, the host lookup ends at -1: say there is no hero instead.
+    d3_patch_source_lines("X/Client/Console/Online.cpp" [=[            if (tPlayer.m_nControllerIndex == sptParty->GetControllerIndex())
+                break;
+        }
+    }]=] [=[            if (tPlayer.m_nControllerIndex == sptParty->GetControllerIndex())
+                break;
+        }
+        if (nPlayerIndex == -1)
+            return FALSE;
+    }]=])
+    d3_patch_source_lines("X/Client/Console/Online.cpp" [=[void PartyUpdateCachedRemotePlayerAccountAndHero(
+    int32 nPartyIndex,]=] [=[void D3ServerLeaveParty()
+{
+    ScopedNetworkThreadLock tLock;
+    if (!sptParty)
+        return;
+    for (int32 i = sptParty->GetFirstLocalPlayerIndex(); i != -1; i = sptParty->GetFirstLocalPlayerIndex())
+        sptParty->RemovePlayer(i);
+    fprintf(stderr, "server: the server's own hero left the party (%d players)\n", (int)sptParty->m_uNumPlayers);
+}
+
+void PartyUpdateCachedRemotePlayerAccountAndHero(
+    int32 nPartyIndex,]=])
+    d3_patch_source_lines("X/Server/SGame.cpp" [=[SGameID SGameInitializeGame(
+	GameParams & tParams,]=] [=[namespace Console { namespace Online { void D3ServerLeaveParty(); } }
+SGameID SGameInitializeGame(
+	GameParams & tParams,]=])
+    d3_patch_source_lines("X/Server/SGame.cpp" [=[
+	sSGameCreate(tParams);
+]=] [=[
+	sSGameCreate(tParams);
+	if (getenv("D3_SERVER_NO_HERO") && tParams.nGameParts == GAME_PARTS_BATTLENET_NETWORK)
+	{
+		Console::Online::D3ServerLeaveParty();
+	}
+]=])
     # Players' lists of nearby games skip a party with no players, so while nobody has joined the
     # server lists one entry under its own name. It is only shown; it holds no place in the party.
     d3_patch_source_lines("X/Client/Console/ConsoleParty.cpp" [=[    tGameInfo.m_uNumPlayers = 0;]=]
