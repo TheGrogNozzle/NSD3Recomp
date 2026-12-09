@@ -720,7 +720,7 @@ d3_patch_source("X/Client/CGame.cpp"
     --replace "    tData.VariableResHistoryUs[tData.dwVariableResFrameIndex % 8] = gptGFXAPI->DeviceFrameTimeUs()$<SEMICOLON>"
               "    uint32_t D3ModGpuFrameUs(uint32_t)$<SEMICOLON> tData.VariableResHistoryUs[tData.dwVariableResFrameIndex % 8] = D3ModGpuFrameUs(gptGFXAPI->DeviceFrameTimeUs())$<SEMICOLON>"
     --replace "    tData.dwAvgHistoryUs = dwTotalUs / Math::Max(dwCount, 1u)$<SEMICOLON>"
-              "    tData.dwAvgHistoryUs = dwTotalUs / Math::Max(dwCount, 1u)$<SEMICOLON> { void D3ModVariableResTarget(uint32_t *, uint32_t *, float *)$<SEMICOLON> D3ModVariableResTarget(&tData.dwMinUs, &tData.dwMaxUs, &tData.flMinPercent)$<SEMICOLON> }")
+              "    tData.dwAvgHistoryUs = dwTotalUs / Math::Max(dwCount, 1u)$<SEMICOLON> { void D3ModVariableResTarget(uint32_t *, uint32_t *, float *, float, uint32_t)$<SEMICOLON> D3ModVariableResTarget(&tData.dwMinUs, &tData.dwMaxUs, &tData.flMinPercent, tData.flPercent, tData.dwAvgHistoryUs)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dynamic_res.cpp")
 
 # D3_MOD_CAMERA_DISTANCE=1.5 (setting camera_distance) pulls the in-game camera back to that

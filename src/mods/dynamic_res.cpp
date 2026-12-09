@@ -25,6 +25,7 @@
 // While FSR 3 is on it sets the 3D picture's size itself (src/mods/fsr3.cpp), so this does
 // nothing then.
 #include <stdint.h>
+#include <stdio.h>
 
 #include "../compat/d3_mod_settings.h"
 
@@ -60,7 +61,9 @@ uint32_t D3ModGpuFrameUs(uint32_t dwGame)
 // Off, the smallest size is the full size, so the picture stays as it was: the game's own
 // switch (CGameVariableResEnabled) is left on, as it always was here, so the 3D picture is
 // placed exactly as before.
-void D3ModVariableResTarget(uint32_t * pdwMinUs, uint32_t * pdwMaxUs, float * pflMinPercent)
+// While it is on, d3.log gets a line every 10 seconds or so with the size and GPU time.
+void D3ModVariableResTarget(uint32_t * pdwMinUs, uint32_t * pdwMaxUs, float * pflMinPercent, float flPercent,
+                            uint32_t dwAvgUs)
 {
     static int snFrame = 0;
     static uint32_t sdwMinUs = 14250, sdwMaxUs = 15250;
@@ -91,6 +94,11 @@ void D3ModVariableResTarget(uint32_t * pdwMinUs, uint32_t * pdwMaxUs, float * pf
             nMin = 100;
         }
         sflMinPercent = nMin / 100.0f;
+        if (nMin < 100 && snFrame % 600 == 1)
+        {
+            fprintf(stderr, "dynamic_res: drawing at %.0f%% (GPU %.1f ms, aiming for %.1f-%.1f ms, lowest %d%%)\n",
+                    flPercent * 100.0f, dwAvgUs / 1000.0, sdwMinUs / 1000.0, sdwMaxUs / 1000.0, nMin);
+        }
     }
     *pdwMinUs = sdwMinUs;
     *pdwMaxUs = sdwMaxUs;
