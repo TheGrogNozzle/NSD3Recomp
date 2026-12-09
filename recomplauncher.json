@@ -71,6 +71,9 @@
         { "label": "30", "set": { "fps_cap": "30" } },
         { "label": "60 (Switch)", "set": { "fps_cap": "-1" } },
         { "label": "120", "set": { "fps_cap": "120" } },
+        { "label": "144", "set": { "fps_cap": "144" } },
+        { "label": "165", "set": { "fps_cap": "165" } },
+        { "label": "240", "set": { "fps_cap": "240" } },
         { "label": "None", "set": { "fps_cap": "0" } }
       ],
       "defaults": { "fps_cap": "-1" }

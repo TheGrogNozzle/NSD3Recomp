@@ -3,8 +3,10 @@
 // that file's notes for why things are done as they are. In short:
 //
 // Commands take effect as they are recorded, into one command buffer per frame, which is
-// submitted at present (or when the game asks the queue to finish) and waited for, so the
-// game may reuse its memory afterwards, as on the Switch.
+// submitted at present (or when the game asks the queue to finish). Everything the GPU reads
+// from the game's memory is copied as it is recorded, so the game may reuse its memory at
+// once, as on the Switch, and the next frame is recorded while the GPU draws this one
+// ("frames in flight", below); finishing the queue waits for all of them.
 //
 // Shaders: tools/shader_translate.py --cache <folder> --glsl turns the game's GPU code into
 // GLSL and SPIR-V. This file looks each shader up by a hash of its code (<hash>.spv, with
@@ -103,7 +105,7 @@
     X(vkCmdSetCullMode) X(vkCmdSetFrontFace) X(vkCmdSetDepthTestEnable) X(vkCmdSetDepthWriteEnable)              \
     X(vkCmdSetDepthCompareOp) X(vkCmdSetStencilTestEnable) X(vkCmdSetStencilOp) X(vkCmdSetStencilCompareMask)    \
     X(vkCmdSetStencilWriteMask) X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdPushConstants) \
-    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkGetQueryPoolResults) \
+    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults) \
     X(vkCreatePipelineCache) X(vkGetPipelineCacheData) X(vkDestroyShaderModule) X(vkDestroyPipeline)
 
 #define D3_VK_DECLARE(name) static PFN_##name name;
@@ -301,10 +303,7 @@ uint32_t g_queueFamily;
 VkSurfaceKHR g_surface;
 VkPhysicalDeviceMemoryProperties g_memory;
 VkPhysicalDeviceProperties g_gpuProps;
-VkCommandPool g_pool;
-VkCommandBuffer g_frameCmd, g_uploadCmd;
 bool g_frameOpen, g_uploadOpen;
-VkDescriptorPool g_descriptors;
 bool g_fillNonSolid;
 bool g_gpl;     // VK_EXT_graphics_pipeline_library: shaders compiled on their own, ahead (below)
 
@@ -408,10 +407,6 @@ struct Ring {
     void Reset() { chunk = 0; used = 0; }
 };
 
-Ring g_frameRing = {VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                    32 << 20};
-Ring g_uploadRing = {VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 64 << 20};
-Ring g_pendingUploadRing = {VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 64 << 20};   // swapped with g_uploadRing at submit
 
 // ---- occlusion queries ----
 // The game counts the samples that pass while it draws an actor's occlusion test
@@ -421,9 +416,7 @@ Ring g_pendingUploadRing = {VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 64 << 20};   // sw
 // (ResolveCounters) and the sum reaches the game at its next draw or count
 // (FlushCounterWrites).
 constexpr uint32_t kQueryCount = 4096;
-VkQueryPool g_queries;
 VkQueryControlFlags g_queryFlags;       // precise counts where the GPU has them
-uint32_t g_queriesUsed;                 // since the pool was last reset
 bool g_counting;
 uint32_t g_countFirst;                  // the open count's first query
 bool g_countIncomplete;                 // it ran out of queries, or lost some to a reset
@@ -432,14 +425,49 @@ struct CounterReport {
     uint32_t first, count;
     bool incomplete;
 };
-std::vector<CounterReport> g_reports;
-uint8_t g_querySamples[kQueryCount];      // each query's samples a pixel (MSAA): counts are of pixels, as on the Switch
 std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, samples: see FlushCounterWrites
+
+// ---- frames in flight ----
+// The CPU records the next frame while the GPU still draws the last one or two. Everything
+// a frame's commands read that the CPU writes again each frame (the command buffers, the
+// descriptor sets, the copies of vertices, indices, constants and texels, the occlusion
+// queries) has a copy for each frame in flight, a "slot", reused only once its fence says
+// the GPU has finished the frame that last used it (Recycle). Images the game lets go of
+// are destroyed then too. By default there are 2, and the second is used only while the GPU
+// sets the pace (GpuSetsThePace). D3_FRAMES_IN_FLIGHT=1 waits for each frame as before, 2 or 3
+// always use them.
+constexpr int kMaxFramesInFlight = 3;
+struct FrameSlot {
+    VkCommandPool pool = VK_NULL_HANDLE;
+    VkCommandBuffer frameCmd = VK_NULL_HANDLE, uploadCmd = VK_NULL_HANDLE;
+    VkDescriptorPool descriptors = VK_NULL_HANDLE;
+    Ring frameRing = {VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                          VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                      32 << 20};
+    Ring uploadRing = {VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 64 << 20};
+    VkQueryPool queries = VK_NULL_HANDLE;
+    uint32_t queriesUsed = 0;                 // since the pool was last reset
+    std::vector<CounterReport> reports;
+    uint8_t querySamples[kQueryCount];        // each query's samples a pixel (MSAA): counts are of pixels, as on the Switch
+    std::vector<Image *> dying;               // destroyed once the GPU has finished with this slot's frame
+    VkFence fence = VK_NULL_HANDLE;
+    bool submitted = false;                   // the fence will be signalled
+    VkSemaphore acquired = VK_NULL_HANDLE;    // the window's image is free to draw into
+    VkQueryPool timestamps = VK_NULL_HANDLE;  // the frame's start and end on the GPU (the frame counter's GPU time)
+    bool timed = false;
+};
+FrameSlot g_slots[kMaxFramesInFlight];
+static_assert(kMaxFramesInFlight <= d3post::kSlots && kMaxFramesInFlight <= d3fsr3::kSlots, "the passes keep a part for each slot");
+int g_slot;                                 // the slot being recorded
+int g_framesInFlight = 2;
+uint32_t g_timestampBits;                   // the queue's timestamps' valid bits (0: none)
+double g_gpuSeconds;                        // the GPU's time for the last finished frame
+FrameSlot & Cur() { return g_slots[g_slot]; }
 
 VkCommandBuffer NewCommandBuffer()
 {
     VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    ai.commandPool = g_pool;
+    ai.commandPool = Cur().pool;
     ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     ai.commandBufferCount = 1;
     VkCommandBuffer cb = VK_NULL_HANDLE;
@@ -468,25 +496,34 @@ VkCommandBuffer UploadCmd()
 {
     if (!g_uploadOpen)
     {
-        Begin(g_uploadCmd);
+        Begin(Cur().uploadCmd);
+        // After the frames still on the GPU: they may read images these copies write.
+        FullBarrier(Cur().uploadCmd);
         g_uploadOpen = true;
     }
-    return g_uploadCmd;
+    return Cur().uploadCmd;
 }
 
 VkCommandBuffer FrameCmd()
 {
     if (!g_frameOpen)
     {
-        Begin(g_frameCmd);
-        if (g_queries)
+        FrameSlot & f = Cur();
+        Begin(f.frameCmd);
+        if (f.queries)
         {
-            vkCmdResetQueryPool(g_frameCmd, g_queries, 0, kQueryCount);
+            vkCmdResetQueryPool(f.frameCmd, f.queries, 0, kQueryCount);
         }
-        FullBarrier(g_frameCmd);        // after this frame's uploads, submitted just before it
+        if (f.timestamps)
+        {
+            vkCmdResetQueryPool(f.frameCmd, f.timestamps, 0, 2);
+            vkCmdWriteTimestamp(f.frameCmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.timestamps, 0);
+        }
+        f.timed = false;
+        FullBarrier(f.frameCmd);        // after this frame's uploads, submitted just before it, and the frames before
         g_frameOpen = true;
     }
-    return g_frameCmd;
+    return Cur().frameCmd;
 }
 
 void ImageToGeneral(VkCommandBuffer cb, const Image & im)
@@ -728,7 +765,6 @@ Image * MakeImage(VkFormat format, int w, int h, int d, int levels, int layers, 
 }
 
 // Images that a submitted frame may still use are destroyed after it has finished.
-std::vector<Image *> g_dying;
 std::vector<Image *> g_msaaHolders;     // images with a multisampled one (MSAA)
 Image * g_lastDepth;                    // the last depth target drawn with (the picture filters read it)
 
@@ -779,8 +815,8 @@ void EndPass()
 {
     if (g_rendering)
     {
-        vkCmdEndRendering(g_frameCmd);
-        FullBarrier(g_frameCmd);
+        vkCmdEndRendering(Cur().frameCmd);
+        FullBarrier(Cur().frameCmd);
         g_rendering = false;
     }
 }
@@ -880,7 +916,7 @@ bool MakeMsaa(Image * im, VkSampleCountFlagBits samples)
     }
     if (im->msaa)
     {
-        g_dying.push_back(im->msaa);
+        Cur().dying.push_back(im->msaa);
         im->msaa = nullptr;
     }
     Image * m = new Image;
@@ -974,7 +1010,7 @@ void MsaaSetting()
     g_msaa = want;
     for (Image * im : g_msaaHolders)
     {
-        g_dying.push_back(im->msaa);
+        Cur().dying.push_back(im->msaa);
         im->msaa = nullptr;
         im->msaaFresh = false;
     }
@@ -1082,34 +1118,44 @@ void FlushClears()
 
 extern "C" void d3_nvn_write_counter(uint64_t address, uint64_t counter);     // src/gfx/null/nvn_null.cpp
 
-// Reads the sample counts reported since the last time, once the GPU has finished
-// everything recorded so far; the pool is reset before the next frame's commands. The
-// counts reach the game in FlushCounterWrites.
-void ResolveCounters()
+// Reads the sample counts a slot's frame reported, once the GPU has finished it; the pool
+// is reset before the slot's next frame's commands. The counts reach the game in
+// FlushCounterWrites.
+void ResolveCounters(FrameSlot & f)
 {
     static std::vector<uint64_t> results;
-    results.assign(g_queriesUsed, 0);
-    if (g_queriesUsed && !g_reports.empty())
+    results.assign(f.queriesUsed, 0);
+    if (f.queriesUsed && !f.reports.empty())
     {
-        vkGetQueryPoolResults(g_device, g_queries, 0, g_queriesUsed, results.size() * sizeof(uint64_t), results.data(), sizeof(uint64_t),
+        vkGetQueryPoolResults(g_device, f.queries, 0, f.queriesUsed, results.size() * sizeof(uint64_t), results.data(), sizeof(uint64_t),
                               VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
     }
-    for (const CounterReport & r : g_reports)
+    for (const CounterReport & r : f.reports)
     {
-        uint64_t samples = 0;
-        for (uint32_t i = r.first; i < r.first + r.count && i < g_queriesUsed; i++)
+        if (!r.address)
         {
-            const uint64_t perPixel = g_querySamples[i] > 1 ? g_querySamples[i] : 1;
+            continue;       // reported again in a later frame, whose count is the one wanted
+        }
+        uint64_t samples = 0;
+        for (uint32_t i = r.first; i < r.first + r.count && i < f.queriesUsed; i++)
+        {
+            const uint64_t perPixel = f.querySamples[i] > 1 ? f.querySamples[i] : 1;
             samples += (results[i] + perPixel - 1) / perPixel;
         }
         // A count that could not be made whole says "visible": a wall silhouette drawn
         // over an actor in the open is worse than one missing behind a wall.
         g_counterWrites.push_back({r.address, r.incomplete ? 1u << 24 : samples});
     }
-    g_reports.clear();
-    g_queriesUsed = 0;
+    f.reports.clear();
+    f.queriesUsed = 0;
+}
+
+// A new slot (or the same one, emptied) is being recorded into: a count left open loses
+// what it had.
+void CountsRestart()
+{
     g_countFirst = 0;
-    g_countIncomplete = g_counting;       // an open count loses what it had
+    g_countIncomplete = g_counting;
 }
 
 // The counts go to the game at its next draw or count, not as soon as they are read.
@@ -1125,8 +1171,91 @@ void FlushCounterWrites()
     g_counterWrites.clear();
 }
 
-// Submits the uploads and the frame recorded so far and waits for them, then frees what
-// they used. `afterwards` keeps the targets for the draws that follow.
+// Waits for the GPU to finish the frame that last used slot `i`, then frees what it used:
+// the slot can be recorded into again.
+void Recycle(int i)
+{
+    FrameSlot & f = g_slots[i];
+    if (f.submitted)
+    {
+        vkWaitForFences(g_device, 1, &f.fence, VK_TRUE, UINT64_MAX);
+        vkResetFences(g_device, 1, &f.fence);
+        f.submitted = false;
+        uint64_t stamps[2] = {};
+        if (f.timed && vkGetQueryPoolResults(g_device, f.timestamps, 0, 2, sizeof stamps, stamps, sizeof(uint64_t),
+                                             VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && stamps[1] >= stamps[0])
+        {
+            g_gpuSeconds = static_cast<double>(stamps[1] - stamps[0]) * g_gpuProps.limits.timestampPeriod * 1e-9;
+        }
+    }
+    f.timed = false;
+    ResolveCounters(f);
+    // Both command buffers are free again; so is everything they read.
+    vkResetCommandPool(g_device, f.pool, 0);
+    vkResetDescriptorPool(g_device, f.descriptors, 0);
+    d3post::FrameDone(i);
+    d3fsr3::FrameDone(i);
+    f.frameRing.Reset();
+    f.uploadRing.Reset();
+    for (Image * im : f.dying)
+    {
+        DestroyImage(im);
+    }
+    f.dying.clear();
+}
+
+// Submits the slot's command buffers; its fence is signalled when the GPU has finished them.
+void SubmitSlot(VkSubmitInfo & si)
+{
+    FrameSlot & f = Cur();
+    vkQueueSubmit(g_queue, 1, &si, f.fence);
+    f.submitted = true;
+}
+
+// After a frame is submitted and shown: the next slot, once the GPU has finished the frame
+// that used it before (with one frame in flight, the frame just submitted).
+// Whether the GPU sets the pace: its work takes most of the time between frames. Only then
+// does a second frame in flight help. When it doesn't (the game, a frame cap or the display
+// sets the pace), a frame recorded ahead waits for the display anyway, and frames go
+// short-long-short-long, which the game's movement shows as judder: then each frame is
+// waited for as it is shown, as with one frame in flight (unless D3_FRAMES_IN_FLIGHT asks).
+bool g_framesInFlightAsked;
+bool GpuSetsThePace()
+{
+    static bool bound = false;
+    static double ratio = 0, last = 0;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double interval = last > 0 ? now - last : 0;
+    last = now;
+    if (interval > 0 && interval < 0.25 && g_gpuSeconds > 0)
+    {
+        ratio += (std::min(g_gpuSeconds / interval, 1.0) - ratio) * 0.1;
+    }
+    const bool was = bound;
+    bound = bound ? ratio > 0.5 : ratio > 0.7;    // some hysteresis, so it doesn't flip every frame
+    if (bound != was)
+    {
+        fprintf(stderr, "vulkan: %s\n", bound ? "the GPU sets the pace: the next frame is drawn while it works"
+                                             : "the GPU keeps up: each frame is waited for as it is shown");
+    }
+    return bound;
+}
+
+void NextSlot()
+{
+    const int shown = g_slot;
+    g_slot = (g_slot + 1) % g_framesInFlight;
+    Recycle(g_slot);
+    if (g_framesInFlight > 1 && !g_framesInFlightAsked && !GpuSetsThePace() && g_slots[shown].submitted)
+    {
+        vkWaitForFences(g_device, 1, &g_slots[shown].fence, VK_TRUE, UINT64_MAX);   // Recycle resets it later
+    }
+    CountsRestart();
+}
+
+// Submits the uploads and the frame recorded so far and waits for them and every frame
+// before, then frees what they used (the game asked the queue to finish, or nothing was
+// shown). The same slot is recorded into next.
 void SubmitAndWait()
 {
     FlushClears();
@@ -1134,14 +1263,14 @@ void SubmitAndWait()
     uint32_t n = 0;
     if (g_uploadOpen)
     {
-        vkEndCommandBuffer(g_uploadCmd);
-        cbs[n++] = g_uploadCmd;
+        vkEndCommandBuffer(Cur().uploadCmd);
+        cbs[n++] = Cur().uploadCmd;
         g_uploadOpen = false;
     }
     if (g_frameOpen)
     {
-        vkEndCommandBuffer(g_frameCmd);
-        cbs[n++] = g_frameCmd;
+        vkEndCommandBuffer(Cur().frameCmd);
+        cbs[n++] = Cur().frameCmd;
         g_frameOpen = false;
     }
     if (n)
@@ -1149,22 +1278,14 @@ void SubmitAndWait()
         VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = n;
         si.pCommandBuffers = cbs;
-        vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
-        vkQueueWaitIdle(g_queue);
+        SubmitSlot(si);
     }
-    ResolveCounters();
-    // Both command buffers are free again; so is everything they read.
-    vkResetCommandPool(g_device, g_pool, 0);
-    vkResetDescriptorPool(g_device, g_descriptors, 0);
-    d3post::FrameDone();
-    d3fsr3::FrameDone();
-    g_frameRing.Reset();
-    g_uploadRing.Reset();
-    for (Image * im : g_dying)
+    // Oldest first, so that a count reported in two frames ends with the later one.
+    for (int k = 1; k <= g_framesInFlight; k++)
     {
-        DestroyImage(im);
+        Recycle((g_slot + k) % g_framesInFlight);
     }
-    g_dying.clear();
+    CountsRestart();
 }
 
 // ---- memory pools ----
@@ -1316,7 +1437,7 @@ void TextureFinalize(TextureState * t)
         g_color = g_color == t ? nullptr : g_color;
         g_depth = g_depth == t ? nullptr : g_depth;
     }
-    g_dying.push_back(t->image);
+    Cur().dying.push_back(t->image);
     t->image = nullptr;
 }
 
@@ -1428,7 +1549,7 @@ void UploadLevel(Image * im, int level, int layer, int w, int h, int d, const vo
 #endif
     VkBuffer buffer;
     VkDeviceSize offset;
-    uint8_t * at = g_uploadRing.Take(bytes, 16, &buffer, &offset);
+    uint8_t * at = Cur().uploadRing.Take(bytes, 16, &buffer, &offset);
     if (!at)
     {
         return;
@@ -1591,7 +1712,7 @@ void ResetCounter(void * cb, int type)
     if (type == 1)
     {
         g_counting = true;
-        g_countFirst = g_queriesUsed;
+        g_countFirst = Cur().queriesUsed;
         g_countIncomplete = false;
     }
 }
@@ -1601,7 +1722,7 @@ void ReportCounter(void * cb, int type, uint64_t address)
     (void)cb;
     d3_nvn_called("nvnCommandBufferReportCounter");
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    if (type != 1 || !g_queries)
+    if (type != 1 || !Cur().queries)
     {
         d3_nvn_write_counter(address, 0);
         return;
@@ -1618,7 +1739,17 @@ void ReportCounter(void * cb, int type, uint64_t address)
                 w.first = 0;        // that query has been used again; its old count is not wanted
             }
         }
-        g_reports.push_back({address, g_countFirst, g_queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
+        for (FrameSlot & f : g_slots)
+        {
+            for (CounterReport & r : f.reports)
+            {
+                if (r.address == address)
+                {
+                    r.address = 0;  // the same, for a frame still on the GPU
+                }
+            }
+        }
+        Cur().reports.push_back({address, g_countFirst, Cur().queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
     }
 }
 
@@ -3509,7 +3640,7 @@ Image * CopyOf(Image * src, Image *& copy)
     {
         if (copy)
         {
-            g_dying.push_back(copy);
+            Cur().dying.push_back(copy);
         }
         copy = MakeImage(src->format, src->width, src->height, 1, 1, 1, VK_IMAGE_VIEW_TYPE_2D, src->isDepth, src->hasStencil,
                          VkComponentMapping{}, false);
@@ -3606,7 +3737,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     }
     VkBuffer indexBuffer;
     VkDeviceSize indexOffset;
-    uint8_t * at = g_frameRing.Take(count * indexSize, 4, &indexBuffer, &indexOffset);
+    uint8_t * at = Cur().frameRing.Take(count * indexSize, 4, &indexBuffer, &indexOffset);
     if (!at)
     {
         g_stats[kNoBuffer]++;
@@ -3618,7 +3749,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     uint32_t streamsUsed = 0;
     if (vs->ps4 && (vs->inputs >> kStubAttribFirst & 3))
     {
-        uint8_t * v = g_frameRing.Take(sizeof(kStubAttribs), 16, &vbufs[kStubAttribBinding], &voffs[kStubAttribBinding]);
+        uint8_t * v = Cur().frameRing.Take(sizeof(kStubAttribs), 16, &vbufs[kStubAttribBinding], &voffs[kStubAttribBinding]);
         if (!v)
         {
             g_stats[kNoBuffer]++;
@@ -3645,7 +3776,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         {
             bytes = 16;     // nothing to read; any memory will do
         }
-        uint8_t * v = g_frameRing.Take(bytes, 16, &vbufs[stream], &voffs[stream]);
+        uint8_t * v = Cur().frameRing.Take(bytes, 16, &vbufs[stream], &voffs[stream]);
         if (!v)
         {
             g_stats[kNoBuffer]++;
@@ -3662,7 +3793,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
     // The descriptor sets, one for each shader: constant blocks (copied), literal pools, textures.
     VkDescriptorSet sets[2];
     VkDescriptorSetAllocateInfo dai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    dai.descriptorPool = g_descriptors;
+    dai.descriptorPool = Cur().descriptors;
     dai.descriptorSetCount = 2;
     dai.pSetLayouts = pipeline->setLayouts;
     if (vkAllocateDescriptorSets(g_device, &dai, sets) != VK_SUCCESS)
@@ -3719,7 +3850,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                                          : g_gpuProps.limits.minStorageBufferOffsetAlignment;
             VkBuffer buffer;
             VkDeviceSize offset;
-            uint8_t * c = g_frameRing.Take(size, align, &buffer, &offset);
+            uint8_t * c = Cur().frameRing.Take(size, align, &buffer, &offset);
             if (!c)
             {
                 g_stats[kNoBuffer]++;
@@ -3802,7 +3933,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         g_stats[kNoTarget]++;
         return;
     }
-    VkCommandBuffer cmd = g_frameCmd;
+    VkCommandBuffer cmd = Cur().frameCmd;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->pipeline);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline->layout, 0, 2, sets, 0, nullptr);
     if (pipeline->push)
@@ -3855,22 +3986,22 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                       Compare(d.frontFunc));
     vkCmdSetStencilOp(cmd, VK_STENCIL_FACE_BACK_BIT, StencilOp(d.backFail), StencilOp(d.backPass), StencilOp(d.backDepthFail),
                       Compare(d.backFunc));
-    bool query = g_counting && g_queries;
-    if (query && g_queriesUsed == kQueryCount)
+    bool query = g_counting && Cur().queries;
+    if (query && Cur().queriesUsed == kQueryCount)
     {
         g_countIncomplete = true;
         query = false;
     }
-    const uint32_t queryIndex = query ? g_queriesUsed++ : 0;
+    const uint32_t queryIndex = query ? Cur().queriesUsed++ : 0;
     if (query)
     {
-        g_querySamples[queryIndex] = static_cast<uint8_t>(g_passSamples);
-        vkCmdBeginQuery(cmd, g_queries, queryIndex, g_queryFlags);
+        Cur().querySamples[queryIndex] = static_cast<uint8_t>(g_passSamples);
+        vkCmdBeginQuery(cmd, Cur().queries, queryIndex, g_queryFlags);
     }
     vkCmdDrawIndexed(cmd, static_cast<uint32_t>(count), 1, 0, -static_cast<int32_t>(minIndex), 0);
     if (query)
     {
-        vkCmdEndQuery(cmd, g_queries, queryIndex);
+        vkCmdEndQuery(cmd, Cur().queries, queryIndex);
     }
     g_stats[kDrawn]++;
     if (g_usePs4)
@@ -3946,7 +4077,7 @@ VkSwapchainKHR g_swapchain;
 VkFormat g_swapFormat;
 VkExtent2D g_swapExtent;
 std::vector<VkImage> g_swapImages;
-VkSemaphore g_acquired, g_rendered;
+std::vector<VkSemaphore> g_rendered;   // one for each of the window's images: its frame is drawn
 VkPresentModeKHR g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
 int g_presentWidth = 1280, g_presentHeight = 720;
 unsigned g_framesPresented;
@@ -4137,7 +4268,6 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
     static const char kOrder[] = "0123456789. FPSGUMC";
     static const uint16_t kGlyphs[19] = {31599, 11415, 29671, 29647, 23497, 31183, 31215, 29257, 31727, 31695,
                                          2,     0,     31140, 31716, 31183, 31087, 23407, 24557, 31015};
-    static HostBuffer s_buffer;
     int count = static_cast<int>(strlen(text));
     if (count == 0)
     {
@@ -4152,20 +4282,14 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
         return;
     }
     VkDeviceSize bytes = static_cast<VkDeviceSize>(w) * h * 4;
-    if (s_buffer.size < bytes)
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceSize offset = 0;
+    uint8_t * pixels = Cur().frameRing.Take(bytes, 16, &buffer, &offset);
+    if (!pixels)
     {
-        if (s_buffer.buffer)
-        {
-            vkDestroyBuffer(g_device, s_buffer.buffer, nullptr);
-            vkFreeMemory(g_device, s_buffer.memory, nullptr);
-            s_buffer = HostBuffer();
-        }
-        if (!MakeHostBuffer(s_buffer, bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
-        {
-            return;
-        }
+        return;
     }
-    // The present waits for the GPU each frame, so last frame's copy is done with the buffer.
+    // The pixels go in this frame's own copy space (frames in flight read theirs).
     const bool bgra = g_swapFormat == VK_FORMAT_B8G8R8A8_UNORM;
     const uint8_t box[4] = {24, 24, 24, 255}, ink[4] = {bgra ? uint8_t(77) : uint8_t(255), 217, bgra ? uint8_t(255) : uint8_t(77), 255};
     for (int py = 0; py < h; py++)
@@ -4187,15 +4311,16 @@ void FpsDraw(VkCommandBuffer cb, VkImage target, int x, int y, const char * text
                     }
                 }
             }
-            memcpy(s_buffer.mapped + (static_cast<size_t>(py) * w + px) * 4, c, 4);
+            memcpy(pixels + (static_cast<size_t>(py) * w + px) * 4, c, 4);
         }
     }
     SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);  // after the picture
     VkBufferImageCopy c = {};
+    c.bufferOffset = offset;
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     c.imageOffset = {x, y, 0};
     c.imageExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h), 1};
-    vkCmdCopyBufferToImage(cb, s_buffer.buffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    vkCmdCopyBufferToImage(cb, buffer, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
 }
 
 // ---- the on-screen controls ----
@@ -4309,8 +4434,8 @@ struct TouchRenderer {
     bool tried = false;
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE;
-    VkDescriptorSet set = VK_NULL_HANDLE;
-    HostBuffer uniforms;
+    VkDescriptorSet set[kMaxFramesInFlight] = {};     // one for each frame in flight, each with its own uniforms
+    HostBuffer uniforms[kMaxFramesInFlight];
     VkFormat format = VK_FORMAT_UNDEFINED;
     std::vector<std::pair<VkImage, VkImageView>> views;
 } g_touch;
@@ -4334,8 +4459,12 @@ bool TouchStart(VkCommandBuffer cb)
         // The labels, uploaded through a buffer kept for the program's life (it is tiny).
         const int width = kTouchCell * (D3_TOUCH_LABELS - 1);
         static HostBuffer s_pixels;
-        if (!MakeHostBuffer(s_pixels, static_cast<VkDeviceSize>(width) * kTouchCell, VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
-            !MakeHostBuffer(t.uniforms, sizeof(TouchUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT))
+        bool made = MakeHostBuffer(s_pixels, static_cast<VkDeviceSize>(width) * kTouchCell, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
+        for (int i = 0; i < g_framesInFlight && made; i++)
+        {
+            made = MakeHostBuffer(t.uniforms[i], sizeof(TouchUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+        }
+        if (!made)
         {
             fprintf(stderr, "vulkan: no memory for the on-screen controls\n");
             return false;
@@ -4410,34 +4539,39 @@ bool TouchStart(VkCommandBuffer cb)
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &setLayout;
         vkCreatePipelineLayout(g_device, &pl, nullptr, &t.layout);
-        VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1}};
+        const uint32_t sets = static_cast<uint32_t>(g_framesInFlight);
+        VkDescriptorPoolSize sizes[2] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, sets}};
         VkDescriptorPoolCreateInfo dp = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        dp.maxSets = 1;
+        dp.maxSets = sets;
         dp.poolSizeCount = 2;
         dp.pPoolSizes = sizes;
         VkDescriptorPool pool = VK_NULL_HANDLE;
         vkCreateDescriptorPool(g_device, &dp, nullptr, &pool);
+        VkDescriptorSetLayout setLayouts[kMaxFramesInFlight] = {setLayout, setLayout, setLayout};
         VkDescriptorSetAllocateInfo da = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         da.descriptorPool = pool;
-        da.descriptorSetCount = 1;
-        da.pSetLayouts = &setLayout;
-        if (!pool || vkAllocateDescriptorSets(g_device, &da, &t.set) != VK_SUCCESS)
+        da.descriptorSetCount = sets;
+        da.pSetLayouts = setLayouts;
+        if (!pool || vkAllocateDescriptorSets(g_device, &da, t.set) != VK_SUCCESS)
         {
             return false;
         }
-        VkDescriptorBufferInfo bi = {t.uniforms.buffer, 0, sizeof(TouchUniforms)};
-        VkDescriptorImageInfo ti = {g_linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
-        w[0].dstSet = w[1].dstSet = t.set;
-        w[0].dstBinding = 0;
-        w[0].descriptorCount = 1;
-        w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-        w[0].pBufferInfo = &bi;
-        w[1].dstBinding = 1;
-        w[1].descriptorCount = 1;
-        w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w[1].pImageInfo = &ti;
-        vkUpdateDescriptorSets(g_device, 2, w, 0, nullptr);
+        for (int i = 0; i < g_framesInFlight; i++)
+        {
+            VkDescriptorBufferInfo bi = {t.uniforms[i].buffer, 0, sizeof(TouchUniforms)};
+            VkDescriptorImageInfo ti = {g_linearSampler, view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+            w[0].dstSet = w[1].dstSet = t.set[i];
+            w[0].dstBinding = 0;
+            w[0].descriptorCount = 1;
+            w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+            w[0].pBufferInfo = &bi;
+            w[1].dstBinding = 1;
+            w[1].descriptorCount = 1;
+            w[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+            w[1].pImageInfo = &ti;
+            vkUpdateDescriptorSets(g_device, 2, w, 0, nullptr);
+        }
     }
 
     // The pipeline, for the window's image format (made again if a new swap chain changes it).
@@ -4556,7 +4690,7 @@ void TouchDraw(VkCommandBuffer cb, VkImage target)
         }
         t.views.push_back({target, view});
     }
-    // The present waits for the GPU each frame, so the last frame is done with the uniforms.
+    // This frame's own uniforms: the frames still on the GPU read theirs.
     TouchUniforms u = {};
     float alphaBits = alpha;
     u.head[0] = static_cast<uint32_t>(n);
@@ -4572,7 +4706,7 @@ void TouchDraw(VkCommandBuffer cb, VkImage target)
         u.info[i][1] = static_cast<uint32_t>(circles[i].pressed);
         u.info[i][2] = static_cast<uint32_t>(circles[i].kind);
     }
-    memcpy(t.uniforms.mapped, &u, sizeof u);
+    memcpy(t.uniforms[g_slot].mapped, &u, sizeof u);
 
     SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     VkRenderingAttachmentInfo ca = {VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -4591,7 +4725,7 @@ void TouchDraw(VkCommandBuffer cb, VkImage target)
     vkCmdSetViewport(cb, 0, 1, &viewport);
     vkCmdSetScissor(cb, 0, 1, &scissor);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, t.pipeline);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, t.layout, 0, 1, &t.set, 0, nullptr);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, t.layout, 0, 1, &t.set[g_slot], 0, nullptr);
     vkCmdDraw(cb, 3, 1, 0, 0);
     vkCmdEndRendering(cb);
     SwapBarrier(cb, target, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -4652,7 +4786,8 @@ bool OverlayStart()
     info.Queue = g_queue;
     info.DescriptorPoolSize = 32;
     info.MinImageCount = 2;
-    info.ImageCount = std::max<uint32_t>(2, static_cast<uint32_t>(g_swapImages.size()));
+    // Its vertex buffers go round ImageCount frames: at least one for each frame in flight.
+    info.ImageCount = std::max<uint32_t>(kMaxFramesInFlight, static_cast<uint32_t>(g_swapImages.size()));
     info.UseDynamicRendering = true;
     info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     info.PipelineInfoMain.PipelineRenderingCreateInfo = {VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
@@ -4842,7 +4977,7 @@ void LoadingFrame(double seconds)
 
 void PresentTexture(void * queue, WindowDesc * window, int index)
 {
-    static double s_lastPresented = 0, s_lastGpu = 0;
+    static double s_lastPresented = 0;
     const double started = NowSeconds();
     (void)queue;
     d3_nvn_called("nvnQueuePresentTexture");
@@ -4882,7 +5017,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             g_presentWidth = source->width;
             g_presentHeight = source->height;
-            VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, UINT64_MAX, g_acquired, VK_NULL_HANDLE, &imageIndex);
+            VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, UINT64_MAX, Cur().acquired, VK_NULL_HANDLE, &imageIndex);
             if (r == VK_ERROR_OUT_OF_DATE_KHR)
             {
                 vkDeviceWaitIdle(g_device);
@@ -4939,59 +5074,72 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             }
             if (FpsShown())
             {
-                FpsDraw(cb, target, fx, fy, FpsUpdate(s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu));
+                FpsDraw(cb, target, fx, fy, FpsUpdate(s_lastPresented > 0 ? started - s_lastPresented : 0, g_gpuSeconds));
             }
             TouchDraw(cb, target);   // the on-screen controls, over everything (src/host/touch.cpp)
             OverlayDraw(cb, target);  // the overlay menu, when open (src/host/overlay.cpp)
             SwapBarrier(cb, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            if (Cur().timestamps)
+            {
+                vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, Cur().timestamps, 1);
+                Cur().timed = true;
+            }
             vkEndCommandBuffer(cb);
             g_frameOpen = false;
+            while (g_rendered.size() <= imageIndex)
+            {
+                VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+                VkSemaphore made = VK_NULL_HANDLE;
+                vkCreateSemaphore(g_device, &sci, nullptr, &made);
+                g_rendered.push_back(made);
+            }
             VkCommandBuffer cbs[2];
             uint32_t n = 0;
             if (g_uploadOpen)
             {
-                vkEndCommandBuffer(g_uploadCmd);
+                vkEndCommandBuffer(Cur().uploadCmd);
                 g_uploadOpen = false;
-                cbs[n++] = g_uploadCmd;
+                cbs[n++] = Cur().uploadCmd;
             }
             cbs[n++] = cb;
             VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
             VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO};
             si.waitSemaphoreCount = 1;
-            si.pWaitSemaphores = &g_acquired;
+            si.pWaitSemaphores = &Cur().acquired;
             si.pWaitDstStageMask = &waitStage;
             si.commandBufferCount = n;
             si.pCommandBuffers = cbs;
             si.signalSemaphoreCount = 1;
-            si.pSignalSemaphores = &g_rendered;
-            const double submitted = NowSeconds();
-            vkQueueSubmit(g_queue, 1, &si, VK_NULL_HANDLE);
+            si.pSignalSemaphores = &g_rendered[imageIndex];
+            SubmitSlot(si);
             VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
             pi.waitSemaphoreCount = 1;
-            pi.pWaitSemaphores = &g_rendered;
+            pi.pWaitSemaphores = &g_rendered[imageIndex];
             pi.swapchainCount = 1;
             pi.pSwapchains = &g_swapchain;
             pi.pImageIndices = &imageIndex;
             VkResult r = vkQueuePresentKHR(g_queue, &pi);
-            // Wait for the GPU: the game writes the next frame's data into memory the
-            // copies were taken from, and the per-frame buffers are reused.
-            vkQueueWaitIdle(g_queue);
-            s_lastGpu = NowSeconds() - submitted;
+            // No wait for the GPU here: the next frame is recorded into the next slot while
+            // this one is drawn (the game's data was copied as each command was recorded).
             if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
             {
                 MakeSwapchain();
             }
             g_framesPresented++;
             d3_startup_frame();
+            NextSlot();
         }
-        SubmitAndWait();        // whatever is left (or the whole frame when nothing was shown)
+        else
+        {
+            SubmitAndWait();    // the whole frame, when nothing was shown
+        }
     }
     // With vsync and no fps_cap this does nothing (the display paces); a cap is still kept,
     // which a variable-refresh display needs to stay below its top rate.
     d3_present_pace();
     const double presented = NowSeconds();
     // The frame-pacing log, when it is on (src/host/frame_log.cpp).
-    d3_frame_log_frame("Vulkan", g_presentWidth, g_presentHeight, s_lastPresented > 0 ? started - s_lastPresented : 0, s_lastGpu);
+    d3_frame_log_frame("Vulkan", g_presentWidth, g_presentHeight, s_lastPresented > 0 ? started - s_lastPresented : 0, g_gpuSeconds);
     s_lastPresented = presented;
 }
 
@@ -5099,6 +5247,7 @@ bool Start()
                     best = score;
                     g_gpu = gpus[i];
                     g_queueFamily = q;
+                    g_timestampBits = qs[q].timestampValidBits;
                 }
                 break;
             }
@@ -5228,16 +5377,18 @@ bool Start()
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     cpi.queueFamilyIndex = g_queueFamily;
     cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;   // command buffers are begun again without a pool reset
-    vkCreateCommandPool(g_device, &cpi, nullptr, &g_pool);
-    g_frameCmd = NewCommandBuffer();
-    g_uploadCmd = NewCommandBuffer();
+    const char * inFlight = getenv("D3_FRAMES_IN_FLIGHT");
+    if (inFlight && *inFlight)
+    {
+        g_framesInFlight = std::min(std::max(atoi(inFlight), 1), kMaxFramesInFlight);
+        g_framesInFlightAsked = true;
+    }
     VkQueryPoolCreateInfo qpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qpi.queryType = VK_QUERY_TYPE_OCCLUSION;
     qpi.queryCount = kQueryCount;
-    if (vkCreateQueryPool(g_device, &qpi, nullptr, &g_queries) != VK_SUCCESS)
-    {
-        g_queries = VK_NULL_HANDLE;     // every count then reads as no samples, as before
-    }
+    VkQueryPoolCreateInfo tpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    tpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+    tpi.queryCount = 2;
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 65536}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 65536},
                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4096}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 65536},
                                     {VK_DESCRIPTOR_TYPE_SAMPLER, 65536}};
@@ -5245,10 +5396,29 @@ bool Start()
     dpi.maxSets = 32768;        // two for each draw (a set for each shader)
     dpi.poolSizeCount = sizeof(sizes) / sizeof(sizes[0]);
     dpi.pPoolSizes = sizes;
-    vkCreateDescriptorPool(g_device, &dpi, nullptr, &g_descriptors);
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    vkCreateSemaphore(g_device, &sci, nullptr, &g_acquired);
-    vkCreateSemaphore(g_device, &sci, nullptr, &g_rendered);
+    VkFenceCreateInfo fci = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    for (int i = 0; i < g_framesInFlight; i++)
+    {
+        FrameSlot & f = g_slots[i];
+        vkCreateCommandPool(g_device, &cpi, nullptr, &f.pool);
+        g_slot = i;     // NewCommandBuffer takes from the slot's pool
+        f.frameCmd = NewCommandBuffer();
+        f.uploadCmd = NewCommandBuffer();
+        if (vkCreateQueryPool(g_device, &qpi, nullptr, &f.queries) != VK_SUCCESS)
+        {
+            f.queries = VK_NULL_HANDLE;     // every count then reads as no samples, as before
+        }
+        if (!g_timestampBits || vkCreateQueryPool(g_device, &tpi, nullptr, &f.timestamps) != VK_SUCCESS)
+        {
+            f.timestamps = VK_NULL_HANDLE;  // the frame counter shows no GPU time
+        }
+        vkCreateDescriptorPool(g_device, &dpi, nullptr, &f.descriptors);
+        vkCreateSemaphore(g_device, &sci, nullptr, &f.acquired);
+        vkCreateFence(g_device, &fci, nullptr, &f.fence);
+    }
+    g_slot = 0;
+    fprintf(stderr, "vulkan: %d frame%s in flight\n", g_framesInFlight, g_framesInFlight == 1 ? "" : "s");
 
     // Presenting waits for the display with vsync (D3_MOD_VSYNC, D3_VSYNC); otherwise the
     // driver's own pacing holds the Switch's 60 frames a second (d3_present_pace).
@@ -5259,14 +5429,20 @@ bool Start()
         vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, nullptr);
         std::vector<VkPresentModeKHR> modes(pm);
         vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, modes.data());
+        // Immediate first: each frame is shown as soon as it is drawn, so the frame cap, not
+        // the display, sets the rate (frames may tear, as vsync off means). Mailbox, where
+        // there is no immediate, still holds the window's images to the display's rate.
         for (VkPresentModeKHR m : modes)
         {
-            if (m == VK_PRESENT_MODE_MAILBOX_KHR || (m == VK_PRESENT_MODE_IMMEDIATE_KHR && g_presentMode != VK_PRESENT_MODE_MAILBOX_KHR))
+            if (m == VK_PRESENT_MODE_IMMEDIATE_KHR || (m == VK_PRESENT_MODE_MAILBOX_KHR && g_presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR))
             {
                 g_presentMode = m;
             }
         }
     }
+    fprintf(stderr, "vulkan: present mode %s\n", g_presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
+                                                 : g_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
+                                                                                                : "fifo (vsync)");
     MakeSwapchain();
     MakeBlanks();
     g_post = d3post::Start(vkGetInstanceProcAddr, g_instance, g_gpu, g_device);

@@ -71,7 +71,8 @@ VkDevice g_device;
 VkPhysicalDeviceMemoryProperties g_memory;
 VkDeviceSize g_uniformAlign = 256;
 VkSampler g_point, g_linear;
-VkDescriptorPool g_pool;
+VkDescriptorPool g_pools[kSlots];
+VkDescriptorPool g_pool;                // the slot being recorded's (FrameDone)
 struct Program
 {
     VkShaderModule module = VK_NULL_HANDLE;
@@ -81,12 +82,14 @@ struct Program
 };
 Program g_programs[kPasses];
 
-// The constants: a mapped buffer, written from the start again each frame.
+// The constants: a mapped buffer with a part for each frame in flight, written from the start
+// of the slot's part again each time the slot is reused.
 VkBuffer g_constants = VK_NULL_HANDLE;
 VkDeviceMemory g_constantsMemory = VK_NULL_HANDLE;
 uint8_t * g_constantsMapped;
 const VkDeviceSize kConstantsSize = 64 * 1024;
 VkDeviceSize g_constantsUsed;
+VkDeviceSize g_constantsBase;           // the slot being recorded's part
 
 uint32_t MemoryType(uint32_t bits, VkMemoryPropertyFlags want)
 {
@@ -299,9 +302,9 @@ VkDeviceSize Constants(const void * data, size_t bytes)
     {
         return ~VkDeviceSize(0);
     }
-    memcpy(g_constantsMapped + at, data, bytes);
+    memcpy(g_constantsMapped + g_constantsBase + at, data, bytes);
     g_constantsUsed = at + bytes;
-    return at;
+    return g_constantsBase + at;
 }
 
 // What a binding of a pass reads or writes this frame, by the name the shader gives it.
@@ -595,12 +598,17 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     dp.maxSets = 128;
     dp.poolSizeCount = 4;
     dp.pPoolSizes = sizes;
-    if (vkCreateDescriptorPool(g_device, &dp, nullptr, &g_pool) != VK_SUCCESS)
+    for (VkDescriptorPool & pool : g_pools)
     {
-        return false;
+        if (vkCreateDescriptorPool(g_device, &dp, nullptr, &pool) != VK_SUCCESS)
+        {
+            return false;
+        }
     }
+    g_pool = g_pools[0];
+    g_constantsBase = 0;
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bi.size = kConstantsSize;
+    bi.size = kConstantsSize * kSlots;
     bi.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     if (vkCreateBuffer(g_device, &bi, nullptr, &g_constants) != VK_SUCCESS)
     {
@@ -619,7 +627,7 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     }
     vkBindBufferMemory(g_device, g_constants, g_constantsMemory, 0);
     void * mapped = nullptr;
-    if (vkMapMemory(g_device, g_constantsMemory, 0, kConstantsSize, 0, &mapped) != VK_SUCCESS)
+    if (vkMapMemory(g_device, g_constantsMemory, 0, kConstantsSize * kSlots, 0, &mapped) != VK_SUCCESS)
     {
         return false;
     }
@@ -657,7 +665,11 @@ void Stop()
         if (p.module) vkDestroyShaderModule(g_device, p.module, nullptr);
         p = Program{};
     }
-    vkDestroyDescriptorPool(g_device, g_pool, nullptr);
+    for (VkDescriptorPool & pool : g_pools)
+    {
+        vkDestroyDescriptorPool(g_device, pool, nullptr);
+        pool = VK_NULL_HANDLE;
+    }
     vkDestroyBuffer(g_device, g_constants, nullptr);
     vkFreeMemory(g_device, g_constantsMemory, nullptr);
     vkDestroySampler(g_device, g_point, nullptr);
@@ -665,11 +677,13 @@ void Stop()
     g_started = false;
 }
 
-void FrameDone()
+void FrameDone(int slot)
 {
-    if (g_started)
+    if (g_started && slot >= 0 && slot < kSlots)
     {
-        vkResetDescriptorPool(g_device, g_pool, 0);
+        vkResetDescriptorPool(g_device, g_pools[slot], 0);
+        g_pool = g_pools[slot];
+        g_constantsBase = kConstantsSize * static_cast<VkDeviceSize>(slot);
         g_constantsUsed = 0;
     }
 }

@@ -1117,6 +1117,11 @@ void * d3_window_sdl(void)
     return g_window;
 }
 
+int d3_window_minimized(void)
+{
+    return g_window && (SDL_GetWindowFlags(g_window) & SDL_WINDOW_MINIMIZED) ? 1 : 0;
+}
+
 int d3_window_refresh(void)
 {
     SDL_DisplayMode mode;

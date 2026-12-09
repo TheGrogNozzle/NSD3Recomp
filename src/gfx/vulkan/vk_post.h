@@ -36,8 +36,10 @@ struct Filters
 bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, VkPhysicalDevice gpu, VkDevice device);
 void Stop();
 
-// The GPU has finished everything recorded so far: the descriptor sets can be used again.
-void FrameDone();
+// The GPU has finished the frame that last used `slot` (0 to kSlots - 1, the renderer's frames in
+// flight): its descriptor sets can be used again, and the passes recorded next use them.
+constexpr int kSlots = 3;
+void FrameDone(int slot = 0);
 
 // The window's images are about to be destroyed (their drawing views go with them).
 void SwapchainChanged();
