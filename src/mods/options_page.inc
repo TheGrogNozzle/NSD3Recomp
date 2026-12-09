@@ -77,7 +77,8 @@ struct ModPage
     int32 nGameMenu;  // with PARENT_GAME: the game's page (Menus: VIDEO, MULTIPLAYER)
 };
 
-enum { PAGE_LOOKS = 1, PAGE_CLASSES = 3, PAGE_CONTROLS = 5, PAGE_KEYS = 8, PARENT_GAME = -2 };
+enum { PAGE_LOOKS = 1, PAGE_CLASSES = 3, PAGE_CONTROLS = 5, PAGE_KEYS = 8, PAGE_HUD = 10,
+       PAGE_BUFF_COUNTDOWN = 11, PAGE_STATUS = 12, PARENT_GAME = -2 };
 
 // A page's number is part of its rows' option ids: add new pages at the end.
 #define D3_MOD_PAGE(Title, Rows, Parent, Menu) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent, Menu}
@@ -92,7 +93,9 @@ const ModPage sgarModPages[] = {
     D3_MOD_PAGE("Multiplayer", kD3ModMultiplayerRows, PARENT_GAME, MULTIPLAYER),
     {"Mods: Keyboard and mouse", NULL, 0, -1, -1},  // PAGE_KEYS: its rows are the sKeys* below
     D3_MOD_PAGE("Mods: Accessibility", kD3ModAccessibilityRows, -1, -1),
-    D3_MOD_PAGE("Mods: HUD", kD3ModHudRows, -1, -1),
+    D3_MOD_PAGE("Mods: HUD", kD3ModHudRows, -1, -1),  // PAGE_HUD
+    D3_MOD_PAGE("Buff Countdown", kD3ModBuffRows, PAGE_HUD, -1),
+    D3_MOD_PAGE("Status", kD3ModStatusRows, PAGE_HUD, -1),
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
@@ -578,6 +581,28 @@ void sAddRows(SelectionArray & tList, int32 nPage)
         {
             continue;
         }
+        if (strcmp(tRow.szKind, "page") == 0)
+        {
+            // A link to a child page: reuse the page-entry option id so OnAccept opens it.
+            int32 nChild = -1;
+            for (int32 p = 0; p < cnModPages; p++)
+            {
+                // Row commands cannot contain spaces: the parsed name is a unique prefix of
+                // the child page's title ("Buff" -> "Buff Countdown").
+                if (sgarModPages[p].nParent == nPage &&
+                    strncmp(sgarModPages[p].szTitle, tRow.szName, strlen(tRow.szName)) == 0)
+                {
+                    nChild = p;
+                    break;
+                }
+            }
+            if (nChild < 0) continue;
+            Selection tPage;
+            tPage.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + nChild));
+            tPage.m_sDisplayText = sgarModPages[nChild].szTitle;
+            tList.push_back(tPage);
+            continue;
+        }
         Selection tSelection;
         tSelection.Initialize(sIsSet(tRow) ? SELECTOR : CHECKBOX, "", "", eID);
         sLabel(tRow, szLabel, tSelection.m_sDisplayText);
@@ -586,8 +611,22 @@ void sAddRows(SelectionArray & tList, int32 nPage)
     }
 }
 
+// Only our HUD pages skip "Restart now" when none of their rows needs it.
+bool sPageNeedsRestart(int32 nPage)
+{
+    for (int32 i = 0; i < sgarModPages[nPage].nRows; i++)
+    {
+        D3ModRow tRow;
+        if (sParseRow(sgarModPages[nPage].arRows[i][1], tRow) && (tRow.bRestart || tRow.bSaved))
+            return true;
+    }
+    return false;
+}
+
 void sAddRestart(SelectionArray & tList, int32 nPage)
 {
+    if ((nPage == PAGE_HUD || nPage == PAGE_BUFF_COUNTDOWN || nPage == PAGE_STATUS) &&
+        !sPageNeedsRestart(nPage)) return;
     Selection tRestart;
     tRestart.Initialize(TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + RESTART_ROW));
 #if defined(D3_IOS) || defined(__ANDROID__)
@@ -1062,7 +1101,8 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
         const ModPage & tPage = sgarModPages[(int32)tSelection.m_eOptionID - MOD_TAB];
         if (tPage.nParent >= 0)
         {
-            sText.Format("The %s's own mods.", tPage.szTitle);
+            if (tPage.nParent == PAGE_HUD) sText.Format("%s settings.", tPage.szTitle);
+            else sText.Format("The %s's own mods.", tPage.szTitle);
             return sText;
         }
         const bool bLooks = (int32)tSelection.m_eOptionID == MOD_TAB + PAGE_LOOKS;

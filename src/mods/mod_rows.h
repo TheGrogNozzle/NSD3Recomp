@@ -36,7 +36,8 @@ static inline bool sParseRow(LPCSTR szCommand, D3ModRow & tRow)
         tRow.szKind[n] = szCommand[n];
         n++;
     }
-    if (strcmp(tRow.szKind, "set") != 0 && strcmp(tRow.szKind, "on") != 0 && strcmp(tRow.szKind, "item") != 0)
+    if (strcmp(tRow.szKind, "set") != 0 && strcmp(tRow.szKind, "on") != 0 && strcmp(tRow.szKind, "item") != 0 &&
+        strcmp(tRow.szKind, "page") != 0)
     {
         return false;
     }
@@ -250,12 +251,27 @@ static const char * const kD3ModAccessibilityRows[][3] = {
      "Monsters don't flash bright when hit, for players sensitive to flashing light."},
 };
 
-// HUD: the Options menu's "Mods: HUD", for information shown over the game world.
+// HUD: the Options menu's "Mods: HUD" > "Buff Countdown" submenu.
+static const char * const kD3ModBuffRows[][3] = {
+    {"Enable", "on buff_countdown", "Show remaining seconds above buff icons."},
+    {"Countdown Color", "set buff_countdown_color white=White|gold=Gold", "Color of the countdown text."},
+    {"All Timers Inside Icons", "on buff_countdown_inside", "Center every number inside its buff icon."},
+};
+
+// HUD: the Options menu's "Mods: HUD" > "Status" submenu.
+static const char * const kD3ModStatusRows[][3] = {
+    {"Enable", "on pcf_corner_info", "Show location, difficulty and level in the top right."},
+    {"Show Time", "on pcf_corner_show_time", "Include the clock on the status line."},
+    {"Time Format", "set pcf_corner_time_format 24h=24h|12h=12h", "24-hour (18:07) or 12-hour (6:07 PM)."},
+};
+
+// HUD: the Options menu's "Mods: HUD", with two rows that open sub-pages.
 static const char * const kD3ModHudRows[][3] = {
-    {"Buff countdown", "on buff_countdown",
-     "Show the remaining seconds (e.g. 12s) above buff icons."},
-    {"Countdown color", "set buff_countdown_color white=White|gold=Gold",
-     "Color of the countdown text."},
+    {"Buff Countdown", "page Buff", "Buff countdown settings."},
+    {"Status", "page Status", "Status display settings."},
+    {"Xbox Controller Buttons", "on xbox_art", "Plain Xbox button letters on the skill bar and Skills menu."},
+    {"PC Fonts", "on pc_fonts", "PC-style fonts for enemy names, damage and pickup text. (WIP)"},
+    {"Anointed Item Level", "on anointed_item_level", "Show the real required level under Anointed."},
 };
 
 // Gameplay.

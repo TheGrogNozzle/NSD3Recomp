@@ -753,7 +753,23 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
     [=[#include "../UIInit.h"]=]
     [=[#include "../UIInit.h"
 #include "../Controls/UITextControl.h"
-#include "../../../Common/GlobalSNO.h"]=])
+#include "../../../Common/GlobalSNO.h"
+#include <time.h>
+extern "C" CRefString D3ModSkillIconName(const char *);
+SNO RActorGetLevelArea(RActorID idRActor);
+RActorID LocalPlayerRActorGet();
+CRefString LevelAreaGetLocalizedName(SNO snoLevelArea);
+int32 GameGetHandicapLevel();
+int32 GameGetMonsterLevel();
+extern const UIID cgUIIDNormalLayer;
+extern UIID UIWND_PAUSE_CONSOLE;
+extern UIID UILIST_PAUSE_CONSOLE;
+const UIID & UI_GetControllerFocus();
+extern "C" void D3ModCornerSetIds(UIID, UIID);
+#include "../../../Common/UserInterface/FontDefinition.h"
+RGBAColor FontGetColorForFontSpecifier(FontSpecifier eFS, BOOL fIgnorePlayerOverrides);
+BOOL GameIsPaused();
+BOOL GameIsSoftPaused();]=])
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
     [=[            UI_GetTimerFromID(idTimer).SetReverseColor(TRUE);
             tHIndicator.SetTimerId(idTimer);
@@ -765,13 +781,31 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
             TextCreationParams tCountdownParams(UIT_TEXT, "buffcountdown", idBuffIndicator);
             tCountdownParams.snoFont = GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF);
             tCountdownParams.nFontSize = 12;
+            // ShrinkToFit resets m_nFontSize to the original on every text update; turn it off
+            // so the per-value font size set in the update loop is kept.
+            tCountdownParams.fShrinkToFit = FALSE;
             tCountdownParams.eJustifyHorizontal = UIJH_CENTER;
             const char * szCountdownColor = d3_mod_str("buff_countdown_color");
             tCountdownParams.rgbaText = (szCountdownColor && szCountdownColor[0] == 'g') ? crgbaUIGold : RGBAColor(255, 255, 255, 255);
             tCountdownParams.rgbaDropShadow = RGBAColor(0, 0, 0, 255);
             tCountdownParams.fUseDropShadow = TRUE;
-            Vector2D vecCountdownTL(clipRect.left - 4.0f, clipRect.top - 20.0f);
+            // With more than seven buffs the second row sits above the first for players 1/2,
+            // covering the numbers of the first row. Lift those numbers above the second row.
+            float flCountdownLift = 0.0f;
+            if (nSlot < 2 && nBuffIndex < BUFF_SLOTS_PER_ROW) {
+                int32 nBuffCount = 0;
+                for (int32 i = 0; i < BUFF_SLOT_COUNT; i++) {
+                    const eBuffType eBuffTypeHere = tMPSlot.tLocal.arCurrentBuffs[i].eType;
+                    if (eBuffTypeHere != BUFF_TYPE_NONE && eBuffTypeHere != BUFF_TYPE_DEBUFF) nBuffCount++;
+                }
+                if (nBuffCount > BUFF_SLOTS_PER_ROW) flCountdownLift = clipRect.Height() + BUFF_HEIGHT_OFFSET;
+            }
+            Vector2D vecCountdownTL(clipRect.left - 4.0f, clipRect.top - 20.0f - flCountdownLift);
             Vector2D vecCountdownDim(clipRect.Width() + 8.0f, 20.0f);
+            if (d3_mod_on("buff_countdown_inside")) {
+                vecCountdownTL = Vector2D(clipRect.left, clipRect.top);
+                vecCountdownDim = Vector2D(clipRect.Width(), clipRect.Height());
+            }
             UIID idCountdown = CreateControl<UIText, TextCreationParams>(tCountdownParams, vecCountdownTL, vecCountdownDim);
             UIText & tCountdownText = UI_GetTextFromID(idCountdown);
             tCountdownText.SetIgnoresClipping(TRUE);
@@ -791,14 +825,68 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
                 }
             if (d3_mod_on("buff_countdown")) {
                 UIID idCountdownText = tHIndicator.m_idText;
+                if (idCountdownText == GetUIIDNone()) {
+                    // A buff that was already running when the mod was turned on has no text yet.
+                    Rect2D rectNewText;
+                    tHIndicator.GetClippingRect(rectNewText);
+                    TextCreationParams tNewParams(UIT_TEXT, "buffcountdown", tInfo.tLocal.arCurrentBuffs[nDisplayIndex].idBuffIndicator);
+                    tNewParams.snoFont = GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF);
+                    tNewParams.nFontSize = 12;
+                    tNewParams.fShrinkToFit = FALSE;
+                    tNewParams.eJustifyHorizontal = UIJH_CENTER;
+                    const char * szNewColor = d3_mod_str("buff_countdown_color");
+                    tNewParams.rgbaText = (szNewColor && szNewColor[0] == 'g') ? crgbaUIGold : RGBAColor(255, 255, 255, 255);
+                    tNewParams.rgbaDropShadow = RGBAColor(0, 0, 0, 255);
+                    tNewParams.fUseDropShadow = TRUE;
+                    idCountdownText = CreateControl<UIText, TextCreationParams>(tNewParams,
+                        Vector2D(rectNewText.left - 4.0f, rectNewText.top - 20.0f),
+                        Vector2D(rectNewText.Width() + 8.0f, 20.0f));
+                    tHIndicator.m_idText = idCountdownText;
+                }
                 if (idCountdownText != GetUIIDNone()) {
                     UIText & tCountdownText = UI_GetTextFromID(idCountdownText);
+                    Rect2D rectCountdownIcon;
+                    tHIndicator.GetClippingRect(rectCountdownIcon);
+                    const int32 nSlotHere = PlayerGetHUDSlot(ptPlayer);
+                    bool bInsideHere = d3_mod_on("buff_countdown_inside") != 0;
+                    if (!bInsideHere && nSlotHere < 2 && nDisplayIndex < BUFF_SLOTS_PER_ROW) {
+                        // A second-row icon sits above this column, so put this timer inside it.
+                        int32 nColumn = nDisplayIndex % BUFF_SLOTS_PER_ROW;
+                        if (nSlotHere % 2 == 1) nColumn = BUFF_SLOTS_PER_ROW - 1 - nColumn;
+                        for (int32 j = BUFF_SLOTS_PER_ROW; j < BUFF_SLOT_COUNT; j++) {
+                            const eBuffType eTypeHere2 = tInfo.tLocal.arCurrentBuffs[j].eType;
+                            if (eTypeHere2 == BUFF_TYPE_NONE || eTypeHere2 == BUFF_TYPE_DEBUFF) continue;
+                            int32 nColumn2 = j % BUFF_SLOTS_PER_ROW;
+                            if (nSlotHere % 2 == 1) nColumn2 = BUFF_SLOTS_PER_ROW - 1 - nColumn2;
+                            if (nColumn2 == nColumn) { bInsideHere = true; break; }
+                        }
+                    }
+                    Rect2D rectCountdown = rectCountdownIcon;
+                    if (!bInsideHere) {
+                        float flCountdownLift2 = 0.0f;
+                        if (nSlotHere < 2 && nDisplayIndex < BUFF_SLOTS_PER_ROW) {
+                            int32 nBuffCount2 = 0;
+                            for (int32 i = 0; i < BUFF_SLOT_COUNT; i++) {
+                                const eBuffType eTypeHere2 = tInfo.tLocal.arCurrentBuffs[i].eType;
+                                if (eTypeHere2 != BUFF_TYPE_NONE && eTypeHere2 != BUFF_TYPE_DEBUFF) nBuffCount2++;
+                            }
+                            if (nBuffCount2 > BUFF_SLOTS_PER_ROW) flCountdownLift2 = rectCountdownIcon.Height() + BUFF_HEIGHT_OFFSET;
+                        }
+                        rectCountdown.left -= 4.0f;
+                        rectCountdown.top -= 20.0f + flCountdownLift2;
+                        rectCountdown.right += 4.0f;
+                        rectCountdown.bottom = rectCountdownIcon.top - flCountdownLift2;
+                    }
+                    UI_GetWindowFromID(idCountdownText).SetWindowRect(rectCountdown);
                     const char * szCountdownColor = d3_mod_str("buff_countdown_color");
                     tCountdownText.SetTextColor((szCountdownColor && szCountdownColor[0] == 'g') ? crgbaUIGold : RGBAColor(255, 255, 255, 255));
                     if (!bInfinite && nTimeLeft > 0) {
                         int32 nSeconds = (nTimeLeft + 60 - 1) / 60;
+                        // 11 snaps to the same font point-size entry as 12; 9 is a real smaller entry.
+                        tCountdownText.SetFontSize(bInsideHere && nSeconds >= 100 ? 9 : 12);
                         tCountdownText.SetText(CRefString().Format("%ds", nSeconds), FALSE);
                     } else {
+                        tCountdownText.SetFontSize(12);
                         tCountdownText.SetText(CRefString().Format(""), FALSE);
                     }
                 }
@@ -1137,6 +1225,16 @@ d3_patch_source_lines("${_scheme}" [=[    return cgtDefaultSkillBindings[nSlot];
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
     [=[        tBinding.SetText(Controller::GetActionButtonIconName(Controller::GetSlotFromButton(tSkillInfo.eControllerButton, ptPlayer), ptPlayer, TRUE).str(), FALSE);]=]
     [=[        tBinding.SetText(Controller::GetActionButtonIconName(eSkillButton, ptPlayer, TRUE).str(), FALSE);]=])
+
+# Skill-bar button icons only (src/mods/controller_icons.cpp), after the Controls patch above:
+# give the seven HUD bindings their own icon names so no other prompt changes style.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[        tBinding.SetText(Controller::GetActionButtonIconName(eSkillButton, ptPlayer, TRUE).str(), FALSE);]=]
+    [=[        tBinding.SetText(D3ModSkillIconName(Controller::GetActionButtonIconName(eSkillButton, ptPlayer, TRUE).str()).str(), FALSE);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[        tPotionButtonText.SetText(sIconName.str(), FALSE);]=]
+    [=[        tPotionButtonText.SetText(D3ModSkillIconName(sIconName.str()).str(), FALSE);]=])
+
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/controls.cpp")
 # From the PS4's data, the What's New pages the Switch version shows at the first start (the
 # "New on Nintendo Switch" panel, and the pages on patches and the Necromancer, whose Season
@@ -3068,6 +3166,234 @@ if(D3_SHARED_HOOKS)
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hooks.cpp")
     set_source_files_properties("${PROJECT_SOURCE_DIR}/src/mods/hooks.cpp" PROPERTIES COMPILE_DEFINITIONS "${_hook_defs}")
 endif()
+
+# Enemy nameplates: the PC version uses Blizzard's Exo (ExocetLight) font. Optional switch.
+d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
+    [=[    tTextMonsterHPBar.SetText(usName, FALSE);]=]
+    [=[    tTextMonsterHPBar.SetText(usName, FALSE);
+    if (d3_mod_on("pc_fonts")) {
+        tTextMonsterHPBar.SetFont(GlobalSNOGet(GLOBALSNO_FONT_EXOCETLIGHT));
+        tTextMonsterAffixes.SetFont(GlobalSNOGet(GLOBALSNO_FONT_EXOCETLIGHT));
+    }]=])
+
+# PC-style corner info (src/mods/mod_rows.h): location, difficulty + level, clock, top right.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleHUD.cpp"
+    [=[                    UpdateBuffs(ptPlayer);]=]
+    [=[                    UpdateBuffs(ptPlayer);
+    static UIID s_idCorner = GetUIIDNone();
+    static UIID s_idCornerInfo = GetUIIDNone();
+    if (d3_mod_on("pcf_corner_info") && !GameIsPaused() && !GameIsSoftPaused() &&
+        !(UI_TestID(UIWND_PAUSE_CONSOLE) && UI_GetWindowFromID(UIWND_PAUSE_CONSOLE).IsActive()) &&
+        UI_GetControllerFocus() != UILIST_PAUSE_CONSOLE) {
+        if (!UI_TestID(s_idCorner) || !UI_TestID(s_idCornerInfo)) {
+            const UIID idRoot = cgUIIDNormalLayer;
+            Rect2D rectRoot;
+            UI_GetWindowFromID(idRoot).GetWindowRect(rectRoot);
+            const float x = rectRoot.Width() > 100 ? rectRoot.right - 318.0f : 1602.0f;
+            const float y = rectRoot.Height() > 100 ? rectRoot.top + 2.0f : 2.0f;
+            TextCreationParams tParams(UIT_TEXT, "d3modcorner", idRoot);
+            tParams.snoFont = GlobalSNOGet(GLOBALSNO_FONT_EXOCETLIGHT);
+            tParams.nFontSize = 11;
+            tParams.eJustifyHorizontal = UIJH_RIGHT;
+            tParams.rgbaDropShadow = RGBAColor(0, 0, 0, 255);
+            tParams.fUseDropShadow = TRUE;
+            s_idCorner = CreateControl<UIText, TextCreationParams>(tParams, Vector2D(x + 1.0f, y), Vector2D(300.0f, 26.0f));
+            TextCreationParams tInfo(UIT_TEXT, "d3modcornerinfo", idRoot);
+            tInfo.snoFont = GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF);
+            tInfo.nFontSize = 9;
+            tInfo.eJustifyHorizontal = UIJH_RIGHT;
+            tInfo.rgbaDropShadow = RGBAColor(0, 0, 0, 255);
+            tInfo.fUseDropShadow = TRUE;
+            s_idCornerInfo = CreateControl<UIText, TextCreationParams>(tInfo, Vector2D(x, y + 15.0f), Vector2D(300.0f, 26.0f));
+            D3ModCornerSetIds(s_idCorner, s_idCornerInfo);
+        }
+        CRefString sArea;
+        const SNO snoArea = RActorGetLevelArea(LocalPlayerRActorGet());
+        if (snoArea != SNO_NONE) sArea = LevelAreaGetLocalizedName(snoArea);
+        static const char * const kDifficulties[] = {"Normal", "Hard", "Expert", "Master"};
+        const int nDiff = (int)GameGetHandicapLevel();
+        CRefString sDiff;
+        if (nDiff >= 0 && nDiff < 4) sDiff = kDifficulties[nDiff];
+        else {
+            static const struct { int value; const char * symbol; } kRoman[] = {
+                {1000, "M"}, {900, "CM"}, {500, "D"}, {400, "CD"},
+                {100, "C"}, {90, "XC"}, {50, "L"}, {40, "XL"},
+                {10, "X"}, {9, "IX"}, {5, "V"}, {4, "IV"}, {1, "I"},
+            };
+            int nTorment = nDiff - 3;
+            if (nTorment < 0) nTorment = 0;
+            if (nTorment > 3999) nTorment = 3999;
+            char szRoman[64];
+            szRoman[0] = 0;
+            for (const auto & digit : kRoman)
+            {
+                while (nTorment >= digit.value)
+                {
+                    strcat(szRoman, digit.symbol);
+                    nTorment -= digit.value;
+                }
+            }
+            sDiff = CRefString().Format("Torment %s", szRoman);
+        }
+        struct tm tNow;
+        time_t tRaw = time(NULL);
+        localtime_s(&tNow, &tRaw);
+        char szTime[16];
+        strftime(szTime, sizeof szTime, "%H:%M", &tNow);
+        if (UI_TestID(s_idCorner)) {
+            UIText & tCorner = UI_GetTextFromID(s_idCorner);
+            tCorner.SetText(sArea, FALSE);
+            tCorner.SetTextColor(crgbaWhite);
+            tCorner.SetIgnoresClipping(TRUE);
+            tCorner.SetActive(TRUE);
+        }
+        if (UI_TestID(s_idCornerInfo)) {
+            UIText & tInfo = UI_GetTextFromID(s_idCornerInfo);
+            char szTimeShown[32];
+            snprintf(szTimeShown, sizeof szTimeShown, "%s", szTime);
+            if (d3_mod_on("pcf_corner_show_time")) {
+                if (d3_mod_str("pcf_corner_time_format")[0] == '1') {
+                    const int32 nHour = atoi(szTime), nMinute = atoi(szTime + 3);
+                    const int32 n12 = nHour % 12 == 0 ? 12 : nHour % 12;
+                    snprintf(szTimeShown, sizeof szTimeShown, "%d:%02d %s", n12, nMinute,
+                             nHour >= 12 ? "PM" : "AM");
+                }
+                tInfo.SetText(CRefString().Format("%s (%d) %s", sDiff.str(),
+                                                  GameGetMonsterLevel(), szTimeShown), FALSE);
+            } else {
+                tInfo.SetText(CRefString().Format("%s (%d)", sDiff.str(),
+                                                  GameGetMonsterLevel()), FALSE);
+            }
+            const RGBAColor rgbaGold = FontGetColorForFontSpecifier(FONTCOLOR_PALEYELLOW, FALSE);
+            tInfo.SetTextColor(RGBAColor(rgbaGold.r, (uint8)((rgbaGold.g + 255) / 2),
+                                         (uint8)((rgbaGold.b + 255) / 2), 255));
+            tInfo.SetIgnoresClipping(TRUE);
+            tInfo.SetActive(TRUE);
+        }
+    } else {
+        if (UI_TestID(s_idCorner)) UI_GetWindowFromID(s_idCorner).SetActive(FALSE);
+        if (UI_TestID(s_idCornerInfo)) UI_GetWindowFromID(s_idCornerInfo).SetActive(FALSE);
+    }]=])
+
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/hud_corner.cpp")
+
+# Hide the corner info while the console pause menu is open; the HUD update stops then.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp"
+    [=[#include "../../../Sigma/RGBAColor.h"]=]
+    [=[#include "../../../Sigma/RGBAColor.h"
+extern "C" void D3ModCornerShow(BOOL);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp"
+    [=[    ::Console::Screens::ShowModalDialog(nControllerIndex, UIWND_PAUSE_CONSOLE, TRUE, UIWND_CONSOLE_UIRACTOR_ROOT);]=]
+    [=[    ::Console::Screens::ShowModalDialog(nControllerIndex, UIWND_PAUSE_CONSOLE, TRUE, UIWND_CONSOLE_UIRACTOR_ROOT);
+    D3ModCornerShow(FALSE);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp"
+    [=[    ::Console::Screens::CloseModalDialog(UIWND_PAUSE_CONSOLE);]=]
+    [=[    ::Console::Screens::CloseModalDialog(UIWND_PAUSE_CONSOLE);
+    D3ModCornerShow(TRUE);]=])
+
+# Hide the corner info for any console menu: refresh after modal dialog and screen set changes.
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    [=[#include "ConsoleScreenManager.h"]=]
+    [=[#include "ConsoleScreenManager.h"
+extern "C" void D3ModCornerRefresh();]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    [=[    UI_GetWindowFromID( idDialog ).SetActive( TRUE );]=]
+    [=[    UI_GetWindowFromID( idDialog ).SetActive( TRUE );
+    D3ModCornerRefresh();]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    [=[        UI_GetWindowFromID( idDialog ).SetActive( FALSE );]=]
+    [=[        UI_GetWindowFromID( idDialog ).SetActive( FALSE );
+        D3ModCornerRefresh();]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    [=[        gptScreenManagerData->m_listModalDialogInfoStack.RemoveTail();
+    }
+}]=]
+    [=[        gptScreenManagerData->m_listModalDialogInfoStack.RemoveTail();
+    }
+    D3ModCornerRefresh();
+}]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    [=[    gptScreenManagerData->m_ptCurrentScreenSet->OpenToScreen( idScreen, nControllerOpening );]=]
+    [=[    gptScreenManagerData->m_ptCurrentScreenSet->OpenToScreen( idScreen, nControllerOpening );
+    D3ModCornerRefresh();]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/ConsoleScreenManager.cpp"
+    [=[    Console::Screens::ShowButtonLegend( FALSE );]=]
+    [=[    Console::Screens::ShowButtonLegend( FALSE );
+    D3ModCornerRefresh();]=])
+
+# Skills menu keybindings use the same plain-text Xbox button names as the skill bar.
+d3_patch_source_lines("X/Client/UserInterface/Console/UISkillsConsole.cpp"
+    [=[#include "../Controls/UITextControl.h"]=]
+    [=[#include "../Controls/UITextControl.h"
+extern "C" CRefString D3ModSkillIconName(const char *);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UISkillsConsole.cpp"
+    [=[        tTxtKeybinding.SetText(Controller::GetActionButtonIconName(nSlot, ptPlayer, TRUE), FALSE);]=]
+    [=[        tTxtKeybinding.SetText(D3ModSkillIconName(Controller::GetActionButtonIconName(nSlot, ptPlayer, TRUE).str()).str(), FALSE);]=])
+
+# Anointed item level (src/mods/mod_rows.h): show the real required level in parentheses when
+# the Altar of Rites power lowers it to 1.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryViewUtilities.cpp"
+    [=[        int32 nLevel = ItemGetLevelRequirement(tACDItem.hGB.gbid, &tACDItem, FALSE);
+        if (nLevel > 0)]=]
+    [=[        int32 nLevel = ItemGetLevelRequirement(tACDItem.hGB.gbid, &tACDItem, FALSE);
+        const int32 nRawLevel = nLevel;
+        if (nLevel > 0)]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryViewUtilities.cpp"
+    [=[            sText = LocalizedSprintf(StringListFetch(sLabel.str()).str(), UnicodeText::FormatNumber(nLevel, TRUE, FNS_NORMAL, FALSE).str(), NULL);]=]
+    [=[            sText = LocalizedSprintf(StringListFetch(sLabel.str()).str(), UnicodeText::FormatNumber(nLevel, TRUE, FNS_NORMAL, FALSE).str(), NULL);
+            if (d3_mod_on("anointed_item_level") && nLevel == 1 && nRawLevel > 1)
+                sText = CRefString().Format("%s {c:ffffffff}(%d)", sText.str(), nRawLevel);]=])
+
+# Anointed level in the inventory detail/tooltip as well as the list row.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryViewUtilities.cpp"
+    [=[    int32 nRequiredLevel = ItemGetLevelRequirement(ptACDItem->GetGBHandle().gbid, ptACDItem, FALSE);]=]
+    [=[    int32 nRequiredLevel = ItemGetLevelRequirement(ptACDItem->GetGBHandle().gbid, ptACDItem, FALSE);
+    const int32 nRawDetailLevel = nRequiredLevel;]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryViewUtilities.cpp"
+    [=[        sRequiredLevel = LocalizedSprintf(
+            StringListFetch("ConsoleInventory:ItemRequiredLevel").str(),
+            UnicodeText::FormatNumber(nRequiredLevel, TRUE, FNS_NORMAL, FALSE).str(), NULL);]=]
+    [=[        sRequiredLevel = LocalizedSprintf(
+            StringListFetch("ConsoleInventory:ItemRequiredLevel").str(),
+            UnicodeText::FormatNumber(nRequiredLevel, TRUE, FNS_NORMAL, FALSE).str(), NULL);
+        if (d3_mod_on("anointed_item_level") && nRequiredLevel == 1 && nRawDetailLevel > 1)
+            sRequiredLevel += CRefString().Format(" {c:ffffffff}(%d)", nRawDetailLevel);]=])
+
+# PC Fonts: floating damage numbers and pickup text in the game's third font (Serif).
+d3_patch_source_lines("X/Client/CPlayer.cpp"
+    [=[    return GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF);  // Inference: both font sizes use GLOBALSNO_FONT_SANS_SERIF in surviving Switch code.]=]
+    [=[    return GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF);]=])
+d3_patch_source_lines("X/Client/CPlayer.cpp"
+    [=[    nFontSize = 14;
+    return GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF);]=]
+    [=[    nFontSize = 14;
+    return GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF);]=])
+
+# PC Fonts: the on-floor item name is an RActorTag whose font is reset every update.
+d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
+    [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : cgeDefaultFontForInGameText));]=]
+    [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=])
+
+# PC Fonts: all in-world nameplates/prompts (NPC names, items, containers, shrine tags).
+d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
+    [=[            tText.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : cgeDefaultFontForInGameText));]=]
+    [=[            tText.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=])
+d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
+    [=[            TextRenderProperties tProps(GlobalSNOGet(cgeDefaultFontForInGameText), FONT_DEFAULT_SIZE, 1.0f, 1.0f);]=]
+    [=[            TextRenderProperties tProps(GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText), FONT_DEFAULT_SIZE, 1.0f, 1.0f);]=])
+d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
+    [=[                        UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=]
+    [=[                        UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=])
+d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
+    [=[                    UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=]
+    [=[                    UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=])
+
+# PC Fonts: Serif's size 16 maps to a much larger glyph set than SansSerif's 16 in the
+# primary world-label path; use a smaller size so labels keep their original scale.
+d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
+    [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=]
+    [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));
+    if (d3_mod_on("pc_fonts") && !CWorldIsRetro()) tTag.SetFontSize(12);]=])
 
 d3_apply_patches()
 add_library(d3_decomp OBJECT EXCLUDE_FROM_ALL ${D3_DECOMP_SOURCES})
