@@ -275,7 +275,7 @@ static int g_presentInterval = 1;
 
 // "None" still stops here: the game's clocks count milliseconds, and far beyond this a frame
 // could take no time at all by them. A display faster than this with vsync on is not held.
-static const int kMostFps = 360;
+static const int kMostFps = 360;  // src/mods/dynamic_res.cpp (kNoCapFps) keeps in step
 // While the window is minimised nothing is shown: the game keeps running (sound, co-op) at
 // this rate instead of using a whole core. The game's own background limit is not applied.
 static const int kMinimisedFps = 30;

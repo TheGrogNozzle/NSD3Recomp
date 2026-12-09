@@ -711,6 +711,18 @@ d3_patch_source("X/Client/Camera/CameraManager.cpp"
               "        { const Matrix4x4 & D3ModFsr3Projection(int32, const Matrix4x4 &)$<SEMICOLON> GfxProjectionMatrixSet(D3ModFsr3Projection(nCameraIndex, cam.mProjection))$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/fsr3.cpp")
 
+# dynamic_res (setting, off unless set; dynamic_res_min the smallest size in percent): the
+# Switch's own variable resolution, which draws the 3D picture smaller when the GPU falls
+# behind. src/mods/dynamic_res.cpp gives its controller the GPU's real frame time (the game's
+# GPU timers read the CPU's recording time with our renderers) and a target that follows the
+# frame cap instead of the Switch's 60 frames a second.
+d3_patch_source("X/Client/CGame.cpp"
+    --replace "    tData.VariableResHistoryUs[tData.dwVariableResFrameIndex % 8] = gptGFXAPI->DeviceFrameTimeUs()$<SEMICOLON>"
+              "    uint32_t D3ModGpuFrameUs(uint32_t)$<SEMICOLON> tData.VariableResHistoryUs[tData.dwVariableResFrameIndex % 8] = D3ModGpuFrameUs(gptGFXAPI->DeviceFrameTimeUs())$<SEMICOLON>"
+    --replace "    tData.dwAvgHistoryUs = dwTotalUs / Math::Max(dwCount, 1u)$<SEMICOLON>"
+              "    tData.dwAvgHistoryUs = dwTotalUs / Math::Max(dwCount, 1u)$<SEMICOLON> { void D3ModVariableResTarget(uint32_t *, uint32_t *, float *, float, uint32_t)$<SEMICOLON> D3ModVariableResTarget(&tData.dwMinUs, &tData.dwMaxUs, &tData.flMinPercent, tData.flPercent, tData.dwAvgHistoryUs)$<SEMICOLON> }")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/dynamic_res.cpp")
+
 # D3_MOD_CAMERA_DISTANCE=1.5 (setting camera_distance) pulls the in-game camera back to that
 # multiple of its normal distance from the hero, along the same line of sight. Only the
 # view is moved: the camera position the game keeps for its own follow logic is unchanged.

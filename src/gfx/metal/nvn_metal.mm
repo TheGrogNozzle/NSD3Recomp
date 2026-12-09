@@ -3563,6 +3563,8 @@ extern "C" int d3_image_stitch(const char * out, const char * const * tiles, int
 // src/host/window.cpp). The Mouse mod maps window positions onto it.
 int g_presentWidth, g_presentHeight;
 
+double g_gpuFrameSeconds;   // the GPU's time for the last finished frame (d3_gpu_frame_us)
+
 void PresentTexture(void * queue, WindowDesc * window, int index)
 {
     (void)queue;
@@ -3664,6 +3666,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             [done waitUntilCompleted];
             ResolveCounters();
             lastGpu = done.GPUEndTime > done.GPUStartTime ? done.GPUEndTime - done.GPUStartTime : 0;
+            g_gpuFrameSeconds = lastGpu;
             if (source)
             {
                 MaybeCapture(source);
@@ -3702,7 +3705,15 @@ extern "C" void d3_set_upscale(int on)
 }
 
 // The picture filters, Sharpen and MetalFX are this renderer's: the Options menu shows them.
-extern "C" int d3_renderer_filters(void) { return 1 | 2; }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
+extern "C" int d3_renderer_filters(void) { return 1 | 2 | 16; }  // 16: d3_gpu_frame_us below
+
+// The GPU's time for the last finished frame in microseconds, or -1 before the first: the
+// game's dynamic resolution goes by it (src/mods/dynamic_res.cpp).
+extern "C" int d3_gpu_frame_us(void)
+{
+    const double seconds = g_gpuFrameSeconds;
+    return seconds > 0 ? static_cast<int>(seconds * 1e6) : -1;
+}  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
 // FSR 3 is the Vulkan renderer's. src/mods/fsr3.cpp refers to this weakly, but Apple's linker wants a definition.
 extern "C" int d3_fsr3_upscale(const void *) { return 0; }
 
