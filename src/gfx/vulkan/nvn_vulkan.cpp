@@ -51,6 +51,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <utility>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -4188,10 +4189,67 @@ struct SwapchainFailure {
     std::chrono::steady_clock::time_point at;
 } g_swapFailure;
 
+// Android reports a phone's surface in the screen's own (portrait) shape, with a 90 or 270
+// degree currentTransform, even while the game is shown in landscape. A swap chain made at
+// that size with that transform expects every picture drawn already turned, so the game's
+// unturned picture came out sideways and squeezed into a portrait strip (#41, Mali phone).
+// Instead the swap chain takes the window's (landscape) size with no transform, and the system's
+// compositor turns it. Desktops report the identity transform and are unchanged.
+bool SurfaceTurned(const VkSurfaceCapabilitiesKHR & caps)
+{
+    const VkSurfaceTransformFlagsKHR quarter = VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR | VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR |
+                                               VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_90_BIT_KHR |
+                                               VK_SURFACE_TRANSFORM_HORIZONTAL_MIRROR_ROTATE_270_BIT_KHR;
+    return (caps.currentTransform & quarter) != 0 && (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0;
+}
+
+void UnturnSurface(VkSurfaceCapabilitiesKHR & caps)
+{
+    if (!SurfaceTurned(caps))
+    {
+        return;
+    }
+    // Drivers disagree on whether that size is already turned: the Mali phone in #41 said
+    // 1280x2772 (portrait), the Android emulator says 1920x1200 (already landscape). So the
+    // sizes are swapped only when their shape, tall or wide, differs from the window's.
+    int w = 0, h = 0;
+    SDL_Vulkan_GetDrawableSize(static_cast<SDL_Window *>(d3_window_sdl()), &w, &h);
+    const bool known = caps.currentExtent.width != UINT32_MAX;
+    if (known && w > 0 && h > 0 && w != h && (w > h) != (caps.currentExtent.width > caps.currentExtent.height))
+    {
+        std::swap(caps.currentExtent.width, caps.currentExtent.height);
+        std::swap(caps.minImageExtent.width, caps.minImageExtent.height);
+        std::swap(caps.maxImageExtent.width, caps.maxImageExtent.height);
+    }
+    caps.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+    static bool s_told;
+    if (!s_told)
+    {
+        s_told = true;
+        fprintf(stderr, "vulkan: the screen is turned; the swap chain is made in landscape and the system turns it\n");
+    }
+}
+
+// VK_SUBOPTIMAL_KHR from a present. Android says it on every frame while the swap chain's
+// transform differs from the screen's, which ours does on purpose (UnturnSurface), so a new
+// swap chain is made only when the size it would have has changed.
+bool SwapchainStale()
+{
+    VkSurfaceCapabilitiesKHR caps;
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_gpu, g_surface, &caps) != VK_SUCCESS)
+    {
+        return true;
+    }
+    UnturnSurface(caps);
+    return caps.currentExtent.width != UINT32_MAX &&
+           (caps.currentExtent.width != g_swapExtent.width || caps.currentExtent.height != g_swapExtent.height);
+}
+
 bool MakeSwapchain()
 {
     VkSurfaceCapabilitiesKHR caps;
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_gpu, g_surface, &caps);
+    UnturnSurface(caps);
     if (caps.currentExtent.width == 0 || caps.currentExtent.height == 0)
     {
         return false;       // minimised
@@ -5067,7 +5125,7 @@ void LoadingFrame(double seconds)
     pi.pImageIndices = &imageIndex;
     r = vkQueuePresentKHR(g_queue, &pi);
     DeviceLost(vkQueueWaitIdle(g_queue), "the loading bar");       // the command buffer and the bar's buffer are reused
-    if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
+    if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && SwapchainStale()))
     {
         MakeSwapchain();
     }
@@ -5222,7 +5280,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             DeviceLost(r, "showing the frame");
             // No wait for the GPU here: the next frame is recorded into the next slot while
             // this one is drawn (the game's data was copied as each command was recorded).
-            if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
+            if (r == VK_ERROR_OUT_OF_DATE_KHR || (r == VK_SUBOPTIMAL_KHR && SwapchainStale()))
             {
                 MakeSwapchain();
             }
