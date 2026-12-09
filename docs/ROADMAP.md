@@ -6,7 +6,27 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.33
+## Latest release: v0.4.34
+
+Released on 2026-12-09. New since v0.4.33:
+
+- **Dynamic resolution that works, and 40 and 45 fps caps**
+  ([#179](https://github.com/loremipsum1077/NSD3Recomp/pull/179), from a Steam Deck report on
+  [#162](https://github.com/loremipsum1077/NSD3Recomp/issues/162)). The Switch's own dynamic
+  resolution was always in the game but never acted: it went by a frame time that our renderers
+  answered with the CPU's time, not the GPU's. It now gets the GPU's real time and aims for your
+  frame cap. Turn it on in Options > Video > **Dynamic resolution**; **Lowest dynamic size** says
+  how small it may go (50 to 85%, the Switch's 70% by default). It draws the world smaller in busy
+  fights and back to full size when things calm down; the HUD stays sharp. Off by default, and
+  nothing changes while it's off. Frame cap also offers **40** and **45**, which suit the Steam
+  Deck's screen. On a GPU-heavy test, busy fights ran 16-21% faster, and with a 60 cap it held 60
+  through a growing fight. Tested on Windows (Vulkan) and in WSL; not yet on a real Steam Deck or a Mac.
+- **Torment XIV to XVI open at level 70** (decomp,
+  [#167](https://github.com/loremipsum1077/NSD3Recomp/issues/167)). The difficulty table still had
+  2.6.2's 17 rows, so the three highest Torment levels stayed locked. Re-run setup (the launcher does
+  it after an update) to get the fix.
+
+## v0.4.33
 
 Released on 2026-12-09. New since v0.4.32:
 
@@ -689,7 +709,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.33 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.34 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
