@@ -770,7 +770,7 @@ namespace {
 
 struct ConsoleSheets
 {
-    SNO snoPs4 = SNO_NONE, snoXb1 = SNO_NONE;
+    SNO snoPs4 = SNO_NONE, snoXb1 = SNO_NONE, snoXbox = SNO_NONE;
 };
 
 const ConsoleSheets & Sheets()
@@ -779,6 +779,9 @@ const ConsoleSheets & Sheets()
         ConsoleSheets t;
         t.snoPs4 = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_PS4");
         t.snoXb1 = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_XB1");
+        // The PS4 archives ship a second Xbox sheet: the original Xbox buttons, which is the
+        // style real Xbox gameplay shows (darker face buttons). Off by default via xbox_art.
+        t.snoXbox = SNOFileLookupGUID(TEXTURE_SNO, "2DUIFontIcons_XBOX");
         return t;
     }();
     return s;
@@ -788,7 +791,8 @@ const ConsoleSheets & Sheets()
 bool ConsoleSheet(SNO sno)
 {
     const ConsoleSheets & s = Sheets();
-    return sno != SNO_NONE && s.snoPs4 != SNO_NONE && (sno == s.snoPs4 || sno == s.snoXb1);
+    return sno != SNO_NONE && s.snoPs4 != SNO_NONE &&
+           (sno == s.snoPs4 || sno == s.snoXb1 || sno == s.snoXbox);
 }
 
 // A sheet's pictures by name: name hash -> frame. Empty until the sheet could be read.
@@ -813,6 +817,167 @@ const std::unordered_map<uint32_t, int32> & SheetFrames(SNO sno)
     return frames;
 }
 
+// Blizzard's Xbox One art from the PS4's archives, like SanctuaryPort's glyph atlas: the unused
+// XB1 button sheet is copied as it loads, so the world prompt can show its real A instead of one
+// drawn here. Nothing is written to disk or taken from another project's files.
+struct Xb1SheetCopy
+{
+    std::vector<uint8_t> texels;
+    int width = 0, height = 0;
+    size_t size = 0;
+};
+Xb1SheetCopy g_xb1Sheet;
+
+bool CaptureXb1Sheet(const TextureDefinition * pdef, const uint8_t * pTexels, uint32 dwSize)
+{
+    if (!pdef || !pTexels || g_xb1Sheet.width > 0 || Sheets().snoXb1 == SNO_NONE ||
+        pdef->tHeader.snoHandle != Sheets().snoXb1 || pdef->eTexFormat != TEXTUREFORMAT_DXT5)
+    {
+        return false;
+    }
+    const int width = (int)pdef->dwWidth, height = (int)pdef->dwHeight;
+    const Layout layout(width, height, true);
+    if (width < 64 || height < 64 || layout.Size() > dwSize)
+    {
+        return false;
+    }
+    g_xb1Sheet.texels.assign(pTexels, pTexels + layout.Size());
+    g_xb1Sheet.width = width;
+    g_xb1Sheet.height = height;
+    g_xb1Sheet.size = layout.Size();
+    fprintf(stderr, "controller icons: kept Blizzard's Xbox One button sheet (%dx%d)\n", width, height);
+    return true;
+}
+
+// The reverse of PaintFrame: a frame's DXT5 block into a premultiplied Canvas.
+Canvas ReadFrameDxt5(const uint8_t * texels, const Layout & layout, int width, int height,
+                     int x0, int y0, int x1, int y1)
+{
+    Canvas c(x1 - x0, y1 - y0);
+    const int bx0 = std::max(0, x0 / 4), by0 = std::max(0, y0 / 4);
+    const int bx1 = std::min((width + 3) / 4, (x1 + 3) / 4);
+    const int by1 = std::min((height + 3) / 4, (y1 + 3) / 4);
+    for (int by = by0; by < by1; by++)
+    {
+        for (int bx = bx0; bx < bx1; bx++)
+        {
+            const uint8_t * b = texels + layout.At(bx * 16, by);
+            float px[16][4];
+            DecodeBlock(b, px);
+            for (int i = 0; i < 16; i++)
+            {
+                const int x = bx * 4 + i % 4 - x0, y = by * 4 + i / 4 - y0;
+                if (x < 0 || y < 0 || x >= c.w || y >= c.h)
+                {
+                    continue;
+                }
+                const float a = px[i][3];
+                float * q = &c.px[(y * c.w + x) * 4];
+                for (int k = 0; k < 3; k++)
+                {
+                    q[k] = px[i][k] * a;
+                }
+                q[3] = a;
+            }
+        }
+    }
+    return c;
+}
+
+// Bilinear filtering: nearest-neighbour sampling made the scaled A visibly jagged in the
+// prompt's 1-bit-alpha (ARGB1555) picture. The source Canvas is premultiplied, so blending its
+// four samples before the destination blend keeps the edges smooth.
+void BlitScaled(Canvas & c, const Canvas & src, int dx, int dy, int dw, int dh)
+{
+    if (src.w <= 0 || src.h <= 0 || dw <= 0 || dh <= 0)
+    {
+        return;
+    }
+    for (int y = 0; y < dh; y++)
+    {
+        const float sy = (y + 0.5f) * src.h / dh - 0.5f;
+        const int y0 = (int)floorf(sy), y1 = y0 + 1;
+        const float fy = sy - y0;
+        for (int x = 0; x < dw; x++)
+        {
+            const float sx = (x + 0.5f) * src.w / dw - 0.5f;
+            const int x0 = (int)floorf(sx), x1 = x0 + 1;
+            const float fx = sx - x0;
+            float q[4] = {0, 0, 0, 0};
+            for (int j = 0; j < 2; j++)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    const int xx = i ? x1 : x0, yy = j ? y1 : y0;
+                    if (xx < 0 || yy < 0 || xx >= src.w || yy >= src.h)
+                    {
+                        continue;
+                    }
+                    const float w = (i ? fx : 1 - fx) * (j ? fy : 1 - fy);
+                    const float * s = &src.px[(yy * src.w + xx) * 4];
+                    for (int k = 0; k < 4; k++)
+                    {
+                        q[k] += s[k] * w;
+                    }
+                }
+            }
+            if (q[3] <= 0)
+            {
+                continue;
+            }
+            const int px = dx + x, py = dy + y;
+            if (px < 0 || py < 0 || px >= c.w || py >= c.h)
+            {
+                continue;
+            }
+            float * p = &c.px[(py * c.w + px) * 4];
+            for (int k = 0; k < 4; k++)
+            {
+                p[k] = q[k] + p[k] * (1 - q[3]);
+            }
+        }
+    }
+}
+
+// The XB1 sheet's "button1" is the Xbox A. SanctuaryPort uses that same picture for the prompt
+// over people and things; draw it when the sheet has loaded, full-size and without a panel.
+bool XboxPromptArt(Canvas & c, float cx, float cy, float size)
+{
+    if (g_xb1Sheet.width <= 0 || Sheets().snoXb1 == SNO_NONE)
+    {
+        return false;
+    }
+    const auto & frames = SheetFrames(Sheets().snoXb1);
+    auto it = frames.find(NameHash("button1"));
+    if (it == frames.end())
+    {
+        return false;
+    }
+    ScopedTextureDefinitionLockR lock(Sheets().snoXb1);
+    const TextureDefinition * pdef = lock;
+    if (!pdef || !pdef->ptFrame || it->second < 0 || (uint32)it->second >= pdef->dwFrameCount)
+    {
+        return false;
+    }
+    const TexFrame & t = pdef->ptFrame[it->second];
+    const int w = g_xb1Sheet.width, h = g_xb1Sheet.height;
+    const int x0 = std::max(0, (int)lroundf(t.flU0 * w)), y0 = std::max(0, (int)lroundf(t.flV0 * h));
+    const int x1 = std::min(w, (int)lroundf(t.flU1 * w)), y1 = std::min(h, (int)lroundf(t.flV1 * h));
+    if (x1 <= x0 || y1 <= y0)
+    {
+        return false;
+    }
+    const Canvas src = ReadFrameDxt5(g_xb1Sheet.texels.data(), Layout(w, h, true), w, h, x0, y0, x1, y1);
+    const int dw = std::max(1, (int)lroundf(size)), dh = dw;
+    BlitScaled(c, src, (int)lroundf(cx - dw / 2.0f), (int)lroundf(cy - dh / 2.0f), dw, dh);
+    static std::atomic<bool> s_artSaid{false};
+    if (!s_artSaid.exchange(true))
+    {
+        fprintf(stderr, "controller icons: the world prompt shows Blizzard's Xbox A (%d,%d)-(%d,%d)\n", x0, y0, x1, y1);
+    }
+    return true;
+}
+
 }  // namespace
 
 // The game's own name hash for a picture (XHashKey<LPCSTR>): unlike NameHash, it keeps the
@@ -825,6 +990,31 @@ static uint32_t ExactNameHash(const char * sz)
         h = h * 33 + (uint8_t)*sz;
     }
     return h;
+}
+
+// The skill bar's seven bindings get their own icon names, so the plain-text style can be
+// applied there only. Every other prompt (menus, dialogs) keeps Blizzard's original pictures.
+extern "C" CRefString D3ModSkillIconName(const char * sz)
+{
+    CRefString result(sz ? sz : "");
+    if (sz && d3_controller_scheme() == SCHEME_XBOX && d3_mod_on("xbox_art"))
+    {
+        static const struct { const char * from, * to; } kNames[] = {
+            {"{icon:button1}", "{icon:skillbar_a}"}, {"{icon:button2}", "{icon:skillbar_b}"},
+            {"{icon:button3}", "{icon:skillbar_x}"}, {"{icon:button4}", "{icon:skillbar_y}"},
+            {"{icon:l1}", "{icon:skillbar_lb}"},     {"{icon:r1}", "{icon:skillbar_rb}"},
+            {"{icon:l2}", "{icon:skillbar_lt}"},     {"{icon:r2}", "{icon:skillbar_rt}"},
+        };
+        for (const auto & name : kNames)
+        {
+            if (strcmp(sz, name.from) == 0)
+            {
+                result = name.to;
+                break;
+            }
+        }
+    }
+    return result;
 }
 
 // Called with each picture the game looks up by name (ImageCollectionGetImageInfo): from the
@@ -846,20 +1036,59 @@ bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
     {
         return false;
     }
-    const SNO snoScheme = scheme == SCHEME_XBOX && s.snoXb1 != SNO_NONE ? s.snoXb1 : s.snoPs4;
+    // The XBOX sheet is the original Xbox button style seen in real Xbox gameplay; XB1 is the
+    // coloured Xbox One style. The xbox_art option picks the former when it is available.
+    SNO snoScheme = s.snoPs4;
+    if (scheme == SCHEME_XBOX)
+    {
+        snoScheme = d3_mod_on("xbox_art") && s.snoXbox != SNO_NONE ? s.snoXbox : s.snoXb1;
+    }
+    // The skill bar's own icon names: real XB1 frames with the letter-only hashes the game
+    // uses, so no other prompt is touched and no label is painted by hand.
+    if (scheme == SCHEME_XBOX && d3_mod_on("xbox_art") && s.snoXb1 != SNO_NONE)
+    {
+        static const struct { uint32 name, frame; } kSkill[] = {
+            {NameHash("skillbar_a"),  0xabfe976c}, {NameHash("skillbar_b"),  0xf8f8d42d},
+            {NameHash("skillbar_x"),  0x45f310ee}, {NameHash("skillbar_y"),  0x92ed4daf},
+            {NameHash("skillbar_lb"), 0x4d1eb91c}, {NameHash("skillbar_rb"), 0xd6a9b662},
+            {NameHash("skillbar_lt"), 0x9a18f5dd}, {NameHash("skillbar_rt"), 0x23a3f323},
+        };
+        for (const auto & skill : kSkill)
+        {
+            if (hImage == skill.name)
+            {
+                const auto & frames = SheetFrames(s.snoXb1);
+                auto it = frames.find(skill.frame);
+                if (it == frames.end())
+                {
+                    return false;
+                }
+                tFrame.snoTexture = s.snoXb1;
+                tFrame.nFrame = it->second;
+                // The game's image list has no entry for the skill-bar name; report that we
+                // supplied a picture so the text control actually draws it.
+                return true;
+            }
+        }
+    }
     if (tFrame.snoTexture == SNO_NONE)
     {
         if (hImage != ExactNameHash("l_stick_H_Button") && hImage != ExactNameHash("l_stick_V_Button"))
         {
             return false;
         }
-        const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoScheme);
-        auto it = frames.find(NameHash("l_stick"));
-        if (it == frames.end())
+        SNO snoStick = snoScheme;
+        auto it = SheetFrames(snoStick).find(NameHash("l_stick"));
+        if (it == SheetFrames(snoStick).end() && snoStick == s.snoXbox && s.snoXb1 != SNO_NONE)
+        {
+            snoStick = s.snoXb1;
+            it = SheetFrames(snoStick).find(NameHash("l_stick"));
+        }
+        if (it == SheetFrames(snoStick).end())
         {
             return false;
         }
-        tFrame.snoTexture = snoScheme;
+        tFrame.snoTexture = snoStick;
         tFrame.nFrame = it->second;
         return true;
     }
@@ -867,7 +1096,7 @@ bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
     {
         return false;
     }
-    const SNO snoTarget = snoScheme;
+    SNO snoTarget = snoScheme;
     uint32_t hTarget = hImage;
     if (hImage == NameHash("button1"))
     {
@@ -877,7 +1106,7 @@ bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
     {
         hTarget = NameHash("button1");
     }
-    else if (snoTarget == s.snoXb1)
+    else if (snoTarget == s.snoXb1 || snoTarget == s.snoXbox)
     {
         if (hImage == NameHash("options"))
         {
@@ -892,17 +1121,37 @@ bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
     {
         return false;
     }
-    const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoTarget);
-    auto it = frames.find(hTarget);
-    if (it != frames.end())
+    int32 nFrame = -1;
+    {
+        const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoTarget);
+        auto it = frames.find(hTarget);
+        if (it != frames.end())
+        {
+            nFrame = it->second;
+        }
+    }
+    // The original Xbox sheet does not name every picture the Xbox One one has: use XB1 for
+    // anything it lacks, so no prompt goes blank.
+    if (nFrame < 0 && snoTarget == s.snoXbox && s.snoXb1 != SNO_NONE)
+    {
+        snoTarget = s.snoXb1;
+        const std::unordered_map<uint32_t, int32> & frames = SheetFrames(snoTarget);
+        auto it = frames.find(hTarget);
+        if (it != frames.end())
+        {
+            nFrame = it->second;
+        }
+    }
+    if (nFrame >= 0)
     {
         static std::atomic<bool> s_said{false};
         if (!s_said.exchange(true))
         {
-            fprintf(stderr, "controller icons: the PS4 data's own %s buttons\n", snoTarget == s.snoXb1 ? "Xbox One" : "PlayStation 4");
+            const char * szSheet = snoTarget == s.snoXbox ? "Xbox" : snoTarget == s.snoXb1 ? "Xbox One" : "PlayStation 4";
+            fprintf(stderr, "controller icons: the PS4 data's own %s buttons\n", szSheet);
         }
         tFrame.snoTexture = snoTarget;
-        tFrame.nFrame = it->second;
+        tFrame.nFrame = nFrame;
     }
     return false;
 }
@@ -941,9 +1190,16 @@ SNO WorldPromptTexture()
     return sno;
 }
 
-void DrawWorldPrompt(Canvas & c, int scheme)
+void DrawWorldPrompt(Canvas & c, int scheme, bool useXboxArt)
 {
     const float cx = c.w / 2.0f, cy = c.h / 2.0f, r = std::min(c.w, c.h) * 0.48f;
+    // Blizzard's art is the whole prompt: a full-size Xbox A, with no grey circle behind it.
+    // The mod's own drawing below keeps the old small button and panel as the fallback.
+    if (scheme == SCHEME_XBOX && useXboxArt &&
+        XboxPromptArt(c, cx, cy, std::min(c.w, c.h) * 0.95f))
+    {
+        return;
+    }
     DrawPanel(c, cx - r, cy - r, cx + r, cy + r, r, r, Rgb(104, 104, 108), Rgb(40, 40, 44));
     const float size = r * 1.1f;
     if (scheme == SCHEME_XBOX)
@@ -971,7 +1227,7 @@ void PaintWorldPrompt1555(const TextureDefinition * pdef, uint8_t * pTexels, uin
             break;
         }
         Canvas c(w, h);
-        DrawWorldPrompt(c, scheme);
+        DrawWorldPrompt(c, scheme, d3_mod_on("xbox_art") != 0);
         for (int y = 0; y < h; y++)
         {
             for (int x = 0; x < w; x++)
@@ -1041,7 +1297,7 @@ bool PaintWorldPrompt(const TextureDefinition * pdef, void * pTexels, uint32 dwS
     for (size_t i = 0; i < rects.size(); i += 4)
     {
         Canvas c(rects[i + 2] - rects[i], rects[i + 3] - rects[i + 1]);
-        DrawWorldPrompt(c, scheme);
+        DrawWorldPrompt(c, scheme, d3_mod_on("xbox_art") != 0);
         if (dxt)
         {
             PaintFrame((uint8_t *)pTexels, layout, width, height, rects[i], rects[i + 1], rects[i + 2], rects[i + 3], c);
@@ -1071,6 +1327,7 @@ void D3ModIconsData(void * pTexels, uint32 dwSize)
     const TextureDefinition * pdef = tpdefLoading;
     void D3ModSteedTexture(const TextureDefinition *, void *, uint32);  // src/mods/steed.cpp
     D3ModSteedTexture(pdef, pTexels, dwSize);
+    CaptureXb1Sheet(pdef, (const uint8_t *)pTexels, dwSize);
     const int scheme = d3_controller_scheme();
     if (pdef && pTexels && Sheets().snoPs4 != SNO_NONE && PaintWorldPrompt(pdef, pTexels, dwSize, scheme))
     {
