@@ -3012,6 +3012,16 @@ d3_patch_source("X/Client/Network/ClientMessageReceive.cpp"
     --replace "            CPlayerNewPlayer(*ptNewPlayerMsg, nControllerIndex)$<SEMICOLON>"
               "            CPlayerNewPlayer(*ptNewPlayerMsg, nControllerIndex)$<SEMICOLON> { void D3ModAchievementsOnJoin(int)$<SEMICOLON> D3ModAchievementsOnJoin(ptNewPlayerMsg->nPlayerIndex)$<SEMICOLON> }")
 list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/quiet_start.cpp")
+# Achievement repair (issue #182): older saves kept Solo Seasonal (set 1) awards under set 0, with
+# their set-1 criteria already met, so the challenges stayed grey. sub_7100468fe0, run on the saved
+# snapshot by the client and the server before loading it, first adds the missing set-1 records
+# (src/mods/achievement_repair.cpp). Ours only; it adds nothing to a save without the problem.
+d3_patch_source("X/Common/Achievements/Console/ConsoleAchievements.cpp"
+    --replace "#include \"../../Protobuf/Achievements.pb.h\""
+              "#include \"../../Protobuf/Achievements.pb.h\"@D3_PATCH_NEWLINE@void D3ModRepairAchievementSets(const OnlineService::AchievementsEngine::AchievementsStaticData *, D3::Achievements::Snapshot *)$<SEMICOLON>"
+    --replace "extern \"C\" void sub_7100468fe0(const OnlineService::AchievementsEngine::AchievementsStaticData * ptStaticData, D3::Achievements::Snapshot * ptSnapshot) {"
+              "extern \"C\" void sub_7100468fe0(const OnlineService::AchievementsEngine::AchievementsStaticData * ptStaticData, D3::Achievements::Snapshot * ptSnapshot) { D3ModRepairAchievementSets(ptStaticData, ptSnapshot)$<SEMICOLON>")
+list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/achievement_repair.cpp")
 # NoTargetBar: the console HUD's target bar (hp_bar_normal, _minion, _special and the rest),
 # which the game already hides while a menu is open; it is hidden the same way.
 d3_patch_source("X/Client/UserInterface/Interface/UIGame.cpp"
