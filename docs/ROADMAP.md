@@ -6,7 +6,32 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.30
+## Latest release: v0.4.31
+
+Released on 2026-12-09. New since v0.4.30, both mods off by default:
+
+- **All followers at once** ([#154](https://github.com/loremipsum1077/NSD3Recomp/pull/154),
+  for [#107](https://github.com/loremipsum1077/NSD3Recomp/issues/107)). Turn on **All followers at
+  once** on **Options > Mods: Gameplay** and, once your own follower is out, the Templar, Scoundrel
+  and Enchantress you have met all come out together, each with its own saved gear, skills and level.
+  On the follower screen, with the ring of slots selected, LT and RT switch which follower you see,
+  equip and train. Each follower gets its own portrait and health bar at the top left. Dismiss sends
+  them all away. The game's own rules stay: followers only when playing alone, and none in Greater
+  Rifts, the Challenge Rift or PvP. Saves don't change. Tested on Windows with our PS4 copy and with
+  Switch data. Known issues: a faint dark smear beside the second and third portraits, and sometimes
+  no follower is out after reloading a game (rehire it; gear and skills are kept). The second one
+  also happens with the mod off, so it isn't caused by this mod. Not yet tried: other players
+  joining, and town portals.
+- **Buff countdown** ([#151](https://github.com/loremipsum1077/NSD3Recomp/pull/151), for
+  [#149](https://github.com/loremipsum1077/NSD3Recomp/issues/149)), contributed by
+  @TheGrogNozzle. A new **Options > Mods: HUD** page has **Buff countdown**, which shows the
+  seconds left (for example `12s`) above each buff icon, and **Countdown color** (White or Gold).
+  Buffs without an end show no number. Known issues: with more than 7 buffs, the second row of icons
+  covers the numbers of the first, and a buff already running when you turn the mod on gets no number.
+- One fix that applies with the follower mod off too: a dismissed follower's body now goes away
+  with it.
+
+## v0.4.30
 
 Released on 2026-12-08. New since v0.4.28 (v0.4.29 was tagged but never published, because it
 still had the start-up bug below):
@@ -624,7 +649,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.25 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.31 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
