@@ -806,6 +806,103 @@ bool g_rendering;
 unsigned g_frame;
 unsigned g_drawIndex;
 
+// ---- when the GPU stops (issue 169) ----
+// A draw that runs too long on the GPU makes Windows reset the graphics card after 2 s
+// (TDR); the device is then lost and nothing can be drawn again. Unnoticed, the last
+// picture stays on screen while the game and its sound go on. Every wait and submission
+// below checks for it: the first one logs it and closes the game the normal way (it saves).
+// With gpu_checkpoints on (--set gpu_checkpoints=1, or D3_VULKAN_CHECKPOINTS=1) and
+// VK_NV_device_diagnostic_checkpoints (NVIDIA), each draw leaves a marker on the GPU and
+// the log names the shaders of the last draws the GPU reached.
+PFN_vkCmdSetCheckpointNV g_setCheckpoint;
+PFN_vkGetQueueCheckpointDataNV g_getCheckpoints;
+struct CheckpointMark {
+    unsigned frame, draw;
+    uint64_t vertex, fragment;  // the shaders' hashes (0: none)
+    const char * what;          // a pass of ours, or null for a game draw
+};
+constexpr uint32_t kCheckpointMarks = 1u << 16;
+std::vector<CheckpointMark> g_checkpointMarks;
+uint32_t g_checkpointNext;
+std::atomic<bool> g_deviceLost;
+
+void Checkpoint(VkCommandBuffer cb, const char * what, uint64_t vertex = 0, uint64_t fragment = 0)
+{
+    if (!g_setCheckpoint || !cb)
+    {
+        return;
+    }
+    const uint32_t i = g_checkpointNext++;
+    g_checkpointMarks[i % kCheckpointMarks] = {g_frame, g_drawIndex, vertex, fragment, what};
+    g_setCheckpoint(cb, reinterpret_cast<void *>(static_cast<uintptr_t>(i) + 1));
+}
+
+const char * StageName(VkPipelineStageFlagBits stage)
+{
+    switch (stage)
+    {
+    case VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT: return "started";
+    case VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT: return "finished";
+    default: return "running";
+    }
+}
+
+// Whether `r` says the device is lost; the first time, logs where and closes the game.
+bool DeviceLost(VkResult r, const char * where)
+{
+    if (r != VK_ERROR_DEVICE_LOST)
+    {
+        return g_deviceLost.load(std::memory_order_relaxed);
+    }
+    if (g_deviceLost.exchange(true))
+    {
+        return true;
+    }
+    fprintf(stderr, "vulkan: the graphics card stopped responding (device lost, at %s, frame %u): a draw took too long or "
+                    "failed on the GPU, so Windows reset it. Nothing more can be drawn; the game closes.\n",
+            where, g_frame);
+    if (g_getCheckpoints)
+    {
+        uint32_t count = 0;
+        g_getCheckpoints(g_queue, &count, nullptr);
+        std::vector<VkCheckpointDataNV> data(count, {VK_STRUCTURE_TYPE_CHECKPOINT_DATA_NV});
+        g_getCheckpoints(g_queue, &count, data.data());
+        data.resize(count);
+        for (const VkCheckpointDataNV & c : data)
+        {
+            const uint32_t i = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(c.pCheckpointMarker)) - 1;
+            if (i >= g_checkpointNext || g_checkpointNext - i > kCheckpointMarks)
+            {
+                continue;
+            }
+            const CheckpointMark & m = g_checkpointMarks[i % kCheckpointMarks];
+            if (m.what)
+            {
+                fprintf(stderr, "vulkan: last on the GPU (%s): frame %u, %s\n", StageName(c.stage), m.frame, m.what);
+            }
+            else
+            {
+                fprintf(stderr, "vulkan: last on the GPU (%s): frame %u, draw %u, shaders %016llx (vertex) %016llx (fragment)\n",
+                        StageName(c.stage), m.frame, m.draw, static_cast<unsigned long long>(m.vertex),
+                        static_cast<unsigned long long>(m.fragment));
+            }
+        }
+        if (data.empty())
+        {
+            fprintf(stderr, "vulkan: the GPU left no checkpoints\n");
+        }
+    }
+    else
+    {
+        fprintf(stderr, "vulkan: to find the draw, start the game with --set gpu_checkpoints=1 (NVIDIA cards) and send d3.log\n");
+    }
+    fflush(stderr);
+    SDL_Event quit = {};
+    quit.type = SDL_QUIT;
+    SDL_PushEvent(&quit);       // as if the window were closed: the game saves and ends (src/host/window.cpp)
+    return true;
+}
+
 Image * ImageOf(const TextureState * t)
 {
     return t ? t->image : nullptr;
@@ -1178,7 +1275,7 @@ void Recycle(int i)
     FrameSlot & f = g_slots[i];
     if (f.submitted)
     {
-        vkWaitForFences(g_device, 1, &f.fence, VK_TRUE, UINT64_MAX);
+        DeviceLost(vkWaitForFences(g_device, 1, &f.fence, VK_TRUE, UINT64_MAX), "a frame's end");
         vkResetFences(g_device, 1, &f.fence);
         f.submitted = false;
         uint64_t stamps[2] = {};
@@ -1208,7 +1305,7 @@ void Recycle(int i)
 void SubmitSlot(VkSubmitInfo & si)
 {
     FrameSlot & f = Cur();
-    vkQueueSubmit(g_queue, 1, &si, f.fence);
+    DeviceLost(vkQueueSubmit(g_queue, 1, &si, f.fence), "a frame's submission");
     f.submitted = true;
 }
 
@@ -1248,7 +1345,7 @@ void NextSlot()
     Recycle(g_slot);
     if (g_framesInFlight > 1 && !g_framesInFlightAsked && !GpuSetsThePace() && g_slots[shown].submitted)
     {
-        vkWaitForFences(g_device, 1, &g_slots[shown].fence, VK_TRUE, UINT64_MAX);   // Recycle resets it later
+        DeviceLost(vkWaitForFences(g_device, 1, &g_slots[shown].fence, VK_TRUE, UINT64_MAX), "the frame shown");   // Recycle resets it later
     }
     CountsRestart();
 }
@@ -3998,6 +4095,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         Cur().querySamples[queryIndex] = static_cast<uint8_t>(g_passSamples);
         vkCmdBeginQuery(cmd, Cur().queries, queryIndex, g_queryFlags);
     }
+    Checkpoint(cmd, nullptr, g_draw.program[0] ? g_draw.program[0]->hash : 0, g_draw.program[1] ? g_draw.program[1]->hash : 0);
     vkCmdDrawIndexed(cmd, static_cast<uint32_t>(count), 1, 0, -static_cast<int32_t>(minIndex), 0);
     if (query)
     {
@@ -4968,7 +5066,7 @@ void LoadingFrame(double seconds)
     pi.pSwapchains = &g_swapchain;
     pi.pImageIndices = &imageIndex;
     r = vkQueuePresentKHR(g_queue, &pi);
-    vkQueueWaitIdle(g_queue);       // the command buffer and the bar's buffer are reused
+    DeviceLost(vkQueueWaitIdle(g_queue), "the loading bar");       // the command buffer and the bar's buffer are reused
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
     {
         MakeSwapchain();
@@ -5018,6 +5116,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             g_presentWidth = source->width;
             g_presentHeight = source->height;
             VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, UINT64_MAX, Cur().acquired, VK_NULL_HANDLE, &imageIndex);
+            DeviceLost(r, "the window's next image");
             if (r == VK_ERROR_OUT_OF_DATE_KHR)
             {
                 vkDeviceWaitIdle(g_device);
@@ -5047,6 +5146,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             const PostSettings & post = CurrentPostSettings();
             const d3post::Source shown = {source->image, source->attachView ? source->attachView : source->view, source->format,
                                           source->width, source->height};
+            Checkpoint(cb, "showing the picture (FSR 1, sharpening)");
             const bool passes = g_post && d3post::Present(cb, shown, target, g_swapFormat, fx, fy, fw, fh, post.fsr, post.sharpen);
             // The size the game draws at, and what the window shows it at (#9), whenever
             // either changes.
@@ -5119,6 +5219,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             pi.pSwapchains = &g_swapchain;
             pi.pImageIndices = &imageIndex;
             VkResult r = vkQueuePresentKHR(g_queue, &pi);
+            DeviceLost(r, "showing the frame");
             // No wait for the GPU here: the next frame is recorded into the next slot while
             // this one is drawn (the game's data was copied as each command was recorded).
             if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
@@ -5330,6 +5431,18 @@ bool Start()
     {
         deviceExtensions.push_back("VK_KHR_portability_subset");
     }
+    // GPU checkpoints (issue 169): which draw the GPU was on when it stopped.
+    const char * checkpointSetting = getenv("D3_VULKAN_CHECKPOINTS");
+    const bool checkpointsAsked = checkpointSetting && *checkpointSetting ? atoi(checkpointSetting) != 0 : d3_mod_on("gpu_checkpoints") != 0;
+    const bool checkpoints = checkpointsAsked && HasExtension(deviceList, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+    if (checkpoints)
+    {
+        deviceExtensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+    }
+    else if (checkpointsAsked)
+    {
+        fprintf(stderr, "vulkan: GPU checkpoints asked for, but this driver doesn't offer them (NVIDIA cards only)\n");
+    }
     VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gpl = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT};
     if (g_gpl)
     {
@@ -5363,6 +5476,21 @@ bool Start()
 #define D3_VK_LOAD_DEVICE(name) name = reinterpret_cast<PFN_##name>(vkGetDeviceProcAddr(g_device, #name));
     D3_VK_DEVICE(D3_VK_LOAD_DEVICE)
     vkGetDeviceQueue(g_device, g_queueFamily, 0, &g_queue);
+    if (checkpoints)
+    {
+        g_setCheckpoint = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(vkGetDeviceProcAddr(g_device, "vkCmdSetCheckpointNV"));
+        g_getCheckpoints = reinterpret_cast<PFN_vkGetQueueCheckpointDataNV>(vkGetDeviceProcAddr(g_device, "vkGetQueueCheckpointDataNV"));
+        if (!g_setCheckpoint || !g_getCheckpoints)
+        {
+            g_setCheckpoint = nullptr;
+            g_getCheckpoints = nullptr;
+        }
+        else
+        {
+            g_checkpointMarks.resize(kCheckpointMarks);
+            fprintf(stderr, "vulkan: GPU checkpoints on: if the graphics card stops, d3.log names the last draws\n");
+        }
+    }
 
     // 24-bit depth with stencil where the GPU has it (AMD and Apple lack it), 32-bit
     // otherwise; D3_VULKAN_DEPTH=32 asks for 32-bit everywhere.
@@ -5593,6 +5721,7 @@ extern "C" void d3_scene_filters(const void * filters)
     const d3post::Source picture = {color->image, color->attachView, color->format, color->width, color->height};
     const d3post::Source scene = {depth ? depth->image : VK_NULL_HANDLE, depth ? depth->view : VK_NULL_HANDLE,
                                   depth ? depth->format : VK_FORMAT_UNDEFINED, depth ? depth->width : 0, depth ? depth->height : 0};
+    Checkpoint(FrameCmd(), "the picture filters (look, grain, outline, AO)");
     if (d3post::SceneFilters(FrameCmd(), picture, color->attachView, depth ? &scene : nullptr,
                              *static_cast<const d3post::Filters *>(filters), static_cast<float>(NowSeconds()), debugMode))
     {
@@ -5673,6 +5802,7 @@ extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
                 f.renderWidth, f.renderHeight, color->width, color->height, static_cast<int>(color->format), depth->width,
                 depth->height, static_cast<int>(depth->format), f.targetWidth, f.targetHeight, static_cast<int>(target->format));
     }
+    Checkpoint(FrameCmd(), "FSR 3");
     if (!d3fsr3::Upscale(FrameCmd(), f))
     {
         return 0;
