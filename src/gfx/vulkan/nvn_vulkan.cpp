@@ -435,7 +435,7 @@ std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, sampl
 // queries) has a copy for each frame in flight, a "slot", reused only once its fence says
 // the GPU has finished the frame that last used it (Recycle). Images the game lets go of
 // are destroyed then too. By default there are 2, and the second is used only while the GPU
-// sets the pace (GpuSetsThePace). D3_FRAMES_IN_FLIGHT=1 waits for each frame as before, 2 or 3
+// sets the pace or game and GPU one after the other miss the frame (GpuSetsThePace). D3_FRAMES_IN_FLIGHT=1 waits for each frame as before, 2 or 3
 // always use them.
 constexpr int kMaxFramesInFlight = 3;
 struct FrameSlot {
@@ -1312,31 +1312,64 @@ void SubmitSlot(VkSubmitInfo & si)
 
 // After a frame is submitted and shown: the next slot, once the GPU has finished the frame
 // that used it before (with one frame in flight, the frame just submitted).
-// Whether the GPU sets the pace: its work takes most of the time between frames. Only then
-// does a second frame in flight help. When it doesn't (the game, a frame cap or the display
-// sets the pace), a frame recorded ahead waits for the display anyway, and frames go
-// short-long-short-long, which the game's movement shows as judder: then each frame is
-// waited for as it is shown, as with one frame in flight (unless D3_FRAMES_IN_FLIGHT asks).
+// Whether the next frame should be recorded while the GPU still draws this one. It helps when
+// the GPU sets the pace (its work takes most of the time between frames), and when the game's
+// CPU work and the GPU's one after the other miss the frame's budget though either alone would
+// nearly fit (issue #162: a Steam Deck at 1080p took game 11 ms + GPU 13 ms = 25 ms a frame
+// waited for, and held 60 with the two overlapped). Otherwise (the game, a frame cap or the
+// display sets the pace with time to spare) a frame recorded ahead waits for the display anyway,
+// and frames go short-long-short-long, which the game's movement shows as judder: then each
+// frame is waited for as it is shown, as with one frame in flight (unless D3_FRAMES_IN_FLIGHT
+// asks). The game's time and the GPU's are measured apart from the waiting, so overlapping them
+// doesn't hide the need for it.
 bool g_framesInFlightAsked;
+double g_gameSeconds;                       // the CPU's time for the last frame, outside presenting
 bool GpuSetsThePace()
 {
-    static bool bound = false;
-    static double ratio = 0, last = 0;
+    static bool bound = false, missed = false;
+    static double ratio = 0, last = 0, game = 0, gpu = 0;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const double interval = last > 0 ? now - last : 0;
     last = now;
     if (interval > 0 && interval < 0.25 && g_gpuSeconds > 0)
     {
         ratio += (std::min(g_gpuSeconds / interval, 1.0) - ratio) * 0.1;
+        game += (std::min(g_gameSeconds, 0.25) - game) * 0.1;
+        gpu += (std::min(g_gpuSeconds, 0.25) - gpu) * 0.1;
+    }
+    // The frame's budget: the frame cap, or with none the display's refresh rate.
+    int fps = d3_present_cap();
+    if (fps <= 0 || fps >= 360)
+    {
+        fps = d3_window_refresh();
+    }
+    const bool wasMissed = missed;
+    if (fps > 0)
+    {
+        const double budget = 1.0 / fps, serial = game + gpu;
+        // Only worth it when the GPU's part is a real share of the frame.
+        const bool helps = gpu > 0.2 * budget && game > 0.1 * budget;
+        missed = helps && (missed ? serial > 0.85 * budget : serial > 0.97 * budget);
+    }
+    else
+    {
+        missed = false;
     }
     const bool was = bound;
     bound = bound ? ratio > 0.5 : ratio > 0.7;    // some hysteresis, so it doesn't flip every frame
-    if (bound != was)
+    if (bound != was || missed != wasMissed)
     {
-        fprintf(stderr, "vulkan: %s\n", bound ? "the GPU sets the pace: the next frame is drawn while it works"
-                                             : "the GPU keeps up: each frame is waited for as it is shown");
+        const bool on = bound || missed, wasOn = was || wasMissed;
+        if (on != wasOn)
+        {
+            fprintf(stderr, "vulkan: %s (game %.1f ms, GPU %.1f ms a frame)\n",
+                    !on ? "the GPU keeps up: each frame is waited for as it is shown"
+                    : bound ? "the GPU sets the pace: the next frame is drawn while it works"
+                            : "game and GPU one after the other miss the frame: the next frame is drawn while the GPU works",
+                    game * 1000, gpu * 1000);
+        }
     }
-    return bound;
+    return bound || missed;
 }
 
 void NextSlot()
@@ -5286,6 +5319,7 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             }
             g_framesPresented++;
             d3_startup_frame();
+            g_gameSeconds = s_lastPresented > 0 ? started - s_lastPresented : 0;
             NextSlot();
         }
         else
