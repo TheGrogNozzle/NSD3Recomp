@@ -39,12 +39,17 @@ extern "C" __attribute__((weak)) int d3_window_refresh(void);
 
 namespace {
 
+// What the pacer answers for a "none" frame cap with vsync off (kMostFps, src/gfx/null/nvn_null.cpp).
+const int kNoCapFps = 360;
+
 bool sHaveGpuTime()
 {
     return d3_gpu_frame_us && d3_gpu_frame_us() >= 0;
 }
 
 }  // namespace
+
+bool D3ModFsr3Active();     // src/mods/fsr3.cpp: FSR 3 sets the 3D picture's size this frame
 
 // The frame time the game's controller reads: the GPU's own, where the renderer measures it.
 uint32_t D3ModGpuFrameUs(uint32_t dwGame)
@@ -71,8 +76,10 @@ void D3ModVariableResTarget(uint32_t * pdwMinUs, uint32_t * pdwMaxUs, float * pf
     // Settings are looked up a few times a second, not every frame.
     if (snFrame++ % 30 == 0)
     {
+        // With no cap (0 with vsync, the pacer's 360 without) aim for the display's refresh
+        // rate: aiming for 360 would draw at the lowest size however fast the game already is.
         int nFps = d3_present_cap ? d3_present_cap() : 60;
-        if (nFps <= 0)
+        if (nFps <= 0 || nFps >= kNoCapFps)
         {
             nFps = d3_window_refresh ? d3_window_refresh() : 0;
         }
@@ -94,7 +101,7 @@ void D3ModVariableResTarget(uint32_t * pdwMinUs, uint32_t * pdwMaxUs, float * pf
             nMin = 100;
         }
         sflMinPercent = nMin / 100.0f;
-        if (nMin < 100 && snFrame % 600 == 1)
+        if (nMin < 100 && snFrame % 600 == 1 && !D3ModFsr3Active())
         {
             fprintf(stderr, "dynamic_res: drawing at %.0f%% (GPU %.1f ms, aiming for %.1f-%.1f ms, lowest %d%%)\n",
                     flPercent * 100.0f, dwAvgUs / 1000.0, sdwMinUs / 1000.0, sdwMaxUs / 1000.0, nMin);
