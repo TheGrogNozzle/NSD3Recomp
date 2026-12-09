@@ -483,6 +483,7 @@ extern "C" void d3_fs_preload_drop(const char * path);
 static void sLooseLoadNow(int32 snoGroup, uint32 uGuid)
 {
     bool bLoaded = false;
+    const auto tStart = std::chrono::steady_clock::now();
     GroupDefinition * ptGroupDef = GameDefinitionGet((SNOGroup)snoGroup);
     if (ptGroupDef)
     {
@@ -492,6 +493,15 @@ static void sLooseLoadNow(int32 snoGroup, uint32 uGuid)
             ptGroupDef->UnlockR(lpDef);
             bLoaded = true;
         }
+    }
+    // A load long enough to show as a hitch is named in the log (issue #162: hitches entering
+    // an area on a Steam Deck).
+    const double flMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tStart).count();
+    if (flMs >= 12.0)
+    {
+        char szFile[512];
+        const bool bFound = sLooseFind(snoGroup, uGuid, szFile, sizeof szFile);
+        fprintf(stderr, "loose: loading %s took %.0f ms\n", bFound ? szFile : "a file", flMs);
     }
     std::lock_guard<std::mutex> tLock(sLooseMutex);
     LooseState & tState = sLooseStateLocked(snoGroup, uGuid);
