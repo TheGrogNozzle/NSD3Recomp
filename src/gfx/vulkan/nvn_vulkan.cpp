@@ -3964,7 +3964,7 @@ struct SwapchainFailure {
 // degree currentTransform, even while the game is shown in landscape. A swap chain made at
 // that size with that transform expects every picture drawn already turned, so the game's
 // unturned picture came out sideways and squeezed into a portrait strip (#41, Mali phone).
-// Instead the swap chain takes the landscape size with no transform, and the system's
+// Instead the swap chain takes the window's (landscape) size with no transform, and the system's
 // compositor turns it. Desktops report the identity transform and are unchanged.
 bool SurfaceTurned(const VkSurfaceCapabilitiesKHR & caps)
 {
@@ -3980,12 +3980,18 @@ void UnturnSurface(VkSurfaceCapabilitiesKHR & caps)
     {
         return;
     }
-    if (caps.currentExtent.width != UINT32_MAX)
+    // Drivers disagree on whether that size is already turned: the Mali phone in #41 said
+    // 1280x2772 (portrait), the Android emulator says 1920x1200 (already landscape). So the
+    // sizes are swapped only when their shape, tall or wide, differs from the window's.
+    int w = 0, h = 0;
+    SDL_Vulkan_GetDrawableSize(static_cast<SDL_Window *>(d3_window_sdl()), &w, &h);
+    const bool known = caps.currentExtent.width != UINT32_MAX;
+    if (known && w > 0 && h > 0 && w != h && (w > h) != (caps.currentExtent.width > caps.currentExtent.height))
     {
         std::swap(caps.currentExtent.width, caps.currentExtent.height);
+        std::swap(caps.minImageExtent.width, caps.minImageExtent.height);
+        std::swap(caps.maxImageExtent.width, caps.maxImageExtent.height);
     }
-    std::swap(caps.minImageExtent.width, caps.minImageExtent.height);
-    std::swap(caps.maxImageExtent.width, caps.maxImageExtent.height);
     caps.currentTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     static bool s_told;
     if (!s_told)
