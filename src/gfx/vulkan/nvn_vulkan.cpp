@@ -5395,14 +5395,20 @@ bool Start()
         vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, nullptr);
         std::vector<VkPresentModeKHR> modes(pm);
         vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, modes.data());
+        // Immediate first: each frame is shown as soon as it is drawn, so the frame cap, not
+        // the display, sets the rate (frames may tear, as vsync off means). Mailbox, where
+        // there is no immediate, still holds the window's images to the display's rate.
         for (VkPresentModeKHR m : modes)
         {
-            if (m == VK_PRESENT_MODE_MAILBOX_KHR || (m == VK_PRESENT_MODE_IMMEDIATE_KHR && g_presentMode != VK_PRESENT_MODE_MAILBOX_KHR))
+            if (m == VK_PRESENT_MODE_IMMEDIATE_KHR || (m == VK_PRESENT_MODE_MAILBOX_KHR && g_presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR))
             {
                 g_presentMode = m;
             }
         }
     }
+    fprintf(stderr, "vulkan: present mode %s\n", g_presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
+                                                 : g_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
+                                                                                                : "fifo (vsync)");
     MakeSwapchain();
     MakeBlanks();
     g_post = d3post::Start(vkGetInstanceProcAddr, g_instance, g_gpu, g_device);

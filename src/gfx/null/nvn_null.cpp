@@ -276,6 +276,9 @@ static int g_presentInterval = 1;
 // "None" still stops here: the game's clocks count milliseconds, and far beyond this a frame
 // could take no time at all by them. A display faster than this with vsync on is not held.
 static const int kMostFps = 360;
+// While the window is minimised nothing is shown: the game keeps running (sound, co-op) at
+// this rate instead of using a whole core. The game's own background limit is not applied.
+static const int kMinimisedFps = 30;
 
 extern "C" int d3_vsync(void)
 {
@@ -295,6 +298,10 @@ static int FpsCap()
     else if (cap == 0 || cap > kMostFps)
     {
         cap = d3_vsync() ? 0 : kMostFps;    // "none": the display paces, or as fast as is sensible
+    }
+    if (d3_window_minimized() && (cap == 0 || cap > kMinimisedFps))
+    {
+        cap = kMinimisedFps;
     }
     if (cap != last)
     {
