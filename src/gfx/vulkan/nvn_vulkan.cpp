@@ -433,8 +433,9 @@ std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, sampl
 // descriptor sets, the copies of vertices, indices, constants and texels, the occlusion
 // queries) has a copy for each frame in flight, a "slot", reused only once its fence says
 // the GPU has finished the frame that last used it (Recycle). Images the game lets go of
-// are destroyed then too. D3_FRAMES_IN_FLIGHT=1 waits for each frame as before (2 is the
-// default, 3 the most).
+// are destroyed then too. By default there are 2, and the second is used only while the GPU
+// sets the pace (GpuSetsThePace). D3_FRAMES_IN_FLIGHT=1 waits for each frame as before, 2 or 3
+// always use them.
 constexpr int kMaxFramesInFlight = 3;
 struct FrameSlot {
     VkCommandPool pool = VK_NULL_HANDLE;
@@ -1213,10 +1214,42 @@ void SubmitSlot(VkSubmitInfo & si)
 
 // After a frame is submitted and shown: the next slot, once the GPU has finished the frame
 // that used it before (with one frame in flight, the frame just submitted).
+// Whether the GPU sets the pace: its work takes most of the time between frames. Only then
+// does a second frame in flight help. When it doesn't (the game, a frame cap or the display
+// sets the pace), a frame recorded ahead waits for the display anyway, and frames go
+// short-long-short-long, which the game's movement shows as judder: then each frame is
+// waited for as it is shown, as with one frame in flight (unless D3_FRAMES_IN_FLIGHT asks).
+bool g_framesInFlightAsked;
+bool GpuSetsThePace()
+{
+    static bool bound = false;
+    static double ratio = 0, last = 0;
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const double interval = last > 0 ? now - last : 0;
+    last = now;
+    if (interval > 0 && interval < 0.25 && g_gpuSeconds > 0)
+    {
+        ratio += (std::min(g_gpuSeconds / interval, 1.0) - ratio) * 0.1;
+    }
+    const bool was = bound;
+    bound = bound ? ratio > 0.5 : ratio > 0.7;    // some hysteresis, so it doesn't flip every frame
+    if (bound != was)
+    {
+        fprintf(stderr, "vulkan: %s\n", bound ? "the GPU sets the pace: the next frame is drawn while it works"
+                                             : "the GPU keeps up: each frame is waited for as it is shown");
+    }
+    return bound;
+}
+
 void NextSlot()
 {
+    const int shown = g_slot;
     g_slot = (g_slot + 1) % g_framesInFlight;
     Recycle(g_slot);
+    if (g_framesInFlight > 1 && !g_framesInFlightAsked && !GpuSetsThePace() && g_slots[shown].submitted)
+    {
+        vkWaitForFences(g_device, 1, &g_slots[shown].fence, VK_TRUE, UINT64_MAX);   // Recycle resets it later
+    }
     CountsRestart();
 }
 
@@ -5348,6 +5381,7 @@ bool Start()
     if (inFlight && *inFlight)
     {
         g_framesInFlight = std::min(std::max(atoi(inFlight), 1), kMaxFramesInFlight);
+        g_framesInFlightAsked = true;
     }
     VkQueryPoolCreateInfo qpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
     qpi.queryType = VK_QUERY_TYPE_OCCLUSION;
