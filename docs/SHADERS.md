@@ -233,6 +233,26 @@ after). Making them took 7 to 9 seconds in the background. The game used about 9
 340 MB (PS4) more memory in one comparison. It is off on iOS (`D3_METAL_AHEAD=1` turns it on),
 where it has not been tried.
 
+## Checking PS4 translations against the PC shaders
+
+`tools/shader_check` compares every translated PS4 pixel program with the PC game's version
+of it, taken from [Blizzard-Shaders](https://github.com/FernandoS27/Blizzard-Shaders) (a
+reconstruction of every PC Diablo III shader in Slang, fetched at a pinned commit, never
+copied in). Both run on a GPU over the same random inputs, textures and constants, and the
+report says per program whether they agree. Read `check.py`'s header for how to run it: it
+needs the setup's translated programs, slangc (Vulkan SDK) and any Vulkan 1.3 driver. The
+listing, the compiled shaders and the report are game-derived and stay in the work folder.
+
+First full run with our PS4 copy (2026-12-10, 836 pixel programs): 770 agree, 7 differ in
+ways the console and PC shaders are written differently (`KNOWN_DIFFERENT` in `check.py`:
+the VSM blurs, minimap, AlphaErosion, large-water reflections, two soft particles, SSAO's
+noise), none points at a translation bug. 58 were not compared, mostly programs that read the
+lights (34), whose block is laid out differently on the PS4. Things learned on the way: the
+PS4 compiler clamps passes that write UNORM targets, reads cubes as six layers with its own
+face maths, packs lightmaps as atlases (`lightMapVScale`) with the shadow term in `.y`, alpha
+tests inside some pixel shaders, and its tonemap reads a 3D LUT where the PC unfolds it into
+a 2D strip.
+
 ## Open questions
 
 - The program header has not been decoded beyond the shader kind, and the control
