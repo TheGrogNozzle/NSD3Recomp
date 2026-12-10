@@ -488,8 +488,8 @@ the stash. Choose mods in the game.
   pools stay full, so Fury no longer drains out of a fight. It changes at once. Effects that
   work on resource spent (healing from it, items and passives that count it) still see the
   cost. In a game with others it applies to every hero in the host's game. Like the Switch
-  cheat it replaces, it only skips the cost; cooldowns and life costs (the Necromancer's
-  blood skills) are the game's. `src/mods/cheats.cpp` (`D3ModUnlimitedResource`), through
+  cheat it replaces, it only skips the cost; life costs (the Necromancer's blood skills) are
+  the game's, and cooldowns are **No cooldown**'s. `src/mods/cheats.cpp` (`D3ModUnlimitedResource`), through
   `X/Common/ActorCommonData.cpp`.
 - **Hero takes no damage** (setting `no_damage`, on the Gameplay page): god mode.
   Monsters still attack, but heroes absorb all of the damage, so their life never drops and
@@ -498,6 +498,26 @@ the stash. Choose mods in the game.
   the host's game. The Cheats tab's Game rules row of the same name, a `HERO_NO_DAMAGE on`
   line in `<save folder>/cheats/rules.txt`, and `D3_HERO_NO_DAMAGE=1` when starting the
   game turn it on too. `src/mods/cheats.cpp` (`HeroNoDamage`).
+- **No cooldown** (setting `no_cooldown`, on the Gameplay page): heroes' skills never go on
+  cooldown, and skills with charges get them back at once. Passives and item effects that
+  put a skill on cooldown don't either, so a "cheat death" passive saves you every time. It
+  changes at once, but a cooldown already running finishes. Monsters and followers keep
+  theirs. In a game with others it applies to every hero in the host's game. It zeroes the
+  same four things as Jester God's Switch cheat (issue 171): the casting cooldown, both
+  cooldowns that skill scripts set, and the recharge time of skills with charges.
+  `src/mods/cheats.cpp` (`D3ModNoCooldown`).
+- **No paragon reset** (setting `no_paragon_reset`, on the Gameplay page): the game empties a
+  paragon category (Core, Offense, Defense, Utility) when its points are over a stat's cap or
+  the category's cap; with this on it keeps them. Like the Switch cheat "No paragon reset
+  (stat cap bypass)" (issue 172), it doesn't raise the caps in the Paragon menu: it keeps
+  points past them that came from elsewhere, such as a save from another version or a cap
+  that changed. Turned off again, the next paragon change resets an over-cap category.
+  `src/mods/cheats.cpp` (`D3ModNoParagonReset`).
+- **Huge pickup radius** (setting `huge_pickup_radius`, on the Gameplay page): the Gold
+  Pickup Radius becomes 10 billion yards, so gold, health globes, Greater Rift progress orbs
+  and anything else picked up by walking near it come from anywhere in the area, as with the
+  Switch cheat "Pickup Radius +10 billion" (issue 173). With **Pick up everything** on too, that
+  is every item on the ground. `src/mods/cheats.cpp` (`D3ModPickupRadius`).
 - **Cheat codes** (setting `cheat_codes`, on the Gameplay page, on unless turned off): the
   Switch cheat codes you already have, for the effects this build knows. How to use them:
   [Switch cheat codes](#switch-cheat-codes) below. `src/mods/cheat_codes.cpp`, where a new
@@ -846,11 +866,17 @@ compiled, and nothing in the file is run: a Switch code changes the Switch's own
 which this build doesn't have. Instead the game knows codes by the address and value they
 write, and a known code turns on the mod in this build that does the same thing.
 
-**Codes known so far** (for the Switch's version 2.7.7, the one this build is made from):
+**Codes known so far** (each cheat's own lines, as they are written for the Switch version
+named):
 
-| Cheat | Code | Turns on |
-|---|---|---|
-| Unlimited MP (any resource) | `04000000 0047ACFC D503201F` | **Unlimited resource** |
+| Cheat | Version | First line | Turns on |
+|---|---|---|---|
+| Unlimited MP (any resource) | 2.7.7 | `04000000 0047ACFC D503201F` | **Unlimited resource** |
+| No cooldown (Jester God) | 2.7.6 | `04000000 007396D0 1E2703E0` | **No cooldown** |
+| No paragon reset (stat cap bypass) (Jester God) | 2.7.6 | `04000000 007F7230 1400001F` | **No paragon reset** |
+| Pickup Radius +10 billion (Jester God) | 2.7.6 | `04000000 00C72E28 12817962` | **Huge pickup radius** |
+
+A cheat is on only when every one of its lines is known, so copy the whole cheat.
 
 **How to use them**
 

@@ -585,6 +585,58 @@ d3_patch_source("X/Common/ActorCommonData.cpp"
     --replace "    ResourceAttributeSetFloat(ATTRIBUTE_RESOURCE_CUR, flOldValue - flAmountToSpend, eType)$<SEMICOLON>"
               "    if (!bD3Free) ResourceAttributeSetFloat(ATTRIBUTE_RESOURCE_CUR, flOldValue - flAmountToSpend, eType)$<SEMICOLON>")
 
+# No cooldown (setting no_cooldown, issue 171): heroes' skills never go on cooldown and
+# charges come back at once (src/mods/cheats.cpp, D3ModNoCooldown). The four places the
+# Switch cheat zeroes: the casting cooldown, both script cooldowns (beside the game's own
+# god-mode check) and the recharge time of skills with charges.
+d3_patch_source_lines("X/Common/Powers/PowersCommon.cpp"
+    [=[uint32 PowerGetCastingCooldown(AutoPowerDefinitionR pdefPower, const ActorCommonData & tACD) {]=]
+    [=[bool D3ModNoCooldown(const ActorCommonData & tACD);
+uint32 PowerGetCastingCooldown(AutoPowerDefinitionR pdefPower, const ActorCommonData & tACD) {
+    if (D3ModNoCooldown(tACD))
+        return 0;]=])
+d3_patch_source_lines("X/Server/Powers/PowersSwig.cpp"
+    [=[    if (flDuration > 1e-06f && !ActorFlagIsSet((ActorID)ACDGetOwner(ptACDOwner->id), ACTOR_GOD_MODE_BIT)) {]=]
+    [=[    bool D3ModNoCooldown(const ActorCommonData & tACD);
+    if (flDuration > 1e-06f && !ActorFlagIsSet((ActorID)ACDGetOwner(ptACDOwner->id), ACTOR_GOD_MODE_BIT) && !D3ModNoCooldown(*ptACDOwner)) {]=])
+d3_patch_source_lines("X/Server/Powers/PowersSwig.cpp"
+    [=[    if (bExists && flDuration > 1e-06f && !ActorFlagIsSet((ActorID)ACDGetOwner(ptACDActor->id), ACTOR_GOD_MODE_BIT)) {]=]
+    [=[    bool D3ModNoCooldown(const ActorCommonData & tACD);
+    if (bExists && flDuration > 1e-06f && !ActorFlagIsSet((ActorID)ACDGetOwner(ptACDActor->id), ACTOR_GOD_MODE_BIT) && !D3ModNoCooldown(*ptACDActor)) {]=])
+d3_patch_source_lines("X/Server/SPlayer.cpp"
+    [=[    uint32 dwChargeGainTime = PowerActorGetRechargeTime(tACDPlayer, snoPower);]=]
+    [=[    uint32 dwChargeGainTime = PowerActorGetRechargeTime(tACDPlayer, snoPower);
+    {
+        bool D3ModNoCooldown(const ActorCommonData & tACD);
+        if (D3ModNoCooldown(tACDPlayer))
+            return 0;
+    }]=])
+
+# No paragon reset (setting no_paragon_reset, issue 172): applying paragon points no longer
+# empties a category whose points are over a bonus's cap or the category's cap
+# (src/mods/cheats.cpp, D3ModNoParagonReset), as the Switch cheat skips both resets.
+d3_patch_source_lines("X/Server/SPlayer.cpp"
+    [=[extern "C" BOOL sub_7100527370(const ActorCommonData & tACDPlayer);]=]
+    [=[extern "C" BOOL sub_7100527370(const ActorCommonData & tACDPlayer);
+bool D3ModNoParagonReset();]=])
+d3_patch_source_lines("X/Server/SPlayer.cpp"
+    [=[            if (nPoints > sub_71005272f0(tACDPlayer, hBonus.gbid))]=]
+    [=[            if (nPoints > sub_71005272f0(tACDPlayer, hBonus.gbid) && !D3ModNoParagonReset())]=])
+d3_patch_source_lines("X/Server/SPlayer.cpp"
+    [=[                if (entry.second > nCategoryCap)]=]
+    [=[                if (entry.second > nCategoryCap && !D3ModNoParagonReset())]=])
+
+# Huge pickup radius (setting huge_pickup_radius, issue 173): the Gold Pickup Radius reads 10
+# billion yards where the game picks things up (src/mods/cheats.cpp, D3ModPickupRadius).
+d3_patch_source_lines("X/Common/ActorCommonData.cpp"
+    [=[    const WorldDistance wdPickupRadius = pdefGlobal->ptServerData->flBaseGoldPickupRadius + AttributesGetFloat(FastAttribKey(ATTRIBUTE_GOLD_PICKUP_RADIUS));]=]
+    [=[    float D3ModPickupRadius(float flRadius);
+    const WorldDistance wdPickupRadius = pdefGlobal->ptServerData->flBaseGoldPickupRadius + D3ModPickupRadius(AttributesGetFloat(FastAttribKey(ATTRIBUTE_GOLD_PICKUP_RADIUS)));]=])
+d3_patch_source_lines("X/Server/SItems.cpp"
+    [=[                float flPickupRadius = pdefGlobal->ptServerData->flBaseGoldPickupRadius + tACD.AttributesGetFloat(ATTRIBUTE_GOLD_PICKUP_RADIUS) + ptACDItem->GetRadius();]=]
+    [=[                float D3ModPickupRadius(float flRadius);
+                float flPickupRadius = pdefGlobal->ptServerData->flBaseGoldPickupRadius + D3ModPickupRadius(tACD.AttributesGetFloat(ATTRIBUTE_GOLD_PICKUP_RADIUS)) + ptACDItem->GetRadius();]=])
+
 # D3_MOD_RENDER_SIZE=2560x1440 draws the game at that size instead of the Switch's docked
 # 1600x900 (setting render_size, at the next start). The window shows whatever size is
 # drawn, scaled to fit. The game gives its screen-sized buffers a fixed budget, sized for
