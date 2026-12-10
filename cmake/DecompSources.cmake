@@ -3794,6 +3794,19 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const UIID & i
             }
         }
     }
+    if (tControl.IsType(12))  // UIT_PROGRESSBAR (IdentifyProgress)
+    {
+        // BF-077: this bar's fill is a clip rect on its foreground child, which
+        // SetRelativePosition resets to full -- our per-child positioning painted
+        // unidentified rows with a full bar. Skip the children (sOnReposition owns
+        // them) and force the bar's own reposition by nudging pos away and back.
+        UIProgressBar & tBar = UI_GetProgressBarFromID(id);
+        const float flPos0 = tBar.GetPos();
+        const float flTarget0 = tBar.GetTargetPos();
+        tBar.SetPos(flPos0 + 1.0f, flTarget0);
+        tBar.SetPos(flPos0, flTarget0);
+        return;
+    }
     if (tControl.IsType(37))
     {
         UIControlGroup & tGroup = static_cast<UIControlGroup &>(tControl);
