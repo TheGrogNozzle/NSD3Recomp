@@ -101,7 +101,7 @@ const ModPage sgarModPages[] = {
     D3_MOD_PAGE("Multiplayer", kD3ModMultiplayerRows, PARENT_GAME, MULTIPLAYER),
     {"Mods: Keyboard and mouse", NULL, 0, -1, -1},  // PAGE_KEYS: its rows are the sKeys* below
     D3_MOD_PAGE("Mods: Accessibility", kD3ModAccessibilityRows, -1, -1),
-    D3_MOD_PAGE("Mods: HUD", kD3ModHudRows, -1, -1),  // PAGE_HUD
+    D3_MOD_PAGE("Mods: User Interface", kD3ModHudRows, -1, -1),  // PAGE_HUD (legacy internal name)
     D3_MOD_PAGE("Buff Countdown", kD3ModBuffRows, PAGE_HUD, -1),
     D3_MOD_PAGE("Status", kD3ModStatusRows, PAGE_HUD, -1),
     {"Mods", NULL, 0, PARENT_MODS, -1},  // PAGE_MODS: lists the pages above as its entries
@@ -1300,8 +1300,10 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
             return sText;
         }
         const bool bLooks = (int32)tSelection.m_eOptionID == MOD_TAB + PAGE_LOOKS;
+        const bool bHud = (int32)tSelection.m_eOptionID == MOD_TAB + PAGE_HUD;
         sText = d3_mods_reverted() == 1 ? "The game didn't start with your last changes, so they were undone. They're kept in mods-failed.txt."
               : d3_mods_reverted() == 2 ? "The game didn't start with your settings, so the defaults are used. Yours are in mods-failed.txt."
+              : bHud                    ? "Buff timers, status line, button prompts, fonts and inventory rows."
               : !bLooks                 ? "The mods' settings, kept in mods.txt in your save folder."
               : d3_renderer_filters && d3_renderer_filters()
                   ? "Colour looks and effects over the 3D picture, changed while you play. The HUD, menus and text are left alone."

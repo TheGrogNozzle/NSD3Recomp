@@ -3640,18 +3640,26 @@ d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=])
 
 # PC Fonts: all in-world nameplates/prompts (NPC names, items, containers, shrine tags).
+# BF-073: same-string SetText early-outs without re-layout, so a nameplate laid out in
+# the old font keeps its old rect after a live PC Fonts toggle and wider serif glyphs
+# clip at both edges; clear the text once when the font actually changes so the
+# following SetText re-measures with the new font.
 d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[            tText.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : cgeDefaultFontForInGameText));]=]
-    [=[            tText.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=])
+    [=[            const SNO snoPrevNameplateFont = tText.GetFont();
+            tText.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));
+            if (tText.GetFont() != snoPrevNameplateFont) tText.SetText("", FALSE);]=])
 d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[            TextRenderProperties tProps(GlobalSNOGet(cgeDefaultFontForInGameText), FONT_DEFAULT_SIZE, 1.0f, 1.0f);]=]
     [=[            TextRenderProperties tProps(GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText), FONT_DEFAULT_SIZE, 1.0f, 1.0f);]=])
+# BF-072: shrine/pool reflection tags use serif at size 12 when PC Fonts is on
+# (serif 16 renders much larger than sans-serif 16, as in the world-label fix below).
 d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
     [=[                        UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=]
-    [=[                        UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=])
+    [=[                        UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF), (d3_mod_on("pc_fonts") ? 12 : 16), crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=])
 d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
     [=[                    UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=]
-    [=[                    UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=])
+    [=[                    UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF), (d3_mod_on("pc_fonts") ? 12 : 16), crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=])
 
 # PC Fonts: Serif's size 16 maps to a much larger glyph set than SansSerif's 16 in the
 # primary world-label path; use a smaller size so labels keep their original scale.
@@ -3659,6 +3667,629 @@ d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=]
     [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));
     if (d3_mod_on("pc_fonts") && !CWorldIsRetro()) tTag.SetFontSize(12);]=])
+# Local only: compact inventory rows at 0.8 height. Remember each row element's original
+# geometry and font sizes once, then set absolute 0.8 geometry on setup and after every row
+# update (SetText resets fonts from the original, so the original is scaled too). Widths and
+# X positions stay untouched everywhere except small icon windows (<=64px), which scale
+# uniformly so icons are never stretched; the main icon slot keeps its default width.
+# The highlight storyboard is scaled at its source so it cannot animate back to full height.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryListView.cpp"
+    [=[#include "../Controls/UIWindowControl.h"]=]
+    [=[#include "../Controls/UIWindowControl.h"
+#include "../Controls/UITextControl.h"
+#include <map>]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryListView.cpp"
+    [=[void ListViewDataSource::InitializeItemUI(const UIConsoleListBox &, const UIID &, const int32)
+{
+}]=]
+    [=[BOOL UI_TestID(const UIID & id);
+UIControl & UI_GetControlFromID(const UIID & id);
+UIText & UI_GetTextFromID(const UIID & id);
+UIControl * UI_CreateControlFromTemplate(const UIControlSourceKey &, const DynamicControlCreationParams &, const Vector2D *);
+struct RowGeom { Vector2D tl; Vector2D dim; int32 fontOrig; int32 fontCur; int32 fontFallback; };
+static std::map<uint64, RowGeom> s_rowGeom;
+static BOOL sCompactInvOn() { return d3_mod_on("compact_inventory"); }
+static void sRememberRowChild(const UIID & id)
+{
+    if (!UI_TestID(id)) return;
+    UIControl & tControl = UI_GetControlFromID(id);
+    if (tControl.IsType(2))  // UIT_WINDOW, including its text and image children
+    {
+        UIWindow & tWnd = UI_GetWindowFromID(id);
+        Vector2D vecTL, vecDim;
+        tWnd.GetRelativePosition(vecTL, vecDim);
+        const bool bNewGeom = s_rowGeom.find(id.nIDHash) == s_rowGeom.end();
+        RowGeom & tStored = s_rowGeom[id.nIDHash];
+        if (bNewGeom) { tStored.tl = vecTL; tStored.dim = vecDim; tStored.fontOrig = 0; tStored.fontCur = 0; tStored.fontFallback = 0; }
+        if (tControl.IsType(4) && bNewGeom)  // capture pristine fonts; scaled/restored in sApplyCompactRow
+        {
+            UIText & tText = UI_GetTextFromID(id);
+            tStored.fontOrig = tText.m_nFontSizeOriginal;
+            tStored.fontCur = tText.m_nFontSize;
+            tStored.fontFallback = tText.m_nFontSizeFallback;
+        }
+    }
+    if (tControl.IsType(37))  // UIT_CONTROLGROUP
+    {
+        UIControlGroup & tGroup = static_cast<UIControlGroup &>(tControl);
+        for (const UIControlItem & tChild : tGroup.GetChildList()) sRememberRowChild(tChild.id);
+    }
+}
+static void sApplyCompactRow(const UIID & id, const float fScale, const UIID & idVisual, const UIID & idStat, const bool bUniform, const bool bRoot)
+{
+    if (!UI_TestID(id)) return;
+    UIControl & tControl = UI_GetControlFromID(id);
+    bool bSelfUniform = bUniform;
+    bool bUniformRoot = false;  // BF-071: root of a uniform (small-icon) subtree
+    if (tControl.IsType(2) && !tControl.IsType(4))  // small icon windows keep their aspect ratio
+    {
+        const std::map<uint64, RowGeom>::const_iterator it0 = s_rowGeom.find(id.nIDHash);
+        if (it0 != s_rowGeom.end() && it0->second.dim.x <= 64.0f && it0->second.dim.y <= 64.0f)
+        {
+            bSelfUniform = true;
+            bUniformRoot = !bUniform;
+        }
+    }
+    if (tControl.IsType(2))
+    {
+        const std::map<uint64, RowGeom>::const_iterator it = s_rowGeom.find(id.nIDHash);
+        if (it != s_rowGeom.end())
+        {
+            UIWindow & tWnd = UI_GetWindowFromID(id);
+            const RowGeom & tGeom = it->second;
+            Vector2D vecTL, vecDim;
+            const bool bOn = sCompactInvOn();
+            if (bRoot)
+            {
+                tWnd.GetRelativePosition(vecTL, vecDim);
+                vecDim = Vector2D(tGeom.dim.x, bOn ? tGeom.dim.y * fScale : tGeom.dim.y);
+            }
+            else if (!bOn)
+            {
+                vecTL = tGeom.tl;
+                vecDim = tGeom.dim;
+            }
+            else if (bSelfUniform)
+            {
+                // BF-071: horizontal layout is not compressed (full width kept), so a
+                // uniform subtree root keeps its centre X (or its right edge when
+                // anchored at the parent right edge, e.g. the top-right
+                // transmog/enchant/dye badges) instead of scaling TL.x toward the
+                // row origin, which dragged corner icons left by 20% of their X.
+                // Descendants keep origin scaling inside the shrunken subtree.
+                float fTLx = tGeom.tl.x * fScale;
+                if (bUniformRoot)
+                {
+                    fTLx = tGeom.tl.x + tGeom.dim.x * (1.0f - fScale) * 0.5f;
+                    const UIID & idParent = tControl.GetParent();
+                    const std::map<uint64, RowGeom>::const_iterator itP = s_rowGeom.find(idParent.nIDHash);
+                    if (itP != s_rowGeom.end() && tGeom.tl.x >= 20.0f && tGeom.tl.x + tGeom.dim.x >= itP->second.dim.x * 0.75f && itP->second.dim.x - (tGeom.tl.x + tGeom.dim.x) <= 20.0f)
+                        fTLx = tGeom.tl.x + tGeom.dim.x * (1.0f - fScale);
+                }
+                vecTL = Vector2D(fTLx, tGeom.tl.y * fScale);
+                vecDim = Vector2D(tGeom.dim.x * fScale, tGeom.dim.y * fScale);
+            }
+            else if (!tControl.IsType(4) && tGeom.dim.x >= 150.0f && tGeom.dim.y <= 22.0f)
+            {
+                // Wide icon strip (sword/shield/plus): keep its height so its texture is not
+                // squashed; centre it in the scaled bonus row.
+                vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale - tGeom.dim.y * 0.1f);
+                vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y);
+            }
+            else
+            {
+                vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
+                vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y * fScale);
+            }
+            if (bOn && !bRoot && id == idStat) vecTL.y -= 5.0f;  // stat number sits higher, as in vanilla
+            // Twice: the first call lets anchor adjustment run, the second sets it exactly.
+            tWnd.SetRelativePosition(vecTL, vecDim);
+            tWnd.SetRelativePosition(vecTL, vecDim);
+            if (tControl.IsType(4))
+            {
+                UIText & tText = UI_GetTextFromID(id);
+                if (tGeom.fontOrig > 1) tText.m_nFontSizeOriginal = bOn ? (int32)(tGeom.fontOrig * 0.8f) : tGeom.fontOrig;
+                if (tGeom.fontCur > 1) tText.m_nFontSize = bOn ? (int32)(tGeom.fontCur * 0.8f) : tGeom.fontCur;
+                if (tGeom.fontFallback > 1) tText.m_nFontSizeFallback = bOn ? (int32)(tGeom.fontFallback * 0.8f) : tGeom.fontFallback;
+            }
+        }
+    }
+    if (tControl.IsType(37))
+    {
+        UIControlGroup & tGroup = static_cast<UIControlGroup &>(tControl);
+        const bool bStack = tControl.IsType(38);  // UIT_STACKPANEL: its button cells keep aspect
+        for (const UIControlItem & tChild : tGroup.GetChildList())
+        {
+            const bool bNext = bSelfUniform || (bStack && UI_TestID(tChild.id) && UI_GetControlFromID(tChild.id).IsType(3));
+            sApplyCompactRow(tChild.id, fScale, idVisual, idStat, bNext, false);
+        }
+    }
+}
+static void sCompactWholeRow(const UIID & idItemUI)
+{
+    UIID idLayoutRoot;
+    idLayoutRoot.SetFromParent(idItemUI, "LayoutRoot");
+    UIID idVisual;
+    idVisual.SetFromParent(idLayoutRoot, "ItemVisual");
+    UIID idStat;
+    idStat.SetFromParent(idLayoutRoot, "LargeStatContainer");
+    sApplyCompactRow(idItemUI, 0.8f, idVisual, idStat, false, true);
+}
+static void sCompactBackground(const UIConsoleListBox & tListBox)
+{
+    // Scale the static slot background behind the list to the compact pitch, and clone it
+    // one pitch lower so the fifth row has a slot frame too. The clone shows the texture's
+    // first slot in the fifth row's area and is clipped by the panel. Also called from
+    // UIInventoryListView::OnUpdate so empty lists (no items to initialise) compact too.
+    static std::map<uint64, RowGeom> s_bgGeom;
+    static std::map<uint64, RowGeom> s_bgParentGeom;
+    static std::map<uint64, UIID> s_bgClone;
+    const UIID & idParent = tListBox.GetParent();
+    if (UI_TestID(idParent))
+    {
+        UIWindow & tParent = UI_GetWindowFromID(idParent);
+        Vector2D vecParentTL, vecParentDim;
+        tParent.GetRelativePosition(vecParentTL, vecParentDim);
+        std::map<uint64, RowGeom>::iterator itParent = s_bgParentGeom.find(idParent.nIDHash);
+        if (itParent == s_bgParentGeom.end())
+            itParent = s_bgParentGeom.insert(std::make_pair(idParent.nIDHash, RowGeom{vecParentTL, vecParentDim})).first;
+        const UIControlGroup & tParentGroup = static_cast<const UIControlGroup &>(tParent);
+        for (uint32 nSiblingIndex = 0; nSiblingIndex < tParentGroup.GetChildList().size(); nSiblingIndex++)
+        {
+            const UIControlItem & tSibling = tParentGroup.GetChildList()[nSiblingIndex];
+            if (!UI_TestID(tSibling.id) || tSibling.id == tListBox.GetID()) continue;
+            UIControl & tControl = UI_GetControlFromID(tSibling.id);
+            if (!tControl.IsType(2)) continue;
+            UIWindow & tWnd = UI_GetWindowFromID(tSibling.id);
+            Vector2D vecTL, vecDim;
+            tWnd.GetRelativePosition(vecTL, vecDim);
+            std::map<uint64, RowGeom>::iterator itBg = s_bgGeom.find(tSibling.id.nIDHash);
+            if (itBg == s_bgGeom.end())
+            {
+                if (vecDim.x != 230.0f || vecDim.y < 400.0f) continue;
+                itBg = s_bgGeom.insert(std::make_pair(tSibling.id.nIDHash, RowGeom{vecTL, vecDim})).first;
+            }
+            if (!sCompactInvOn())
+            {
+                tWnd.SetActive(TRUE);
+                tWnd.SetRelativePosition(itBg->second.tl, itBg->second.dim);
+                tWnd.SetRelativePosition(itBg->second.tl, itBg->second.dim);
+                for (const UIControlItem & tAnySib : tParentGroup.GetChildList())
+                {
+                    if (!UI_TestID(tAnySib.id) || tAnySib.id == tSibling.id || tAnySib.id == tListBox.GetID()) continue;
+                    if (!UI_GetControlFromID(tAnySib.id).IsType(2)) continue;
+                    Vector2D vecAnyTL, vecAnyDim;
+                    UI_GetWindowFromID(tAnySib.id).GetRelativePosition(vecAnyTL, vecAnyDim);
+                    if (vecAnyDim.x == 230.0f && vecAnyDim.y == 368.0f) UI_GetWindowFromID(tAnySib.id).SetActive(FALSE);
+                }
+                continue;
+            }
+            tWnd.SetActive(TRUE);
+            tWnd.SetRelativePosition(Vector2D(itBg->second.tl.x, itBg->second.tl.y * 0.8f),
+                                     Vector2D(itBg->second.dim.x, itBg->second.dim.y * 0.8f));
+            std::map<uint64, UIID>::iterator itClone = s_bgClone.find(idParent.nIDHash);
+            if (itClone == s_bgClone.end() || !UI_TestID(itClone->second))
+            {
+                if (UIControl * ptClone = UI_CreateControlFromTemplate(tControl.GetUISrcKey(), DynamicControlCreationParams("bgdup", idParent), NULL))
+                {
+                    UIControlGroup & tParentGroupMut = static_cast<UIControlGroup &>(tParent);
+                    tParentGroupMut.RemoveChild(ptClone->GetID());
+                    tParentGroupMut.InsertChild(ptClone->GetID(), (int32)nSiblingIndex + 1);
+                    s_bgClone[idParent.nIDHash] = ptClone->GetID();
+                    itClone = s_bgClone.find(idParent.nIDHash);
+                }
+            }
+            if (itClone != s_bgClone.end() && UI_TestID(itClone->second))
+            {
+                UIWindow & tClone = UI_GetWindowFromID(itClone->second);
+                tClone.SetActive(TRUE);
+                const Vector2D vecCloneTL(itBg->second.tl.x, itBg->second.tl.y + itBg->second.dim.y * 0.8f);
+                const Vector2D vecCloneDim(itBg->second.dim.x, itBg->second.dim.y * 0.8f);
+                tClone.SetRelativePosition(vecCloneTL, vecCloneDim);
+                tClone.SetRelativePosition(vecCloneTL, vecCloneDim);
+                tParent.SetRelativePosition(itParent->second.tl, itParent->second.dim);
+                tParent.SetRelativePosition(itParent->second.tl, itParent->second.dim);
+            }
+        }
+    }
+}
+void ListViewDataSource::InitializeItemUI(const UIConsoleListBox & tListBox, const UIID & idItemUI, const int32)
+{
+    if (!UI_TestID(idItemUI)) return;
+    sCompactBackground(tListBox);
+    sRememberRowChild(idItemUI);
+    sCompactWholeRow(idItemUI);
+}]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryListView.cpp"
+    [=[    UpdateSelectionUI(m_tItemsProvider.GetProviderType(), idItemUI, fShowSelection);
+}]=]
+    [=[    UpdateSelectionUI(m_tItemsProvider.GetProviderType(), idItemUI, fShowSelection);
+    sCompactWholeRow(idItemUI);
+}]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryListView.cpp"
+    [=[void UIInventoryListView::OnUpdate()
+{
+    if (m_tDataSource.GetProviderType() == UIInventoryViewItemsProvider::ITEM_PROVIDER_REAL_ITEMS)
+    {
+        UpdateIdentifyingProgressBar();
+    }
+}]=]
+    [=[static void sCompactBackground(const UIConsoleListBox & tListBox);
+void UIInventoryListView::OnUpdate()
+{
+    if (m_tDataSource.GetProviderType() == UIInventoryViewItemsProvider::ITEM_PROVIDER_REAL_ITEMS)
+    {
+        UpdateIdentifyingProgressBar();
+    }
+    sCompactBackground(GetListBox());
+}]=])
+d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
+    [=[UIWindow & UI_GetWindowFromID(const UIID & id);
+UIBlinker & UI_GetBlinkerFromID(const UIID & id);
+BOOL UI_TestID(const UIID & id);]=]
+    [=[UIWindow & UI_GetWindowFromID(const UIID & id);
+UIBlinker & UI_GetBlinkerFromID(const UIID & id);
+BOOL UI_TestID(const UIID & id);
+UIControl & UI_GetControlFromID(const UIID & id);]=])
+d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
+    [=[static void sHandleInt32Animation(float flT, UIInt32Animation & tInt32Animation, UIAnimationProperty eProperty, const UIID & tControlId, float flScaleFactor)]=]
+    [=[static BOOL sIsInventoryListControl(const UIID & tControlId)
+{
+    if (!d3_mod_on("compact_inventory")) return FALSE;
+    static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
+    static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
+    if (!UI_TestID(tControlId)) return FALSE;
+    UIID idParent = UI_GetControlFromID(tControlId).GetParent();
+    while (idParent != GetUIIDNone() && idParent != cgUIIDRoot)
+    {
+        if (idParent == s_idInventoryList || idParent == s_idFollowerList) return TRUE;
+        if (!UI_TestID(idParent)) break;
+        idParent = UI_GetControlFromID(idParent).GetParent();
+    }
+    return FALSE;
+}
+static void sHandleInt32Animation(float flT, UIInt32Animation & tInt32Animation, UIAnimationProperty eProperty, const UIID & tControlId, float flScaleFactor)]=])
+d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
+    [=[    nValue = Math::FloatToInt(flScaleFactor * nValue);]=]
+    [=[    nValue = Math::FloatToInt(flScaleFactor * nValue);
+    if (sIsInventoryListControl(tControlId) && (eProperty == APROP_TOP || eProperty == APROP_HEIGHT))
+        nValue = Math::FloatToInt(nValue * 0.8f);]=])
+d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
+    [=[    flValue *= flScaleFactor;]=]
+    [=[    flValue *= flScaleFactor;
+    if (sIsInventoryListControl(tControlId) && (eProperty == APROP_TOP || eProperty == APROP_HEIGHT))
+        flValue *= 0.8f;]=])
+d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
+    [=[    vecValue *= flScaleFactor;]=]
+    [=[    vecValue *= flScaleFactor;
+    if (sIsInventoryListControl(tControlId))
+        vecValue.y *= 0.8f;]=])
+# The list box sizes its visible rows from the template; use the same 80% height here so the
+# extra rows are reachable. Other console lists are unchanged.
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[    m_nMaxVisibleItems = (int32)(vecDim.y / (flItemHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=]
+    [=[    static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
+    static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
+    const bool bCompactList = (GetID() == s_idInventoryList || GetID() == s_idFollowerList) && d3_mod_on("compact_inventory");
+    const float flRowHeight = bCompactList ? flItemHeight * 0.8f : flItemHeight;
+    m_nMaxVisibleItems = (int32)(vecDim.y / (flRowHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=])
+
+# Local only: same compact treatment for the BAG category tiles (same listbox, own datasource).
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
+    [=[#include "../UIStoryboard.h"]=]
+    [=[#include "../UIStoryboard.h"
+#include "../Controls/UIWindowControl.h"
+#include "../Controls/UITextControl.h"
+#include <map>]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
+    [=[void CategoryViewDataSource::InitializeItemUI(const UIConsoleListBox &, const UIID &, const int32) {}]=]
+    [=[struct RowGeom { Vector2D tl; Vector2D dim; int32 fontOrig; int32 fontCur; int32 fontFallback; };
+static std::map<uint64, RowGeom> s_rowGeom;
+static BOOL sCompactInvOn() { return d3_mod_on("compact_inventory"); }
+static void sRememberRowChild(const UIID & id)
+{
+    if (!UI_TestID(id)) return;
+    UIControl & tControl = UI_GetControlFromID(id);
+    if (tControl.IsType(2))
+    {
+        UIWindow & tWnd = UI_GetWindowFromID(id);
+        Vector2D vecTL, vecDim;
+        tWnd.GetRelativePosition(vecTL, vecDim);
+        const bool bNewGeom = s_rowGeom.find(id.nIDHash) == s_rowGeom.end();
+        RowGeom & tStored = s_rowGeom[id.nIDHash];
+        if (bNewGeom) { tStored.tl = vecTL; tStored.dim = vecDim; tStored.fontOrig = 0; tStored.fontCur = 0; tStored.fontFallback = 0; }
+        if (tControl.IsType(4) && bNewGeom)
+        {
+            UIText & tText = UI_GetTextFromID(id);
+            tStored.fontOrig = tText.m_nFontSizeOriginal;
+            tStored.fontCur = tText.m_nFontSize;
+            tStored.fontFallback = tText.m_nFontSizeFallback;
+        }
+    }
+    if (tControl.IsType(37))
+    {
+        UIControlGroup & tGroup = static_cast<UIControlGroup &>(tControl);
+        for (const UIControlItem & tChild : tGroup.GetChildList()) sRememberRowChild(tChild.id);
+    }
+}
+static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUniform, const bool bRoot, const float fOffX, const float fOffY, const bool bSquash)
+{
+    if (!UI_TestID(id)) return;
+    UIControl & tControl = UI_GetControlFromID(id);
+    bool bSelfUniform = bUniform;
+    if (tControl.IsType(2) && !tControl.IsType(4))
+    {
+        const std::map<uint64, RowGeom>::const_iterator it0 = s_rowGeom.find(id.nIDHash);
+        if (it0 != s_rowGeom.end() && it0->second.dim.x < 200.0f)
+            bSelfUniform = true;
+    }
+    // Tile artwork windows are exactly the template's 230x115 windows (LayoutRoot, panel,
+    // state windows). BF-056 proved applied geometry persists (post-update == later frame,
+    // no probe snap, storyboard touches only the highlight frame), so the BF-046/049 crop
+    // failures were the clip rect being reset by SetRelativePosition itself.
+    bool bTileArt = false;
+    if (!bRoot && tControl.IsType(2) && !tControl.IsType(4))
+    {
+        const std::map<uint64, RowGeom>::const_iterator it1 = s_rowGeom.find(id.nIDHash);
+        if (it1 != s_rowGeom.end() && it1->second.dim.x == 230.0f && it1->second.dim.y == 115.0f)
+            bTileArt = true;
+    }
+    bool bHasTex = false;
+    if (tControl.IsType(2))
+    {
+        const std::map<uint64, RowGeom>::const_iterator it = s_rowGeom.find(id.nIDHash);
+        if (it != s_rowGeom.end())
+        {
+            UIWindow & tWnd = UI_GetWindowFromID(id);
+            const RowGeom & tGeom = it->second;
+            Vector2D vecTL, vecDim;
+            const bool bOn = sCompactInvOn();
+            if (bRoot)
+            {
+                tWnd.GetRelativePosition(vecTL, vecDim);
+                vecDim = Vector2D(tGeom.dim.x, bOn ? tGeom.dim.y * fScale : tGeom.dim.y);
+            }
+            else if (!bOn)
+            {
+                vecTL = tGeom.tl;
+                vecDim = tGeom.dim;
+                if (bTileArt)
+                {
+                    tWnd.SetTextureFrameScale(Vector2D(1.0f, 1.0f));
+                    tWnd.SetTextureFrameOffset(Vector2D(0.0f, 0.0f));
+                }
+            }
+            else if (bTileArt)
+            {
+                // Full default width, compact height; clipped to the window below so
+                // nothing bleeds across seams. Texture windows squash (BF-062, user
+                // choice after BF-060/061 inset-crop trials cut emblem tips).
+                tWnd.SetCenterOnParent(CP_DISABLED);
+                bHasTex = tWnd.GetTextureFrame().snoTexture != SNO_NONE;
+                if (bHasTex)
+                {
+                    // BF-062 (user choice): full texture squashed into the 92px row at full
+                    // width, so every part (borders, emblems, dividers) is visible with no
+                    // crop, inset, or seam overlap. Descendants follow the same Y-squash map.
+                    vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
+                    vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y * fScale);
+                    tWnd.SetTextureFrameScale(Vector2D(1.0f, 1.0f));
+                    tWnd.SetTextureFrameOffset(Vector2D(0.0f, 0.0f));
+                }
+                else
+                {
+                    vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
+                    vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y * fScale);
+                    tWnd.SetTextureFrameScale(Vector2D(1.0f, 1.0f / fScale));
+                    tWnd.SetTextureFrameOffset(Vector2D(0.0f, -tGeom.dim.y * (1.0f - fScale) * 0.5f));
+                }
+            }
+            else if (bSelfUniform)
+            {
+                if (bSquash)
+                {
+                    // Under a squashed texture window: same Y-squash map as the texture,
+                    // X untouched, so descendants stay registered with the artwork.
+                    vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
+                    vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y * fScale);
+                }
+                else
+                {
+                    // Descendants of tile windows scale uniformly about the tile centre
+                    // (115,57.5) -> (115,46), plus the nearest tile-art ancestor's offset.
+                    vecTL = Vector2D(tGeom.tl.x * fScale + fOffX, tGeom.tl.y * fScale + fOffY);
+                    vecDim = Vector2D(tGeom.dim.x * fScale, tGeom.dim.y * fScale);
+                }
+            }
+            else if (!tControl.IsType(4) && tGeom.dim.x >= 150.0f && tGeom.dim.y <= 22.0f)
+            {
+                vecTL = Vector2D(bSquash ? tGeom.tl.x : tGeom.tl.x * fScale + fOffX, tGeom.tl.y * fScale - tGeom.dim.y * 0.1f + (bSquash ? 0.0f : fOffY));
+                vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y);
+            }
+            else
+            {
+                vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
+                vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y * fScale);
+            }
+            tWnd.SetRelativePosition(vecTL, vecDim);
+            tWnd.SetRelativePosition(vecTL, vecDim);
+            if (bTileArt)
+            {
+                if (bOn)
+                {
+                    // After positioning: SetRelativePosition resets the clip rect to the full
+                    // window, so the row clip must be (re)set here, with clipping enforced.
+                    tWnd.SetIgnoresClipping(FALSE);
+                    tWnd.SetRelativeClipRect(vecTL, vecDim);
+                }
+                else
+                    tWnd.SetIgnoresClipping(TRUE);
+            }
+            if (tControl.IsType(4))
+            {
+                UIText & tText = UI_GetTextFromID(id);
+                if (tGeom.fontOrig > 1) tText.m_nFontSizeOriginal = bOn ? (int32)(tGeom.fontOrig * 0.8f) : tGeom.fontOrig;
+                if (tGeom.fontCur > 1) tText.m_nFontSize = bOn ? (int32)(tGeom.fontCur * 0.8f) : tGeom.fontCur;
+                if (tGeom.fontFallback > 1) tText.m_nFontSizeFallback = bOn ? (int32)(tGeom.fontFallback * 0.8f) : tGeom.fontFallback;
+            }
+        }
+    }
+    if (tControl.IsType(37))
+    {
+        UIControlGroup & tGroup = static_cast<UIControlGroup &>(tControl);
+        const bool bStack = tControl.IsType(38);
+        const float fNextOffX = bTileArt ? 115.0f * (1.0f - fScale) : fOffX;
+        const float fNextOffY = bTileArt ? 0.0f : fOffY;
+        const bool bNextSquash = bTileArt ? bHasTex : bSquash;
+        for (const UIControlItem & tChild : tGroup.GetChildList())
+        {
+            const bool bNext = bSelfUniform || bTileArt || (bStack && UI_TestID(tChild.id) && UI_GetControlFromID(tChild.id).IsType(3));
+            sApplyCompactRow(tChild.id, fScale, bNext, false, fNextOffX, fNextOffY, bNextSquash);
+        }
+    }
+}
+static void sCompactWholeRow(const UIID & idItemUI)
+{
+    sApplyCompactRow(idItemUI, 0.8f, false, true, 0.0f, 0.0f, false);
+}
+void CategoryViewDataSource::InitializeItemUI(const UIConsoleListBox & tListBox, const UIID & idItemUI, const int32)
+{
+    if (!UI_TestID(idItemUI)) return;
+    static std::map<uint64, RowGeom> s_bgGeom;
+    static std::map<uint64, RowGeom> s_bgParentGeom;
+    static std::map<uint64, UIID> s_bgClone;
+    const UIID & idParent = tListBox.GetParent();
+    if (UI_TestID(idParent))
+    {
+        UIWindow & tParent = UI_GetWindowFromID(idParent);
+        Vector2D vecParentTL, vecParentDim;
+        tParent.GetRelativePosition(vecParentTL, vecParentDim);
+        std::map<uint64, RowGeom>::iterator itParent = s_bgParentGeom.find(idParent.nIDHash);
+        if (itParent == s_bgParentGeom.end())
+            itParent = s_bgParentGeom.insert(std::make_pair(idParent.nIDHash, RowGeom{vecParentTL, vecParentDim})).first;
+        const UIControlGroup & tParentGroup = static_cast<const UIControlGroup &>(tParent);
+        for (uint32 nSiblingIndex = 0; nSiblingIndex < tParentGroup.GetChildList().size(); nSiblingIndex++)
+        {
+            const UIControlItem & tSibling = tParentGroup.GetChildList()[nSiblingIndex];
+            if (!UI_TestID(tSibling.id) || tSibling.id == tListBox.GetID()) continue;
+            UIControl & tControl = UI_GetControlFromID(tSibling.id);
+            if (!tControl.IsType(2)) continue;
+            UIWindow & tWnd = UI_GetWindowFromID(tSibling.id);
+            Vector2D vecTL, vecDim;
+            tWnd.GetRelativePosition(vecTL, vecDim);
+            std::map<uint64, RowGeom>::iterator itBg = s_bgGeom.find(tSibling.id.nIDHash);
+            if (!sCompactInvOn())
+            {
+                tWnd.SetActive(TRUE);
+                if (itBg != s_bgGeom.end())
+                {
+                    tWnd.SetRelativePosition(itBg->second.tl, itBg->second.dim);
+                    tWnd.SetRelativePosition(itBg->second.tl, itBg->second.dim);
+                }
+                else if (vecDim.x == 230.0f && vecDim.y == 368.0f)
+                {
+                    const Vector2D vecOrigTL(vecTL.x, vecTL.y / 0.8f);
+                    const Vector2D vecOrigDim(230.0f, 460.0f);
+                    tWnd.SetRelativePosition(vecOrigTL, vecOrigDim);
+                    tWnd.SetRelativePosition(vecOrigTL, vecOrigDim);
+                }
+                else if (vecDim.x == 230.0f && vecDim.y >= 400.0f)
+                    s_bgGeom[tSibling.id.nIDHash] = RowGeom{vecTL, vecDim};
+                for (const UIControlItem & tAnySib : tParentGroup.GetChildList())
+                {
+                    if (!UI_TestID(tAnySib.id) || tAnySib.id == tSibling.id || tAnySib.id == tListBox.GetID()) continue;
+                    if (!UI_GetControlFromID(tAnySib.id).IsType(2)) continue;
+                    Vector2D vecAnyTL, vecAnyDim;
+                    UI_GetWindowFromID(tAnySib.id).GetRelativePosition(vecAnyTL, vecAnyDim);
+                    if (vecAnyDim.x == 230.0f && vecAnyDim.y == 368.0f) UI_GetWindowFromID(tAnySib.id).SetActive(FALSE);
+                }
+                continue;
+            }
+            if (itBg == s_bgGeom.end())
+            {
+                if (vecDim.x == 230.0f && vecDim.y == 368.0f)
+                {
+                    // Already scaled by the item-list path (or the clone); just show it.
+                    tWnd.SetActive(TRUE);
+                    continue;
+                }
+                if (vecDim.x != 230.0f || vecDim.y < 400.0f) continue;
+                itBg = s_bgGeom.insert(std::make_pair(tSibling.id.nIDHash, RowGeom{vecTL, vecDim})).first;
+            }
+            // Show the static slot background scaled to the compact pitch so its baked-in
+            // slot frames (borders, rivets, dividers) sit behind the full-width tiles,
+            // as in vanilla. The item-list path re-shows/re-scales it the same way.
+            tWnd.SetActive(TRUE);
+            tWnd.SetRelativePosition(Vector2D(itBg->second.tl.x, itBg->second.tl.y * 0.8f),
+                                     Vector2D(itBg->second.dim.x, itBg->second.dim.y * 0.8f));
+            tWnd.SetRelativePosition(Vector2D(itBg->second.tl.x, itBg->second.tl.y * 0.8f),
+                                     Vector2D(itBg->second.dim.x, itBg->second.dim.y * 0.8f));
+            std::map<uint64, UIID>::iterator itClone = s_bgClone.find(idParent.nIDHash);
+            if (itClone == s_bgClone.end() || !UI_TestID(itClone->second))
+            {
+                for (const UIControlItem & tAny : tParentGroup.GetChildList())
+                {
+                    if (!UI_TestID(tAny.id) || tAny.id == tSibling.id) continue;
+                    UIControl & tAnyControl = UI_GetControlFromID(tAny.id);
+                    if (!tAnyControl.IsType(2)) continue;
+                    Vector2D vecAnyTL, vecAnyDim;
+                    UI_GetWindowFromID(tAny.id).GetRelativePosition(vecAnyTL, vecAnyDim);
+                    if (vecAnyDim.x == 230.0f && vecAnyDim.y == 368.0f && vecAnyTL.y >= 360.0f)
+                    {
+                        s_bgClone[idParent.nIDHash] = tAny.id;
+                        itClone = s_bgClone.find(idParent.nIDHash);
+                        break;
+                    }
+                }
+            }
+            UIControl * ptClone = NULL;
+            if ((itClone == s_bgClone.end() || !UI_TestID(itClone->second)) &&
+                (ptClone = UI_CreateControlFromTemplate(tControl.GetUISrcKey(), DynamicControlCreationParams("bgdup", idParent), NULL)) != NULL)
+            {
+                UIControlGroup & tParentGroupMut = static_cast<UIControlGroup &>(tParent);
+                tParentGroupMut.RemoveChild(ptClone->GetID());
+                tParentGroupMut.InsertChild(ptClone->GetID(), (int32)nSiblingIndex + 1);
+                s_bgClone[idParent.nIDHash] = ptClone->GetID();
+                itClone = s_bgClone.find(idParent.nIDHash);
+            }
+            if (itClone != s_bgClone.end() && UI_TestID(itClone->second))
+            {
+                UIWindow & tClone = UI_GetWindowFromID(itClone->second);
+                tClone.SetActive(TRUE);
+                const Vector2D vecCloneTL(itBg->second.tl.x, itBg->second.tl.y + itBg->second.dim.y * 0.8f);
+                const Vector2D vecCloneDim(itBg->second.dim.x, itBg->second.dim.y * 0.8f);
+                tClone.SetRelativePosition(vecCloneTL, vecCloneDim);
+                tClone.SetRelativePosition(vecCloneTL, vecCloneDim);
+                tParent.SetRelativePosition(itParent->second.tl, itParent->second.dim);
+                tParent.SetRelativePosition(itParent->second.tl, itParent->second.dim);
+            }
+        }
+    }
+    sRememberRowChild(idItemUI);
+    sCompactWholeRow(idItemUI);
+}]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
+    [=[    UpdateSelectionUI(idItemUI, fShowSelection);
+}
+} }]=]
+    [=[    UpdateSelectionUI(idItemUI, fShowSelection);
+    sCompactWholeRow(idItemUI);
+}
+} }]=])
+
+# BF-056/BF-059 diagnostics removed (see BUG FIXES.md); texture-frame setters below.
+
+
+
+
+# SetCenterOnParent and the texture-frame setters are declared in UIWindowControl.h but
+# have no definitions in the decomp build; supply the trivial ones the BAG tiles rely on.
+d3_patch_source("X/Client/UserInterface/Controls/UIWindowControl.cpp"
+    --append "void UIWindow::SetCenterOnParent(UICenterOnParent eCenter) { m_eCenterOnParent = eCenter$<SEMICOLON> }")
+d3_patch_source("X/Client/UserInterface/Controls/UIWindowControl.cpp"
+    --append "void UIWindow::SetTextureFrameScale(Vector2D vecScale) { m_vecTexScale = vecScale$<SEMICOLON> }")
+d3_patch_source("X/Client/UserInterface/Controls/UIWindowControl.cpp"
+    --append "void UIWindow::SetTextureFrameOffset(Vector2D vecOffset) { m_vecTexOffset = vecOffset$<SEMICOLON> }")
 
 d3_apply_patches()
 add_library(d3_decomp OBJECT EXCLUDE_FROM_ALL ${D3_DECOMP_SOURCES})
