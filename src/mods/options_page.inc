@@ -26,7 +26,14 @@
 // the id its entry would have.
 
 #include "mod_rows.h"
+#include <ctype.h>
 #include <time.h>
+
+// The game's header only declares TryOpenToScreen; this is the call Options itself uses.
+namespace Console { namespace Screens {
+BOOL OpenToScreen(const ScreenSets eScreenSet, const ScreenID idScreen, int32 nControllerOpening, BOOL fSkipTransition);
+} }
+
 
 extern "C" __attribute__((weak)) void d3_present_size(int * width, int * height);  // the renderer's
 extern "C" void d3_request_restart(void);  // src/host/restart.cpp
@@ -78,7 +85,8 @@ struct ModPage
 };
 
 enum { PAGE_LOOKS = 1, PAGE_CLASSES = 3, PAGE_CONTROLS = 5, PAGE_KEYS = 8, PAGE_HUD = 10,
-       PAGE_BUFF_COUNTDOWN = 11, PAGE_STATUS = 12, PARENT_GAME = -2 };
+       PAGE_BUFF_COUNTDOWN = 11, PAGE_STATUS = 12, PAGE_MODS = 13, PARENT_GAME = -2,
+       PARENT_MODS = -3 };  // PAGE_MODS is the main/pause menu's Mods list, not an Options tab
 
 // A page's number is part of its rows' option ids: add new pages at the end.
 #define D3_MOD_PAGE(Title, Rows, Parent, Menu) {Title, Rows, (int32)(sizeof(Rows) / sizeof(Rows[0])), Parent, Menu}
@@ -96,6 +104,7 @@ const ModPage sgarModPages[] = {
     D3_MOD_PAGE("Mods: HUD", kD3ModHudRows, -1, -1),  // PAGE_HUD
     D3_MOD_PAGE("Buff Countdown", kD3ModBuffRows, PAGE_HUD, -1),
     D3_MOD_PAGE("Status", kD3ModStatusRows, PAGE_HUD, -1),
+    {"Mods", NULL, 0, PARENT_MODS, -1},  // PAGE_MODS: lists the pages above as its entries
 };
 #undef D3_MOD_PAGE
 const int32 cnModPages = (int32)(sizeof(sgarModPages) / sizeof(sgarModPages[0]));
@@ -105,6 +114,7 @@ SelectionArray sgarModLists[cnModPages];
 const char * sgszConfirm;  // a saved-with-heroes setting asked once to turn off, and when
 time_t sgtConfirm;
 time_t sgtRestart;         // when "Restart now" was pressed once
+int32 sgnModsIndex = -1;   // category opened from the main/pause menu's Mods list
 
 bool sIsRestart(int32 nOptionID)
 {
@@ -116,6 +126,114 @@ bool sIsRestart(int32 nOptionID)
 bool sRestartConfirming()
 {
     return sgtRestart != 0;
+}
+
+// Title Case for our labels and values. The game's own labels are written by hand; its only
+// capitalization helper (UnicodeText::Capitalize) uppercases the first letter of a string and
+// leaves small words such as "on" and "for" as they are. Reproduce that: capitalize each word,
+// but leave those small words, numbers, acronyms and the game's {c:...} / %s markup alone.
+void sTitleCase(LPCSTR szText, CRefString & sOut)
+{
+    char szBuf[512];
+    size_t n = 0;
+    bool bStart = true;       // first letter of a word, after a space or punctuation
+    bool bTitleStart = true;  // only the title's first word may be a small word
+    static const char * const kSmall[] = {"a", "an", "the", "and", "but", "or", "nor", "for",
+                                          "on", "at", "to", "from", "by", "in", "of", "with",
+                                          "as", "per", "via"};
+    for (size_t i = 0; szText[i] && n + 1 < sizeof szBuf; )
+    {
+        const char c = szText[i];
+        if (c == '{' || c == '%')  // game markup and format strings: copy unchanged
+        {
+            const bool bBrace = c == '{';
+            while (szText[i] && n + 1 < sizeof szBuf)
+            {
+                const char d = szText[i++];
+                szBuf[n++] = d;
+                if (bBrace ? d == '}' : strchr("sdfuxX%", d) != NULL) break;
+            }
+            bStart = false;
+            continue;
+        }
+        if (!isalnum((unsigned char)c))
+        {
+            szBuf[n++] = c;
+            i++;
+            bStart = true;
+            continue;
+        }
+        size_t nLen = 0;
+        while (isalnum((unsigned char)szText[i + nLen]) || szText[i + nLen] == '-' ||
+               szText[i + nLen] == '\'')
+        {
+            nLen++;
+        }
+        char szWord[64];
+        const size_t nCopy = nLen < sizeof szWord - 1 ? nLen : sizeof szWord - 1;
+        memcpy(szWord, szText + i, nCopy);
+        szWord[nCopy] = 0;
+        bool bKeep = isdigit((unsigned char)szWord[0]) != 0;  // "24h", "5"
+        if (!bKeep)
+        {
+            // "HUD", "PS4" and "PlayStation" already have their own capitalization.
+            bool bInternalUpper = false;
+            for (size_t k = 1; k < nCopy; k++)
+            {
+                if (isupper((unsigned char)szWord[k])) bInternalUpper = true;
+            }
+            if (bInternalUpper) bKeep = true;
+            else if (!bTitleStart)
+            {
+                char szLower[64];
+                for (size_t k = 0; k < nCopy; k++) szLower[k] = (char)tolower((unsigned char)szWord[k]);
+                szLower[nCopy] = 0;
+                for (size_t k = 0; k < sizeof kSmall / sizeof kSmall[0]; k++)
+                {
+                    if (strcmp(szLower, kSmall[k]) == 0)
+                    {
+                        bKeep = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for (size_t k = 0; k < nLen && n + 1 < sizeof szBuf; k++, i++)
+        {
+            const char d = szText[i];
+            if (d == '-')
+            {
+                szBuf[n++] = d;
+                bStart = true;
+            }
+            else if (bKeep || !isalpha((unsigned char)d))
+            {
+                szBuf[n++] = d;
+            }
+            else
+            {
+                szBuf[n++] = (char)(bStart ? toupper((unsigned char)d) : tolower((unsigned char)d));
+                bStart = false;
+            }
+        }
+        bTitleStart = false;
+    }
+    szBuf[n] = 0;
+    sOut = szBuf;
+}
+void sTitleCase(CRefString & sText)
+{
+    const char * sz = sText.str();
+    CRefString sOut;
+    sTitleCase(sz ? sz : "", sOut);
+    sText = sOut;
+}
+// In the Mods menu the pages lose the "Mods: " prefix they have in Options.
+void sPageTitle(LPCSTR szTitle, CRefString & sOut)
+{
+    static const char kPrefix[] = "Mods: ";
+    if (strncmp(szTitle, kPrefix, sizeof kPrefix - 1) == 0) szTitle += sizeof kPrefix - 1;
+    sTitleCase(szTitle, sOut);
 }
 
 // "Mods: Controls": row 0 chooses the player whose layout the page shows, row 1 the layout,
@@ -459,6 +577,7 @@ bool sAnyWaiting()
 void sLabel(const D3ModRow & tRow, const char * szLabel, CRefString & sText)
 {
     sText.Format("%s%s", szLabel, sWaiting(tRow) ? " *" : "");
+    sTitleCase(sText);
 }
 
 // The row's description, shown below the list while the row is chosen: what it does, then
@@ -529,6 +648,7 @@ void sFillList(int32 nPage)
             Selection tSelection;
             tSelection.Initialize(SELECTOR, "", "", (OptionID)(MOD_ROW + nPage * 100 + i));
             tSelection.m_sDisplayText = i == CONTROLS_PLAYER ? "Player" : i == CONTROLS_LAYOUT ? "Layout" : D3ModControlsActionLabel(i - CONTROLS_ACTION);
+            sTitleCase(tSelection.m_sDisplayText);
             tList.push_back(tSelection);
         }
         return;
@@ -545,8 +665,25 @@ void sFillList(int32 nPage)
             Selection tSelection;
             tSelection.Initialize(i == KEYS_MOUSE_ON ? CHECKBOX : bMouse ? SELECTOR : TEXT, "", "", (OptionID)(MOD_ROW + nPage * 100 + i));
             sKeysLabel(i, tSelection.m_sDisplayText);
+            sTitleCase(tSelection.m_sDisplayText);
             tSelection.m_bChecked = i == KEYS_MOUSE_ON && d3_mod_on("mouse");
             tList.push_back(tSelection);
+        }
+        return;
+    }
+    if (nPage == PAGE_MODS)
+    {
+        // The main/pause menu's Mods list: one entry for each Options mod page.
+        for (int32 i = 0; i < cnModPages; i++)
+        {
+            if (sgarModPages[i].nParent != -1)
+            {
+                continue;
+            }
+            Selection tPage;
+            tPage.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + i));
+            sPageTitle(sgarModPages[i].szTitle, tPage.m_sDisplayText);
+            tList.push_back(tPage);
         }
         return;
     }
@@ -559,7 +696,7 @@ void sFillList(int32 nPage)
             {
                 Selection tPage;
                 tPage.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + i));
-                tPage.m_sDisplayText = sgarModPages[i].szTitle;
+                sPageTitle(sgarModPages[i].szTitle, tPage.m_sDisplayText);
                 tList.push_back(tPage);
             }
         }
@@ -599,7 +736,7 @@ void sAddRows(SelectionArray & tList, int32 nPage)
             if (nChild < 0) continue;
             Selection tPage;
             tPage.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + nChild));
-            tPage.m_sDisplayText = sgarModPages[nChild].szTitle;
+            sPageTitle(sgarModPages[nChild].szTitle, tPage.m_sDisplayText);
             tList.push_back(tPage);
             continue;
         }
@@ -635,6 +772,7 @@ void sAddRestart(SelectionArray & tList, int32 nPage)
 #else
     tRestart.m_sDisplayText = "Restart now";
 #endif
+    sTitleCase(tRestart.m_sDisplayText);
     tList.push_back(tRestart);
 }
 
@@ -754,20 +892,10 @@ void D3ModOptionsAddRows(SelectionArray & tList, int32 nMenu)
     }
 }
 
-// RefreshSelections: the pages' entries, after the game's own.
-void D3ModOptionsAddTabs(SelectionArray & tTabs)
+// The mod pages are no longer tabs of Options: the main/pause menu's Mods entry is their
+// only list. Leave the game's own first list alone.
+void D3ModOptionsAddTabs(SelectionArray &)
 {
-    for (int32 i = 0; i < cnModPages; i++)
-    {
-        if (sgarModPages[i].nParent != -1)
-        {
-            continue;
-        }
-        Selection tTab;
-        tTab.Initialize(TEXT, "", "", (OptionID)(MOD_TAB + i));
-        tTab.m_sDisplayText = sgarModPages[i].szTitle;
-        tTabs.push_back(tTab);
-    }
 }
 
 // OnAcceptSubMenuSelector: one of the pages' entries was chosen.
@@ -778,6 +906,19 @@ void D3ModOptionsOpenTab(ConsoleOptionsListDataSource & tListData, OptionID eID)
     {
         return;
     }
+    sgnModsIndex = -1;  // a page chosen in Options' first list is not one of ours
+    if (sMenuPage(tListData.m_eCurrentMenu) == PAGE_MODS)
+    {
+        // Remember the category so B goes back to the Mods list, not Options' first list.
+        sgnModsIndex = 0;
+        for (uint32 i = 0; i < sgarModLists[PAGE_MODS].size(); i++)
+        {
+            if (sgarModLists[PAGE_MODS][i].m_eOptionID == eID)
+            {
+                sgnModsIndex = (int32)i;
+            }
+        }
+    }
     sOpen(tListData, nPage);
 }
 
@@ -787,7 +928,19 @@ bool D3ModOptionsBack()
 {
     ConsoleOptionsListDataSource & tListData = GetListDataSource();
     const int32 nPage = sMenuPage(tListData.m_eCurrentMenu);
-    if (nPage < 0 || sgarModPages[nPage].nParent < 0)
+    if (nPage < 0)
+    {
+        return false;
+    }
+    if (sgnModsIndex >= 0 && nPage != PAGE_MODS && sgarModPages[nPage].nParent < 0)
+    {
+        // Back from a category opened in the main/pause menu's Mods list.
+        sOpen(tListData, PAGE_MODS);
+        sShowList(tListData, sgnModsIndex, false);
+        sgnModsIndex = -1;
+        return true;
+    }
+    if (sgarModPages[nPage].nParent < 0)
     {
         return false;
     }
@@ -861,12 +1014,14 @@ void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
     if (nControls >= 0)
     {
         sControlsValueText(nControls, nIndex, sText);
+        sTitleCase(sText);
         return;
     }
     const int32 nKeys = sKeysRow(eID);
     if (nKeys >= KEYS_MOUSE && nKeys < KEYS_MOUSE + KEYS_MOUSE_BUTTONS)
     {
         sKeysMouseValueText(nIndex, sText);
+        sTitleCase(sText);
         return;
     }
     D3ModRow tRow;
@@ -882,6 +1037,7 @@ void D3ModOptionsValueText(OptionID eID, int32 nIndex, CRefString & sText)
             sText = szValue;
         }
     }
+    sTitleCase(sText);
 }
 
 void D3ModOptionsIndex(OptionID eID, int32 & nIndex)
@@ -995,7 +1151,7 @@ void D3ModOptionsToggled(Selection & tSelection, UICheckBox & tCheckbox)
 
 // OnAccept: A on a class in "Mods: Classes", which opens its page, or on "Restart now". The
 // first press of "Restart now" asks for a second, which must come before another row is chosen.
-void D3ModOptionsAccept(Selection & tSelection)
+void D3ModOptionsAccept(const Selection & tSelection)
 {
     const int32 nPage = (int32)tSelection.m_eOptionID - MOD_TAB;
     if (nPage >= 0 && nPage < cnModPages && sgarModPages[nPage].nParent >= 0)
@@ -1115,6 +1271,101 @@ CRefString D3ModOptionsTooltip(const Selection & tSelection)
         return sText;
     }
     return StringListFetch(tSelection.m_sToolTip);
+}
+
+// OnAccept' switch in UIConsoleOptionsDataSource.cpp only knows the game's own menus: send
+// accepts on our lists here. OnAccept takes a mutable Selection, the caller's is const.
+extern "C" void D3ModOptionsAcceptMenu(const Selection & tSelection)
+{
+    ConsoleOptionsListDataSource & tListData = GetListDataSource();
+    const int32 nPage = sMenuPage(tListData.m_eCurrentMenu);
+    if (nPage == PAGE_MODS)
+    {
+        D3ModOptionsOpenTab(tListData, tSelection.m_eOptionID);
+        // The game's tab handler resets the list after switching; ours must too, or the
+        // listbox keeps TEXT item templates and looks up a selector control that isn't there.
+        sShowList(tListData, 0, true);
+    }
+    else if (nPage >= 0)
+    {
+        D3ModOptionsAccept(tSelection);
+    }
+}
+
+// OnBack closes the Options screen from the game's first list; do the same from the Mods list.
+extern "C" bool D3ModOptionsIsModsRoot()
+{
+    return sMenuPage(GetListDataSource().m_eCurrentMenu) == PAGE_MODS;
+}
+
+// The Options screen's title is a static text control in its UI definition. Show "Mods" while
+// our lists are up and put the game's own title back when Options opens in its normal state.
+static void sSetModsTitle(bool bMods)
+{
+    UIID idTitle = UIIDCreate("Root.NormalLayer.ConsoleOptions_main.LayoutRoot.unnamed10");
+    if (!UI_TestID(idTitle))
+    {
+        return;
+    }
+    UIText & tText = UI_GetTextFromID(idTitle);
+    static CRefString s_sOriginalTitle;
+    static bool s_bSavedTitle;
+    if (!s_bSavedTitle)
+    {
+        CRefString sCurrent = tText.GetText().GetText();
+        s_sOriginalTitle = sCurrent;
+        s_bSavedTitle = true;
+    }
+    tText.SetText(bMods ? "Mods" : s_sOriginalTitle, FALSE);
+}
+
+// The Mods entries on the main and pause menus open the game's Options screen, then this
+// pending flag puts its list straight on the Mods pages (menu 1 is OPTIONS_SCREEN). It is a
+// countdown of frames, so a request whose screen never opens cannot hijack a later Options.
+static int32 sgnOpenModsPending;
+enum { MODS_OPEN_FRAMES = 120 };  // ~1.6 s at 75 fps: enough for the screen transition
+
+extern "C" void D3ModOpenModsMenu(int nControllerIndex, int fromPause)
+{
+    sgnOpenModsPending = MODS_OPEN_FRAMES;
+    if (fromPause)
+    {
+        ::Console::Screens::OpenNextScreen(nControllerIndex, TRUE);
+    }
+    else
+    {
+        ::Console::Screens::OpenToScreen(::Console::Screens::OPTIONS_SCREEN_SET, 1, nControllerIndex, FALSE);
+    }
+}
+
+// Called by OpenForController, after SetToSubmenuSelector, from a patched hook in
+// UIConsoleOptions.cpp: replace the first list with the Mods categories.
+extern "C" void D3ModOptionsOpenPending(ConsoleOptionsListDataSource & tListData)
+{
+    if (!sgnOpenModsPending)
+    {
+        sSetModsTitle(false);  // a normal Options open: restore its own title
+        return;
+    }
+    sgnOpenModsPending = 0;
+    sgnModsIndex = -1;
+    sOpen(tListData, PAGE_MODS);
+    sSetModsTitle(true);
+}
+
+// Options was already open when the entry was pressed, so the hook above will not run.
+extern "C" void D3ModOptionsCancelPending()
+{
+    sgnOpenModsPending = 0;
+}
+
+// Once a frame (D3ModMenuUpdate): expire a request whose screen never opened.
+extern "C" void D3ModOptionsPendingExpire()
+{
+    if (sgnOpenModsPending > 0)
+    {
+        sgnOpenModsPending--;
+    }
 }
 
 }  // namespace Console

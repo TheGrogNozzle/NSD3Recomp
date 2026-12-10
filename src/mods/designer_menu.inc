@@ -41,6 +41,7 @@ void D3ModThemeRequest(const char *);   // src/mods/theme.cpp
 bool D3ModThemeHas(const char *);       // src/mods/theme.cpp
 void D3ModHideoutBuilderOpen() __attribute__((weak));  // src/mods/hideout_builder.cpp, built in with Loose Files
 void D3ModZoneBuilderOpen() __attribute__((weak));     // likewise
+extern "C" void D3ModOptionsPendingExpire();  // src/mods/options_page.inc
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CHARACTER;  // X/Client/UserInterface/UIGlobals.cpp
 extern UIID UIDLG_CONSOLEDESIGNERMENU_GAME;
 extern UIID UIDLG_CONSOLEDESIGNERMENU_CONSOLE;
@@ -521,6 +522,7 @@ extern "C" int d3_mod_menu_ready(void)
 // Each frame (D3ModDevToolsUpdate, src/mods/dev.cpp).
 void D3ModMenuUpdate()
 {
+    D3ModOptionsPendingExpire();
     if (sgnOpenFrames > 0 && --sgnOpenFrames == 0)
     {
         UIConsoleDesignerMenu::D3ModToggle(sgnOpenController);

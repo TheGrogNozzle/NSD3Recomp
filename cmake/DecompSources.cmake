@@ -1032,34 +1032,47 @@ if(D3_MOD_EXIT_GAME)
                   "    D3ModRequestExit()$<SEMICOLON>")
 endif()
 
-# The Mods menu (src/mods/designer_menu.inc) is on the main menu as "Mods", above Exit Game: the
-# console menu's unused Help entry (OPTION_HELP), shown at the top level and moved before the
-# demo's Quit entry, opens it, when the menu can open there. F8 opens it too, in a game.
+# "Mods" on the main menu, below Options, opens the mod categories (Options' Mods pages). The
+# dev menu (src/mods/designer_menu.inc) keeps its old slot above Exit Game, now called
+# "Designer Menu": the unused Help entry (OPTION_HELP), with Install (OPTION_INSTALL) for Mods.
+# F8 opens the dev menu too, in a game.
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
     --replace "    case OPTION_HELP: return StringListFetch(\"Console:Help\")$<SEMICOLON>"
-              "    case OPTION_HELP: return \"Mods\"$<SEMICOLON>"
+              "    case OPTION_HELP: return \"Designer Menu\"$<SEMICOLON> case OPTION_INSTALL: return \"Mods\"$<SEMICOLON>"
     --replace "    case OPTION_QUIT_DEMO:@D3_PATCH_NEWLINE@    case OPTION_HELP:@D3_PATCH_NEWLINE@"
               "    case OPTION_QUIT_DEMO:@D3_PATCH_NEWLINE@"
     --replace "    case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@    case OPTION_IMPORT_SAVE:"
-              "    case OPTION_HELP: return eMenuLevel == MenuLevel::MAIN && d3_mod_menu_ready()$<SEMICOLON>@D3_PATCH_NEWLINE@    case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@    case OPTION_IMPORT_SAVE:"
+              "    case OPTION_HELP: return eMenuLevel == MenuLevel::MAIN && d3_mod_menu_ready()$<SEMICOLON>@D3_PATCH_NEWLINE@    case OPTION_INSTALL: return eMenuLevel == MenuLevel::MAIN$<SEMICOLON>@D3_PATCH_NEWLINE@    case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@    case OPTION_IMPORT_SAVE:"
     --replace "        if (ItemShouldBeVisible(eMenuLevel, nItem))"
-              "        if (nItem == OPTION_QUIT_DEMO && ItemShouldBeVisible(eMenuLevel, OPTION_HELP)) m_menuItems.push_back((int)OPTION_HELP)$<SEMICOLON> if (nItem != OPTION_HELP && ItemShouldBeVisible(eMenuLevel, nItem))"
-    --replace "        case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@        case OPTION_HELP:@D3_PATCH_NEWLINE@"
-              "        case OPTION_HELP: { d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON> }@D3_PATCH_NEWLINE@        case OPTION_UNLOCK_FULL_GAME:@D3_PATCH_NEWLINE@")
+              "        if (nItem == OPTION_QUIT_DEMO && ItemShouldBeVisible(eMenuLevel, OPTION_HELP)) m_menuItems.push_back((int)OPTION_HELP)$<SEMICOLON> if (nItem != OPTION_HELP && nItem != OPTION_INSTALL && ItemShouldBeVisible(eMenuLevel, nItem))"
+    --replace "            m_menuItems.push_back((int)nItem)$<SEMICOLON>"
+              "            m_menuItems.push_back((int)nItem)$<SEMICOLON> if (nItem == OPTION_OPTIONS && ItemShouldBeVisible(eMenuLevel, OPTION_INSTALL)) m_menuItems.push_back((int)OPTION_INSTALL)$<SEMICOLON>"
+    # Reuse the original Help and Install cases: Help is the Designer Menu (dev menu),
+    # Install is Mods.
+    --replace "        case OPTION_HELP:@D3_PATCH_NEWLINE@        case OPTION_INSTALL:@D3_PATCH_NEWLINE@            break$<SEMICOLON>"
+              "        case OPTION_HELP: { d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON> }@D3_PATCH_NEWLINE@        case OPTION_INSTALL: { D3ModOpenModsMenu(nControllerIndex, 0)$<SEMICOLON> break$<SEMICOLON> }@D3_PATCH_NEWLINE@"
+    --replace "    case OPTION_INSTALL: return StringListFetch(\"Console:Install\")$<SEMICOLON>"
+              "    // OPTION_INSTALL is the Mods entry on the main menu."
+    --replace "    case OPTION_QUIT_DEMO:@D3_PATCH_NEWLINE@    case OPTION_INSTALL:@D3_PATCH_NEWLINE@        break$<SEMICOLON>"
+              "    case OPTION_QUIT_DEMO:@D3_PATCH_NEWLINE@        break$<SEMICOLON>")
 
-# And on the in-game pause menu, above Quit: the pause menu's unused Help entry (HELP).
+# On the pause menu the old Mods entry above Quit is the developer menu: call it Designer
+# Menu, and add a new Mods entry below Options that opens the mod categories.
 d3_patch_source("X/Client/UserInterface/Console/UIConsolePause.cpp"
+    --replace "    QUIT = 10,@D3_PATCH_NEWLINE@    PAUSEOPTIONS_COUNT = 11,"
+              "    QUIT = 10,@D3_PATCH_NEWLINE@    MODS = 11,@D3_PATCH_NEWLINE@    PAUSEOPTIONS_COUNT = 12,"
+    --replace "        pauseOption.eId = DIFFICULTY$<SEMICOLON>"
+              "        pauseOption.eId = MODS$<SEMICOLON> pauseOption.sDisplayText = \"Mods\"$<SEMICOLON> pauseOption.bShowLeaf = FALSE$<SEMICOLON> m_menuItems.push_back(pauseOption)$<SEMICOLON>@D3_PATCH_NEWLINE@        pauseOption.eId = DIFFICULTY$<SEMICOLON>"
     --replace "    pauseOption.eId = QUIT$<SEMICOLON>"
-              "    pauseOption.eId = HELP$<SEMICOLON> pauseOption.sDisplayText = \"Mods\"$<SEMICOLON> pauseOption.bShowLeaf = FALSE$<SEMICOLON> m_menuItems.push_back(pauseOption)$<SEMICOLON>@D3_PATCH_NEWLINE@    pauseOption.eId = QUIT$<SEMICOLON>"
+              "    pauseOption.eId = HELP$<SEMICOLON> pauseOption.sDisplayText = \"Designer Menu\"$<SEMICOLON> pauseOption.bShowLeaf = FALSE$<SEMICOLON> m_menuItems.push_back(pauseOption)$<SEMICOLON>@D3_PATCH_NEWLINE@    pauseOption.eId = QUIT$<SEMICOLON>"
     --replace "        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>"
-              "        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
+              "        case MODS: SoundManager::PlaySound(GlobalSNOGet(GLOBALSNO_SOUND_PANEL_GENERIC_OPEN), cgtPSODefaults)$<SEMICOLON> D3ModOpenModsMenu(nControllerIndex, 1)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case HELP: Resume()$<SEMICOLON> d3_mod_open_menu(nControllerIndex)$<SEMICOLON> break$<SEMICOLON>@D3_PATCH_NEWLINE@        case QUIT: LeaveGame(id, nControllerIndex)$<SEMICOLON> break$<SEMICOLON>")
 
-# The mods' settings are pages of the game's own Options menu too (#10), after Controller:
-# "Mods: Gameplay", "Mods: Looks", "Mods: World and events", "Mods: Classes", "Mods: Controls", "Mods: Keyboard
-# and mouse" and "Mods: Accessibility", drawn by the menu's own
-# list, checkboxes and left/right selectors (src/mods/options_page.inc, which is appended).
+# The mods' settings use the game's own Options menu widgets (#10): its lists, checkboxes and
+# left/right selectors. The pages are opened from the main/pause menu's Mods entry, not from
+# Options' first list (src/mods/options_page.inc, which is appended).
 set(_options "X/Client/UserInterface/Console/UIConsoleOptionsDataSource.cpp")
-d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(Selection &); CRefString D3ModOptionsTooltip(const Selection &); void D3ModOptionsAddRows(SelectionArray &, int32);  // src/mods/options_page.inc
+d3_patch_source_lines("${_options}" [=[struct ConsoleOptionsDataSourceGlobals {]=] [=[void D3ModOptionsAddTabs(SelectionArray &); void D3ModOptionsOpenTab(ConsoleOptionsListDataSource &, OptionID); int32 D3ModOptionsTabIndex(int32); int32 D3ModOptionsCount(OptionID); void D3ModOptionsValueText(OptionID, int32, CRefString &); void D3ModOptionsIndex(OptionID, int32 &); void D3ModOptionsChose(Selection &, int32); void D3ModOptionsToggled(Selection &, UICheckBox &); void D3ModOptionsAccept(const Selection &); CRefString D3ModOptionsTooltip(const Selection &); void D3ModOptionsAddRows(SelectionArray &, int32); extern "C" void D3ModOptionsAcceptMenu(const Selection &);  // src/mods/options_page.inc
 struct ConsoleOptionsDataSourceGlobals {]=])
 # The PC's display settings go on the game's own Video page and LAN play on its Multiplayer
 # page (issue #53), after the game's rows.
@@ -1099,13 +1112,30 @@ d3_patch_source_lines("${_options}" [=[    case VIDEO:
         break;]=] [=[    case VIDEO:
         OnAcceptVideo(tSelection); D3ModOptionsAccept(tSelection);
         break;
-    default: D3ModOptionsAccept(tSelection); break;]=])
+    default: D3ModOptionsAcceptMenu(tSelection); break;]=])
 d3_patch_source("${_options}" --append "#include \"${PROJECT_SOURCE_DIR}/src/mods/options_page.inc\"")
 # B on a class's page ("Mods: Classes", then Crusader) goes back to the classes, not to the
 # first list.
 set(_options_screen "X/Client/UserInterface/Console/UIConsoleOptions.cpp")
 d3_patch_source_lines("${_options_screen}" [=[void SetToSubmenuSelector(); void SaveData();]=]
-                      [=[void SetToSubmenuSelector(); void SaveData(); bool D3ModOptionsBack();  // src/mods/options_page.inc]=])
+                      [=[void SetToSubmenuSelector(); void SaveData(); bool D3ModOptionsBack(); extern "C" void D3ModOptionsOpenPending(ConsoleOptionsListDataSource &); extern "C" bool D3ModOptionsIsModsRoot(); extern "C" void D3ModOptionsCancelPending();  // src/mods/options_page.inc]=])
+# An Options window that is already open never reaches the hook: drop the Mods request.
+d3_patch_source_lines("${_options_screen}" [=[    if (tWnd.IsActive())
+    {
+        return;
+    }]=] [=[    if (tWnd.IsActive())
+    {
+        D3ModOptionsCancelPending();
+        return;
+    }]=])
+# Back from the Mods list closes Options (to the pause/main menu), as it does from its first list.
+d3_patch_source_lines("${_options_screen}" [=[    if (GetListDataSource().m_eCurrentMenu == SUB_MENU_SELECTOR)]=]
+                      [=[    if (GetListDataSource().m_eCurrentMenu == SUB_MENU_SELECTOR || D3ModOptionsIsModsRoot())]=])
+# The main/pause menu's Mods entry opens Options with its list already on the Mods categories.
+d3_patch_source_lines("${_options_screen}" [=[    SetToSubmenuSelector();
+    tList.SetOnSelChangeFunction(OnListSelectionChanged);]=]
+                      [=[    SetToSubmenuSelector(); D3ModOptionsOpenPending(tListData);
+    tList.SetOnSelChangeFunction(OnListSelectionChanged);]=])
 d3_patch_source_lines("${_options_screen}" [=[    else {
         SetToSubmenuSelector();
     }]=] [=[    else if (!D3ModOptionsBack()) {
