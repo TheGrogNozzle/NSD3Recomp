@@ -3091,10 +3091,17 @@ set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup AutoPickupAll NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD NoHitFlash HoldRepeat CoopEffects MysticStoryOrder)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
-# InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
+# InstantPortal: the Town Portal button starts the Stone of Recall power. Its start effect
+# (SPELL_RECALL_START) runs at once and its recall (SPELL_RECALL, which opens the portal and
+# takes everyone local along) runs at the channel animation's contact frame: the channel is
+# the animation, not a timer (issue #237; the old Hearth power's timer is unused). With the
+# mod the recall runs on the next update and the power stops, so the animation can't run it
+# a second time.
 d3_patch_source("X/Server/Powers/SpellEffect.cpp"
-    --replace "    int32 uTicks = Math::FloatRoundToInt(flTime * 60.0f)$<SEMICOLON>"
-              "    int32 uTicks = ${_qol_InstantPortal} ? 0 : Math::FloatRoundToInt(flTime * 60.0f)$<SEMICOLON>"
+    --replace "static void sSpellEffect_RecallStart(PowerID idPower, void * pData)"
+              "static void sSpellEffect_Recall(PowerID idPower, void *)$<SEMICOLON>@D3_PATCH_NEWLINE@static void sSpellEffect_RecallStart(PowerID idPower, void * pData)"
+    --replace "        ScriptEventOnPlayerTownPortal(ptACDOwner->id)$<SEMICOLON>@D3_PATCH_NEWLINE@    }@D3_PATCH_NEWLINE@    STrickleTriggerUpdate()$<SEMICOLON>"
+              "        ScriptEventOnPlayerTownPortal(ptACDOwner->id)$<SEMICOLON>@D3_PATCH_NEWLINE@    }@D3_PATCH_NEWLINE@    STrickleTriggerUpdate()$<SEMICOLON> if (${_qol_InstantPortal} && ptPower->snoPower == GlobalSNOGet(GLOBALSNO_POWERS_USE_STONE_OF_RECALL)) { PowerTriggerAddTimerTrigger(idPower, 0, [](const PowerID id, void *) { sSpellEffect_Recall(id, NULL)$<SEMICOLON> PowerForceStop(id, TRUE)$<SEMICOLON> }, NULL)$<SEMICOLON> }"
     # InstantIdentify, the Book of Cain: identify at once, then stop the power on the next update.
     --replace "    PowerSetStoredInt(ptPower, \"idRopeLeft\", -1)$<SEMICOLON>"
               "    PowerSetStoredInt(ptPower, \"idRopeLeft\", -1)$<SEMICOLON> if (${_qol_InstantIdentify}) { sSpellEffect_IdentifyAll(idPower, NULL)$<SEMICOLON> PowerTriggerAddTimerTrigger(idPower, 0, [](const PowerID id, void *) { PowerForceStop(id, TRUE)$<SEMICOLON> }, NULL)$<SEMICOLON> }")
