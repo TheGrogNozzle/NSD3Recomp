@@ -23,7 +23,7 @@
     "id": "D3_MOD_GRAPHICS",
     "title": "Graphics",
     "group": "Display",
-    "description": "Picture improvements. Anisotropic filtering keeps slanted textures such as the floor sharp into the distance. Texture detail uses sharper versions of every texture. Sharpen runs a light sharpening filter over the finished picture (the game already smooths edges with its own FXAA). Sharper shadows draws shadows at 2048 instead of the Switch's 1024. Reflections turns on the game's reflection setting, which the Switch build leaves off; it has not yet been seen on water.",
+    "description": "Picture improvements. Anisotropic filtering keeps slanted textures such as the floor sharp into the distance. Texture detail uses sharper versions of every texture. Sharpen runs a light sharpening filter over the finished picture (the game already smooths edges with its own FXAA). Sharper shadows draws shadows at 2048 instead of the Switch's 1024 (Options > Video > Shadow detail also offers 4096). Reflections turns on the game's reflection setting, which the Switch build leaves off; it has not yet been seen on water.",
     "type": "multi",
     "default": "Anisotropic,TextureDetail,Sharpen,Shadows",
     "pattern": "^(Anisotropic|TextureDetail|Sharpen|Shadows|Reflections)(,(Anisotropic|TextureDetail|Sharpen|Shadows|Reflections))*$",

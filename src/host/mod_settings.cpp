@@ -20,6 +20,16 @@
 #include <sys/stat.h>
 #include <time.h>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+#elif defined(__APPLE__)
+#include <crt_externs.h>
+#endif
+
 #include <atomic>
 #include <mutex>
 #include <new>
@@ -382,6 +392,98 @@ std::atomic<int> g_reverted{0};
 Str * g_startText;              // mods.txt as this start read it
 std::atomic<bool> g_startOk{false};
 
+// One --set argument's "name=value" into the overrides, as d3_mod_override does.
+void EarlyOverride(const char * setting)
+{
+    const char * equals = strchr(setting, '=');
+    if (!equals || equals == setting)
+    {
+        return;
+    }
+    Str name(setting, equals);
+    for (auto & kv : Overrides())
+    {
+        if (kv.first == name)
+        {
+            kv.second = equals + 1;
+            return;
+        }
+    }
+    Overrides().emplace_back(name, Str(equals + 1));
+}
+
+// The command line's --set settings (src/host/main.cpp), with g_mutex held, before the first
+// read. The game's allocator reads settings while it sets itself up, before main() has taken
+// them, and sizes its graphics heap then (D3ModGraphicsBudget): a render size or shadow size
+// given with --set has to count already, or the heap is too small for it.
+void EarlyOverrides()
+{
+    static bool taken;
+    if (taken)
+    {
+        return;
+    }
+    taken = true;
+    Pairs args;
+#if defined(_WIN32)
+    int argc = 0;
+    LPWSTR * argvW = CommandLineToArgvW(GetCommandLineW(), &argc);
+    for (int i = 0; argvW && i < argc; i++)
+    {
+        int n = WideCharToMultiByte(CP_UTF8, 0, argvW[i], -1, nullptr, 0, nullptr, nullptr);
+        Str arg(n > 0 ? n - 1 : 0, '\0');
+        if (n > 1)
+        {
+            WideCharToMultiByte(CP_UTF8, 0, argvW[i], -1, &arg[0], n, nullptr, nullptr);
+        }
+        args.emplace_back(arg, Str());
+    }
+    if (argvW)
+    {
+        LocalFree(argvW);
+    }
+#elif defined(__APPLE__)
+    int argc = *_NSGetArgc();
+    char ** argv = *_NSGetArgv();
+    for (int i = 0; argv && i < argc; i++)
+    {
+        args.emplace_back(Str(argv[i] ? argv[i] : ""), Str());
+    }
+#elif defined(__linux__) && !defined(__ANDROID__)
+    FILE * f = fopen("/proc/self/cmdline", "rb");
+    if (f)
+    {
+        Str arg;
+        int c;
+        while ((c = fgetc(f)) != EOF)
+        {
+            if (c == 0)
+            {
+                args.emplace_back(arg, Str());
+                arg.clear();
+            }
+            else
+            {
+                arg += static_cast<char>(c);
+            }
+        }
+        fclose(f);
+    }
+#endif
+    for (size_t i = 1; i < args.size(); i++)
+    {
+        const Str & arg = args[i].first;
+        if (arg == "--set" && i + 1 < args.size())
+        {
+            EarlyOverride(args[++i].first.c_str());
+        }
+        else if (arg.compare(0, 6, "--set=") == 0)
+        {
+            EarlyOverride(arg.c_str() + 6);
+        }
+    }
+}
+
 // With g_mutex held, before the first read.
 void SafeStart()
 {
@@ -524,6 +626,7 @@ const Table & Current()
         std::lock_guard<std::mutex> lock(g_mutex);
         if (!g_table.load())
         {
+            EarlyOverrides();
             SafeStart();
             ReadFile();
             if (RotateSeason())
