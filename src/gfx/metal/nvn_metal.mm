@@ -52,6 +52,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -182,6 +183,7 @@ struct TextureState {               // Texture is 0xc0 bytes
     float clearDepth;
     int clearStencil;
     bool clearDepthPending, clearStencilPending;
+    unsigned usedFrame;             // 1 + the last frame (g_frame) a draw read it in; 0 for none
 };
 static_assert(sizeof(TextureDesc) <= 0x80 && sizeof(TextureState) <= 0xc0, "texture state must fit the game's objects");
 
@@ -325,8 +327,6 @@ unsigned g_drawIndex, g_drawsLastFrame;      // draws so far this frame, for D3_
 // once the GPU has finished (ResolveCounters) and the sum reaches the game at its next
 // draw or count (FlushCounterWrites). As in the Vulkan driver.
 constexpr uint32_t kQueryCount = 4096;
-id<MTLBuffer> g_visibility;             // kQueryCount sample counts
-uint32_t g_queriesUsed;                 // slots used since the counts were last read
 bool g_counting;
 uint32_t g_countFirst;                  // the open count's first slot
 bool g_countIncomplete;                 // it ran out of slots, or lost some to a read
@@ -335,8 +335,42 @@ struct CounterReport {
     uint32_t first, count;
     bool incomplete;
 };
-std::vector<CounterReport> g_reports;
 std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, samples
+
+// ---- frames in flight ----
+// As in the Vulkan driver (issue #157): the CPU records the next frame while the GPU still draws
+// the last one. Everything a frame's commands read that the CPU writes again each frame has a
+// copy for each frame in flight, a "slot": the copies of constants, vertices and indices
+// (Snapshot), and the visibility results of the occlusion counts. A slot is reused only once
+// the GPU has finished the frame that last used it (Recycle).
+//
+// Metal reads most of the game's geometry in place, from its own memory (the pools are
+// wrapped, not copied), and the game rewrites that memory as soon as the frame is shown. So a
+// frame can stay on the GPU while the next is recorded only when every draw in it read copies:
+// while frames overlap, every draw is copied (g_copyAll), as the Vulkan driver always does. A
+// frame with any draw read in place (g_frameInPlace), or one recorded before the overlap
+// started, is waited for as it is shown, as before.
+//
+// By default there are 2 slots, and the second is used only while the GPU sets the pace, or game
+// and GPU one after the other miss the frame (GpuSetsThePace); otherwise each frame is waited for
+// as it is shown and draws are copied only when small, as before. D3_FRAMES_IN_FLIGHT=1 always
+// waits for each frame; 2 or 3 always overlap.
+constexpr int kMaxFramesInFlight = 3;
+struct FrameSlot {
+    id<MTLBuffer> visibility;                   // kQueryCount sample counts
+    uint32_t queriesUsed;                       // since the counts were last read
+    std::vector<CounterReport> reports;
+    std::vector<id<MTLCommandBuffer>> committed;    // the slot's frame's command buffers, not yet waited for
+    unsigned frame;                             // g_frame while it was recorded
+    bool copied;                                // every draw read copies: it may stay on the GPU
+};
+FrameSlot g_slots[kMaxFramesInFlight];
+int g_slot;                                     // the slot being recorded
+int g_framesInFlight = 2;
+bool g_framesInFlightAsked;                     // D3_FRAMES_IN_FLIGHT was set
+bool g_copyAll;                                 // this frame copies every draw's data
+bool g_frameInPlace;                            // some draw of this frame read the game's memory in place
+FrameSlot & Cur() { return g_slots[g_slot]; }
 
 id<MTLTexture> Metal(const TextureState * t)
 {
@@ -348,6 +382,7 @@ id<MTLCommandBuffer> Commands()
     if (!g_commands)
     {
         g_commands = [g_queue commandBuffer];
+        Cur().committed.push_back(g_commands);     // committed later, in order
     }
     return g_commands;
 }
@@ -374,7 +409,7 @@ id<MTLRenderCommandEncoder> Pass()
         return nil;
     }
     MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
-    d.visibilityResultBuffer = g_visibility;
+    d.visibilityResultBuffer = Cur().visibility;
     if (id<MTLTexture> color = Metal(g_color))
     {
         d.colorAttachments[0].texture = color;
@@ -420,15 +455,18 @@ void FlushClears()
 
 extern "C" void d3_nvn_write_counter(uint64_t address, uint64_t counter);     // src/gfx/null/nvn_null.cpp
 
-// Reads the sample counts reported since the last time. Called once the GPU has finished
-// everything committed so far, with no pass open.
-void ResolveCounters()
+// Reads the sample counts a slot's frame reported, once the GPU has finished it.
+void ResolveCounters(FrameSlot & f)
 {
-    const uint64_t * results = g_visibility ? static_cast<const uint64_t *>(g_visibility.contents) : nullptr;
-    for (const CounterReport & r : g_reports)
+    const uint64_t * results = f.visibility ? static_cast<const uint64_t *>(f.visibility.contents) : nullptr;
+    for (const CounterReport & r : f.reports)
     {
+        if (!r.address)
+        {
+            continue;       // reported again in a later frame, whose count is the one wanted
+        }
         uint64_t samples = 0;
-        for (uint32_t i = r.first; results && i < r.first + r.count && i < g_queriesUsed; i++)
+        for (uint32_t i = r.first; results && i < r.first + r.count && i < f.queriesUsed; i++)
         {
             samples += results[i];
         }
@@ -436,10 +474,16 @@ void ResolveCounters()
         // over an actor in the open is worse than one missing behind a wall.
         g_counterWrites.push_back({r.address, r.incomplete ? 1u << 24 : samples});
     }
-    g_reports.clear();
-    g_queriesUsed = 0;
+    f.reports.clear();
+    f.queriesUsed = 0;
+}
+
+// A new slot (or the same one, emptied) is being recorded into: a count left open loses
+// what it had.
+void CountsRestart()
+{
     g_countFirst = 0;
-    g_countIncomplete = g_counting;       // an open count loses what it had
+    g_countIncomplete = g_counting;
 }
 
 // The counts go to the game at its next draw or count, not as soon as they are read.
@@ -463,7 +507,7 @@ void ResetCounter(void * cb, int type)
     if (type == 1)
     {
         g_counting = true;
-        g_countFirst = g_queriesUsed;
+        g_countFirst = Cur().queriesUsed;
         g_countIncomplete = false;
     }
 }
@@ -472,7 +516,7 @@ void ReportCounter(void * cb, int type, uint64_t address)
 {
     (void)cb;
     d3_nvn_called("nvnCommandBufferReportCounter");
-    if (type != 1 || !g_visibility)
+    if (type != 1 || !Cur().visibility)
     {
         d3_nvn_write_counter(address, 0);
         return;
@@ -488,7 +532,170 @@ void ReportCounter(void * cb, int type, uint64_t address)
                 w.first = 0;        // that query has been used again; its old count is not wanted
             }
         }
-        g_reports.push_back({address, g_countFirst, g_queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
+        // The same in frames still on the GPU: their counts arrive after this one's would.
+        for (FrameSlot & f : g_slots)
+        {
+            if (&f != &Cur())
+            {
+                for (CounterReport & r : f.reports)
+                {
+                    r.address = r.address == address ? 0 : r.address;
+                }
+            }
+        }
+        Cur().reports.push_back({address, g_countFirst, Cur().queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
+    }
+}
+
+// ---- frames in flight (see FrameSlot) ----
+
+double g_gpuFrameSeconds;   // the GPU's time for the last finished frame (d3_gpu_frame_us)
+double g_gameSeconds;       // the CPU's time for the last frame, outside presenting
+
+double NowSecs()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Waits for the GPU to finish the frame that last used slot `i`, then frees what it used: the
+// slot can be recorded into again. The counts it read go to the game (FlushCounterWrites).
+void Recycle(int i)
+{
+    FrameSlot & f = g_slots[i];
+    double gpu = 0;
+    bool waited = false;
+    for (id<MTLCommandBuffer> cb : f.committed)
+    {
+        if (cb.status == MTLCommandBufferStatusNotEnqueued)
+        {
+            continue;       // the slot being recorded: its open command buffer (QueueFinish commits it first)
+        }
+        [cb waitUntilCompleted];
+        waited = true;
+        if (cb.GPUEndTime > cb.GPUStartTime)
+        {
+            gpu += cb.GPUEndTime - cb.GPUStartTime;
+        }
+    }
+    f.committed.erase(std::remove_if(f.committed.begin(), f.committed.end(),
+                                     [](id<MTLCommandBuffer> cb) { return cb.status != MTLCommandBufferStatusNotEnqueued; }),
+                      f.committed.end());
+    if (waited && gpu > 0)
+    {
+        g_gpuFrameSeconds = gpu;
+    }
+    ResolveCounters(f);
+}
+
+// Whether the next frame should be recorded while the GPU still draws this one (the Vulkan
+// driver's rule, nvn_vulkan.cpp): when the GPU sets the pace (its work takes most of the time
+// between frames), or when the game's CPU work and the GPU's one after the other miss the
+// frame's budget though either alone would nearly fit. Otherwise a frame recorded ahead waits
+// for the display anyway, and frames go short-long, which the game's movement shows as judder.
+bool GpuSetsThePace()
+{
+    static bool bound = false, missed = false;
+    static double ratio = 0, last = 0, game = 0, gpu = 0;
+    const double now = NowSecs();
+    const double interval = last > 0 ? now - last : 0;
+    last = now;
+    if (interval > 0 && interval < 0.25 && g_gpuFrameSeconds > 0)
+    {
+        ratio += (std::min(g_gpuFrameSeconds / interval, 1.0) - ratio) * 0.1;
+        game += (std::min(g_gameSeconds, 0.25) - game) * 0.1;
+        gpu += (std::min(g_gpuFrameSeconds, 0.25) - gpu) * 0.1;
+    }
+    // The frame's budget: the frame cap, or with none the display's refresh rate.
+    int fps = d3_present_cap();
+    if (fps <= 0 || fps >= 360)
+    {
+        fps = d3_window_refresh();
+    }
+    const bool wasMissed = missed;
+    if (fps > 0)
+    {
+        const double budget = 1.0 / fps, serial = game + gpu;
+        const bool helps = gpu > 0.2 * budget && game > 0.1 * budget;     // the GPU's part is a real share of the frame
+        missed = helps && (missed ? serial > 0.85 * budget : serial > 0.97 * budget);
+    }
+    else
+    {
+        missed = false;
+    }
+    const bool was = bound;
+    bound = bound ? ratio > 0.5 : ratio > 0.7;    // some hysteresis, so it doesn't flip every frame
+    if (bound != was || missed != wasMissed)
+    {
+        const bool on = bound || missed, wasOn = was || wasMissed;
+        if (on != wasOn)
+        {
+            fprintf(stderr, "metal: %s (game %.1f ms, GPU %.1f ms a frame)\n",
+                    !on ? "the GPU keeps up: each frame is waited for as it is shown"
+                    : bound ? "the GPU sets the pace: the next frame is drawn while it works"
+                            : "game and GPU one after the other miss the frame: the next frame is drawn while the GPU works",
+                    game * 1000, gpu * 1000);
+        }
+    }
+    return bound || missed;
+}
+
+void ResetScratch();
+
+// After a frame is committed and shown: the next slot, once the GPU has finished the frame
+// that used it before. The frame just shown is waited for too unless it may overlap the next
+// one (every draw in it read copies) and that helps, or `wait` asks for it (the picture is
+// read back for a screenshot).
+void NextSlot(bool wait)
+{
+    const int shown = g_slot;
+    g_slots[shown].copied = g_copyAll && !g_frameInPlace;
+    const bool overlap = g_framesInFlight > 1 && (g_framesInFlightAsked || GpuSetsThePace());
+    g_slot = (g_slot + 1) % g_framesInFlight;
+    if (g_slot != shown)
+    {
+        Recycle(g_slot);
+    }
+    if (g_slot == shown || wait || !overlap || !g_slots[shown].copied)
+    {
+        Recycle(shown);
+    }
+    Cur().frame = g_frame;
+    g_copyAll = overlap;
+    g_frameInPlace = false;
+    ResetScratch();
+    CountsRestart();
+}
+
+// Waits for every frame on the GPU, oldest first, so that a count reported in two frames ends
+// with the later one. The same slot is recorded into next.
+void FinishAll()
+{
+    for (int k = 1; k <= g_framesInFlight; k++)
+    {
+        Recycle((g_slot + k) % g_framesInFlight);
+    }
+    CountsRestart();
+}
+
+// The game is about to write a texture's texels again (TextureFlushTexels writes them at once):
+// a frame still on the GPU that drew with it must finish first.
+void WaitForTexture(const TextureState * t)
+{
+    if (!t->usedFrame)
+    {
+        return;
+    }
+    const unsigned used = t->usedFrame - 1;
+    for (int k = 1; k < g_framesInFlight; k++)
+    {
+        const int i = (g_slot + k) % g_framesInFlight;
+        if (!g_slots[i].committed.empty() && static_cast<int>(g_slots[i].frame - used) >= 0)
+        {
+            for (int j = 1; j <= k; j++)
+            {
+                Recycle((g_slot + j) % g_framesInFlight);    // oldest first
+            }
+        }
     }
 }
 
@@ -571,7 +778,7 @@ id<MTLBuffer> BufferAt(uint64_t address, size_t size, NSUInteger * offset)
 // large buffers that are reused a few frames later. A frame that needs more than one
 // buffer gets another: a draw whose copy did not fit used to go without its constants,
 // which turned whole screens a single colour.
-const int kScratchFrames = 4;
+const int kScratchFrames = kMaxFramesInFlight;     // one set for each slot
 const int kScratchChunks = 32;
 const NSUInteger kScratchSize = 32 << 20;
 id<MTLBuffer> g_scratch[kScratchFrames][kScratchChunks];
@@ -580,7 +787,7 @@ NSUInteger g_scratchUsed;
 
 id<MTLBuffer> Snapshot(const void * data, size_t size, NSUInteger * offset)
 {
-    int slot = g_frame % kScratchFrames;
+    int slot = g_slot;
     NSUInteger at = (g_scratchUsed + 255) & ~static_cast<NSUInteger>(255);
     if (size > kScratchSize)
     {
@@ -603,6 +810,13 @@ id<MTLBuffer> Snapshot(const void * data, size_t size, NSUInteger * offset)
     g_scratchUsed = at + size;
     *offset = at;
     return g_scratch[slot][g_scratchChunk];
+}
+
+// A slot's copies start again once the GPU has finished its last frame (NextSlot).
+void ResetScratch()
+{
+    g_scratchUsed = 0;
+    g_scratchChunk = 0;
 }
 
 // ---- device ----
@@ -947,6 +1161,7 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
     {
         return;
     }
+    WaitForTexture(t);
     if (t->desc.target == 2)
     {
         @autoreleasepool
@@ -2416,7 +2631,8 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         }
         id<MTLRenderCommandEncoder> pass = Pass();
         NSUInteger offset = 0;
-        id<MTLBuffer> indexBuffer = BufferAt(indices, static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
+        id<MTLBuffer> indexBuffer = g_hostIndices ? nil : BufferAt(indices, static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
+        bool indexInPlace = indexBuffer != nil;
         if (pass && !indexBuffer && g_hostIndices)
         {
             // DrawArrays' index list is the driver's own memory, not a game pool.
@@ -2433,9 +2649,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         // The game rewrites the memory behind its per-frame geometry (cloth, effects,
         // interface) later in the same frame, after recording the draw but before
         // Metal has run it; without the copy such draws pick up the later contents.
-        // Large draws are static meshes and are read in place.
-        const int kCopyIndexLimit = 6000;
-        const size_t kCopyByteLimit = 256 << 10;
+        // Large draws are static meshes and are read in place, unless the frame may stay on
+        // the GPU while the next is recorded (g_copyAll): then every draw is copied.
+        const int kCopyIndexLimit = g_copyAll ? INT32_MAX : 6000;
+        const size_t kCopyByteLimit = g_copyAll ? kScratchSize : 256 << 10;
         bool copied = false;
         uint32_t maxIndex = 0, minIndex = ~0u;
         if (count <= kCopyIndexLimit)
@@ -2446,7 +2663,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 maxIndex = idx > maxIndex ? idx : maxIndex;
                 minIndex = idx < minIndex ? idx : minIndex;
             }
-            copied = baseVertex >= 0;
+            copied = baseVertex >= 0 || (g_copyAll && static_cast<int64_t>(baseVertex) + minIndex >= 0);
             // Every stream the shader reads must be small enough, or none is copied:
             // the copies start at the draw's first vertex and the originals do not.
             size_t total = 0;
@@ -2500,7 +2717,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 size_t stride = static_cast<size_t>(g_draw.streams[stream].stride);
                 // Only the vertices this draw uses, from its lowest index to its highest.
                 const uint8_t * first = reinterpret_cast<const uint8_t *>(g_draw.vertexBuffers[stream].address) +
-                                        stride * (static_cast<size_t>(baseVertex) + minIndex);
+                                        static_cast<int64_t>(stride) * (static_cast<int64_t>(baseVertex) + minIndex);
                 id<MTLBuffer> copy = Snapshot(first, stride * (static_cast<size_t>(maxIndex - minIndex) + 1), &offset);
                 if (copy)
                 {
@@ -2517,6 +2734,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 return;
             }
             [pass setVertexBuffer:buffer offset:offset atIndex:16 + stream];
+            g_frameInPlace = true;
         }
         if (g_usePs4)
         {
@@ -2592,6 +2810,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 {
                     continue;
                 }
+                if (t.texture)
+                {
+                    t.texture->usedFrame = g_frame + 1;     // see WaitForTexture
+                }
                 if (texture == Metal(g_color))
                 {
                     texture = selfCopy;     // see CopyOfTarget
@@ -2625,19 +2847,25 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             {
                 indexBuffer = copy;
                 indexOffset = offset;
+                indexInPlace = false;
             }
         }
-        bool query = g_counting && g_visibility;
-        if (query && g_queriesUsed == kQueryCount)
+        if (indexInPlace)
+        {
+            g_frameInPlace = true;      // the indices are read from the game's memory
+        }
+        FrameSlot & slot = Cur();
+        bool query = g_counting && slot.visibility;
+        if (query && slot.queriesUsed == kQueryCount)
         {
             g_countIncomplete = true;
             query = false;
         }
         if (query)
         {
-            static_cast<uint64_t *>(g_visibility.contents)[g_queriesUsed] = 0;
-            [pass setVisibilityResultMode:MTLVisibilityResultModeCounting offset:g_queriesUsed * sizeof(uint64_t)];
-            g_queriesUsed++;
+            static_cast<uint64_t *>(slot.visibility.contents)[slot.queriesUsed] = 0;
+            [pass setVisibilityResultMode:MTLVisibilityResultModeCounting offset:slot.queriesUsed * sizeof(uint64_t)];
+            slot.queriesUsed++;
         }
         [pass drawIndexedPrimitives:type
                          indexCount:count
@@ -2695,9 +2923,8 @@ void QueueFinish(void * queue)
         if (done)
         {
             [done commit];
-            [done waitUntilCompleted];
         }
-        ResolveCounters();
+        FinishAll();        // this frame so far, and any still on the GPU before it
         g_color = color;        // the next draw opens a new pass on the same targets
         g_depth = depth;
     }
@@ -3406,6 +3633,27 @@ void EncodePng(NSData * data, NSUInteger w, NSUInteger h, const char * path, uns
     CGColorSpaceRelease(space);
 }
 
+// Whether D3_SCREENSHOT_FRAME lists the frame being presented (it is then waited for).
+bool ScreenshotDue()
+{
+    static const char * frames = getenv("D3_SCREENSHOT_FRAME") ? getenv("D3_SCREENSHOT_FRAME") : "300";
+    for (const char * p = frames; *p;)
+    {
+        char * end;
+        unsigned long at = strtoul(p, &end, 10);
+        if (end == p)
+        {
+            break;
+        }
+        if (at == g_frame)
+        {
+            return true;
+        }
+        p = *end == ',' ? end + 1 : end;
+    }
+    return false;
+}
+
 // D3_SCREENSHOT=<file.png> saves the frame presented at D3_SCREENSHOT_FRAME (default
 // 300). Several frames can be listed, separated by commas; each is then saved as
 // <file>-<frame>.png.
@@ -3465,6 +3713,12 @@ extern "C" unsigned d3_captures_done(void)
 extern "C" unsigned d3_frames_presented(void)
 {
     return __atomic_load_n(&g_frame, __ATOMIC_RELAXED);
+}
+
+bool CapturePending()
+{
+    std::lock_guard<std::mutex> lock(g_captureLock);
+    return !g_capturePath.empty();
 }
 
 void MaybeCapture(id<MTLTexture> texture)
@@ -3563,8 +3817,6 @@ extern "C" int d3_image_stitch(const char * out, const char * const * tiles, int
 // src/host/window.cpp). The Mouse mod maps window positions onto it.
 int g_presentWidth, g_presentHeight;
 
-double g_gpuFrameSeconds;   // the GPU's time for the last finished frame (d3_gpu_frame_us)
-
 void PresentTexture(void * queue, WindowDesc * window, int index)
 {
     (void)queue;
@@ -3583,8 +3835,6 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             fprintf(stderr, "scratch: %lu bytes used by that frame\n",
                     static_cast<unsigned long>(g_scratchUsed + static_cast<NSUInteger>(g_scratchChunk) * kScratchSize));
         }
-        g_scratchUsed = 0;
-        g_scratchChunk = 0;
         if (g_frame % 300 == 0 && getenv("D3_METAL_STATS"))
         {
             fprintf(stderr, "metal: frame %u, %u shaders without a translation; last 300 frames:", g_frame, g_missingShaders);
@@ -3659,19 +3909,19 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         g_commands = nil;
         if (done)
         {
-            // Wait for the GPU to finish the frame. The game writes the next frame's
-            // vertices into the same memory the GPU reads from (nothing is copied), and
-            // on the Switch presenting holds it back long enough for that to be safe.
             [done commit];
-            [done waitUntilCompleted];
-            ResolveCounters();
-            lastGpu = done.GPUEndTime > done.GPUStartTime ? done.GPUEndTime - done.GPUStartTime : 0;
-            g_gpuFrameSeconds = lastGpu;
-            if (source)
-            {
-                MaybeCapture(source);
-            }
-            if (getenv("D3_SCREENSHOT") && source)
+        }
+        // The frame is waited for here unless it may stay on the GPU while the next one is
+        // recorded (NextSlot): the game writes the next frame's vertices into the same memory
+        // the GPU reads from, which is safe only for a frame whose every draw read copies.
+        g_gameSeconds = lastPresentDone ? presentStart - lastPresentDone : 0;
+        const bool readback = source && (CapturePending() || (getenv("D3_SCREENSHOT") && ScreenshotDue()));
+        NextSlot(readback);
+        lastGpu = g_gpuFrameSeconds;
+        if (readback)
+        {
+            MaybeCapture(source);
+            if (getenv("D3_SCREENSHOT"))
             {
                 // D3_SCREENSHOT_WINDOW=1 saves what the window shows (with the frame-rate
                 // counter) instead of the game's own image.
@@ -3874,7 +4124,17 @@ extern "C" int d3_nvn_metal_start(void)
 #endif
         g_queue = [g_device newCommandQueue];
         PrepareShaders();
-        g_visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
+        for (FrameSlot & f : g_slots)
+        {
+            f.visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
+        }
+        if (const char * inFlight = getenv("D3_FRAMES_IN_FLIGHT"); inFlight && *inFlight)
+        {
+            g_framesInFlight = std::min(std::max(atoi(inFlight), 1), kMaxFramesInFlight);
+            g_framesInFlightAsked = true;
+        }
+        fprintf(stderr, "metal: up to %d frames in flight%s\n", g_framesInFlight,
+                g_framesInFlightAsked ? " (D3_FRAMES_IN_FLIGHT)" : ", the second while the GPU sets the pace");
         g_layer = (__bridge CAMetalLayer *)layer;
         g_layer.device = g_device;
         g_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
