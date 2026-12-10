@@ -1528,7 +1528,44 @@ std::vector<uint32_t> InterfaceBroadcasts()
     return result;
 }
 
-// Where scans go: the LAN's broadcast addresses, this computer, and D3_LDN_PEERS; or, with
+// The addresses typed in Network Settings' "LAN addresses" (src/mods/online_menu.cpp):
+// lan_peers.txt in the save folder, "host[:port]" separated by commas, spaces or lines, the
+// same as D3_LDN_PEERS. For a VPN such as Tailscale, which carries no LAN broadcasts, and for
+// a phone, which has no environment to set. Read at every scan, so a change counts at once.
+std::string LanPeersPath()
+{
+    const char * dir = d3_save_dir();
+    return dir ? std::string(dir) + "/lan_peers.txt" : std::string();
+}
+
+std::string LanPeers()
+{
+    std::string all;
+    const std::string path = LanPeersPath();
+    FILE * f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
+    if (!f)
+    {
+        return all;
+    }
+    char buffer[512];
+    size_t n;
+    while (all.size() < 4096 && (n = fread(buffer, 1, sizeof(buffer), f)) > 0)
+    {
+        all.append(buffer, n);
+    }
+    fclose(f);
+    for (char & c : all)
+    {
+        if (c == '\n' || c == '\r' || c == '\t' || c == ' ' || c == ';')
+        {
+            c = ',';
+        }
+    }
+    return all;
+}
+
+// Where scans go: the LAN's broadcast addresses, this computer, D3_LDN_PEERS and the
+// Network Settings' LAN addresses (LanPeers); or, with
 // D3_ONLINE_SERVER ("host[:port]"), that server alone.
 std::vector<sockaddr_in> ScanTargets()
 {
@@ -1559,6 +1596,10 @@ std::vector<sockaddr_in> ScanTargets()
     const char * list = online ? server : getenv("D3_LDN_PEERS");
     const char * listName = online ? "D3_ONLINE_SERVER" : "D3_LDN_PEERS";
     std::string all = list ? list : "";
+    if (!online)
+    {
+        all += "," + LanPeers();     // and the addresses typed in Network Settings
+    }
     size_t start = 0;
     while (start < all.size())
     {
@@ -2346,6 +2387,53 @@ extern "C" void d3_online_select(const char * server, const char * passcode)
     g_menuChosen = server && *server;
     g_menuServer = g_menuChosen ? server : "";
     g_menuCode = g_menuChosen && passcode ? passcode : "";
+}
+
+extern "C" int d3_lan_peers_get(char * out, int size)
+{
+    std::string all;
+    const std::string path = LanPeersPath();
+    FILE * f = path.empty() ? nullptr : fopen(path.c_str(), "rb");
+    if (f)
+    {
+        char line[1024];
+        while (fgets(line, sizeof(line), f))
+        {
+            all += line;
+        }
+        fclose(f);
+    }
+    while (!all.empty() && (all.back() == '\n' || all.back() == '\r'))
+    {
+        all.pop_back();
+    }
+    for (char & c : all)
+    {
+        if (c == '\n' || c == '\r' || c == '\t')
+        {
+            c = ',';
+        }
+    }
+    if (size > 0)
+    {
+        snprintf(out, static_cast<size_t>(size), "%s", all.c_str());
+    }
+    return f != nullptr;
+}
+
+extern "C" int d3_lan_peers_set(const char * text)
+{
+    const std::string path = LanPeersPath();
+    FILE * f = path.empty() ? nullptr : fopen(path.c_str(), "wb");
+    if (!f)
+    {
+        fprintf(stderr, "ldn: cannot write %s\n", path.c_str());
+        return 0;
+    }
+    fprintf(f, "%s\n", text ? text : "");
+    fclose(f);
+    fprintf(stderr, "ldn: LAN addresses now '%s'\n", text ? text : "");
+    return 1;
 }
 
 extern "C" void d3_online_check(const char * text, const char * passcode, struct d3_online_result * out)

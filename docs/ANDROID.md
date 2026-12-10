@@ -156,6 +156,9 @@ function names.
   (`src/host/touch.cpp`; [IOS.md](IOS.md#on-screen-controls) describes them). Here the Vulkan
   renderer draws them with a small pipeline of its own (`src/gfx/vulkan/touch/`, compiled to
   SPIR-V by `tools/touch_shaders.py`). `D3_TOUCH=0` in `d3.cfg` turns them off.
+- **LAN play over a VPN** (Tailscale and the like, which carry no broadcasts): type the other
+  players' addresses in **Options > Network Settings > LAN addresses**
+  ([LAN-COOP.md](LAN-COOP.md#when-a-game-is-not-listed)), or put `D3_LDN_PEERS=...` in `d3.cfg`.
 
 ## The emulator
 

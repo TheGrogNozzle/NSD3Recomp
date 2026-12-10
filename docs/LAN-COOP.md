@@ -68,7 +68,14 @@ per player for the game's traffic (any free port unless `D3_LDN_DATA_PORT` names
 Finding games sends a message to every computer on the network (a broadcast), to each
 network adapter's own broadcast address, and to the computer itself. Some networks
 do not pass broadcasts, for example guest Wi-Fi, a VPN, or a computer with several
-adapters. Start the joining player's game with the host's address:
+adapters. Give the joining player's game the host's address. The easiest way is in the game:
+**Options > Network Settings > LAN addresses**, then type the host's address (several are
+separated by commas; `host:port` asks one port only). They are kept in `lan_peers.txt` in
+the save folder, and Local Communication asks them from then on. This also works on phones,
+which have no environment to set. With a VPN such as Tailscale, give each player's game the
+others' VPN addresses, so whoever hosts is found.
+
+Or start the game with `D3_LDN_PEERS` set (it adds to the addresses typed in the game):
 
 ```sh
 D3_LDN_PEERS=192.168.1.20 ./build/macos-277/d3
@@ -96,7 +103,7 @@ The game prints what it does in lines starting with `ldn:` (on the terminal; a r
 
 | Variable | Default | |
 |---|---|---|
-| `D3_LDN_PEERS` | none | hosts to ask directly, `host[:port],...` |
+| `D3_LDN_PEERS` | none | hosts to ask directly, `host[:port],...`, as well as Network Settings' LAN addresses |
 | `D3_LDN_PORT` | 41750 | the first of the 8 ports for finding and joining |
 | `D3_LDN_DATA_PORT` | any free port | the UDP port for this player's game traffic |
 | `D3_PLAYER_NAME` | the account's | the name others see in the list |
