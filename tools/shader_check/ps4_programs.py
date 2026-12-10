@@ -46,7 +46,7 @@ def records(data, name):
         out['inputs'] = [list(i) for i in q['inputs']]
         out['outputs'] = [list(o) for o in q['outputs']]
         out['buffers'] = [[b[0], b[1], b[5]] for b in q['buffers']]
-        out['constants'] = sorted(q['constants'])
+        out['constants'] = {n: list(v) for n, v in sorted(q['constants'].items())}   # name: offset, size, type
         yield out
 
 

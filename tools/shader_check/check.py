@@ -27,6 +27,7 @@ game data, and Blizzard-Shaders is fetched into --work (pinned to the commit bel
 
     python tools/shader_check/ps4_programs.py --ps4 PS4 --out work/ps4_programs.json
     c++ -std=c++17 -O2 -I<Vulkan SDK include> tools/shader_check/harness.cpp -o work/harness
+        (-static with llvm-mingw on Windows, -ldl on Linux)
     python tools/shader_check/check.py --programs PROGRAMS --listing work/ps4_programs.json \\
         --harness work/harness --work work [--only NAME] [--limit N]
 
@@ -38,7 +39,10 @@ import collections
 import json
 import os
 import pathlib
+import random
+import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -46,6 +50,7 @@ BLIZZARD_SHADERS = 'https://github.com/FernandoS27/Blizzard-Shaders'
 BLIZZARD_COMMIT = 'a293a79d583b9f7e3a2ed09e816c56150bb227d7'
 
 VARYING = 36            # a PSSL input's semantic kind: an interpolated value
+POSITION = 46           # ... the pixel's position (gl_FragCoord on our side)
 CBMAIN_SIZE = 0x950
 # Our translations' bindings (tools/ps4shader/main.cpp): constant block N at 24 + N, texture
 # unit U at 64 + U, its sampler at 96 + U, all in set 0.
@@ -137,8 +142,42 @@ def ps4_textures(rec):
 
 
 def ps4_inputs(rec):
-    """[(key, location)] of a PS4 pixel program's interpolated inputs."""
-    return [('%s%d' % (name, idx), res) for t, sem, idx, res, name in rec['inputs'] if sem == VARYING]
+    """[(key, location)] of a PS4 pixel program's interpolated inputs (its position: @fragcoord)."""
+    return [('%s%d' % (name, idx) if sem == VARYING else '@fragcoord', res) for t, sem, idx, res, name in rec['inputs']
+            if sem in (VARYING, POSITION)]
+
+
+def cbmain_layout(repo):
+    """{constant: (offset, size)} of the PC's CBMain, from Blizzard-Shaders' transcription."""
+    text = open(os.path.join(repo, 'd3_shaders', 'types', 'cbuffers.slang')).read()
+    body = text[text.index('cbuffer CBMain'):]
+    body = body[body.index('{') + 1:body.index('};')]
+    out, at = {}, 0
+    for m in re.finditer(r'(float4x4|float4)\s+(\w+)(?:\[(\d+)\])?\s*;', body):
+        size = (64 if m.group(1) == 'float4x4' else 16) * int(m.group(3) or 1)
+        out[m.group(2)] = (at, size)
+        at += size
+    if at != CBMAIN_SIZE:
+        sys.exit('CBMain in Blizzard-Shaders is %d bytes, not %d: the layout reader needs a look' % (at, CBMAIN_SIZE))
+    return out
+
+
+def ps4_cbmain(rec, pc_bytes, layout):
+    """The PC's CBMain bytes moved to where the PS4 program reads each constant, and how many
+    constants sit at another offset than on the PC."""
+    out = bytearray(len(pc_bytes))
+    moved = 0
+    for name, (off, size, _t) in rec.get('constants', {}).items():
+        base = name.split('[')[0]
+        if base not in layout:
+            continue
+        pc_off = layout[base][0]     # the PS4 lists a matrix or a whole array by its name
+        if name != base and '[' in name:
+            pc_off = layout[base][0] + 16 * int(name.split('[')[1].split(']')[0])
+        moved += pc_off != off
+        n = min(size, len(out) - off, len(pc_bytes) - pc_off)
+        out[off:off + n] = pc_bytes[pc_off:pc_off + n]
+    return bytes(out), moved
 
 
 class Reference:
@@ -181,7 +220,7 @@ class Reference:
         scored.sort(key=lambda s: -s[0])
         return scored[:limit]
 
-    def compile(self, slot, r, units, out):
+    def compile(self, slot, r, units, out, cbmain_hex):
         """The PC slot as SPIR-V for the harness, its textures at our translation's units.
         Returns (side lines, why not) for the job file."""
         m = slot['measured']
@@ -236,7 +275,7 @@ class Reference:
         if extra:
             side.append('# the PC program reads %s, which the PS4 one does not' % ', '.join(sorted(extra)))
         if any(b == '0' for b in m.get('banks', {})):
-            side.append('cb 0 %d ubo %d main' % (CB_BINDING + CBMAIN_BLOCK, CBMAIN_SIZE))
+            side.append('cb 0 %d ubo %d hex:%s' % (CB_BINDING + CBMAIN_BLOCK, CBMAIN_SIZE, cbmain_hex))
         out_spv = out + '.spv'
         ok = self.cas.invoke_slangc(spec.entry, 'spirv', 'glsl_450', list(spec.specialize), pathlib.Path(out_spv),
                                     self.C.MODULE, extra=['-fvk-use-dx-layout'], include_dirs=[self.C.INCLUDE],
@@ -248,7 +287,7 @@ class Reference:
         return ['frag ' + os.path.abspath(out_spv)] + side, None
 
 
-def ps4_side(rec, vk, units, stubs, spv):
+def ps4_side(rec, vk, units, stubs, spv, cbmain_hex):
     """The job file's lines for our translation of the PS4 program, or (None, why)."""
     if vk['lights']:
         return None, 'reads the lights (laid out differently on the PS4)'
@@ -258,7 +297,7 @@ def ps4_side(rec, vk, units, stubs, spv):
         if n in vk['data']:
             side.append('cb 0 %d %s %d hex:%s' % (CB_BINDING + n, kind, len(vk['data'][n]) // 2, vk['data'][n]))
         elif n == CBMAIN_BLOCK:
-            side.append('cb 0 %d %s %d main' % (CB_BINDING + n, kind, CBMAIN_SIZE))
+            side.append('cb 0 %d %s %d hex:%s' % (CB_BINDING + n, kind, CBMAIN_SIZE, cbmain_hex))
         elif n == LIGHTS_BLOCK:
             return None, 'reads the lights (laid out differently on the PS4)'
         else:
@@ -293,6 +332,10 @@ def main():
     with open(a.listing) as f:
         listing = json.load(f)
 
+    layout = cbmain_layout(repo)
+    rng = random.Random(1)
+    pc_cbmain = b''.join(struct.pack('<f', rng.random()) for _ in range(CBMAIN_SIZE // 4))
+    moved_total = collections.Counter()
     spv_dir = os.path.join(a.work, 'pc_spirv')
     os.makedirs(spv_dir, exist_ok=True)
     results = {}                # hash -> (record, verdict, detail, candidate)
@@ -312,7 +355,9 @@ def main():
             results[h] = (rec, 'skipped', 'no translation in the programs folder (a hand-written one replaces it?)', '')
             continue
         units, stubs = ps4_textures(rec)
-        side_a, why = ps4_side(rec, read_vk(vk_path), units, stubs, spv)
+        ps4_bytes, moved = ps4_cbmain(rec, pc_cbmain, layout)
+        moved_total[moved > 0] += 1
+        side_a, why = ps4_side(rec, read_vk(vk_path), units, stubs, spv, ps4_bytes.hex())
         if side_a is None:
             results[h] = (rec, 'skipped', why, '')
             continue
@@ -323,7 +368,8 @@ def main():
         whys = []
         for score, bundle, slot, r in cands:
             label = '%s/%d' % (bundle, slot['slot'])
-            side_b, why = ref.compile(slot, r, units, os.path.join(spv_dir, '%s_%04d_%s' % (bundle, slot['slot'], h)))
+            side_b, why = ref.compile(slot, r, units, os.path.join(spv_dir, '%s_%04d_%s' % (bundle, slot['slot'], h)),
+                                      pc_cbmain.hex())
             if side_b is None:
                 whys.append('%s: %s' % (label, why))
                 continue
@@ -338,7 +384,8 @@ def main():
         f.write('size %d\nseed 1\n' % a.size)
         for name, _h, _label, side_a, side_b in tests:
             f.write('test %s\nside a\n%s\nside b\n%s\nend\n' % (name, '\n'.join(side_a), '\n'.join(side_b)))
-    print('%d PS4 pixel programs, %d comparisons to run' % (len(results), len(tests)), flush=True)
+    print('%d PS4 pixel programs, %d comparisons to run; %d read CBMain constants at other offsets than the PC '
+          '(given the PC values by name)' % (len(results), len(tests), moved_total[True]), flush=True)
     rank = {'ok': 0, 'differs': 1, 'discard': 2, 'failed': 3}
     if tests:
         proc = subprocess.run([a.harness, job], capture_output=True, text=True)

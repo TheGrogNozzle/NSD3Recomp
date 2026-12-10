@@ -22,9 +22,11 @@
 //                                          (2darray: six layers, a cube as the PS4's are read)
 //   samp SET BINDING plain|cmp
 //   in LOCATION MASK KEY                   location's MASK components (xyzw order) get the
-//                                          first components of input KEY
+//                                          first components of input KEY; the key @fragcoord
+//                                          gives the pixel's position as gl_FragCoord has it
 //   end                                    runs the test
 // Output, one line per test: NAME ok|differs|discard|failed PIXELS-DIFFERING MAX-ERROR [why].
+// D3_CHECK_DUMP=TEXT prints the first differing pixels of the tests whose name holds TEXT.
 //
 // Build: c++ -std=c++17 -O2 tools/shader_check/harness.cpp -o shader_check_harness (-ldl on
 // Linux). Any Vulkan 1.3 driver will do, Mesa's lavapipe included.
@@ -454,6 +456,14 @@ std::string DrawSide(const Side & s, std::vector<float> & out)
         {
             if (in.location >= 30) continue;
             const uint32_t key = KeyId(in.key);
+            if (in.key == "@fragcoord")
+            {
+                const float pos[4] = {(p % g_size) + 0.5f, (p / g_size) + 0.5f, 0.5f, 1.0f};
+                int c = 0;
+                for (char m : in.mask)
+                    v[(p * 30 + in.location) * 4 + (m == 'x' ? 0 : m == 'y' ? 1 : m == 'z' ? 2 : 3)] = pos[c++];
+                continue;
+            }
             int c = 0;
             for (char m : in.mask)
             {
@@ -566,6 +576,22 @@ void RunTest(const Test & t)
             }
         }
         differ += bad;
+    }
+    if (const char * dump = getenv("D3_CHECK_DUMP"))
+    {
+        if (strstr(t.name.c_str(), dump))
+        {
+            int shown = 0;
+            for (size_t p = 0; p < a.size() / 4 && shown < 12; p++)
+            {
+                bool same = true;
+                for (int c = 0; c < 4; c++) same = same && (a[p * 4 + c] == b[p * 4 + c] || fabsf(a[p * 4 + c] - b[p * 4 + c]) < 1e-3f);
+                if (same) continue;
+                shown++;
+                fprintf(stderr, "%s pixel %zu: a %g %g %g %g | b %g %g %g %g\n", t.name.c_str(), p, a[p * 4], a[p * 4 + 1],
+                        a[p * 4 + 2], a[p * 4 + 3], b[p * 4], b[p * 4 + 1], b[p * 4 + 2], b[p * 4 + 3]);
+            }
+        }
     }
     const char * verdict = discard ? "discard" : differ ? "differs" : "ok";
     printf("%s %s %zu %g drawn=%zu discard-mismatch=%zu\n", t.name.c_str(), verdict, differ + discard, worst, drawn, discard);
