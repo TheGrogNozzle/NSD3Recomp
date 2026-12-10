@@ -735,9 +735,10 @@ endif()
 # TextureDetail and Sharpen are the renderer's (src/gfx/metal/nvn_metal.mm); these change
 # the game, at the next start:
 #   Shadows      the shadow map is 2048 texels a side instead of the Switch's 1024, so
-#                shadows have sharper edges (the shader's size constant keeps its ratio).
-#                4096 would need over 300 MB: the Switch's shadows use two 16-bit
-#                colour targets;
+#                shadows have sharper edges (the shader's size constant keeps its ratio,
+#                twice the map's). The shadow_size setting (Video page's Shadow detail)
+#                picks 1024, 2048 or 4096 over it (D3ModShadowSize, settings_game.cpp);
+#                4096 takes 320 MB: the Switch's shadows use two 16-bit colour targets;
 #   Reflections  the game's reflection setting, which the Switch build hard-codes to off,
 #                is on, as on PC (water reflecting the scene). Not yet seen on water.
 # Ambient occlusion (SSAO) is not offered: the game can be made to draw it, but the
@@ -748,11 +749,11 @@ string(REPLACE "," ";" _gfx_options "${D3_MOD_GRAPHICS}")
 # one is the only 1024 left.
 d3_patch_source("X/Client/SubObjectGfx.cpp"
     --replace "            ptSubObjectGlobals->nShadowMapTexWidth = 1024$<SEMICOLON>"
-              "            ptSubObjectGlobals->nShadowMapTexWidth = d3_mod_start_has(\"graphics\", \"Shadows\") ? 2048 : 1024$<SEMICOLON>"
+              "            int D3ModShadowSize()$<SEMICOLON> ptSubObjectGlobals->nShadowMapTexWidth = D3ModShadowSize()$<SEMICOLON>"
     --replace "        ptSubObjectGlobals->nShadowMapTexWidth = 1024$<SEMICOLON>"
-              "        ptSubObjectGlobals->nShadowMapTexWidth = d3_mod_start_has(\"graphics\", \"Shadows\") ? 2048 : 1024$<SEMICOLON>")
+              "        int D3ModShadowSize()$<SEMICOLON> ptSubObjectGlobals->nShadowMapTexWidth = D3ModShadowSize()$<SEMICOLON>")
 d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
-    --replace "    case SHADOWPREF_HIGH_SOFT:" "    case SHADOWPREF_HIGH_SOFT: if (d3_mod_start_has(\"graphics\", \"Shadows\")) return 4096$<SEMICOLON>"
+    --replace "    case SHADOWPREF_HIGH_SOFT:" "    case SHADOWPREF_HIGH_SOFT: { int D3ModShadowSize()$<SEMICOLON> return D3ModShadowSize() * 2$<SEMICOLON> }"
     --replace "int32 VideoPrefs::GetReflectionQuality() const {"
               "int32 VideoPrefs::GetReflectionQuality() const { if (d3_mod_start_has(\"graphics\", \"Reflections\")) return REFLECTION_QUALITY_MAX$<SEMICOLON>")
 

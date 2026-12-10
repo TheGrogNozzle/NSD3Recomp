@@ -214,7 +214,8 @@ the stash. Choose mods in the game.
   sharpening filter over the finished picture, kept within each pixel's neighbours so
   edges get no halo; the game already smooths edges with its own FXAA pass. `Shadows`
   draws the shadow map at 2048 texels a side instead of the Switch's 1024, and raises
-  the graphics memory budget to fit. `Reflections` turns on the game's reflection
+  the graphics memory budget to fit (the `shadow_size` setting below can pick another size).
+  `Reflections` turns on the game's reflection
   setting, which the Switch build hard-codes to off; it runs, but has not yet been seen
   on water. Ambient occlusion is not offered: the game can be made to draw it, but
   the Switch's material shaders never read it. The game's clutter and physics detail
@@ -264,6 +265,10 @@ the stash. Choose mods in the game.
     pass ends, so the game's later effects see the smoothed picture; see the notes in
     `src/gfx/vulkan/nvn_vulkan.cpp`. 4x costs the most GPU time and memory. The Metal renderer
     on a Mac does the same (its pipelines for multisampled passes are made ahead once it's on).
+  - `shadow_size` (1024, 2048 or 4096; at the next start): the shadow map's size, texels a
+    side, on every renderer (Options > Video > Shadow detail). Unset, the Graphics mod's
+    `Shadows` item picks 2048, or 1024 without it. 4096 gives the sharpest shadow edges and
+    takes about 300 MB more graphics memory than 1024.
   - `fxaa` (on by default, every renderer): the game's own FXAA pass. Turning it off gives
     a sharper picture, which suits MSAA or a big render size.
   `tools/vk_post_test.cpp` tries the FSR, RCAS and filter passes without the game, on Linux

@@ -152,6 +152,15 @@
       "defaults": { "msaa": "1" }
     },
     {
+      "id": "shadow_size", "label": "Shadow detail", "group": "Display", "help": "Sharper shadow edges at higher sizes. 4096 uses about 300 MB more graphics memory. Takes effect at the next start.",
+      "choices": [
+        { "label": "1024 (console)", "set": { "shadow_size": "1024" } },
+        { "label": "2048", "set": { "shadow_size": "-1" } },
+        { "label": "4096", "set": { "shadow_size": "4096" } }
+      ],
+      "defaults": { "shadow_size": "-1" }
+    },
+    {
       "id": "fxaa", "label": "FXAA", "group": "Display", "help": "The game's own edge smoothing. Off is sharper, with jagged edges.",
       "choices": [
         { "label": "On", "set": { "fxaa": "1" } },

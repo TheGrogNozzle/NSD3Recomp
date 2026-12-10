@@ -3,12 +3,24 @@
 #include <math.h>
 #include <stddef.h>
 
+// The shadow map's size in texels a side (setting shadow_size, at the next start): 1024 (the
+// Switch's), 2048 or 4096. Unset, the Graphics mod's Shadows item picks 2048 (on) or 1024.
+int D3ModShadowSize()
+{
+    const int nSize = d3_mod_start_int("shadow_size", -1);
+    if (nSize == 1024 || nSize == 2048 || nSize == 4096)
+    {
+        return nSize;
+    }
+    return d3_mod_start_has("graphics", "Shadows") ? 2048 : 1024;
+}
+
 // The game gives its screen-sized buffers a fixed budget, sized for 1600x900
 // (GRAPHICS_PERSISTENT_MEMORY_SIZE, X/Sigma/Memory/SigmaMemory.cpp). It is raised in
 // proportion to the render size's pixels (never lowered, and kept under 2 GB, which is as
-// far as the heap's 32-bit sizes are known to be safe), and by 128 MB for the Graphics
-// mod's Shadows: two 2048-texel colour targets (32 MB each) and a depth target (16 MB),
-// 60 MB more than at 1024.
+// far as the heap's 32-bit sizes are known to be safe), and for a shadow map bigger than the
+// Switch's 1024: its two 16-bit colour targets (8 bytes a texel) and depth target (4 bytes)
+// take 20 MB at 1024, 80 MB at 2048 (128 MB more is given) and 320 MB at 4096 (512 MB more).
 size_t D3ModGraphicsBudget()
 {
     const unsigned long long kSwitch = 390070272;  // 0x17400000
@@ -24,7 +36,12 @@ size_t D3ModGraphicsBudget()
         budget = 2013265920;
     }
     budget = budget / 1048576 * 1048576;
-    if (d3_mod_start_has("graphics", "Shadows"))
+    const int nShadow = D3ModShadowSize();
+    if (nShadow >= 4096)
+    {
+        budget += 536870912;
+    }
+    else if (nShadow >= 2048)
     {
         budget += 134217728;
     }
