@@ -4474,6 +4474,12 @@ extern "C" int d3_gpu_frame_us(void)
     const double seconds = g_gpuFrameSeconds;
     return seconds > 0 ? static_cast<int>(seconds * 1e6) : -1;
 }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
+// The 3D picture's texture mip bias while it is drawn smaller (src/mods/fsr3.cpp). Metal's
+// samplers have no bias of their own (the Graphics mod's goes into each shader's source as it is
+// compiled), so the bias is not applied here: MetalFX is handed the smaller picture as drawn.
+// src/mods/fsr3.cpp refers to this weakly, but Apple's linker wants a definition.
+extern "C" void d3_scene_lod_bias(float) {}
+
 // Temporal upscaling (src/mods/fsr3.cpp calls this once the game has stretched its 3D picture
 // into the window texture, the current colour target): MetalFX's temporal scaler builds the
 // full-size picture over the stretched one. 0 when it could not.
