@@ -502,6 +502,11 @@ find which draw it was on an NVIDIA card, start the game once with
 `NSD3Recomp.exe --set gpu_checkpoints=1` (or set `D3_VULKAN_CHECKPOINTS=1`), go back to the same
 place, and attach `d3.log`: its `vulkan: last on the GPU` lines name the shaders. It costs a
 little speed, so start the game normally afterwards.
+We may also ask for a run with one of these, each given the same way
+(`NSD3Recomp.exe --set gpu_checkpoints=1 --set vulkan_gpl=0`): `vulkan_gpl=0` (the driver builds
+each pipeline whole), `frames_in_flight=1` (one frame at a time), `shader_skip=<hash>` (leaves out
+the draws of one shader). The `D3_VULKAN_GPL`, `D3_FRAMES_IN_FLIGHT` and `D3_SHADER_SKIP`
+environment variables do the same.
 
 **Reporting a problem**: open a [bug report](https://github.com/loremipsum1077/NSD3Recomp/issues/new/choose)
 with your system, graphics card, the release's `release.txt`, and `recompdata/logs/d3.log`

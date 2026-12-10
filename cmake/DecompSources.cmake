@@ -2963,23 +2963,27 @@ d3_patch_source("X/Client/UserInterface/Controls/UITextControl.cpp"
 #                  the target bar, the minimap and the quest tracker. Menus still show.
 #   NoHitFlash     actors that are hit don't flash bright for a moment (photosensitivity,
 #                  issue #133); the hit's jitter still plays.
+#   HoldRepeat     with a controller, holding a skill the console fires at full range when
+#                  held (Dashing Strike, Leap, Furious Charge, Blood Rush, the golem and
+#                  skeleton commands) keeps firing it at full range for as long as it is
+#                  held; a tap still fires on release (issue #155).
 #   CoopEffects    local co-op keeps every effect: the game turns on its low-effects mode
 #                  (the effects marked to drop on consoles) when a second player joins on
 #                  the same screen, and with this it never does. PvP still uses it.
 #   MysticStoryOrder  in the story (not adventure mode) the Mystic stays away until Act V,
 #                  where she joins after her rescue, as before 2.x made her account-wide
 #                  and put her in every act's town from Act I.
-set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, NoHitFlash, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
+set(D3_MOD_QOL "" CACHE STRING "Mod: quality-of-life tweaks (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, NoHitFlash, HoldRepeat, CoopEffects, MysticStoryOrder; comma-separated); empty for off")
 string(REPLACE "," ";" _options "${D3_MOD_QOL}")
 foreach(_option IN LISTS _options)
-    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|AutoPickupAll|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|NoHitFlash|CoopEffects|MysticStoryOrder)$")
-        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, NoHitFlash, CoopEffects, MysticStoryOrder)")
+    if(NOT _option MATCHES "^(InstantPortal|InstantIdentify|InstantCraft|FreeCube|GemUpgrade|GemMax|AnySocket|AnySlot|NoUniqueEquip|AutoPickup|AutoPickupAll|NoAchievementPopups|QuietStart|NoAutosaveNotice|NoTargetBar|NoHUD|NoHitFlash|HoldRepeat|CoopEffects|MysticStoryOrder)$")
+        message(FATAL_ERROR "D3_MOD_QOL: unknown option '${_option}' (InstantPortal, InstantIdentify, InstantCraft, FreeCube, GemUpgrade, GemMax, AnySocket, AnySlot, NoUniqueEquip, AutoPickup, AutoPickupAll, NoAchievementPopups, QuietStart, NoAutosaveNotice, NoTargetBar, NoHUD, NoHitFlash, HoldRepeat, CoopEffects, MysticStoryOrder)")
     endif()
 endforeach()
 set(_ui "X/Client/UserInterface/Console")
 set(_crafting "X/Server/Crafting/SItemCrafting.cpp")
 # Each tweak's test, as patched-in C++.
-foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup AutoPickupAll NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD NoHitFlash CoopEffects MysticStoryOrder)
+foreach(_option InstantPortal InstantIdentify InstantCraft FreeCube GemUpgrade GemMax AnySocket AnySlot NoUniqueEquip AutoPickup AutoPickupAll NoAchievementPopups QuietStart NoAutosaveNotice NoTargetBar NoHUD NoHitFlash HoldRepeat CoopEffects MysticStoryOrder)
     set(_qol_${_option} "d3_mod_has(\"qol\", \"${_option}\")")
 endforeach()
 # InstantPortal: the channel is a timer on the Hearth power; 0 ticks fires on the next update.
@@ -3093,6 +3097,62 @@ d3_patch_source_lines("X/Client/RActors/RActors.cpp"
     "    ptRActor->flHitFlashAddDuration = flDurationAdd;"
     "    if (${_qol_NoHitFlash}) { flDurationAdd = 0.0f; flDurationMul = 0.0f; }
     ptRActor->flHitFlashAddDuration = flDurationAdd;")
+# HoldRepeat (issue #155): the console marks a few movement skills "use at max range when
+# held" (TAG_POWER_CONSOLE_USE_AT_MAX_RANGE_WHEN_HELD). Held past the globals' holdTime, such a
+# skill fires once at full range in CPlayerConsoleProcessHeldButton, which then clears the
+# hold, so it never repeats; a tap fires on release instead. With the tweak on, a successful
+# hold fire leaves the hold in place, so the next held-button events fire it again whenever the
+# game lets the power start (the same check that paces every other held skill), and the
+# button's release, which would fire the tap's dash too, is swallowed. The flag is per
+# controller and button and is dropped on a new press of that button (not its held events,
+# which set the same down bit) and whenever the game clears the button's down bit.
+d3_patch_source("X/Client/CPlayerInput.cpp"
+    --replace "#include \"CPlayerInput.h\"" "#include \"CPlayerInput.h\"@D3_PATCH_NEWLINE@#include <stdio.h>")
+d3_patch_source_lines("X/Client/CPlayerInput.cpp"
+    "BOOL CPlayerConsoleProcessHeldButton(const BufferedInput & tInput)"
+    "static uint32 sD3ModHoldFired[16];
+static uint32 * sD3ModHoldFiredWord(const BufferedInput & tInput) { const uint32 c = (uint32)tInput.tBufControllerData.nControllerIndex; return c < 16 ? &sD3ModHoldFired[c] : NULL; }
+static uint32 sD3ModHoldFiredBit(const BufferedInput & tInput) { return 1u << ((uint32)tInput.tBufControllerData.eInputButton & 31); }
+static void sD3ModHoldFiredReset(const BufferedInput & tInput) { if (uint32 * p = sD3ModHoldFiredWord(tInput)) *p &= ~sD3ModHoldFiredBit(tInput); }
+static void sD3ModHoldFiredMark(const BufferedInput & tInput) { if (uint32 * p = sD3ModHoldFiredWord(tInput)) *p |= sD3ModHoldFiredBit(tInput); }
+static BOOL sD3ModHoldFiredIsMarked(const BufferedInput & tInput) { uint32 * p = sD3ModHoldFiredWord(tInput); return p && (*p & sD3ModHoldFiredBit(tInput)); }
+static BOOL sD3ModHoldFiredTake(const BufferedInput & tInput) { uint32 * p = sD3ModHoldFiredWord(tInput); if (!p || !(*p & sD3ModHoldFiredBit(tInput))) return FALSE; *p &= ~sD3ModHoldFiredBit(tInput); return TRUE; }
+BOOL CPlayerConsoleProcessHeldButton(const BufferedInput & tInput)")
+d3_patch_source_lines("X/Client/CPlayerInput.cpp"
+    "    if (bSet) ptControllingPlayer->tClientInfo.dwDownEventBits |="
+    "    if (!bSet || tInput.eInputMsg == INPUTMSG_CONTROLLERBUTTONDOWN) sD3ModHoldFiredReset(tInput);
+    if (bSet) ptControllingPlayer->tClientInfo.dwDownEventBits |=")
+# Once a hold has dashed, a repeat waits quietly until the power can start (a charge back, the
+# dash over) rather than asking and showing "requires a charge" for the rest of the hold.
+d3_patch_source_lines("X/Client/CPlayerInput.cpp"
+    "            Targeting::Console::TargetSetToGround(ptPlayer, tResolvedClick.tTarget, pdefPower);"
+    "            Targeting::Console::TargetSetToGround(ptPlayer, tResolvedClick.tTarget, pdefPower);
+            if (sD3ModHoldFiredIsMarked(tInput) && PowerACDCanStartPowerFailureReasons(*ptACDPlayer, AutoPowerDefinitionR(snoPower), NULL, FALSE, FALSE))
+                return TRUE;")
+d3_patch_source_lines("X/Client/CPlayerInput.cpp"
+    [=[            if (CPlayerConsoleUseSkill(ptPlayer, tResolvedClick, FALSE, FALSE))
+            {
+
+                CPlayerInputClearHeldButton(tInput);
+            }]=]
+    [=[            if (CPlayerConsoleUseSkill(ptPlayer, tResolvedClick, FALSE, FALSE))
+            {
+                if (d3_mod_has("qol", "HoldRepeat"))
+                {
+                    sD3ModHoldFiredMark(tInput);
+                    static int snD3ModHoldLogged = 0;
+                    if (snD3ModHoldLogged < 40)
+                    {
+                        snD3ModHoldLogged++;
+                        fprintf(stderr, "hold repeat: power %d fired while held (pad %d, button %d)\n", (int)snoPower, (int)tInput.tBufControllerData.nControllerIndex, (int)tInput.tBufControllerData.eInputButton);
+                    }
+                }
+                else
+                CPlayerInputClearHeldButton(tInput);
+            }]=])
+d3_patch_source_lines("X/Client/CPlayerInput.cpp"
+    "            BOOL bHandled = CPlayerConsoleTryUseSkill(tInput);"
+    "            BOOL bHandled = sD3ModHoldFiredTake(tInput) || CPlayerConsoleTryUseSkill(tInput);")
 # CoopEffects: the low-effects mode is only ever turned on for a second local player
 # (CPlayer.cpp's PlayersAddLocalPlayer), so its getter answers no while the tweak is on.
 d3_patch_source("X/Client/Definitions/PreferencesDefinition.cpp"
