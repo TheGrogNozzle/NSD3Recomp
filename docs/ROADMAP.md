@@ -18,6 +18,12 @@ Released on 2026-12-10. New since v0.4.37:
   `gpu_checkpoints`, for example `NSD3Recomp.exe --set gpu_checkpoints=1 --set vulkan_gpl=0`. Before,
   they had to be environment variables, and a stray space or PowerShell's `set` meant they were quietly
   ignored. Skipping a shader now also covers the pipelines built ahead at start-up.
+- **Hold to repeat dashes** ([#202](https://github.com/loremipsum1077/NSD3Recomp/pull/202), for
+  [#155](https://github.com/loremipsum1077/NSD3Recomp/issues/155)). A new **Hold to repeat dashes**
+  row on **Options > Mods: Gameplay**, off by default. With a controller, skills such as Dashing
+  Strike fire once at full range when held, as on the console. With this on, holding the button keeps
+  firing them. Tested with the Monk on our PS4 copy. Barbarian and Necromancer skills and Switch
+  data are not yet tried.
 - **The Mac game builds again** ([#203](https://github.com/loremipsum1077/NSD3Recomp/pull/203)).
   v0.4.37's change for fewer area-entry hitches left the macOS game unable to link.
 
