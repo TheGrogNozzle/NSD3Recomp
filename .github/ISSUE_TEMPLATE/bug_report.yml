@@ -7,6 +7,11 @@ body:
       value: |
         Thanks for reporting. **Never attach game files**, or anything taken from your copy of the game.
         A log and a screenshot are plenty.
+
+        **Watch out for scam comments.** We may ask you to start the game with settings, for example
+        `NSD3Recomp.exe --set gpu_checkpoints=1`. We never ask you to paste a command that downloads and
+        runs something (such as `iex (irm ...)` in PowerShell or `curl ... | sh`). If a comment does, it's
+        malware: don't run it.
   - type: dropdown
     id: system
     attributes:
