@@ -308,6 +308,7 @@ VkPhysicalDeviceProperties g_gpuProps;
 bool g_frameOpen, g_uploadOpen;
 bool g_fillNonSolid;
 bool g_gpl;     // VK_EXT_graphics_pipeline_library: shaders compiled on their own, ahead (below)
+static bool g_gplOldNvidia;   // pre-Turing NVIDIA: libraries off unless vulkan_gpl 1 (issue 169)
 
 struct Image {
     VkImage image = VK_NULL_HANDLE;
@@ -3105,8 +3106,41 @@ std::atomic<int> g_shaderLibraries{0};
 std::atomic<long long> g_shaderLibraryMicros{0}, g_linkMicros{0};
 std::atomic<int> g_linkedInPlay{0};
 
+// Troubleshooting for issue 169 (GTX 10-series cards reset on joined pipelines), to find which
+// part of joining the driver gets wrong. gpl_optimize 1: join with link-time optimisation (the
+// driver compiles the joined pipeline properly) instead of the quick link. gpl_whole <hashes>:
+// pipelines that use any listed shader are made whole, the others still joined.
+bool GplOptimize()
+{
+    static const bool on = Troubleshooting("D3_VULKAN_GPL_OPTIMIZE", "gpl_optimize") == "1";
+    return on;
+}
+
+bool GplWhole(const Shader * vs, const Shader * fs)
+{
+    static const std::string list = Troubleshooting("D3_VULKAN_GPL_WHOLE", "gpl_whole");
+    if (list.empty())
+    {
+        return false;
+    }
+    for (const Shader * s : {vs, fs})
+    {
+        char name[32];
+        snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(s->hash));
+        if (strstr(list.c_str(), name))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 VkResult MakeLibrary(VkGraphicsPipelineCreateInfo & gp, VkGraphicsPipelineLibraryFlagsEXT part, VkPipeline * out, bool timed)
 {
+    if (GplOptimize())
+    {
+        gp.flags |= VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT;
+    }
     VkGraphicsPipelineLibraryCreateInfoEXT li = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT};
     li.pNext = gp.pNext;
     li.flags = part;
@@ -3353,7 +3387,7 @@ Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
     p->setLayouts[0] = vs->setLayout;
     p->setLayouts[1] = fs->setLayout;
     p->push = PushBytes();
-    if (g_gpl)
+    if (g_gpl && !GplWhole(vs, fs))
     {
         // From the shaders' libraries, compiled ahead: joining them takes well under a millisecond.
         PipelineLibraries libs = {};
@@ -3364,6 +3398,7 @@ Pipeline * MakePipelineFor(const PipelineKey & key, bool ahead)
             link.pLibraries = libs.all;
             VkGraphicsPipelineCreateInfo gp = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
             gp.pNext = &link;
+            gp.flags = GplOptimize() ? VK_PIPELINE_CREATE_LINK_TIME_OPTIMIZATION_BIT_EXT : 0;
             gp.layout = p->layout = LayoutOf(vs->setLayout, fs->setLayout, true);
             const auto began = std::chrono::steady_clock::now();
             if (CreatePipeline(&gp, &p->pipeline, ahead) == VK_SUCCESS)
@@ -3747,7 +3782,17 @@ void StartPipelineCache()
             g_gpl ? "on: each shader is compiled ahead as the game loads it"
                   : Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0"
                       ? "off (D3_VULKAN_GPL=0 or vulkan_gpl 0)"
-                      : "off (the driver has no VK_EXT_graphics_pipeline_library)");
+                  : g_gplOldNvidia ? "off (NVIDIA card older than Turing; vulkan_gpl 1 turns them on)"
+                                   : "off (the driver has no VK_EXT_graphics_pipeline_library)");
+    if (g_gpl && GplOptimize())
+    {
+        fprintf(stderr, "vulkan: pipelines: libraries joined with link-time optimisation (gpl_optimize 1)\n");
+    }
+    if (g_gpl && !Troubleshooting("D3_VULKAN_GPL_WHOLE", "gpl_whole").empty())
+    {
+        fprintf(stderr, "vulkan: pipelines: made whole when they use %s (gpl_whole)\n",
+                Troubleshooting("D3_VULKAN_GPL_WHOLE", "gpl_whole").c_str());
+    }
     if (g_gpl)
     {
         g_libraryThread = new std::thread(LibraryThread);
@@ -5595,7 +5640,14 @@ bool Start()
         has13.pNext = &hasGpl;
     }
     vkGetPhysicalDeviceFeatures2(g_gpu, &has2);
-    const bool gplOff = Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0";
+    // NVIDIA cards older than Turing (GTX 10-series Pascal and before) reset ("device lost")
+    // with pipeline libraries on, on ordinary level-geometry draws, and run fine with them off
+    // (issue 169). Turing and later list mesh shaders, which those older cards lack. vulkan_gpl 1
+    // turns libraries back on there; vulkan_gpl 0 turns them off anywhere.
+    const std::string gplSetting = Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl");
+    g_gplOldNvidia = g_gpuProps.vendorID == 0x10DE && !HasExtension(deviceList, VK_NV_MESH_SHADER_EXTENSION_NAME) &&
+                     !HasExtension(deviceList, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+    const bool gplOff = gplSetting == "0" || (g_gplOldNvidia && gplSetting != "1");
     g_gpl = gplListed && hasGpl.graphicsPipelineLibrary && !gplOff;
     want.shaderInt16 = have.shaderInt16;
     want.shaderInt64 = have.shaderInt64;
