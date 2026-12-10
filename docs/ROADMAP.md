@@ -17,6 +17,14 @@ Released on 2026-12-10. New since v0.4.43:
   games and from Main menu > More while a season is on. The Conquests tab lists the season's
   conquests from the game's own data; the online lists say "No entries found." at once instead of
   waiting on Blizzard's servers. Tested with our PS4 copy and Switch data.
+- **Dark patches on the Southern Highlands ground on GTX 10-series cards**
+  ([#240](https://github.com/loremipsum1077/NSD3Recomp/pull/240), for
+  [#231](https://github.com/loremipsum1077/NSD3Recomp/issues/231)). A few of the game's pixel
+  shaders read a value their vertex shader never writes: the Switch's GPU reads it as a fixed
+  value, but on Vulkan it is undefined, and with whole pipelines (the default on GTX 10-series
+  since v0.4.40) it could show as dark, hard-edged patches. Vertex shaders now give every such
+  value a defined one. With Switch data, the first start after updating translates all the shaders
+  again, once (about 2 minutes). New: `--set vulkan_pipelines=1` lists the pipelines made in play.
 - **Cutscene dialogue with stereo output**
   ([#222](https://github.com/loremipsum1077/NSD3Recomp/pull/222)). Cutscenes with 5.1 or 7.1 sound
   played only their first two channels on stereo output, so the dialogue in the centre channel was
