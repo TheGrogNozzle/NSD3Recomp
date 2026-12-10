@@ -3951,11 +3951,12 @@ d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
     if (!d3_mod_on("compact_inventory")) return FALSE;
     static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
     static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
+    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel (BF-078)
     if (!UI_TestID(tControlId)) return FALSE;
     UIID idParent = UI_GetControlFromID(tControlId).GetParent();
     while (idParent != GetUIIDNone() && idParent != cgUIIDRoot)
     {
-        if (idParent == s_idInventoryList || idParent == s_idFollowerList) return TRUE;
+        if (idParent == s_idInventoryList || idParent == s_idFollowerList || idParent == s_idStashList) return TRUE;
         if (!UI_TestID(idParent)) break;
         idParent = UI_GetControlFromID(idParent).GetParent();
     }
@@ -3983,7 +3984,8 @@ d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.c
     [=[    m_nMaxVisibleItems = (int32)(vecDim.y / (flItemHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=]
     [=[    static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
     static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
-    const bool bCompactList = (GetID() == s_idInventoryList || GetID() == s_idFollowerList) && d3_mod_on("compact_inventory");
+    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel (BF-078)
+    const bool bCompactList = (GetID() == s_idInventoryList || GetID() == s_idFollowerList || GetID() == s_idStashList) && d3_mod_on("compact_inventory");
     const float flRowHeight = bCompactList ? flItemHeight * 0.8f : flItemHeight;
     m_nMaxVisibleItems = (int32)(vecDim.y / (flRowHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=])
 
