@@ -6,7 +6,37 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.40
+## Latest release: v0.4.41
+
+Released on 2026-12-10. New since v0.4.40:
+
+- **LAN addresses in Network Settings, for VPNs such as Tailscale**
+  ([#213](https://github.com/loremipsum1077/NSD3Recomp/pull/213), for
+  [#41](https://github.com/loremipsum1077/NSD3Recomp/issues/41)). A VPN carries no LAN broadcasts,
+  so games on it weren't found. **Options > Network Settings > LAN addresses** takes the other
+  players' addresses (`host` or `host:port`, separated by commas), and Local Communication asks them
+  directly, like `D3_LDN_PEERS`, which still works. They are kept in `lan_peers.txt` in the save
+  folder. This is for phones above all, which have no environment to set; on Android the picture
+  now also moves up above the on-screen keyboard while typing, so the text (a hero's name too) stays
+  visible. Tested on Windows, Linux in WSL and the Android emulator; not yet on a real phone or a
+  real Tailscale network.
+- **Mac: frames in flight, MSAA and MetalFX temporal upscaling**
+  ([#208](https://github.com/loremipsum1077/NSD3Recomp/pull/208), for
+  [#157](https://github.com/loremipsum1077/NSD3Recomp/issues/157)). The Metal renderer catches up
+  with recent Vulkan work: the next frame is drawn while the GPU finishes the last when the GPU
+  holds the game back, **MSAA** 2x/4x, and the **Temporal upscaling** setting (FSR 3 on Vulkan)
+  uses Apple's MetalFX temporal scaler, still experimental and softer than off. Texture detail's
+  mip bias now works on Metal too. Tested on our test Mac with PS4 and Switch data.
+- **Three cheat mods on Mods > Gameplay** ([#211](https://github.com/loremipsum1077/NSD3Recomp/pull/211),
+  for [#171](https://github.com/loremipsum1077/NSD3Recomp/issues/171),
+  [#172](https://github.com/loremipsum1077/NSD3Recomp/issues/172) and
+  [#173](https://github.com/loremipsum1077/NSD3Recomp/issues/173)), all off by default: **No
+  cooldown** (heroes' skills never wait and charges come back at once), **No paragon reset**
+  (paragon points over a cap are no longer emptied) and **Huge pickup radius** (gold and globes
+  from anywhere in the area). The Switch cheat codes posted for them also work in
+  `cheats/codes.txt`.
+
+## v0.4.40
 
 Released on 2026-12-10. New since v0.4.39:
 
@@ -833,7 +863,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.40 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.41 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
