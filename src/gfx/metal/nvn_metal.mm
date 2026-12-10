@@ -370,6 +370,9 @@ struct FrameSlot {
     std::vector<id> keep;                       // objects its commands use that nothing else may hold (MetalFX's)
 };
 FrameSlot g_slots[kMaxFramesInFlight];
+// Guards the slots' committed and keep lists: the game uploads texels from its main thread too
+// (TextureFlushTexels, WaitForTexture) while the render thread records and recycles.
+std::mutex g_slotsLock;
 int g_slot;                                     // the slot being recorded
 int g_framesInFlight = 2;
 bool g_framesInFlightAsked;                     // D3_FRAMES_IN_FLIGHT was set
@@ -387,6 +390,7 @@ id<MTLCommandBuffer> Commands()
     if (!g_commands)
     {
         g_commands = [g_queue commandBuffer];
+        std::lock_guard<std::mutex> lock(g_slotsLock);
         Cur().committed.push_back(g_commands);     // committed later, in order
     }
     return g_commands;
@@ -440,13 +444,13 @@ bool MsaaCurrent(const TextureState * t)
 
 void DropMsaa(TextureState * t)
 {
+    t->msaaFresh = false;
     if (t->msaa)
     {
         CFRelease(t->msaa);     // a frame still on the GPU keeps its own reference
         t->msaa = nullptr;
+        g_msaaHolders.erase(std::remove(g_msaaHolders.begin(), g_msaaHolders.end(), t), g_msaaHolders.end());
     }
-    t->msaaFresh = false;
-    g_msaaHolders.erase(std::remove(g_msaaHolders.begin(), g_msaaHolders.end(), t), g_msaaHolders.end());
 }
 
 // The samples the pass on the current targets draws with (the one open, or the next).
@@ -764,7 +768,12 @@ void Recycle(int i)
     FrameSlot & f = g_slots[i];
     double gpu = 0;
     bool waited = false;
-    for (id<MTLCommandBuffer> cb : f.committed)
+    std::vector<id<MTLCommandBuffer>> committed;
+    {
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        committed = f.committed;
+    }
+    for (id<MTLCommandBuffer> cb : committed)
     {
         if (cb.status == MTLCommandBufferStatusNotEnqueued)
         {
@@ -777,16 +786,20 @@ void Recycle(int i)
             gpu += cb.GPUEndTime - cb.GPUStartTime;
         }
     }
-    f.committed.erase(std::remove_if(f.committed.begin(), f.committed.end(),
-                                     [](id<MTLCommandBuffer> cb) { return cb.status != MTLCommandBufferStatusNotEnqueued; }),
-                      f.committed.end());
+    std::vector<id> released;       // let go of outside the lock
+    {
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        f.committed.erase(std::remove_if(f.committed.begin(), f.committed.end(),
+                                         [](id<MTLCommandBuffer> cb) { return cb.status != MTLCommandBufferStatusNotEnqueued; }),
+                          f.committed.end());
+        if (f.committed.empty())
+        {
+            released.swap(f.keep);
+        }
+    }
     if (waited && gpu > 0)
     {
         g_gpuFrameSeconds = gpu;
-    }
-    if (f.committed.empty())
-    {
-        f.keep.clear();
     }
     ResolveCounters(f);
 }
@@ -889,17 +902,30 @@ void WaitForTexture(const TextureState * t)
     {
         return;
     }
+    // Only waits: this can be the game's main thread, while the render thread records and
+    // recycles the slots. Command buffers on one queue finish in order, so waiting for those of
+    // every frame from the one that drew with it is enough.
     const unsigned used = t->usedFrame - 1;
-    for (int k = 1; k < g_framesInFlight; k++)
+    std::vector<id<MTLCommandBuffer>> wait;
     {
-        const int i = (g_slot + k) % g_framesInFlight;
-        if (!g_slots[i].committed.empty() && static_cast<int>(g_slots[i].frame - used) >= 0)
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        for (int i = 0; i < g_framesInFlight; i++)
         {
-            for (int j = 1; j <= k; j++)
+            if (static_cast<int>(g_slots[i].frame - used) >= 0)
             {
-                Recycle((g_slot + j) % g_framesInFlight);    // oldest first
+                for (id<MTLCommandBuffer> cb : g_slots[i].committed)
+                {
+                    if (cb.status != MTLCommandBufferStatusNotEnqueued)
+                    {
+                        wait.push_back(cb);
+                    }
+                }
             }
         }
+    }
+    for (id<MTLCommandBuffer> cb : wait)
+    {
+        [cb waitUntilCompleted];
     }
 }
 
@@ -3770,8 +3796,7 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
         const NSUInteger outW = target.width, outH = target.height;
         bool reset = frame.reset != 0;
         if (!g_temporal || g_temporal.inputWidth != inW || g_temporal.inputHeight != inH || g_temporal.outputWidth != outW ||
-            g_temporal.outputHeight != outH || g_temporal.colorTextureFormat != color.pixelFormat ||
-            g_temporal.outputTextureFormat != target.pixelFormat)
+            g_temporal.outputHeight != outH || g_temporal.outputTextureFormat != target.pixelFormat)
         {
             g_temporal = nil;
             MTLFXTemporalScalerDescriptor * d = [MTLFXTemporalScalerDescriptor new];
