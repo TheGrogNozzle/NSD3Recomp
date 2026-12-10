@@ -27,6 +27,7 @@ struct Frame
     VkFormat targetFormat;
     int targetWidth, targetHeight;
     int renderWidth, renderHeight;
+    int maxRenderWidth, maxRenderHeight;    // the largest the render size can be (dynamic resolution); 0: the same
     float jitter[2];            // the camera's offset this frame in render pixels (x right, y down), -0.5 to 0.5
     float reproject[16];        // column-major: this frame's unjittered clip position to the previous frame's
     float nearPlane, farPlane;  // the camera's

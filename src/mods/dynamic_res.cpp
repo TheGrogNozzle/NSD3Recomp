@@ -22,8 +22,7 @@
 //   frame the Switch allowed.
 //
 // Off (or with no GPU time to go by) the smallest size is 100%, so nothing changes.
-// While FSR 3 is on it sets the 3D picture's size itself (src/mods/fsr3.cpp), so this does
-// nothing then.
+// With FSR 3 on, FSR 3's render size shrinks by the same share (src/mods/fsr3.cpp).
 #include <stdint.h>
 #include <stdio.h>
 
@@ -49,17 +48,6 @@ bool sHaveGpuTime()
 
 }  // namespace
 
-// Renderer features (src/mods/mod_rows.h); 8: FSR 3, which then sets the 3D picture's size.
-extern "C" __attribute__((weak)) int d3_renderer_filters(void);
-
-namespace {
-
-bool sFsr3On()
-{
-    return d3_mod_int("fsr3", 0) > 0 && d3_renderer_filters && (d3_renderer_filters() & 8);
-}
-
-}  // namespace
 
 // The frame time the game's controller reads: the GPU's own, where the renderer measures it.
 uint32_t D3ModGpuFrameUs(uint32_t dwGame)
@@ -111,7 +99,7 @@ void D3ModVariableResTarget(uint32_t * pdwMinUs, uint32_t * pdwMaxUs, float * pf
             nMin = 100;
         }
         sflMinPercent = nMin / 100.0f;
-        if (nMin < 100 && snFrame % 600 == 1 && !sFsr3On())
+        if (nMin < 100 && snFrame % 600 == 1)
         {
             fprintf(stderr, "dynamic_res: drawing at %.0f%% (GPU %.1f ms, aiming for %.1f-%.1f ms, lowest %d%%)\n",
                     flPercent * 100.0f, dwAvgUs / 1000.0, sdwMinUs / 1000.0, sdwMaxUs / 1000.0, nMin);

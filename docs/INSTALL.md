@@ -270,8 +270,8 @@ Options > Video has the settings that matter most on the Deck's 15 W chip:
   with a cap the Deck can hold: **40** with the Deck's screen at 40 Hz is a good trade-off of
   smoothness and battery, or **45**/**60**.
 - **MSAA** and **Ambient occlusion** cost the most GPU time; turn them off first if rifts slow down.
-- **FSR 1 upscaling** with a render size below the screen's saves GPU time too. Dynamic
-  resolution does nothing while **FSR 3** is on, since FSR 3 sets the size itself.
+- **FSR 1 upscaling** with a render size below the screen's saves GPU time too. With **FSR 3**
+  on, dynamic resolution shrinks FSR 3's render size further in busy fights.
 
 ## macOS
 

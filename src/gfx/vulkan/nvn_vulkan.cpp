@@ -57,6 +57,7 @@
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <tuple>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1910,9 +1911,45 @@ VkSamplerAddressMode Wrap(int mode)
     }
 }
 
+VkSampler MakeSampler(const SamplerDesc * builder, float extraBias);
+
 int SamplerInitialize(SamplerDesc * sampler, const SamplerDesc * builder)
 {
     *sampler = *builder;
+    sampler->vk = MakeSampler(builder, 0.0f);
+    return 1;
+}
+
+// The texture mip bias for the 3D picture's draws while FSR 3 renders it smaller
+// (d3_scene_lod_bias, from src/mods/fsr3.cpp), 0 otherwise. Its samplers are made once each
+// (BiasedSampler).
+float g_sceneLodBias;
+std::mutex g_biasedLock;
+std::map<std::tuple<int, int, int, int, int, int>, VkSampler> g_biasedSamplers;
+
+extern "C" void d3_scene_lod_bias(float bias)
+{
+    // In eighths, so a size moving with dynamic resolution makes a handful of samplers, not one a frame.
+    g_sceneLodBias = roundf(bias * 8.0f) / 8.0f;
+}
+
+VkSampler BiasedSampler(const SamplerDesc * d, float bias)
+{
+    std::lock_guard<std::mutex> lock(g_biasedLock);
+    const auto key = std::make_tuple(d->minFilter, d->magFilter, d->wrap[0], d->wrap[1], d->wrap[2],
+                                     static_cast<int>(roundf(bias * 8.0f)));
+    auto it = g_biasedSamplers.find(key);
+    if (it != g_biasedSamplers.end())
+    {
+        return it->second;
+    }
+    VkSampler made = MakeSampler(d, bias);
+    g_biasedSamplers[key] = made;
+    return made;
+}
+
+VkSampler MakeSampler(const SamplerDesc * builder, float extraBias)
+{
     VkSamplerCreateInfo ci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     bool minLinear = !(builder->minFilter == 0 || builder->minFilter == 2 || builder->minFilter == 4);
     ci.minFilter = minLinear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
@@ -1920,7 +1957,11 @@ int SamplerInitialize(SamplerDesc * sampler, const SamplerDesc * builder)
     bool mipmapped = builder->minFilter >= 2;
     ci.mipmapMode = builder->minFilter < 4 ? VK_SAMPLER_MIPMAP_MODE_NEAREST : VK_SAMPLER_MIPMAP_MODE_LINEAR;
     ci.maxLod = mipmapped ? VK_LOD_CLAMP_NONE : 0.25f;
-    ci.mipLodBias = D3_MOD_GFX_MIP_BIAS;
+    ci.mipLodBias = D3_MOD_GFX_MIP_BIAS + extraBias;
+    if (ci.mipLodBias < -g_gpuProps.limits.maxSamplerLodBias)
+    {
+        ci.mipLodBias = -g_gpuProps.limits.maxSamplerLodBias;
+    }
     ci.addressModeU = Wrap(builder->wrap[0]);
     ci.addressModeV = Wrap(builder->wrap[1]);
     ci.addressModeW = Wrap(builder->wrap[2]);
@@ -1930,8 +1971,9 @@ int SamplerInitialize(SamplerDesc * sampler, const SamplerDesc * builder)
         ci.anisotropyEnable = VK_TRUE;
         ci.maxAnisotropy = D3_MOD_GFX_ANISOTROPY;
     }
-    vkCreateSampler(g_device, &ci, nullptr, &sampler->vk);
-    return 1;
+    VkSampler made = VK_NULL_HANDLE;
+    vkCreateSampler(g_device, &ci, nullptr, &made);
+    return made;
 }
 
 const int kMaxIds = 16384;
@@ -4002,6 +4044,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             const TextureBinding & t = g_draw.textures[stage][b];
             bool stub = s->ps4 && (s->stubs >> b & 1);
             VkSampler sampler = t.sampler && t.sampler->vk ? t.sampler->vk : g_blankSampler;
+            if (g_sceneLodBias != 0.0f && t.sampler && t.sampler->vk && t.sampler->minFilter >= 2)
+            {
+                sampler = BiasedSampler(t.sampler, g_sceneLodBias);    // mipmapped: FSR 3's mip bias
+            }
             if (stub)
             {
                 sampler = g_blankSampler;
@@ -5866,6 +5912,7 @@ struct D3Fsr3Frame
                                 // (x, y within 1 inside it, z 0 at the feet and 1 at the top)
     float heroFloor;            // the z above which a pixel inside counts as the hero, not the ground
     float heroMotion[2];        // the hero's move on screen since the last frame (last minus now, 0 to 1 units)
+    int maxRenderWidth, maxRenderHeight;    // the largest renderWidth/Height can be (dynamic resolution)
 };
 extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
 {
@@ -5896,6 +5943,8 @@ extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
     f.targetHeight = target->height;
     f.renderWidth = frame->renderWidth;
     f.renderHeight = frame->renderHeight;
+    f.maxRenderWidth = frame->maxRenderWidth;
+    f.maxRenderHeight = frame->maxRenderHeight;
     memcpy(f.jitter, frame->jitter, sizeof f.jitter);
     memcpy(f.reproject, frame->reproject, sizeof f.reproject);
     f.nearPlane = frame->nearPlane;

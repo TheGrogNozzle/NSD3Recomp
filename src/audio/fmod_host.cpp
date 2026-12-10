@@ -34,6 +34,7 @@
 #include "sound_effects.h"
 #include "atrac9_bank.h"
 #include <math.h>
+#include <chrono>
 #include <atomic>
 #include <mutex>
 #include <pthread.h>
@@ -1310,7 +1311,16 @@ void * Load(void * p)
     bool ok = false;
     if (job->memory)
     {
+        // Sounds made from memory are decoded on the caller's thread; a slow one is named in the
+        // log (issue #162: hitches entering an area).
+        const auto began = std::chrono::steady_clock::now();
         ok = Decode(job->memory, job->memorySize, job->mode, info, job->sound);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+        if (ms >= 12.0)
+        {
+            fprintf(stderr, "sound: decoding %.1f MB from memory (%d sample%s) took %.0f ms\n", job->memorySize / 1e6,
+                    job->sound->subSoundCount ? job->sound->subSoundCount : 1, job->sound->subSoundCount == 1 ? "" : "s", ms);
+        }
     }
     else if (job->name && ReadAll(job->name, info, &data, &size))
     {

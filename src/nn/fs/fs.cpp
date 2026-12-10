@@ -31,6 +31,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #ifdef D3_IOS
@@ -388,7 +389,7 @@ struct HostFile {
 //
 // The bytes live on the host's heap (d3_host_malloc), not the game's: the game's heap is
 // sized for the game and runs out if hundreds of megabytes of read-ahead land on it. At most
-// kPreloadMax bytes are held at once; the reading threads wait for the mod to let some go.
+// PreloadMaxBytes() are held at once; the reading threads wait for the mod to let some go.
 // A file the game needs at once and not yet begun is read by the game's own thread
 // (d3_fs_preload_wait).
 struct PreloadBytes {
@@ -439,7 +440,16 @@ struct Preload {
     long long counted = 0;          // bytes it adds to g_preloadHeld
     PreloadBytes * bytes = nullptr;   // null when the file could not be read
 };
-static const long long kPreloadMax = 256ll << 20;
+// At most 256 MB read ahead are held at once (D3_READ_AHEAD_MB changes it, for testing).
+static long long PreloadMaxBytes()
+{
+    static const long long max = [] {
+        const char * env = getenv("D3_READ_AHEAD_MB");
+        long long mb = env && *env ? atoll(env) : 0;
+        return (mb > 0 ? mb : 256) << 20;
+    }();
+    return max;
+}
 static std::mutex g_preloadLock;
 static std::condition_variable g_preloadWake;      // reading threads: more to read, or room
 static std::condition_variable g_preloadDone;      // waiters: a file was read
@@ -453,7 +463,7 @@ static bool PreloadMayRead()
     {
         return false;
     }
-    return g_preloadHeld < kPreloadMax;
+    return g_preloadHeld < PreloadMaxBytes();
 }
 
 static void PreloadForget(std::map<std::string, Preload>::iterator it)
@@ -559,6 +569,48 @@ extern "C" int d3_fs_preloaded(const char * path);
 extern "C" void d3_fs_preload_wait(const char * path);
 // Lets its bytes go.
 extern "C" void d3_fs_preload_drop(const char * path);
+// 1 while a reading thread has begun it (and not finished), 0 otherwise.
+extern "C" int d3_fs_preload_begun(const char * path);
+
+// ---- small files kept in memory ----
+// The small files of a folder (the sound banks: about 300 bytes each, which the game
+// opens by the hundred on arriving in an area, one per sound group, only to read a header)
+// are read once on a thread of their own, and opened from memory from then on. One opened
+// before that thread reaches it is read from the drive, as before.
+static std::mutex g_keptLock;
+static std::unordered_map<std::string, PreloadBytes *> g_kept;  // by KeptKey(host path)
+static std::atomic<bool> g_keptAny{false};
+
+static std::string KeptKey(std::string host)
+{
+    for (char & c : host)
+    {
+        if (c == '\\')
+        {
+            c = '/';
+        }
+#if defined(_WIN32) || defined(__APPLE__)
+        else if (c >= 'A' && c <= 'Z')
+        {
+            c = static_cast<char>(c - 'A' + 'a');
+        }
+#endif
+    }
+    return host;
+}
+
+static PreloadBytes * KeptFind(const std::string & host)
+{
+    if (!g_keptAny.load(std::memory_order_acquire))
+    {
+        return nullptr;
+    }
+    std::lock_guard<std::mutex> lock(g_keptLock);
+    auto it = g_kept.find(KeptKey(host));
+    return it == g_kept.end() ? nullptr : PreloadBytesHold(it->second);
+}
+
+extern "C" void d3_fs_keep_small_files(const char * folder, const char * suffix, long long maxFile, long long maxAll);
 
 namespace nn { namespace fs {
 
@@ -603,6 +655,15 @@ Result OpenFile(FileHandle * out, const char * path, int mode)
         if (it != g_preloads.end() && it->second.done && it->second.bytes)
         {
             file.memory = PreloadBytesHold(it->second.bytes);
+            file.size = file.memory->size;
+            file.fd = 0;
+        }
+    }
+    if (!(mode & 2) && !file.memory)
+    {
+        file.memory = KeptFind(host);
+        if (file.memory)
+        {
             file.size = file.memory->size;
             file.fd = 0;
         }
@@ -1027,4 +1088,87 @@ extern "C" void d3_fs_preload_wait(const char * path)
         auto found = g_preloads.find(host);
         return found == g_preloads.end() || found->second.done;
     });
+}
+
+extern "C" int d3_fs_preload_begun(const char * path)
+{
+    std::string host;
+    if (!path || !Resolve(path, &host))
+    {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_preloadLock);
+    auto it = g_preloads.find(host);
+    return it != g_preloads.end() && it->second.started && !it->second.done ? 1 : 0;
+}
+
+extern "C" void d3_fs_keep_small_files(const char * folder, const char * suffix, long long maxFile, long long maxAll)
+{
+    std::string root;
+    if (!folder || !Resolve(folder, &root))
+    {
+        return;
+    }
+    std::thread([root, name = std::string(folder), ending = std::string(suffix ? suffix : ""), maxFile, maxAll] {
+        const auto began = std::chrono::steady_clock::now();
+        // (Only the folder's own files: below it may be many large ones, such as the sounds.)
+        std::vector<std::string> names;
+        std::error_code error;
+        for (std::filesystem::directory_iterator it(std::filesystem::u8path(root), error), end; !error && it != end;
+             it.increment(error))
+        {
+            std::error_code typeError;
+            std::string file = it->path().filename().generic_u8string();
+            if (it->is_regular_file(typeError) && file.size() >= ending.size() &&
+                KeptKey(file.substr(file.size() - ending.size())) == KeptKey(ending))
+            {
+                names.push_back(file);
+            }
+        }
+        long long all = 0;
+        int kept = 0;
+        for (const std::string & relative : names)
+        {
+            const std::string host = root + "/" + relative;
+            int fd = open(host.c_str(), O_RDONLY | O_BINARY);
+            if (fd < 0)
+            {
+                continue;
+            }
+            struct stat st;
+            PreloadBytes * bytes = nullptr;
+            if (fstat(fd, &st) == 0 && st.st_size <= maxFile && all + st.st_size <= maxAll)
+            {
+                bytes = PreloadBytesNew(st.st_size);
+                long long done = 0;
+                while (bytes && done < st.st_size)
+                {
+                    long long n = pread(fd, bytes->data + done, static_cast<unsigned long>(st.st_size - done), done);
+                    if (n <= 0)
+                    {
+                        break;
+                    }
+                    done += n;
+                }
+                if (bytes && done != st.st_size)
+                {
+                    PreloadBytesLetGo(bytes);
+                    bytes = nullptr;
+                }
+            }
+            close(fd);
+            if (bytes)
+            {
+                all += bytes->size;
+                kept++;
+                std::lock_guard<std::mutex> lock(g_keptLock);
+                PreloadBytes *& slot = g_kept[KeptKey(host)];
+                PreloadBytesLetGo(slot);
+                slot = bytes;
+                g_keptAny.store(true, std::memory_order_release);
+            }
+        }
+        fprintf(stderr, "fs: kept %d small files (%.1f MB) of %s in memory, read in %.0f ms\n", kept, all / 1048576.0,
+                name.c_str(), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+    }).detach();
 }

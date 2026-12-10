@@ -9,6 +9,7 @@
 //
 //   c++ -std=c++17 -O1 -Isrc/gfx/vulkan tools/vk_fsr3_test.cpp src/gfx/vulkan/vk_fsr3.cpp -ldl -o vk_fsr3_test
 //   ./vk_fsr3_test out/
+//   D3_TEST_DYNAMIC=1 ./vk_fsr3_test out/    (the render size moving, as with dynamic resolution)
 #include "vk_fsr3.h"
 
 #include <dlfcn.h>
@@ -322,7 +323,10 @@ int main(int argc, char ** argv)
 
     // The game's targets: colour and depth as big as the window texture, the 3D picture drawn
     // into the top-left part of them.
-    const int ow = 1920, oh = 1080, rw = 1280, rh = 720;
+    const int ow = 1920, oh = 1080, maxRw = 1280, maxRh = 720;
+    // D3_TEST_DYNAMIC=1: the render size moves below its largest as the game's dynamic
+    // resolution moves it (100%, 85%, 70%, 8 frames each, the last 8 at 100% again).
+    const bool dynamic = getenv("D3_TEST_DYNAMIC") != nullptr;
     const VkImageUsageFlags use = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     Img color = MakeImg(VK_FORMAT_R8G8B8A8_UNORM, ow, oh, use, VK_IMAGE_ASPECT_COLOR_BIT);
     Img depth = MakeImg(VK_FORMAT_D32_SFLOAT, ow, oh, use, VK_IMAGE_ASPECT_DEPTH_BIT);
@@ -336,13 +340,21 @@ int main(int argc, char ** argv)
 
     const float q = kFar / (kFar - kNear);
     const int frames = argc > 2 ? atoi(argv[2]) : 32;
-    const int phases = (int)(8.0f * (float)ow / rw * (float)ow / rw);
+    const int phases = (int)(8.0f * (float)ow / maxRw * (float)ow / maxRw);
+    int rw = maxRw, rh = maxRh;
     double prevVP[16];
     Cam cam = {0, 0};
     std::vector<uint8_t> stretched;
     for (int frame = 0; frame < frames; frame++)
     {
         Cam now = {frame * 0.15f, frame * 0.35f};
+        if (dynamic)
+        {
+            static const float kShares[] = {1.0f, 0.85f, 0.7f, 0.85f};
+            const float share = frame >= frames - 8 && !getenv("D3_TEST_DYNAMIC_END") ? 1.0f : kShares[(frame / 8) % 4];
+            rw = (int)(maxRw * share + 0.5f);
+            rh = (int)(maxRh * share + 0.5f);
+        }
         const float jx = Halton(frame % phases + 1, 2) - 0.5f, jy = Halton(frame % phases + 1, 3) - 0.5f;
         const float jndcX = 2.0f * jx / rw, jndcY = -2.0f * jy / rh;
         for (int y = 0; y < rh; y++)
@@ -377,6 +389,8 @@ int main(int argc, char ** argv)
         f.targetHeight = oh;
         f.renderWidth = rw;
         f.renderHeight = rh;
+        f.maxRenderWidth = maxRw;
+        f.maxRenderHeight = maxRh;
         f.jitter[0] = jx;
         f.jitter[1] = jy;
         for (int i = 0; i < 16; i++) f.reproject[i] = (float)r[i];     // row-vector matrix row by row = GLSL column-major
