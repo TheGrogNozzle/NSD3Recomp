@@ -76,6 +76,7 @@ extern "C" void d3_fs_mount(const char * name, const char * folder);  // src/nn/
 extern "C" void d3_sound_set_loose_lookup(const char * (*lookup)(const char *));  // src/audio/fmod_host.cpp
 extern "C" const char * d3_loose_sound_path(const char * szPath);
 extern "C" void d3_fs_set_header_fixup(bool (*fixup)(const char *, unsigned char[16]));  // src/nn/fs/fs.cpp
+extern "C" void d3_fs_keep_small_files(const char * folder, const char * suffix, long long maxFile, long long maxAll);  // src/nn/fs/fs.cpp
 static bool sLoosePs4Header(const char * szPath, unsigned char aHeader[16]);
 extern "C" int d3_fs_list_files(const char * folder, void (*found)(const char * relative, void * context), void * context);  // src/nn/fs/fs.cpp
 extern "C" int d3_pack_find(const char * path, int * fd, long long * offset, long long * size);  // src/host/pack.h
@@ -103,6 +104,11 @@ static const std::string & sLooseFolder()
             d3_fs_mount("d3loose", spFolder->c_str());
             d3_sound_set_loose_lookup(d3_loose_sound_path);
             d3_fs_set_header_fixup(sLoosePs4Header);
+            // The sound banks (SoundBank/*.sbk, about 300 bytes each; the sounds are in the
+            // folders below) are opened by the game for every sound group a new area brings, on
+            // its own thread, only to read a header: over a hundred opens in one frame. They are
+            // read into memory once, in the background, and opened from there.
+            d3_fs_keep_small_files("d3loose:/SoundBank", ".sbk", 64 << 10, 32ll << 20);
         }
     }
     return *spFolder;
@@ -477,6 +483,7 @@ extern "C" void d3_fs_preload(const char * path);       // src/nn/fs/fs.cpp
 extern "C" int d3_fs_preloaded(const char * path);
 extern "C" void d3_fs_preload_wait(const char * path);
 extern "C" void d3_fs_preload_drop(const char * path);
+extern "C" int d3_fs_preload_begun(const char * path);
 
 // Loads a file of the folder now, on the calling thread (its bytes come from memory when it was
 // read ahead), and notes whether it loaded.
@@ -565,11 +572,15 @@ BOOL D3ModSnoLoadLoose(int32 snoGroup, uint32 uGuid)
 
 // From Prefetch::Update (patched): loads the files read ahead whose bytes are in memory, for
 // at most 2 ms a call in play. nMode 2: the game is waiting on its loads (a loading screen,
-// Prefetch::BeginActiveWait), and sleeps between calls: files are loaded in order, a file not
-// begun yet is read here, for up to 33 ms a call. nMode 1 (Prefetch::BlockUntilPriorityIdle,
-// on arriving after a warp) is the same: that loop waits only on the game's own archive reads,
-// and loading every file of the folder still waiting there at once froze an arrival for 0.8 s.
-// The game's waits on a file of the folder (its status reads LOADING) still finish it.
+// Prefetch::BeginActiveWait), and sleeps between calls: for up to 33 ms a call. nMode 1
+// (Prefetch::BlockUntilPriorityIdle, on arriving after a warp) is the same: that loop waits
+// only on the game's own archive reads, and loading every file of the folder still waiting
+// there at once froze an arrival for 0.8 s. The game's waits on a file of the folder (its
+// status reads LOADING) still finish it.
+// Files already read are loaded first, in any order (the game waits on the whole set, and a
+// file being read can take a while on a cold drive). Waiting, with none read: the first file
+// in order is read here if no thread has begun it; if one has, the call returns rather than
+// wait, and the game calls again after its sleep.
 void D3ModLooseUpdate(BOOL nMode)
 {
     const bool bWaiting = nMode == 1 || nMode == 2;
@@ -582,10 +593,10 @@ void D3ModLooseUpdate(BOOL nMode)
         bool bFound = false;
         {
             std::lock_guard<std::mutex> tLock(sLooseMutex);
-            // (They are read in the order asked, so only the first few are looked at.)
-            for (size_t i = 0; i < sLoosePending.size() && i < 8; i++)
+            // (They are read in about the order asked, so only the first few are looked at.)
+            for (size_t i = 0; i < sLoosePending.size() && i < 64; i++)
             {
-                if ((bWaiting && i == 0) || d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
+                if (d3_fs_preloaded(sLoosePending[i].sPath.c_str()) != 0)
                 {
                     tNext = sLoosePending[i];
                     sLoosePending.erase(sLoosePending.begin() + static_cast<ptrdiff_t>(i));
@@ -593,13 +604,18 @@ void D3ModLooseUpdate(BOOL nMode)
                     break;
                 }
             }
+            if (!bFound && bWaiting && !sLoosePending.empty() && d3_fs_preload_begun(sLoosePending[0].sPath.c_str()) == 0)
+            {
+                tNext = sLoosePending[0];
+                sLoosePending.pop_front();
+                bFound = true;
+            }
         }
         if (!bFound)
         {
             return;
         }
-        // (Waiting: a file a thread is reading is waited for; one not
-        // begun is read here.)
+        // (A file no thread has begun is read here.)
         d3_fs_preload_wait(tNext.sPath.c_str());
         sLooseLoadNow(tNext.snoGroup, tNext.uGuid);
         d3_fs_preload_drop(tNext.sPath.c_str());
