@@ -3017,7 +3017,11 @@ Pipeline * PipelineFor(VkPrimitiveTopology topology)
             g_madeSince.push_back(saved);
             g_madeHere[Bytes(saved)] = true;
         }
-        if (getenv("D3_VULKAN_PIPELINES"))
+        // Each pipeline made in play, with its shaders (D3_VULKAN_PIPELINES=1, or --set
+        // vulkan_pipelines=1 where setting a variable is awkward, as from RecompLauncher).
+        static const bool listPipelines = !Troubleshooting("D3_VULKAN_PIPELINES", "vulkan_pipelines").empty() &&
+                                          Troubleshooting("D3_VULKAN_PIPELINES", "vulkan_pipelines") != "0";
+        if (listPipelines)
         {
             fprintf(stderr, "vulkan: pipeline vs %016llx fs %016llx -> %dx%d format %d blend %d%s\n",
                     static_cast<unsigned long long>(vs->hash), static_cast<unsigned long long>(fs->hash), color ? color->width : 0,

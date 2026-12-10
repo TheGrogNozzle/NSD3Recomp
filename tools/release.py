@@ -456,6 +456,10 @@ def waiting_shaders(data):
     cache = shader_cache(data)
     wanted = ".metal" if mp.HOST == "macos" else ".spv"
     codes = cache.glob("*.code") if cache.is_dir() else []
+    if wanted == ".spv" and cache.is_dir():
+        from shader_translate import glsl_outdated
+        if glsl_outdated(cache):
+            return list(codes)      # translated by an older translator: all of them again
     return [c for c in codes if not c.with_suffix(wanted).exists() and not c.with_suffix(".failed").exists()]
 
 
@@ -466,7 +470,11 @@ def translate_shaders(data):
     waiting = waiting_shaders(data)
     if not waiting:
         return True
-    say(f"Translating {len(waiting)} new shader{'s' if len(waiting) != 1 else ''}.")
+    from shader_translate import glsl_outdated
+    if mp.HOST != "macos" and glsl_outdated(shader_cache(data)):
+        say(f"Translating all {len(waiting)} shaders again: this release translates them differently.")
+    else:
+        say(f"Translating {len(waiting)} new shader{'s' if len(waiting) != 1 else ''}.")
     command = [sys.executable, ROOT / "tools" / "shader_translate.py", "--cache", shader_cache(data)]
     if mp.HOST != "macos":
         command.append("--glsl")

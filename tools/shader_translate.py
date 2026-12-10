@@ -53,6 +53,14 @@ MUFU = {"cos": "cos({a})", "sin": "sin({a})", "ex2": "exp2({a})", "lg2": "log2({
         "rsq": "rsqrt({a})", "sqrt": "sqrt({a})"}
 ROUND = {"floor": "floor", "ceil": "ceil", "trunc": "trunc", "round": "rint"}
 IGNORED = {"nop", "depbar"}
+# Vertex -> fragment locations every GLSL vertex shader declares (Translator.vertex_outputs).
+# 16 vec4s is Vulkan's guaranteed minimum (maxVertexOutputComponents 64), and covers every
+# location the game's pixel shaders read (the highest is 10).
+VARYINGS = 16
+# Bumped when the GLSL the translator writes changes in a way old translations must not keep:
+# fill_cache then translates the whole cache again (glsl-version.txt in the cache folder).
+# 2: vertex shaders write every location up to VARYINGS (issue 231).
+GLSL_VERSION = 2
 
 
 class Metal:
@@ -717,6 +725,14 @@ class Translator:
                     + code + [f"        default: {returns}", "        }", "    }"])
         return ["    uint jump = 0u;"] + code
 
+    def vertex_outputs(self):
+        """The vertex -> fragment locations a GLSL vertex shader declares: the ones it writes,
+        and every other one up to VARYINGS, so that a pixel shader paired with it never reads a
+        value nothing wrote (issue 231). Some of the game's pairs do: on the Switch's GPU such a
+        value reads as (0, 0, 0, 1), and so it does here. In Vulkan it would be undefined, and
+        the driver may hand the pixel shader anything, such as the last draw's leftovers."""
+        return sorted(set(self.outputs) | set(range(VARYINGS)))
+
     def assemble_glsl(self, body, backward):
         """GLSL 4.50 for Vulkan. Interface (what src/gfx/vulkan expects), all in set 0, with
         S = 0 for the vertex stage and 1 for the fragment stage (the two stages bind
@@ -757,11 +773,12 @@ class Translator:
         else:
             L += [f"layout(location = {l}) in {'uvec4' if l in self.integer_inputs else 'vec4'} ia{l};"
                   for l in sorted(self.inputs)]
-            L += [f"layout(location = {l}) out vec4 va{l};" for l in sorted(self.outputs)]
+            L += [f"layout(location = {l}) out vec4 va{l};" for l in self.vertex_outputs()]
         L += ["", "void main()", "{"]
         if not self.fragment:
             L.append("    gl_Position = vec4(0.0f);")
             L += [f"    va{l} = vec4(0.0f);" for l in sorted(self.outputs)]
+            L += [f"    va{l} = vec4(0.0f, 0.0f, 0.0f, 1.0f);" for l in self.vertex_outputs() if l not in self.outputs]
         if self.regs:
             L.append("    uint " + ", ".join(f"r{n} = 0u" for n in sorted(self.regs)) + ";")
         if self.preds:
@@ -852,12 +869,28 @@ def find_glslang():
              "and with the releases at github.com/KhronosGroup/glslang)")
 
 
+def glsl_outdated(folder):
+    """True when the cache's GLSL translations come from an older translator (GLSL_VERSION)."""
+    folder = Path(folder)
+    if not any(folder.glob("*.spv")):
+        return False
+    try:
+        return int((folder / "glsl-version.txt").read_text().strip()) != GLSL_VERSION
+    except (OSError, ValueError):
+        return True
+
+
 def fill_cache(folder, dialect=Metal):
     """Translate every <hash>.code in the cache that has no translation yet. Metal writes
     <hash>.metal; GLSL writes <hash>.glsl and compiles it to <hash>.spv for Vulkan."""
     import subprocess
     folder = Path(folder)
     glslang = find_glslang() if dialect is Glsl else None
+    if dialect is Glsl and glsl_outdated(folder):
+        # Translated by an older translator: translate everything again (it takes a minute or
+        # two), and only then say so, so that an interrupted run starts over next time.
+        for old in [*folder.glob("*.glsl"), *folder.glob("*.spv"), *folder.glob("*.failed")]:
+            old.unlink(missing_ok=True)
     done = failed = 0
     final = ".spv" if dialect is Glsl else dialect.ext
     for f in sorted(folder.glob("*.code")):
@@ -882,6 +915,8 @@ def fill_cache(folder, dialect=Metal):
             out.write_text(text)
             f.with_suffix(".failed").unlink(missing_ok=True)    # it failed with an older translator
             done += 1
+    if dialect is Glsl:
+        (folder / "glsl-version.txt").write_text(f"{GLSL_VERSION}\n")
     print(f"{done} shaders translated, {failed} could not be; cache now holds {len(list(folder.glob('*' + final)))}")
 
 
