@@ -93,8 +93,9 @@ The pages:
 - **Video** (the game's own page, after its rows): render size, frame cap, dynamic resolution
   (the Switch's own, drawing the world smaller in busy fights to hold the frame cap), vsync, the frame
   counter, the frame pacing log, anisotropic filtering, sharper textures and shadows, reflections, the game's FXAA,
-  ambient occlusion, the controller's button prompts; on the Mac's Metal renderer Sharpen and
-  MetalFX upscaling; on Windows and Linux (Vulkan) FSR 1 and FSR 3 upscaling, RCAS sharpening and MSAA.
+  ambient occlusion, the controller's button prompts, MSAA and temporal upscaling (AMD FSR 3 on
+  Windows and Linux, Apple MetalFX on a Mac); on the Mac's Metal renderer Sharpen and MetalFX
+  upscaling; on Windows and Linux (Vulkan) FSR 1 upscaling and RCAS sharpening.
 - **Multiplayer** (the game's own page, after its rows): LAN play.
 - **Looks**: the picture filters (colour looks, vignette, film grain and the rest), which the
   Metal and Vulkan renderers draw, and the Darkening of Tristram look, which every renderer
@@ -239,7 +240,7 @@ the stash. Choose mods in the game.
     the picture up to the window when the window is bigger than the render size, keeping
     edges sharper than the plain stretch. A 1920x1080 render size on a 4K screen is the
     case it's for.
-  - `fsr3` (FSR 3 upscaling, experimental): 1 quality, 2 balanced, 3 performance, 4 native,
+  - `fsr3` (Temporal upscaling, experimental): 1 quality, 2 balanced, 3 performance, 4 native,
     0 off. The 3D picture is drawn 1/1.5, 1/1.7, 1/2 or the full size each way, with the camera
     moved by a fraction of a pixel each frame, and AMD FidelityFX FSR 3.1 (MIT licence,
     `src/gfx/vulkan/vk_fsr3.cpp`, `src/mods/fsr3.cpp`) builds the full-size picture from it
@@ -251,12 +252,18 @@ the stash. Choose mods in the game.
     of the picture; `D3_FSR3_THRESHOLD` (0.02) and `D3_FSR3_REACTIVE` (0.8) tune how moving
     things are found. `tools/vk_fsr3_test.cpp` runs it on a made-up moving scene without the
     game; after changing a shader in `src/gfx/vulkan/fsr3/`, run `python tools/fsr3_shaders.py`.
+    On a Mac (the Metal renderer) the same setting, shown as Temporal upscaling, uses Apple's
+    MetalFX temporal scaler instead of FSR 3, with the same jitter, motion vectors (ported to a
+    Metal compute pass in `src/gfx/metal/nvn_metal.mm`) and texture mip bias. `D3_METALFX_JITTER`
+    and `D3_METALFX_MOTION` (`x,y`, default `1,1`) scale the jitter and motion vectors it is
+    given, for checking their signs.
   - `sharpen` (Sharpening, 0 to 1): AMD's RCAS sharpening over the whole picture as it's
     shown, after FSR 1 or on its own.
   - `msaa` (1, 2 or 4): multisample anti-aliasing for the 3D scene. The renderer draws the
     scene's passes into multisampled images and resolves them into the game's own as each
     pass ends, so the game's later effects see the smoothed picture; see the notes in
-    `src/gfx/vulkan/nvn_vulkan.cpp`. 4x costs the most GPU time and memory.
+    `src/gfx/vulkan/nvn_vulkan.cpp`. 4x costs the most GPU time and memory. The Metal renderer
+    on a Mac does the same (its pipelines for multisampled passes are made ahead once it's on).
   - `fxaa` (on by default, every renderer): the game's own FXAA pass. Turning it off gives
     a sharper picture, which suits MSAA or a big render size.
   `tools/vk_post_test.cpp` tries the FSR, RCAS and filter passes without the game, on Linux

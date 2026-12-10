@@ -52,6 +52,7 @@
 #endif
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -182,6 +183,10 @@ struct TextureState {               // Texture is 0xc0 bytes
     float clearDepth;
     int clearStencil;
     bool clearDepthPending, clearStencilPending;
+    unsigned usedFrame;             // 1 + the last frame (g_frame) a draw read it in; 0 for none
+    void * msaa;                    // retained id<MTLTexture>: the multisampled one passes draw into instead (MSAA)
+    int msaaSamples;
+    bool msaaFresh;                 // msaa holds what this one holds
 };
 static_assert(sizeof(TextureDesc) <= 0x80 && sizeof(TextureState) <= 0xc0, "texture state must fit the game's objects");
 
@@ -325,8 +330,6 @@ unsigned g_drawIndex, g_drawsLastFrame;      // draws so far this frame, for D3_
 // once the GPU has finished (ResolveCounters) and the sum reaches the game at its next
 // draw or count (FlushCounterWrites). As in the Vulkan driver.
 constexpr uint32_t kQueryCount = 4096;
-id<MTLBuffer> g_visibility;             // kQueryCount sample counts
-uint32_t g_queriesUsed;                 // slots used since the counts were last read
 bool g_counting;
 uint32_t g_countFirst;                  // the open count's first slot
 bool g_countIncomplete;                 // it ran out of slots, or lost some to a read
@@ -335,8 +338,47 @@ struct CounterReport {
     uint32_t first, count;
     bool incomplete;
 };
-std::vector<CounterReport> g_reports;
 std::vector<std::pair<uint64_t, uint64_t>> g_counterWrites;    // address, samples
+
+// ---- frames in flight ----
+// As in the Vulkan driver (issue #157): the CPU records the next frame while the GPU still draws
+// the last one. Everything a frame's commands read that the CPU writes again each frame has a
+// copy for each frame in flight, a "slot": the copies of constants, vertices and indices
+// (Snapshot), and the visibility results of the occlusion counts. A slot is reused only once
+// the GPU has finished the frame that last used it (Recycle).
+//
+// Metal reads most of the game's geometry in place, from its own memory (the pools are
+// wrapped, not copied), and the game rewrites that memory as soon as the frame is shown. So a
+// frame can stay on the GPU while the next is recorded only when every draw in it read copies:
+// while frames overlap, every draw is copied (g_copyAll), as the Vulkan driver always does. A
+// frame with any draw read in place (g_frameInPlace), or one recorded before the overlap
+// started, is waited for as it is shown, as before.
+//
+// By default there are 2 slots, and the second is used only while the GPU sets the pace, or game
+// and GPU one after the other miss the frame (GpuSetsThePace); otherwise each frame is waited for
+// as it is shown and draws are copied only when small, as before. D3_FRAMES_IN_FLIGHT=1 always
+// waits for each frame; 2 or 3 always overlap.
+constexpr int kMaxFramesInFlight = 3;
+struct FrameSlot {
+    id<MTLBuffer> visibility;                   // kQueryCount sample counts
+    uint32_t queriesUsed;                       // since the counts were last read
+    std::vector<CounterReport> reports;
+    uint8_t querySamples[kQueryCount];          // each count's samples a pixel (MSAA): counts are of pixels, as on the Switch
+    std::vector<id<MTLCommandBuffer>> committed;    // the slot's frame's command buffers, not yet waited for
+    unsigned frame;                             // g_frame while it was recorded
+    bool copied;                                // every draw read copies: it may stay on the GPU
+    std::vector<id> keep;                       // objects its commands use that nothing else may hold (MetalFX's)
+};
+FrameSlot g_slots[kMaxFramesInFlight];
+// Guards the slots' committed and keep lists: the game uploads texels from its main thread too
+// (TextureFlushTexels, WaitForTexture) while the render thread records and recycles.
+std::mutex g_slotsLock;
+int g_slot;                                     // the slot being recorded
+int g_framesInFlight = 2;
+bool g_framesInFlightAsked;                     // D3_FRAMES_IN_FLIGHT was set
+bool g_copyAll;                                 // this frame copies every draw's data
+bool g_frameInPlace;                            // some draw of this frame read the game's memory in place
+FrameSlot & Cur() { return g_slots[g_slot]; }
 
 id<MTLTexture> Metal(const TextureState * t)
 {
@@ -348,6 +390,8 @@ id<MTLCommandBuffer> Commands()
     if (!g_commands)
     {
         g_commands = [g_queue commandBuffer];
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        Cur().committed.push_back(g_commands);     // committed later, in order
     }
     return g_commands;
 }
@@ -358,6 +402,166 @@ void EndPass()
     {
         [g_pass endEncoding];
         g_pass = nil;
+    }
+}
+
+// ---- MSAA (setting msaa: 1, 2 or 4), as in the Vulkan driver ----
+// The game draws its 3D scene with one sample a pixel, as on the Switch. With MSAA on, the
+// passes that draw the scene (its colour and depth targets, at the size of the picture the
+// window shows) draw into multisampled textures instead, which each pass resolves into the
+// game's own as it ends (the colour averaged, depth and stencil from the first sample).
+// Everything that reads those targets afterwards, the game's post effects included, sees the
+// smoothed picture.
+//
+// A multisampled texture holds the scene only while nothing else has written the game's
+// texture: a pass with one sample, an upload or a copy into it leaves it stale (msaaFresh
+// false), and the next pass on it then also draws with one sample, until a clear starts the
+// picture again. Colour-only passes continue an MSAA picture but do not start one, which keeps
+// the full-screen post passes (no depth) at one sample.
+int g_msaa = 1;                         // the setting, as this GPU allows
+int g_sceneWidth, g_sceneHeight;        // the size of the picture the window shows
+int g_passSamples = 1;                  // the open pass's (Pass)
+std::vector<TextureState *> g_msaaHolders;
+
+bool MsaaFormat(MTLPixelFormat f)
+{
+    switch (f)
+    {
+    case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB: case MTLPixelFormatBGRA8Unorm: case MTLPixelFormatBGRA8Unorm_sRGB:
+    case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatRGBA16Float: case MTLPixelFormatRG11B10Float: case MTLPixelFormatRG16Float:
+    case MTLPixelFormatR32Float: case MTLPixelFormatR16Float: case MTLPixelFormatR8Unorm: case MTLPixelFormatRG8Unorm:
+    case MTLPixelFormatDepth32Float: case MTLPixelFormatDepth32Float_Stencil8: case MTLPixelFormatDepth16Unorm:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool MsaaCurrent(const TextureState * t)
+{
+    return t->msaa && t->msaaFresh && t->msaaSamples == g_msaa;
+}
+
+void DropMsaa(TextureState * t)
+{
+    t->msaaFresh = false;
+    if (t->msaa)
+    {
+        CFRelease(t->msaa);     // a frame still on the GPU keeps its own reference
+        t->msaa = nullptr;
+        g_msaaHolders.erase(std::remove(g_msaaHolders.begin(), g_msaaHolders.end(), t), g_msaaHolders.end());
+    }
+}
+
+// The samples the pass on the current targets draws with (the one open, or the next).
+int PassSamples()
+{
+    if (g_pass)
+    {
+        return g_passSamples;
+    }
+    if (g_msaa <= 1)
+    {
+        return 1;
+    }
+    id<MTLTexture> color = Metal(g_color), depth = Metal(g_depth);
+    if (!color && !depth)
+    {
+        return 1;
+    }
+    id<MTLTexture> size = color ? color : depth;
+    if (static_cast<int>(size.width) != g_sceneWidth || static_cast<int>(size.height) != g_sceneHeight || size.mipmapLevelCount != 1 ||
+        size.textureType != MTLTextureType2D)
+    {
+        return 1;
+    }
+    if (color && (!MsaaFormat(color.pixelFormat) || (depth && (depth.width != color.width || depth.height != color.height))))
+    {
+        return 1;
+    }
+    if (color && !g_color->cleared && !MsaaCurrent(g_color))
+    {
+        return 1;
+    }
+    if (!depth && !MsaaCurrent(g_color))
+    {
+        return 1;     // a colour-only pass continues an MSAA picture, never starts one
+    }
+    if (depth)
+    {
+        const bool stencil = depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
+        const bool clearing = g_depth->clearDepthPending && (!stencil || g_depth->clearStencilPending);
+        if (!MsaaFormat(depth.pixelFormat) || (!clearing && !MsaaCurrent(g_depth)))
+        {
+            return 1;
+        }
+    }
+    return g_msaa;
+}
+
+// `t`'s multisampled texture at `samples`, made when missing (false when it cannot be).
+bool MakeMsaa(TextureState * t, int samples)
+{
+    if (t->msaa && t->msaaSamples == samples)
+    {
+        return true;
+    }
+    DropMsaa(t);
+    id<MTLTexture> real = Metal(t);
+    MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:real.pixelFormat width:real.width height:real.height mipmapped:NO];
+    d.textureType = MTLTextureType2DMultisample;
+    d.sampleCount = static_cast<NSUInteger>(samples);
+    d.usage = MTLTextureUsageRenderTarget;
+    d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> m = [g_device newTextureWithDescriptor:d];
+    if (!m)
+    {
+        return false;
+    }
+    t->msaa = (__bridge_retained void *)m;
+    t->msaaSamples = samples;
+    t->msaaFresh = false;
+    g_msaaHolders.push_back(t);
+    static bool s_told;
+    if (!s_told)
+    {
+        s_told = true;
+        fprintf(stderr, "metal: MSAA %dx at %lux%lu\n", samples, static_cast<unsigned long>(real.width), static_cast<unsigned long>(real.height));
+    }
+    return true;
+}
+
+void QueueMsaaAhead(int samples);
+
+// The msaa setting, read at the start of each frame; the multisampled textures go when it changes.
+void MsaaSetting()
+{
+    static unsigned s_generation = ~0u;
+    const unsigned generation = d3_mod_generation();
+    if (generation == s_generation)
+    {
+        return;
+    }
+    s_generation = generation;
+    int want = d3_mod_int("msaa", 1);
+    want = want >= 8 ? 8 : want >= 4 ? 4 : want >= 2 ? 2 : 1;
+    while (want > 1 && ![g_device supportsTextureSampleCount:static_cast<NSUInteger>(want)])
+    {
+        want /= 2;
+    }
+    if (want == g_msaa)
+    {
+        return;
+    }
+    fprintf(stderr, "metal: MSAA %s\n", want > 1 ? (want == 2 ? "2x" : want == 4 ? "4x" : "8x") : "off");
+    g_msaa = want;
+    if (want > 1)
+    {
+        QueueMsaaAhead(want);
+    }
+    while (!g_msaaHolders.empty())
+    {
+        DropMsaa(g_msaaHolders.back());
     }
 }
 
@@ -373,12 +577,30 @@ id<MTLRenderCommandEncoder> Pass()
     {
         return nil;
     }
+    g_passSamples = PassSamples();
+    if (g_passSamples > 1 && ((Metal(g_color) && !MakeMsaa(g_color, g_passSamples)) || (Metal(g_depth) && !MakeMsaa(g_depth, g_passSamples))))
+    {
+        fprintf(stderr, "metal: no memory for MSAA; turned off\n");
+        g_msaa = 1;
+        g_passSamples = 1;
+    }
+    const bool multisampled = g_passSamples > 1;
     MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
-    d.visibilityResultBuffer = g_visibility;
+    d.visibilityResultBuffer = Cur().visibility;
     if (id<MTLTexture> color = Metal(g_color))
     {
         d.colorAttachments[0].texture = color;
         d.colorAttachments[0].storeAction = MTLStoreActionStore;
+        if (multisampled)
+        {
+            d.colorAttachments[0].texture = (__bridge id<MTLTexture>)g_color->msaa;
+            d.colorAttachments[0].resolveTexture = color;
+            d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        }
+        if (g_color->msaa)
+        {
+            g_color->msaaFresh = multisampled;
+        }
         d.colorAttachments[0].loadAction = g_color->cleared ? MTLLoadActionClear : MTLLoadActionLoad;
         const float * c = g_color->clearColor;
         d.colorAttachments[0].clearColor = MTLClearColorMake(c[0], c[1], c[2], c[3]);
@@ -386,14 +608,30 @@ id<MTLRenderCommandEncoder> Pass()
     }
     if (id<MTLTexture> depth = Metal(g_depth))
     {
-        d.depthAttachment.texture = depth;
+        id<MTLTexture> drawn = multisampled ? (__bridge id<MTLTexture>)g_depth->msaa : depth;
+        d.depthAttachment.texture = drawn;
         d.depthAttachment.storeAction = MTLStoreActionStore;
+        if (multisampled)
+        {
+            d.depthAttachment.resolveTexture = depth;
+            d.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
+            d.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        }
+        if (g_depth->msaa)
+        {
+            g_depth->msaaFresh = multisampled;
+        }
         d.depthAttachment.loadAction = g_depth->clearDepthPending ? MTLLoadActionClear : MTLLoadActionLoad;
         d.depthAttachment.clearDepth = g_depth->clearDepth;
         if (depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8)
         {
-            d.stencilAttachment.texture = depth;
+            d.stencilAttachment.texture = drawn;
             d.stencilAttachment.storeAction = MTLStoreActionStore;
+            if (multisampled)
+            {
+                d.stencilAttachment.resolveTexture = depth;
+                d.stencilAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+            }
             d.stencilAttachment.loadAction = g_depth->clearStencilPending ? MTLLoadActionClear : MTLLoadActionLoad;
             d.stencilAttachment.clearStencil = static_cast<uint32_t>(g_depth->clearStencil);
         }
@@ -420,26 +658,36 @@ void FlushClears()
 
 extern "C" void d3_nvn_write_counter(uint64_t address, uint64_t counter);     // src/gfx/null/nvn_null.cpp
 
-// Reads the sample counts reported since the last time. Called once the GPU has finished
-// everything committed so far, with no pass open.
-void ResolveCounters()
+// Reads the sample counts a slot's frame reported, once the GPU has finished it.
+void ResolveCounters(FrameSlot & f)
 {
-    const uint64_t * results = g_visibility ? static_cast<const uint64_t *>(g_visibility.contents) : nullptr;
-    for (const CounterReport & r : g_reports)
+    const uint64_t * results = f.visibility ? static_cast<const uint64_t *>(f.visibility.contents) : nullptr;
+    for (const CounterReport & r : f.reports)
     {
-        uint64_t samples = 0;
-        for (uint32_t i = r.first; results && i < r.first + r.count && i < g_queriesUsed; i++)
+        if (!r.address)
         {
-            samples += results[i];
+            continue;       // reported again in a later frame, whose count is the one wanted
+        }
+        uint64_t samples = 0;
+        for (uint32_t i = r.first; results && i < r.first + r.count && i < f.queriesUsed; i++)
+        {
+            const uint64_t perPixel = f.querySamples[i] > 1 ? f.querySamples[i] : 1;
+            samples += (results[i] + perPixel - 1) / perPixel;
         }
         // A count that could not be made whole says "visible": a wall silhouette drawn
         // over an actor in the open is worse than one missing behind a wall.
         g_counterWrites.push_back({r.address, r.incomplete ? 1u << 24 : samples});
     }
-    g_reports.clear();
-    g_queriesUsed = 0;
+    f.reports.clear();
+    f.queriesUsed = 0;
+}
+
+// A new slot (or the same one, emptied) is being recorded into: a count left open loses
+// what it had.
+void CountsRestart()
+{
     g_countFirst = 0;
-    g_countIncomplete = g_counting;       // an open count loses what it had
+    g_countIncomplete = g_counting;
 }
 
 // The counts go to the game at its next draw or count, not as soon as they are read.
@@ -463,7 +711,7 @@ void ResetCounter(void * cb, int type)
     if (type == 1)
     {
         g_counting = true;
-        g_countFirst = g_queriesUsed;
+        g_countFirst = Cur().queriesUsed;
         g_countIncomplete = false;
     }
 }
@@ -472,7 +720,7 @@ void ReportCounter(void * cb, int type, uint64_t address)
 {
     (void)cb;
     d3_nvn_called("nvnCommandBufferReportCounter");
-    if (type != 1 || !g_visibility)
+    if (type != 1 || !Cur().visibility)
     {
         d3_nvn_write_counter(address, 0);
         return;
@@ -488,7 +736,196 @@ void ReportCounter(void * cb, int type, uint64_t address)
                 w.first = 0;        // that query has been used again; its old count is not wanted
             }
         }
-        g_reports.push_back({address, g_countFirst, g_queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
+        // The same in frames still on the GPU: their counts arrive after this one's would.
+        for (FrameSlot & f : g_slots)
+        {
+            if (&f != &Cur())
+            {
+                for (CounterReport & r : f.reports)
+                {
+                    r.address = r.address == address ? 0 : r.address;
+                }
+            }
+        }
+        Cur().reports.push_back({address, g_countFirst, Cur().queriesUsed - g_countFirst, g_countIncomplete || !g_counting});
+    }
+}
+
+// ---- frames in flight (see FrameSlot) ----
+
+double g_gpuFrameSeconds;   // the GPU's time for the last finished frame (d3_gpu_frame_us)
+double g_gameSeconds;       // the CPU's time for the last frame, outside presenting
+
+double NowSecs()
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// Waits for the GPU to finish the frame that last used slot `i`, then frees what it used: the
+// slot can be recorded into again. The counts it read go to the game (FlushCounterWrites).
+void Recycle(int i)
+{
+    FrameSlot & f = g_slots[i];
+    double gpu = 0;
+    bool waited = false;
+    std::vector<id<MTLCommandBuffer>> committed;
+    {
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        committed = f.committed;
+    }
+    for (id<MTLCommandBuffer> cb : committed)
+    {
+        if (cb.status == MTLCommandBufferStatusNotEnqueued)
+        {
+            continue;       // the slot being recorded: its open command buffer (QueueFinish commits it first)
+        }
+        [cb waitUntilCompleted];
+        waited = true;
+        if (cb.GPUEndTime > cb.GPUStartTime)
+        {
+            gpu += cb.GPUEndTime - cb.GPUStartTime;
+        }
+    }
+    std::vector<id> released;       // let go of outside the lock
+    {
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        f.committed.erase(std::remove_if(f.committed.begin(), f.committed.end(),
+                                         [](id<MTLCommandBuffer> cb) { return cb.status != MTLCommandBufferStatusNotEnqueued; }),
+                          f.committed.end());
+        if (f.committed.empty())
+        {
+            released.swap(f.keep);
+        }
+    }
+    if (waited && gpu > 0)
+    {
+        g_gpuFrameSeconds = gpu;
+    }
+    ResolveCounters(f);
+}
+
+// Whether the next frame should be recorded while the GPU still draws this one (the Vulkan
+// driver's rule, nvn_vulkan.cpp): when the GPU sets the pace (its work takes most of the time
+// between frames), or when the game's CPU work and the GPU's one after the other miss the
+// frame's budget though either alone would nearly fit. Otherwise a frame recorded ahead waits
+// for the display anyway, and frames go short-long, which the game's movement shows as judder.
+bool GpuSetsThePace()
+{
+    static bool bound = false, missed = false;
+    static double ratio = 0, last = 0, game = 0, gpu = 0;
+    const double now = NowSecs();
+    const double interval = last > 0 ? now - last : 0;
+    last = now;
+    if (interval > 0 && interval < 0.25 && g_gpuFrameSeconds > 0)
+    {
+        ratio += (std::min(g_gpuFrameSeconds / interval, 1.0) - ratio) * 0.1;
+        game += (std::min(g_gameSeconds, 0.25) - game) * 0.1;
+        gpu += (std::min(g_gpuFrameSeconds, 0.25) - gpu) * 0.1;
+    }
+    // The frame's budget: the frame cap, or with none the display's refresh rate.
+    int fps = d3_present_cap();
+    if (fps <= 0 || fps >= 360)
+    {
+        fps = d3_window_refresh();
+    }
+    const bool wasMissed = missed;
+    if (fps > 0)
+    {
+        const double budget = 1.0 / fps, serial = game + gpu;
+        const bool helps = gpu > 0.2 * budget && game > 0.1 * budget;     // the GPU's part is a real share of the frame
+        missed = helps && (missed ? serial > 0.85 * budget : serial > 0.97 * budget);
+    }
+    else
+    {
+        missed = false;
+    }
+    const bool was = bound;
+    bound = bound ? ratio > 0.5 : ratio > 0.7;    // some hysteresis, so it doesn't flip every frame
+    if (bound != was || missed != wasMissed)
+    {
+        const bool on = bound || missed, wasOn = was || wasMissed;
+        if (on != wasOn)
+        {
+            fprintf(stderr, "metal: %s (game %.1f ms, GPU %.1f ms a frame)\n",
+                    !on ? "the GPU keeps up: each frame is waited for as it is shown"
+                    : bound ? "the GPU sets the pace: the next frame is drawn while it works"
+                            : "game and GPU one after the other miss the frame: the next frame is drawn while the GPU works",
+                    game * 1000, gpu * 1000);
+        }
+    }
+    return bound || missed;
+}
+
+void ResetScratch();
+
+// After a frame is committed and shown: the next slot, once the GPU has finished the frame
+// that used it before. The frame just shown is waited for too unless it may overlap the next
+// one (every draw in it read copies) and that helps, or `wait` asks for it (the picture is
+// read back for a screenshot).
+void NextSlot(bool wait)
+{
+    const int shown = g_slot;
+    g_slots[shown].copied = g_copyAll && !g_frameInPlace;
+    const bool overlap = g_framesInFlight > 1 && (g_framesInFlightAsked || GpuSetsThePace());
+    g_slot = (g_slot + 1) % g_framesInFlight;
+    if (g_slot != shown)
+    {
+        Recycle(g_slot);
+    }
+    if (g_slot == shown || wait || !overlap || !g_slots[shown].copied)
+    {
+        Recycle(shown);
+    }
+    Cur().frame = g_frame;
+    g_copyAll = overlap;
+    g_frameInPlace = false;
+    ResetScratch();
+    CountsRestart();
+}
+
+// Waits for every frame on the GPU, oldest first, so that a count reported in two frames ends
+// with the later one. The same slot is recorded into next.
+void FinishAll()
+{
+    for (int k = 1; k <= g_framesInFlight; k++)
+    {
+        Recycle((g_slot + k) % g_framesInFlight);
+    }
+    CountsRestart();
+}
+
+// The game is about to write a texture's texels again (TextureFlushTexels writes them at once):
+// a frame still on the GPU that drew with it must finish first.
+void WaitForTexture(const TextureState * t)
+{
+    if (!t->usedFrame)
+    {
+        return;
+    }
+    // Only waits: this can be the game's main thread, while the render thread records and
+    // recycles the slots. Command buffers on one queue finish in order, so waiting for those of
+    // every frame from the one that drew with it is enough.
+    const unsigned used = t->usedFrame - 1;
+    std::vector<id<MTLCommandBuffer>> wait;
+    {
+        std::lock_guard<std::mutex> lock(g_slotsLock);
+        for (int i = 0; i < g_framesInFlight; i++)
+        {
+            if (static_cast<int>(g_slots[i].frame - used) >= 0)
+            {
+                for (id<MTLCommandBuffer> cb : g_slots[i].committed)
+                {
+                    if (cb.status != MTLCommandBufferStatusNotEnqueued)
+                    {
+                        wait.push_back(cb);
+                    }
+                }
+            }
+        }
+    }
+    for (id<MTLCommandBuffer> cb : wait)
+    {
+        [cb waitUntilCompleted];
     }
 }
 
@@ -571,7 +1008,7 @@ id<MTLBuffer> BufferAt(uint64_t address, size_t size, NSUInteger * offset)
 // large buffers that are reused a few frames later. A frame that needs more than one
 // buffer gets another: a draw whose copy did not fit used to go without its constants,
 // which turned whole screens a single colour.
-const int kScratchFrames = 4;
+const int kScratchFrames = kMaxFramesInFlight;     // one set for each slot
 const int kScratchChunks = 32;
 const NSUInteger kScratchSize = 32 << 20;
 id<MTLBuffer> g_scratch[kScratchFrames][kScratchChunks];
@@ -580,7 +1017,7 @@ NSUInteger g_scratchUsed;
 
 id<MTLBuffer> Snapshot(const void * data, size_t size, NSUInteger * offset)
 {
-    int slot = g_frame % kScratchFrames;
+    int slot = g_slot;
     NSUInteger at = (g_scratchUsed + 255) & ~static_cast<NSUInteger>(255);
     if (size > kScratchSize)
     {
@@ -603,6 +1040,13 @@ id<MTLBuffer> Snapshot(const void * data, size_t size, NSUInteger * offset)
     g_scratchUsed = at + size;
     *offset = at;
     return g_scratch[slot][g_scratchChunk];
+}
+
+// A slot's copies start again once the GPU has finished its last frame (NextSlot).
+void ResetScratch()
+{
+    g_scratchUsed = 0;
+    g_scratchChunk = 0;
 }
 
 // ---- device ----
@@ -767,6 +1211,7 @@ void TextureFinalize(TextureState * t)
             g_depth = g_depth == t ? nullptr : g_depth;
             g_lastDepth = g_lastDepth == t ? nullptr : g_lastDepth;
         }
+        DropMsaa(t);
         CFRelease(t->metal);
         t->metal = nullptr;
     }
@@ -947,6 +1392,8 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
     {
         return;
     }
+    WaitForTexture(t);
+    t->msaaFresh = false;
     if (t->desc.target == 2)
     {
         @autoreleasepool
@@ -1271,44 +1718,114 @@ NSString * Ps4Folder()
     return folder;
 }
 
-// The Graphics mod's texture detail: a fragment shader's plain texture samples (those
-// that leave the mip level to the GPU) get a bias, so a sharper mip level is used.
-// Metal samplers have no bias of their own, so it goes into the translated source.
-NSString * WithMipBias(NSString * source, float bias)
+// Texture mip bias: a fragment shader's plain texture samples (those that leave the mip level
+// to the GPU) get a bias, so a sharper or softer mip level is used. Metal's samplers have no
+// bias of their own, so it goes into the shader's source as it is compiled: d3_fragment gets a
+// constant (buffer kLodBiasBuffer, set by every draw) and its samples bias(d3LodBias). The
+// bias is the Graphics mod's TextureDetail plus, while the 3D picture is drawn smaller for
+// temporal upscaling, src/mods/fsr3.cpp's (d3_scene_lod_bias). Only samples of the forms
+// sample(s, coord) and sample(s, coord, uint(layer)) get it; others keep theirs.
+constexpr int kLodBiasBuffer = 26;
+float g_sceneLodBias;           // d3_scene_lod_bias
+
+NSString * WithLodBias(NSString * source)
 {
-    std::string in = source.UTF8String, out;
-    out.reserve(in.size() + 256);
-    char extra[32];
-    snprintf(extra, sizeof extra, ", bias(%.2f)", bias);
-    size_t at = 0;
-    for (;;)
+    std::string in = source.UTF8String;
+    size_t name = in.find("d3_fragment(");
+    if (name == std::string::npos)
     {
-        size_t call = in.find(".sample(s", at);
-        if (call == std::string::npos)
+        return source;
+    }
+    // The body of d3_fragment: from the brace after its parameters to the one that closes it.
+    size_t open = name + 11, i = open;
+    int depth = 0;
+    for (; i < in.size(); i++)
+    {
+        depth += in[i] == '(';
+        if (in[i] == ')' && --depth == 0)
         {
             break;
         }
-        size_t open = call + 7, i = open, depth = 0;
-        for (; i < in.size(); i++)
+    }
+    size_t bodyBegin = in.find('{', i);
+    if (i >= in.size() || bodyBegin == std::string::npos)
+    {
+        return source;
+    }
+    size_t bodyEnd = bodyBegin;
+    depth = 0;
+    for (; bodyEnd < in.size(); bodyEnd++)
+    {
+        depth += in[bodyEnd] == '{';
+        if (in[bodyEnd] == '}' && --depth == 0)
         {
-            depth += in[i] == '(';
-            if (in[i] == ')' && --depth == 0)
+            break;
+        }
+    }
+    if (bodyEnd >= in.size())
+    {
+        return source;
+    }
+    std::string out;
+    out.reserve(in.size() + 1024);
+    out.append(in, 0, open + 1);
+    char param[64];
+    snprintf(param, sizeof param, "constant float & d3LodBias [[buffer(%d)]]", kLodBiasBuffer);
+    out += param;
+    size_t next = open + 1;
+    while (next < in.size() && (in[next] == ' ' || in[next] == '\n'))
+    {
+        next++;
+    }
+    if (in[next] != ')')
+    {
+        out += ", ";
+    }
+    size_t at = open + 1;
+    for (;;)
+    {
+        size_t call = in.find(".sample(", at);
+        if (call == std::string::npos || call > bodyEnd)
+        {
+            break;      // helpers after d3_fragment are left alone (d3LodBias is not theirs)
+        }
+        size_t args = call + 8, j = args;
+        int d = 1, commas = 0;
+        size_t thirdAt = 0;
+        for (; j < in.size(); j++)
+        {
+            const char c = in[j];
+            d += c == '(' || c == '[' || c == '{';
+            d -= c == ')' || c == ']' || c == '}';
+            if (d == 0)
             {
                 break;
             }
+            if (c == ',' && d == 1 && ++commas == 2)
+            {
+                thirdAt = j + 1;
+            }
         }
-        if (i >= in.size())
+        if (j >= in.size())
         {
             break;
         }
-        std::string args = in.substr(open, i - open);
-        out.append(in, at, i - at);
-        if (args.find("level(") == std::string::npos && args.find("bias(") == std::string::npos &&
-            args.find("gradient") == std::string::npos)
+        bool plain = commas == 1;
+        if (commas == 2)
         {
-            out += extra;
+            size_t k = thirdAt;
+            while (k < j && in[k] == ' ')
+            {
+                k++;
+            }
+            plain = in.compare(k, 5, "uint(") == 0;     // an array texture's layer
         }
-        at = i;
+        out.append(in, at, j - at);
+        if (plain)
+        {
+            out += ", bias(d3LodBias)";
+        }
+        at = j;
     }
     out.append(in, at, std::string::npos);
     return @(out.c_str());
@@ -1334,8 +1851,9 @@ std::condition_variable g_compiledDone;
 std::unordered_map<uint64_t, Compiled> g_compiled[2];       // [0] the cache's shaders, [1] the PS4's, by code hash
 std::atomic<unsigned> g_preparedFromLib{0};
 
-// The library for one translated shader: from its .metallib when there is a current one,
-// else compiled from its source (with the mip bias for a fragment shader).
+// The library for one translated shader: from its .metallib when there is a current one (iOS,
+// tools/ios_setup.py: no mip bias then), else compiled from its source (a fragment shader with
+// the mip bias, WithLodBias).
 id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, float bias, NSError ** error)
 {
     if (!(fragment && bias != 0.0f))
@@ -1361,9 +1879,9 @@ id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, 
     {
         return nil;
     }
-    if (fragment && bias != 0.0f)
+    if (fragment)
     {
-        source = WithMipBias(source, bias);
+        source = WithLodBias(source);
     }
     return [g_device newLibraryWithSource:source options:nil error:error];
 }
@@ -1397,7 +1915,7 @@ Compiled CompiledFunction(uint64_t hash, bool ps4, bool onlyQueued = false)
         {
             const bool fragment = [source rangeOfString:@"d3_fragment"].location != NSNotFound;
             NSError * error = nil;
-            id<MTLLibrary> library = ps4 ? [g_device newLibraryWithSource:source options:nil error:&error]
+            id<MTLLibrary> library = ps4 ? [g_device newLibraryWithSource:fragment ? WithLodBias(source) : source options:nil error:&error]
                                          : CompileShader(base, source, fragment, D3_MOD_GFX_MIP_BIAS, &error);
             made.function = [library newFunctionWithName:fragment ? @"d3_fragment" : @"d3_vertex"];
             made.error = error;
@@ -1877,13 +2395,14 @@ struct PipelineKey {
     BlendDesc blend;                // zero when not blending
     uint32_t blendEnable, mask;
     uint32_t colorFormat, depthFormat;
+    uint32_t samples;               // MSAA: 1 for none
 };
 
 std::string Bytes(const PipelineKey & key) { return std::string(reinterpret_cast<const char *>(&key), sizeof key); }
 
 PipelineKey MakeKey(uint64_t vertexHash, uint64_t fragmentHash, bool ps4, id<MTLFunction> vertex, const AttribState * attribs,
                     int attribCount, const StreamState * streams, const BlendDesc & blend, uint32_t colorState, uint32_t mask,
-                    MTLPixelFormat color, MTLPixelFormat depth)
+                    MTLPixelFormat color, MTLPixelFormat depth, int samples = 1)
 {
     PipelineKey key;
     memset(&key, 0, sizeof(key));
@@ -1907,6 +2426,7 @@ PipelineKey MakeKey(uint64_t vertexHash, uint64_t fragmentHash, bool ps4, id<MTL
     key.mask = mask & 15;
     key.colorFormat = static_cast<uint32_t>(color);
     key.depthFormat = static_cast<uint32_t>(depth);
+    key.samples = samples > 1 ? static_cast<uint32_t>(samples) : 1;
     return key;
 }
 
@@ -1973,6 +2493,7 @@ id<MTLRenderPipelineState> BuildPipeline(const PipelineKey & key, id<MTLFunction
         layout.layouts[16 + stream].stepFunction = MTLVertexStepFunctionPerVertex;
     }
     d.vertexDescriptor = layout;
+    d.rasterSampleCount = key.samples > 1 ? key.samples : 1;
     if (key.colorFormat)
     {
         MTLRenderPipelineColorAttachmentDescriptor * c = d.colorAttachments[0];
@@ -2019,6 +2540,8 @@ struct ShaderPass {       // what d3_gfx_shader_pass was told
     StreamState streams[16];
     BlendDesc blend;
     uint32_t color, mask;
+    int samples;                // MSAA: the pipelines for multisampled scene passes (QueueMsaaAhead)
+    bool noDepth;               // and the colour-only ones that continue them
 };
 struct Ahead {
     bool done;
@@ -2027,6 +2550,7 @@ struct Ahead {
 std::mutex g_aheadLock;
 std::condition_variable g_aheadDone;
 std::deque<ShaderPass> g_passes;                              // not looked at yet
+std::vector<ShaderPass> g_allPasses;                          // every one told, for MSAA's (QueueMsaaAhead)
 std::unordered_map<std::string, Ahead> g_ahead;         // by Bytes(PipelineKey): made, being made, or made by a draw
 int g_aheadWorkers;                                     // running now
 double g_aheadBegan;
@@ -2057,7 +2581,8 @@ void MakeAhead(const ShaderPass & pass)
         return;
     }
     const PipelineKey key = MakeKey(pass.vertex, pass.fragment, ps4, vertex, pass.attribs, pass.attribCount, pass.streams, pass.blend,
-                                    pass.color, pass.mask, MTLPixelFormatRGBA8Unorm, MTLPixelFormatDepth32Float_Stencil8);
+                                    pass.color, pass.mask, MTLPixelFormatRGBA8Unorm,
+                                    pass.noDepth ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8, pass.samples);
     const std::string bytes = Bytes(key);
     {
         std::lock_guard<std::mutex> lock(g_aheadLock);
@@ -2104,6 +2629,18 @@ void AheadWorker()
 
 extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
 
+// Starts workers for g_passes (with g_aheadLock held). Some cores are left for the game,
+// which is loading or playing meanwhile.
+void StartAheadWorkers()
+{
+    static const int kWorkers = std::max(1, static_cast<int>([NSProcessInfo processInfo].activeProcessorCount) - 4);
+    while (g_aheadWorkers < kWorkers && static_cast<size_t>(g_aheadWorkers) < g_passes.size())
+    {
+        g_aheadWorkers++;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ AheadWorker(); });
+    }
+}
+
 void AheadReport()
 {
     std::lock_guard<std::mutex> lock(g_aheadLock);
@@ -2113,13 +2650,16 @@ void AheadReport()
 NSMutableDictionary<NSData *, id> * g_pipelines;        // the draws' own, by PipelineKey
 NSMutableDictionary<NSNumber *, id<MTLDepthStencilState>> * g_depthStates;
 
+int g_pipelineSamples;      // the samples the last Pipeline() was made for
+
 id<MTLRenderPipelineState> Pipeline()
 {
     id<MTLFunction> vertex = (__bridge id<MTLFunction>)ActiveFunction(0);
     id<MTLFunction> fragment = (__bridge id<MTLFunction>)ActiveFunction(1);
     const PipelineKey key = MakeKey(g_draw.program[0]->hash, g_draw.program[1]->hash, g_usePs4, vertex, g_draw.attribs, g_draw.attribCount,
                                     g_draw.streams, g_draw.blend, g_draw.color.blendEnable, g_draw.mask.mask,
-                                    Metal(g_color).pixelFormat, Metal(g_depth).pixelFormat);
+                                    Metal(g_color).pixelFormat, Metal(g_depth).pixelFormat, PassSamples());
+    g_pipelineSamples = static_cast<int>(key.samples);
     if (!g_pipelines)
     {
         g_pipelines = [NSMutableDictionary dictionary];
@@ -2415,8 +2955,18 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             g_depthCopyOf = nil;        // this draw changes the depth buffer
         }
         id<MTLRenderCommandEncoder> pass = Pass();
+        if (pass && g_pipelineSamples != g_passSamples)
+        {
+            pipeline = Pipeline();      // the copies above ended the pass, and the new one draws with other samples
+            if (!pipeline)
+            {
+                g_stats[kNoPipeline]++;
+                return;
+            }
+        }
         NSUInteger offset = 0;
-        id<MTLBuffer> indexBuffer = BufferAt(indices, static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
+        id<MTLBuffer> indexBuffer = g_hostIndices ? nil : BufferAt(indices, static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
+        bool indexInPlace = indexBuffer != nil;
         if (pass && !indexBuffer && g_hostIndices)
         {
             // DrawArrays' index list is the driver's own memory, not a game pool.
@@ -2433,9 +2983,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         // The game rewrites the memory behind its per-frame geometry (cloth, effects,
         // interface) later in the same frame, after recording the draw but before
         // Metal has run it; without the copy such draws pick up the later contents.
-        // Large draws are static meshes and are read in place.
-        const int kCopyIndexLimit = 6000;
-        const size_t kCopyByteLimit = 256 << 10;
+        // Large draws are static meshes and are read in place, unless the frame may stay on
+        // the GPU while the next is recorded (g_copyAll): then every draw is copied.
+        const int kCopyIndexLimit = g_copyAll ? INT32_MAX : 6000;
+        const size_t kCopyByteLimit = g_copyAll ? kScratchSize : 256 << 10;
         bool copied = false;
         uint32_t maxIndex = 0, minIndex = ~0u;
         if (count <= kCopyIndexLimit)
@@ -2446,7 +2997,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 maxIndex = idx > maxIndex ? idx : maxIndex;
                 minIndex = idx < minIndex ? idx : minIndex;
             }
-            copied = baseVertex >= 0;
+            copied = baseVertex >= 0 || (g_copyAll && static_cast<int64_t>(baseVertex) + minIndex >= 0);
             // Every stream the shader reads must be small enough, or none is copied:
             // the copies start at the draw's first vertex and the originals do not.
             size_t total = 0;
@@ -2500,7 +3051,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 size_t stride = static_cast<size_t>(g_draw.streams[stream].stride);
                 // Only the vertices this draw uses, from its lowest index to its highest.
                 const uint8_t * first = reinterpret_cast<const uint8_t *>(g_draw.vertexBuffers[stream].address) +
-                                        stride * (static_cast<size_t>(baseVertex) + minIndex);
+                                        static_cast<int64_t>(stride) * (static_cast<int64_t>(baseVertex) + minIndex);
                 id<MTLBuffer> copy = Snapshot(first, stride * (static_cast<size_t>(maxIndex - minIndex) + 1), &offset);
                 if (copy)
                 {
@@ -2517,6 +3068,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 return;
             }
             [pass setVertexBuffer:buffer offset:offset atIndex:16 + stream];
+            g_frameInPlace = true;
         }
         if (g_usePs4)
         {
@@ -2530,6 +3082,9 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 [pass setFragmentBytes:data->data() length:data->size() atIndex:kPs4DataBuffer];
             }
         }
+
+        const float lodBias = D3_MOD_GFX_MIP_BIAS + g_sceneLodBias;     // see WithLodBias
+        [pass setFragmentBytes:&lodBias length:sizeof lodBias atIndex:kLodBiasBuffer];
 
         // Constant blocks (a copy per draw), literal pools, textures.
         for (int stage = 0; stage < 2; stage++)
@@ -2592,6 +3147,10 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 {
                     continue;
                 }
+                if (t.texture)
+                {
+                    t.texture->usedFrame = g_frame + 1;     // see WaitForTexture
+                }
                 if (texture == Metal(g_color))
                 {
                     texture = selfCopy;     // see CopyOfTarget
@@ -2625,19 +3184,26 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             {
                 indexBuffer = copy;
                 indexOffset = offset;
+                indexInPlace = false;
             }
         }
-        bool query = g_counting && g_visibility;
-        if (query && g_queriesUsed == kQueryCount)
+        if (indexInPlace)
+        {
+            g_frameInPlace = true;      // the indices are read from the game's memory
+        }
+        FrameSlot & slot = Cur();
+        bool query = g_counting && slot.visibility;
+        if (query && slot.queriesUsed == kQueryCount)
         {
             g_countIncomplete = true;
             query = false;
         }
         if (query)
         {
-            static_cast<uint64_t *>(g_visibility.contents)[g_queriesUsed] = 0;
-            [pass setVisibilityResultMode:MTLVisibilityResultModeCounting offset:g_queriesUsed * sizeof(uint64_t)];
-            g_queriesUsed++;
+            static_cast<uint64_t *>(slot.visibility.contents)[slot.queriesUsed] = 0;
+            slot.querySamples[slot.queriesUsed] = static_cast<uint8_t>(g_passSamples);
+            [pass setVisibilityResultMode:MTLVisibilityResultModeCounting offset:slot.queriesUsed * sizeof(uint64_t)];
+            slot.queriesUsed++;
         }
         [pass drawIndexedPrimitives:type
                          indexCount:count
@@ -2695,9 +3261,8 @@ void QueueFinish(void * queue)
         if (done)
         {
             [done commit];
-            [done waitUntilCompleted];
         }
-        ResolveCounters();
+        FinishAll();        // this frame so far, and any still on the GPU before it
         g_color = color;        // the next draw opens a new pass on the same targets
         g_depth = depth;
     }
@@ -2918,6 +3483,7 @@ void SceneFilters(const D3SceneFilters & f)
     {
         return;
     }
+    g_color->msaaFresh = false;     // the picture changes under any multisampled one
     if (!g_filterPipelines)
     {
         g_filterPipelines = [NSMutableDictionary dictionary];
@@ -3076,6 +3642,354 @@ id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger heig
     return g_upscaled;
 #endif
 }
+
+// ---- temporal upscaling (the fsr3 setting): Apple's MetalFX temporal scaler ----
+// src/mods/fsr3.cpp draws the 3D picture smaller, with the camera moved by a fraction of a
+// pixel each frame, and calls d3_fsr3_upscale once the game has stretched it over the window
+// texture. On Vulkan AMD's FSR 3 builds the full-size picture from it and the frames before;
+// here MetalFX's temporal scaler does, from the same inputs. The motion vectors the game does
+// not make come from the depth and the camera, as on Vulkan (src/gfx/vulkan/fsr3/inputs.comp,
+// ported below): the ground and walls are right, the hero gets their own, and where neither the
+// camera's guess nor "stayed still" fits the previous frame's depth the pixel is marked reactive
+// (where this macOS's MetalFX takes a reactive mask).
+//
+// D3_METALFX_JITTER="<x>,<y>" and D3_METALFX_MOTION="<x>,<y>" scale the jitter and the motion
+// vectors handed to MetalFX (1,1 by default; -1 flips one), for checking their signs.
+
+const char * kTemporalInputsSource =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct C { float4x4 reproject; float4x4 hero; float4 a; float4 b; int4 c; float4 e; };\n"
+    // a: jitter in clip units (x, y), near, far. b: the picture's width, height; the hero's move.
+    // c: flags (1 previous frame there, 2 hero set). e: hero floor, mismatch threshold, most reactive.
+    "static float Dist(float d, constant C & p) { float n = p.a.z, f = p.a.w; return n * f / max(f - d * (f - n), 1e-6); }\n"
+    "kernel void temporal_inputs(depth2d<float, access::read> gameDepth [[texture(0)]],\n"
+    "                            texture2d<float, access::read> previousDepth [[texture(1)]],\n"
+    "                            texture2d<float, access::write> outDepth [[texture(2)]],\n"
+    "                            texture2d<float, access::write> outMotion [[texture(3)]],\n"
+    "                            texture2d<float, access::write> outReactive [[texture(4)]],\n"
+    "                            constant C & p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {\n"
+    "    int2 size = int2(p.b.xy);\n"
+    "    if (int(gid.x) >= size.x || int(gid.y) >= size.y) return;\n"
+    "    float d = gameDepth.read(gid);\n"
+    "    outDepth.write(float4(d), gid);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+    "    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - p.a.xy;\n"
+    "    float2 here = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n"
+    "    float4 prev = p.reproject * float4(ndc, d, 1.0);\n"
+    "    float2 motion = float2(0.0);\n"
+    "    float reactive = 0.0;\n"
+    "    if (prev.w > 1e-6) {\n"
+    "        float2 pn = prev.xy / prev.w;\n"
+    "        float2 there = float2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);\n"
+    "        motion = there - here;\n"
+    "        float z = Dist(d, p);\n"
+    "        float4 h = p.hero * float4(ndc, d, 1.0);\n"
+    "        float3 local = h.xyz / max(abs(h.w), 1e-6) * sign(h.w);\n"
+    "        if ((p.c.x & 2) != 0 && d < 0.99999 && dot(local.xy, local.xy) <= 1.0 && local.z >= p.e.x && local.z <= 1.0) {\n"
+    "            motion = p.b.zw;\n"
+    "        } else if ((p.c.x & 1) != 0 && d < 0.99999) {\n"
+    "            float expected = Dist(clamp(prev.z / prev.w, 0.0, 1.0), p);\n"
+    "            uint2 at = uint2(clamp(int2(there * float2(size)), int2(0), size - 1));\n"
+    "            float errCamera = abs(Dist(previousDepth.read(at).r, p) - expected) / max(expected, 1e-4);\n"
+    "            float errStill = abs(Dist(previousDepth.read(gid).r, p) - z) / max(z, 1e-4);\n"
+    "            float t = p.e.y;\n"
+    "            float miss = smoothstep(t, 4.0 * t, errCamera);\n"
+    "            if (errCamera > t && errStill <= t) { motion = float2(0.0); miss = 0.0; }\n"
+    "            reactive = miss * p.e.z;\n"
+    "        }\n"
+    "    }\n"
+    "    outMotion.write(float4(motion, 0.0, 0.0), gid);\n"
+    "    outReactive.write(float4(reactive), gid);\n"
+    "}\n"
+    // MetalFX's colour and depth: the part of the game's targets the 3D picture was drawn in,
+    // copied into textures of exactly the size MetalFX takes (its inputs must all be one size).
+    "struct CopyV { float4 position [[position]]; };\n"
+    "vertex CopyV copy_vertex(uint id [[vertex_id]]) {\n"
+    "    float2 p = float2((id << 1) & 2, id & 2);\n"
+    "    CopyV v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); return v;\n"
+    "}\n"
+    "struct CopyOut { float4 color [[color(0)]]; float depth [[depth(any)]]; };\n"
+    "fragment CopyOut copy_fragment(CopyV in [[stage_in]], texture2d<float, access::read> color [[texture(0)]],\n"
+    "                               depth2d<float, access::read> depth [[texture(1)]]) {\n"
+    "    uint2 at = uint2(in.position.xy);\n"
+    "    CopyOut o; o.color = color.read(at); o.depth = depth.read(at); return o;\n"
+    "}\n";
+
+struct TemporalConstants {
+    float reproject[16];
+    float hero[16];
+    float a[4], b[4];
+    int32_t c[4];
+    float e[4];
+};
+
+// Shared with src/mods/fsr3.cpp (keep the two in step).
+struct D3Fsr3Frame
+{
+    const void * color;         // NVN textures: the 3D picture (drawn at 0, 0) and its depth
+    const void * depth;
+    int renderWidth, renderHeight;
+    float jitter[2];            // render pixels, x right and y down
+    float reproject[16];        // column-major: this frame's unjittered clip position to the last frame's
+    float nearPlane, farPlane, fovY, deltaMs;
+    int reset;
+    int hero;
+    float heroLocal[16];
+    float heroFloor;
+    float heroMotion[2];
+    int maxRenderWidth, maxRenderHeight;
+};
+
+bool g_temporalPossible;        // this Mac's MetalFX has the temporal scaler (set at start)
+#if D3_METALFX
+id<MTLFXTemporalScaler> g_temporal API_AVAILABLE(macos(13.0), ios(16.0));
+id<MTLComputePipelineState> g_temporalInputs;
+id<MTLRenderPipelineState> g_temporalCopy;
+id<MTLDepthStencilState> g_temporalCopyDepth;
+id<MTLTexture> g_temporalMotion, g_temporalReactive, g_temporalDepth[2], g_temporalOut;
+id<MTLTexture> g_temporalColorIn, g_temporalDepthIn;      // MetalFX's colour and depth, copied (copy_fragment)
+int g_temporalParity;
+bool g_temporalHavePrevious;
+bool g_temporalReactiveOn;      // the scaler takes the reactive mask
+
+void ReadPair(const char * name, float out[2])
+{
+    out[0] = out[1] = 1.0f;
+    if (const char * v = getenv(name))
+    {
+        sscanf(v, "%f,%f", &out[0], &out[1]);
+    }
+}
+
+id<MTLTexture> TemporalTexture(MTLPixelFormat format, NSUInteger w, NSUInteger h, MTLTextureUsage usage)
+{
+    MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
+    d.usage = usage;
+    d.storageMode = MTLStorageModePrivate;
+    return [g_device newTextureWithDescriptor:d];
+}
+
+int TemporalUpscale(const D3Fsr3Frame & frame)
+{
+    if (@available(macOS 13.0, iOS 16.0, *))
+    {
+        id<MTLTexture> target = Metal(g_color);
+        id<MTLTexture> color = Metal(static_cast<const TextureState *>(frame.color));
+        id<MTLTexture> depth = Metal(static_cast<const TextureState *>(frame.depth));
+        const bool depthOk = depth && (depth.pixelFormat == MTLPixelFormatDepth32Float || depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8 ||
+                                       depth.pixelFormat == MTLPixelFormatDepth16Unorm);
+        if (!g_temporalPossible || !target || !color || !depthOk || color == target || frame.renderWidth < 16 || frame.renderHeight < 16 ||
+            static_cast<NSUInteger>(frame.maxRenderWidth) > color.width || static_cast<NSUInteger>(frame.maxRenderHeight) > color.height)
+        {
+            static bool s_logged;
+            if (!s_logged)
+            {
+                s_logged = true;
+                fprintf(stderr, "metalfx: nothing to upscale (target %p, colour %p, depth %p format %d)\n", (__bridge void *)target,
+                        (__bridge void *)color, (__bridge void *)depth, depth ? static_cast<int>(depth.pixelFormat) : 0);
+            }
+            return 0;
+        }
+        const NSUInteger inW = static_cast<NSUInteger>(std::max(frame.maxRenderWidth, frame.renderWidth));
+        const NSUInteger inH = static_cast<NSUInteger>(std::max(frame.maxRenderHeight, frame.renderHeight));
+        const NSUInteger outW = target.width, outH = target.height;
+        bool reset = frame.reset != 0;
+        if (!g_temporal || g_temporal.inputWidth != inW || g_temporal.inputHeight != inH || g_temporal.outputWidth != outW ||
+            g_temporal.outputHeight != outH || g_temporal.outputTextureFormat != target.pixelFormat)
+        {
+            g_temporal = nil;
+            MTLFXTemporalScalerDescriptor * d = [MTLFXTemporalScalerDescriptor new];
+            d.inputWidth = inW;
+            d.inputHeight = inH;
+            d.outputWidth = outW;
+            d.outputHeight = outH;
+            d.colorTextureFormat = MTLPixelFormatRGBA16Float;
+            d.depthTextureFormat = MTLPixelFormatDepth32Float;
+            d.motionTextureFormat = MTLPixelFormatRG16Float;
+            d.outputTextureFormat = target.pixelFormat;
+            d.autoExposureEnabled = NO;
+            if (@available(macOS 14.0, iOS 17.0, *))
+            {
+                // Dynamic resolution moves the render size below its largest from frame to frame.
+                d.inputContentPropertiesEnabled = YES;
+                d.inputContentMinScale = std::max(1.0f, [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:g_device]);
+                d.inputContentMaxScale = std::min(4.0f, [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:g_device]);
+            }
+            g_temporalReactiveOn = false;
+#if defined(__MAC_15_0) || defined(__IPHONE_18_0)
+            if (@available(macOS 15.0, iOS 18.0, *))
+            {
+                d.reactiveMaskTextureEnabled = YES;
+                d.reactiveMaskTextureFormat = MTLPixelFormatR8Unorm;
+                g_temporalReactiveOn = true;
+            }
+#endif
+            g_temporal = [d newTemporalScalerWithDevice:g_device];
+            if (!g_temporal)
+            {
+                fprintf(stderr, "metalfx: no temporal scaler for %lux%lu to %lux%lu (colour format %d, depth format %d); the picture is stretched\n",
+                        static_cast<unsigned long>(inW), static_cast<unsigned long>(inH), static_cast<unsigned long>(outW),
+                        static_cast<unsigned long>(outH), static_cast<int>(color.pixelFormat), static_cast<int>(depth.pixelFormat));
+                g_temporalPossible = false;
+                return 0;
+            }
+            const MTLTextureUsage rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            g_temporalMotion = TemporalTexture(MTLPixelFormatRG16Float, inW, inH, rw | g_temporal.motionTextureUsage);
+            g_temporalReactive = TemporalTexture(MTLPixelFormatR8Unorm, inW, inH, rw);
+            g_temporalDepth[0] = TemporalTexture(MTLPixelFormatR32Float, inW, inH, rw);
+            g_temporalDepth[1] = TemporalTexture(MTLPixelFormatR32Float, inW, inH, rw);
+            g_temporalOut = TemporalTexture(target.pixelFormat, outW, outH, g_temporal.outputTextureUsage | MTLTextureUsageShaderRead);
+            g_temporalColorIn = TemporalTexture(MTLPixelFormatRGBA16Float, inW, inH,
+                                                MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g_temporal.colorTextureUsage);
+            g_temporalDepthIn = TemporalTexture(MTLPixelFormatDepth32Float, inW, inH,
+                                                MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g_temporal.depthTextureUsage);
+            g_temporalHavePrevious = false;
+            reset = true;
+            fprintf(stderr, "metalfx: temporal upscaling up to %lux%lu to %lux%lu (colour format %d, depth format %d%s)\n",
+                    static_cast<unsigned long>(inW), static_cast<unsigned long>(inH), static_cast<unsigned long>(outW),
+                    static_cast<unsigned long>(outH), static_cast<int>(color.pixelFormat), static_cast<int>(depth.pixelFormat),
+                    g_temporalReactiveOn ? ", reactive mask" : "");
+        }
+        if (!g_temporalInputs)
+        {
+            NSError * error = nil;
+            id<MTLLibrary> library = [g_device newLibraryWithSource:@(kTemporalInputsSource) options:nil error:&error];
+            id<MTLFunction> fn = [library newFunctionWithName:@"temporal_inputs"];
+            g_temporalInputs = fn ? [g_device newComputePipelineStateWithFunction:fn error:&error] : nil;
+            MTLRenderPipelineDescriptor * cp = [MTLRenderPipelineDescriptor new];
+            cp.vertexFunction = [library newFunctionWithName:@"copy_vertex"];
+            cp.fragmentFunction = [library newFunctionWithName:@"copy_fragment"];
+            cp.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+            cp.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            g_temporalCopy = g_temporalInputs ? [g_device newRenderPipelineStateWithDescriptor:cp error:&error] : nil;
+            MTLDepthStencilDescriptor * always = [MTLDepthStencilDescriptor new];
+            always.depthCompareFunction = MTLCompareFunctionAlways;
+            always.depthWriteEnabled = YES;
+            g_temporalCopyDepth = [g_device newDepthStencilStateWithDescriptor:always];
+            if (!g_temporalInputs || !g_temporalCopy)
+            {
+                fprintf(stderr, "metalfx: the motion vector pass did not build: %s\n", error.localizedDescription.UTF8String);
+                g_temporalPossible = false;
+                return 0;
+            }
+        }
+        FlushClears();
+        EndPass();
+        if (reset)
+        {
+            g_temporalHavePrevious = false;
+        }
+        static float s_jitterSign[2], s_motionSign[2];
+        static bool s_read;
+        if (!s_read)
+        {
+            s_read = true;
+            ReadPair("D3_METALFX_JITTER", s_jitterSign);
+            ReadPair("D3_METALFX_MOTION", s_motionSign);
+        }
+        static float s_threshold = getenv("D3_FSR3_THRESHOLD") ? static_cast<float>(atof(getenv("D3_FSR3_THRESHOLD"))) : 0.02f;
+        static float s_reactive = getenv("D3_FSR3_REACTIVE") ? static_cast<float>(atof(getenv("D3_FSR3_REACTIVE"))) : 0.8f;
+
+        // The motion vectors, the reactive mask and a copy of the depth for the next frame.
+        TemporalConstants k = {};
+        memcpy(k.reproject, frame.reproject, sizeof k.reproject);
+        memcpy(k.hero, frame.heroLocal, sizeof k.hero);
+        k.a[0] = 2.0f * frame.jitter[0] / static_cast<float>(frame.renderWidth);
+        k.a[1] = -2.0f * frame.jitter[1] / static_cast<float>(frame.renderHeight);
+        k.a[2] = frame.nearPlane;
+        k.a[3] = frame.farPlane;
+        k.b[0] = static_cast<float>(frame.renderWidth);
+        k.b[1] = static_cast<float>(frame.renderHeight);
+        k.b[2] = frame.heroMotion[0];
+        k.b[3] = frame.heroMotion[1];
+        k.c[0] = (g_temporalHavePrevious ? 1 : 0) | (frame.hero ? 2 : 0);
+        k.e[0] = frame.heroFloor;
+        k.e[1] = s_threshold;
+        k.e[2] = s_reactive;
+        id<MTLTexture> previous = g_temporalDepth[g_temporalParity ^ 1];
+        id<MTLTexture> current = g_temporalDepth[g_temporalParity];
+        g_temporalParity ^= 1;
+        id<MTLComputeCommandEncoder> compute = [Commands() computeCommandEncoder];
+        [compute setComputePipelineState:g_temporalInputs];
+        [compute setTexture:depth atIndex:0];
+        [compute setTexture:previous atIndex:1];
+        [compute setTexture:current atIndex:2];
+        [compute setTexture:g_temporalMotion atIndex:3];
+        [compute setTexture:g_temporalReactive atIndex:4];
+        [compute setBytes:&k length:sizeof k atIndex:0];
+        [compute dispatchThreadgroups:MTLSizeMake((static_cast<NSUInteger>(frame.renderWidth) + 7) / 8, (static_cast<NSUInteger>(frame.renderHeight) + 7) / 8, 1)
+                threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [compute endEncoding];
+        g_temporalHavePrevious = true;
+
+        MTLRenderPassDescriptor * copy = [MTLRenderPassDescriptor renderPassDescriptor];
+        copy.colorAttachments[0].texture = g_temporalColorIn;
+        copy.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        copy.colorAttachments[0].storeAction = MTLStoreActionStore;
+        copy.depthAttachment.texture = g_temporalDepthIn;
+        copy.depthAttachment.loadAction = MTLLoadActionDontCare;
+        copy.depthAttachment.storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> copier = [Commands() renderCommandEncoderWithDescriptor:copy];
+        [copier setViewport:(MTLViewport){0.0, 0.0, static_cast<double>(frame.renderWidth), static_cast<double>(frame.renderHeight), 0.0, 1.0}];
+        [copier setRenderPipelineState:g_temporalCopy];
+        [copier setDepthStencilState:g_temporalCopyDepth];
+        [copier setFragmentTexture:color atIndex:0];
+        [copier setFragmentTexture:depth atIndex:1];
+        [copier drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [copier endEncoding];
+
+        g_temporal.colorTexture = g_temporalColorIn;
+        g_temporal.depthTexture = g_temporalDepthIn;
+        g_temporal.motionTexture = g_temporalMotion;
+        g_temporal.outputTexture = g_temporalOut;
+        g_temporal.inputContentWidth = static_cast<NSUInteger>(frame.renderWidth);
+        g_temporal.inputContentHeight = static_cast<NSUInteger>(frame.renderHeight);
+        g_temporal.jitterOffsetX = frame.jitter[0] * s_jitterSign[0];
+        g_temporal.jitterOffsetY = frame.jitter[1] * s_jitterSign[1];
+        // inputs' motion is in units of the picture (0 to 1); MetalFX wants pixels.
+        g_temporal.motionVectorScaleX = static_cast<float>(frame.renderWidth) * s_motionSign[0];
+        g_temporal.motionVectorScaleY = static_cast<float>(frame.renderHeight) * s_motionSign[1];
+        g_temporal.reset = reset;
+        g_temporal.depthReversed = NO;
+#if defined(__MAC_15_0) || defined(__IPHONE_18_0)
+        if (@available(macOS 15.0, iOS 18.0, *))
+        {
+            if (g_temporalReactiveOn)
+            {
+                g_temporal.reactiveMaskTexture = g_temporalReactive;
+            }
+        }
+#endif
+        [g_temporal encodeToCommandBuffer:Commands()];
+        // Held until the GPU has finished this frame: the scaler and its textures (made again
+        // when the size changes), in case MetalFX's own commands don't hold them. MetalFX is never
+        // given the game's own textures.
+        std::vector<id> & keep = Cur().keep;
+        keep.push_back(g_temporal);
+        keep.push_back(g_temporalColorIn);
+        keep.push_back(g_temporalDepthIn);
+        keep.push_back(g_temporalMotion);
+        keep.push_back(g_temporalReactive);
+        keep.push_back(g_temporalOut);
+        g_color->msaaFresh = false;     // the picture changes under any multisampled one
+        id<MTLBlitCommandEncoder> blit = [Commands() blitCommandEncoder];
+        [blit copyFromTexture:g_temporalOut sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(outW, outH, 1)
+                    toTexture:target destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        static int s_logged[4];
+        const int now[4] = {frame.renderWidth, frame.renderHeight, static_cast<int>(outW), static_cast<int>(outH)};
+        if (memcmp(now, s_logged, sizeof now) != 0)
+        {
+            memcpy(s_logged, now, sizeof now);
+            fprintf(stderr, "metalfx: 3D picture %dx%d to %dx%d\n", now[0], now[1], now[2], now[3]);
+        }
+        return 1;
+    }
+    return 0;
+}
+#endif
 
 // ---- presenting ----
 
@@ -3406,6 +4320,27 @@ void EncodePng(NSData * data, NSUInteger w, NSUInteger h, const char * path, uns
     CGColorSpaceRelease(space);
 }
 
+// Whether D3_SCREENSHOT_FRAME lists the frame being presented (it is then waited for).
+bool ScreenshotDue()
+{
+    static const char * frames = getenv("D3_SCREENSHOT_FRAME") ? getenv("D3_SCREENSHOT_FRAME") : "300";
+    for (const char * p = frames; *p;)
+    {
+        char * end;
+        unsigned long at = strtoul(p, &end, 10);
+        if (end == p)
+        {
+            break;
+        }
+        if (at == g_frame)
+        {
+            return true;
+        }
+        p = *end == ',' ? end + 1 : end;
+    }
+    return false;
+}
+
 // D3_SCREENSHOT=<file.png> saves the frame presented at D3_SCREENSHOT_FRAME (default
 // 300). Several frames can be listed, separated by commas; each is then saved as
 // <file>-<frame>.png.
@@ -3465,6 +4400,12 @@ extern "C" unsigned d3_captures_done(void)
 extern "C" unsigned d3_frames_presented(void)
 {
     return __atomic_load_n(&g_frame, __ATOMIC_RELAXED);
+}
+
+bool CapturePending()
+{
+    std::lock_guard<std::mutex> lock(g_captureLock);
+    return !g_capturePath.empty();
 }
 
 void MaybeCapture(id<MTLTexture> texture)
@@ -3563,8 +4504,6 @@ extern "C" int d3_image_stitch(const char * out, const char * const * tiles, int
 // src/host/window.cpp). The Mouse mod maps window positions onto it.
 int g_presentWidth, g_presentHeight;
 
-double g_gpuFrameSeconds;   // the GPU's time for the last finished frame (d3_gpu_frame_us)
-
 void PresentTexture(void * queue, WindowDesc * window, int index)
 {
     (void)queue;
@@ -3583,8 +4522,6 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
             fprintf(stderr, "scratch: %lu bytes used by that frame\n",
                     static_cast<unsigned long>(g_scratchUsed + static_cast<NSUInteger>(g_scratchChunk) * kScratchSize));
         }
-        g_scratchUsed = 0;
-        g_scratchChunk = 0;
         if (g_frame % 300 == 0 && getenv("D3_METAL_STATS"))
         {
             fprintf(stderr, "metal: frame %u, %u shaders without a translation; last 300 frames:", g_frame, g_missingShaders);
@@ -3603,7 +4540,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             g_presentWidth = static_cast<int>(source.width);
             g_presentHeight = static_cast<int>(source.height);
+            g_sceneWidth = g_presentWidth;      // the scene's targets are this size (MSAA)
+            g_sceneHeight = g_presentHeight;
         }
+        MsaaSetting();
         id<CAMetalDrawable> drawable = source ? [g_layer nextDrawable] : nil;
         if (drawable)
         {
@@ -3659,19 +4599,19 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         g_commands = nil;
         if (done)
         {
-            // Wait for the GPU to finish the frame. The game writes the next frame's
-            // vertices into the same memory the GPU reads from (nothing is copied), and
-            // on the Switch presenting holds it back long enough for that to be safe.
             [done commit];
-            [done waitUntilCompleted];
-            ResolveCounters();
-            lastGpu = done.GPUEndTime > done.GPUStartTime ? done.GPUEndTime - done.GPUStartTime : 0;
-            g_gpuFrameSeconds = lastGpu;
-            if (source)
-            {
-                MaybeCapture(source);
-            }
-            if (getenv("D3_SCREENSHOT") && source)
+        }
+        // The frame is waited for here unless it may stay on the GPU while the next one is
+        // recorded (NextSlot): the game writes the next frame's vertices into the same memory
+        // the GPU reads from, which is safe only for a frame whose every draw read copies.
+        g_gameSeconds = lastPresentDone ? presentStart - lastPresentDone : 0;
+        const bool readback = source && (CapturePending() || (getenv("D3_SCREENSHOT") && ScreenshotDue()));
+        NextSlot(readback);
+        lastGpu = g_gpuFrameSeconds;
+        if (readback)
+        {
+            MaybeCapture(source);
+            if (getenv("D3_SCREENSHOT"))
             {
                 // D3_SCREENSHOT_WINDOW=1 saves what the window shows (with the frame-rate
                 // counter) instead of the game's own image.
@@ -3705,7 +4645,9 @@ extern "C" void d3_set_upscale(int on)
 }
 
 // The picture filters, Sharpen and MetalFX are this renderer's: the Options menu shows them.
-extern "C" int d3_renderer_filters(void) { return 1 | 2 | 16; }  // 16: d3_gpu_frame_us below
+// 8: temporal upscaling (the fsr3 setting, MetalFX here) where this Mac's MetalFX has it.
+// 32: MSAA.
+extern "C" int d3_renderer_filters(void) { return 1 | 2 | (g_temporalPossible ? 8 : 0) | 16 | 32; }  // 16: d3_gpu_frame_us below
 
 // The GPU's time for the last finished frame in microseconds, or -1 before the first: the
 // game's dynamic resolution goes by it (src/mods/dynamic_res.cpp).
@@ -3714,9 +4656,28 @@ extern "C" int d3_gpu_frame_us(void)
     const double seconds = g_gpuFrameSeconds;
     return seconds > 0 ? static_cast<int>(seconds * 1e6) : -1;
 }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
-// FSR 3 is the Vulkan renderer's. src/mods/fsr3.cpp refers to this weakly, but Apple's linker wants a definition.
-extern "C" int d3_fsr3_upscale(const void *) { return 0; }
-extern "C" void d3_scene_lod_bias(float) {}     // FSR 3 is Vulkan only (src/mods/fsr3.cpp)
+// The 3D picture's texture mip bias while it is drawn smaller for temporal upscaling
+// (src/mods/fsr3.cpp), so textures keep the detail of the full size (see WithLodBias).
+extern "C" void d3_scene_lod_bias(float bias)
+{
+    g_sceneLodBias = bias;
+}
+
+// Temporal upscaling (src/mods/fsr3.cpp calls this once the game has stretched its 3D picture
+// into the window texture, the current colour target): MetalFX's temporal scaler builds the
+// full-size picture over the stretched one. 0 when it could not.
+extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
+{
+#if D3_METALFX
+    @autoreleasepool
+    {
+        return frame ? TemporalUpscale(*frame) : 0;
+    }
+#else
+    (void)frame;
+    return 0;
+#endif
+}
 
 extern "C" void d3_present_size(int * width, int * height)
 {
@@ -3831,21 +4792,55 @@ extern "C" void d3_gfx_shader_pass(const void * vertex, const void * fragment, c
     {
         return;
     }
-    // Some cores are left for the game, which is loading or playing meanwhile.
-    static const int kWorkers = std::max(1, static_cast<int>([NSProcessInfo processInfo].activeProcessorCount) - 4);
     std::lock_guard<std::mutex> lock(g_aheadLock);
     if (g_aheadBegan == 0)
     {
         g_aheadBegan = d3_startup_seconds();
         d3_at_quit(AheadReport);
     }
+    pass.samples = 1;
     g_passes.push_back(pass);
-    if (g_aheadWorkers < kWorkers)
+    g_allPasses.push_back(pass);
+    if (g_msaa > 1)
     {
-        g_aheadWorkers++;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ AheadWorker(); });
+        for (int noDepth = 0; noDepth < 2; noDepth++)
+        {
+            ShaderPass msaa = pass;
+            msaa.samples = g_msaa;
+            msaa.noDepth = noDepth != 0;
+            g_passes.push_back(msaa);
+        }
     }
+    StartAheadWorkers();
 }
+
+namespace {
+// MSAA was turned on: the pipelines for multisampled passes are made ahead as well, as the
+// first draws would otherwise make them (8 to 16 ms each, a hitch in a fight).
+void QueueMsaaAhead(int samples)
+{
+    if (!g_device || !AheadOn())
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_aheadLock);
+    for (const ShaderPass & pass : g_allPasses)
+    {
+        for (int noDepth = 0; noDepth < 2; noDepth++)
+        {
+            ShaderPass msaa = pass;
+            msaa.samples = samples;
+            msaa.noDepth = noDepth != 0;
+            g_passes.push_back(msaa);
+        }
+    }
+    if (!g_passes.empty())
+    {
+        fprintf(stderr, "metal: making the %zu MSAA %dx pipelines ahead\n", g_passes.size(), samples);
+    }
+    StartAheadWorkers();
+}
+}  // namespace
 
 // Sets Metal up on the host window's layer. False when there is no window (headless
 // runs), in which case the do-nothing driver handles everything.
@@ -3875,7 +4870,23 @@ extern "C" int d3_nvn_metal_start(void)
 #endif
         g_queue = [g_device newCommandQueue];
         PrepareShaders();
-        g_visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
+        for (FrameSlot & f : g_slots)
+        {
+            f.visibility = [g_device newBufferWithLength:kQueryCount * sizeof(uint64_t) options:MTLResourceStorageModeShared];
+        }
+        if (const char * inFlight = getenv("D3_FRAMES_IN_FLIGHT"); inFlight && *inFlight)
+        {
+            g_framesInFlight = std::min(std::max(atoi(inFlight), 1), kMaxFramesInFlight);
+            g_framesInFlightAsked = true;
+        }
+#if D3_METALFX
+        if (@available(macOS 13.0, iOS 16.0, *))
+        {
+            g_temporalPossible = [MTLFXTemporalScalerDescriptor supportsDevice:g_device];
+        }
+#endif
+        fprintf(stderr, "metal: up to %d frames in flight%s\n", g_framesInFlight,
+                g_framesInFlightAsked ? " (D3_FRAMES_IN_FLIGHT)" : ", the second while the GPU sets the pace");
         g_layer = (__bridge CAMetalLayer *)layer;
         g_layer.device = g_device;
         g_layer.pixelFormat = MTLPixelFormatBGRA8Unorm;
