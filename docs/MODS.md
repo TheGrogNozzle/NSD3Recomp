@@ -405,6 +405,13 @@ the stash. Choose mods in the game.
     game flashes when it is hit) no longer flash bright for a moment when hit, for players
     sensitive to flashing light (issue #133). The hit still shakes the monster as usual.
     It changes at once.
+  - `HoldRepeat` (**Hold to repeat dashes**, issue #155): with a controller, the skills
+    the console fires at full range when held (Monk's Dashing Strike, Barbarian's Leap and
+    Furious Charge, Necromancer's Blood Rush, the golem commands and the Command Skeletons
+    charge) keep dashing full distance the way the hero faces for as long as the button is
+    held, instead of once. A tap still fires on release, as on the console, and letting go
+    after a held dash doesn't add another. The keyboard and mouse were never limited this
+    way. It changes at once.
   - `CoopEffects`: two to four players on one screen keep every spell effect. When a
     second local player joins, the game turns on its low-effects mode, which drops the
     effects marked to go on consoles; with this it never does (PvP still uses it).
