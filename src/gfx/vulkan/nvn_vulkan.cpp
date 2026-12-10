@@ -4211,6 +4211,29 @@ VkExtent2D g_swapExtent;
 std::vector<VkImage> g_swapImages;
 std::vector<VkSemaphore> g_rendered;   // one for each of the window's images: its frame is drawn
 VkPresentModeKHR g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
+// The present mode follows the Vsync setting. Without this, toggling Vsync in Options changes
+// the setting and the pacing, but keeps the mode chosen at start-up (immediate, which tears).
+static void SetPresentMode()
+{
+    g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    if (!d3_vsync())
+    {
+        uint32_t pm = 0;
+        vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, nullptr);
+        std::vector<VkPresentModeKHR> modes(pm);
+        vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, modes.data());
+        for (VkPresentModeKHR m : modes)
+        {
+            if (m == VK_PRESENT_MODE_IMMEDIATE_KHR || (m == VK_PRESENT_MODE_MAILBOX_KHR && g_presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR))
+            {
+                g_presentMode = m;
+            }
+        }
+    }
+    fprintf(stderr, "vulkan: present mode %s\n", g_presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
+                                                  : g_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
+                                                                                                 : "fifo (vsync)");
+}
 int g_presentWidth = 1280, g_presentHeight = 720;
 unsigned g_framesPresented;
 
@@ -5196,6 +5219,16 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             MakeSwapchain();        // after a failed one (#15); does nothing until it may try again
         }
+        static bool s_lastVsync = d3_vsync();
+        if (d3_vsync() != s_lastVsync)
+        {
+            s_lastVsync = d3_vsync();
+            SetPresentMode();
+            if (g_swapchain)
+            {
+                MakeSwapchain();
+            }
+        }
         MsaaSetting();
         if (source)
         {
@@ -5642,27 +5675,7 @@ bool Start()
 
     // Presenting waits for the display with vsync (D3_MOD_VSYNC, D3_VSYNC); otherwise the
     // driver's own pacing holds the Switch's 60 frames a second (d3_present_pace).
-    g_presentMode = VK_PRESENT_MODE_FIFO_KHR;
-    if (!d3_vsync())
-    {
-        uint32_t pm = 0;
-        vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, nullptr);
-        std::vector<VkPresentModeKHR> modes(pm);
-        vkGetPhysicalDeviceSurfacePresentModesKHR(g_gpu, g_surface, &pm, modes.data());
-        // Immediate first: each frame is shown as soon as it is drawn, so the frame cap, not
-        // the display, sets the rate (frames may tear, as vsync off means). Mailbox, where
-        // there is no immediate, still holds the window's images to the display's rate.
-        for (VkPresentModeKHR m : modes)
-        {
-            if (m == VK_PRESENT_MODE_IMMEDIATE_KHR || (m == VK_PRESENT_MODE_MAILBOX_KHR && g_presentMode != VK_PRESENT_MODE_IMMEDIATE_KHR))
-            {
-                g_presentMode = m;
-            }
-        }
-    }
-    fprintf(stderr, "vulkan: present mode %s\n", g_presentMode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "immediate"
-                                                 : g_presentMode == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox"
-                                                                                                : "fifo (vsync)");
+    SetPresentMode();
     MakeSwapchain();
     MakeBlanks();
     g_post = d3post::Start(vkGetInstanceProcAddr, g_instance, g_gpu, g_device);
