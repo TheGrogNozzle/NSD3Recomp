@@ -16,8 +16,9 @@ textures, constants and inputs the same way, so for each PS4 pixel program this:
      per pixel of a small target) and compare the results;
   4. writes a report: per program ok, differs (with how many pixels and by how much),
      discard (one side drops pixels the other draws), known (differs, but the console pass
-     is written differently from the PC one: KNOWN_DIFFERENT), failed, or why it was not
-     compared.
+     is written differently from the PC one: KNOWN_DIFFERENT), untested (both sides discard
+     every pixel, even run again with an alpha test reference that passes), failed, or why it
+     was not compared.
 
 A PC program is not compared when it reads a texture the PS4 one does not (it is another
 pass of the shader file) or reads a texture as another kind (the PC tonemap's 2D LUT strip
@@ -69,6 +70,11 @@ CBMAIN_BLOCK, LIGHTS_BLOCK = 3, 5
 # Matched as part of the file's name, lower case.
 KNOWN_DIFFERENT = {
     'vsm filter': 'the console blurs with 5 taps, the PC with 7',
+    'minimap': 'the console averages 9 taps of the explored mask (.x), the PC takes one (.xyz)',
+    'largewater_ssreflect': 'the console reflects in screen space; the PC program is plain water',
+    'alphaerosion': 'another erosion curve: clamp(4a - COLOR1.w) on the console, pow(a, 10 COLOR1.w) on the PC',
+    'softparticle_transparent_am4x_cm4x': 'the console clamps colour x4 before the fog mix',
+    'softparticle_transparent_cm2x_am4x': 'the console clamps colour x4 before the fog mix',
 }
 # CBMain constants given set values rather than random ones, (constant, component) -> value:
 # dbgReg0 is (1, 0, 0) in the game (other values blow up a mix the PS4 clamps first); the PS4's
@@ -83,7 +89,13 @@ SET_CONSTANTS = {('dbgReg0', 0): 1.0, ('dbgReg0', 1): 0.0, ('dbgReg0', 2): 0.0, 
 LIGHTMAPS = {'lightMapSampler', 'texLightmap'}
 # Depth textures get one depth everywhere: the PS4's soft particles take the farthest of four
 # texels (a gather) where the PC reads one, so random depths would make them disagree.
-DEPTH_TEXTURES = {'texDepth'}
+# Irradiance cubes and shadow maps too: the PS4 reads a cube as six layers and works out the face
+# itself, so its filtering stops at face edges where a real cube lookup blends across; and the
+# PC filters shadow maps by hand at 1/ShadowColor.y, the PS4 with one filtered sample.
+DEPTH_TEXTURES = {'texDepth', 'irradianceMap', 'shadowMapSampler'}
+# A pass that keeps only pixels at or below alphaTestRef.w draws nothing at -1: programs with
+# nothing drawn are run again with this value.
+ALPHA_REF_KEEP = 2.0
 # Texture kinds that hold the same data: a cube the PS4 reads as six layers is still a cube.
 VIEW_GROUP = {'2d': '2d', '3d': '3d', 'cube': 'cube', 'cubearray': 'cube', '2darray': 'cube'}
 STUB_TEXTURES = {'ssaoSampler', 'normalMapSampler', 'normalMapSampler0', 'normalMapSampler1', 'texNormal0',
@@ -383,13 +395,16 @@ def main():
     pc_cbmain = bytearray(b''.join(struct.pack('<f', rng.random()) for _ in range(CBMAIN_SIZE // 4)))
     for (name, comp), v in SET_CONSTANTS.items():
         struct.pack_into('<f', pc_cbmain, layout[name][0] + 4 * comp, v)
-    pc_cbmain = bytes(pc_cbmain)
+    pc_alt = bytearray(pc_cbmain)
+    struct.pack_into('<f', pc_alt, layout['alphaTestRef'][0] + 12, ALPHA_REF_KEEP)
+    pc_cbmain, pc_alt = bytes(pc_cbmain), bytes(pc_alt)
     moved_total = collections.Counter()
     spv_dir = os.path.join(a.work, 'pc_spirv')
     os.makedirs(spv_dir, exist_ok=True)
     results = {}                # hash -> (record, verdict, detail, candidate)
-    tests = []                  # (test name, hash, candidate label, side a, side b)
+    tests = []                  # (test name, hash, candidate label, side a, side b, PS4 CBMain bytes)
     seen = set()
+    rec_of = {}
     for rec in listing:
         if rec.get('stage') != 'ps' or 'hash' not in rec or rec['hash'] in seen:
             continue
@@ -423,26 +438,41 @@ def main():
             if side_b is None:
                 whys.append('%s: %s' % (label, why))
                 continue
-            tests.append(('%s~%s' % (h, label), h, label, side_a, side_b))
+            tests.append(('%s~%s' % (h, label), h, label, side_a, side_b, ps4_bytes))
         if not any(t[1] == h for t in tests):
             results[h] = (rec, 'skipped', '; '.join(whys)[:300], '')
         else:
             results[h] = (rec, 'pending', '', '')
+            rec_of[h] = rec
 
-    job = os.path.join(a.work, 'job.txt')
-    with open(job, 'w') as f:
-        f.write('size %d\nseed 1\n' % a.size)
-        for name, _h, _label, side_a, side_b in tests:
-            f.write('test %s\nside a\n%s\nside b\n%s\nend\n' % (name, '\n'.join(side_a), '\n'.join(side_b)))
-    print('%d PS4 pixel programs, %d comparisons to run; %d read CBMain constants at other offsets than the PC '
-          '(given the PC values by name)' % (len(results), len(tests), moved_total[True]), flush=True)
-    rank = {'ok': 0, 'differs': 1, 'discard': 2, 'failed': 3}
-    if tests:
-        proc = subprocess.run([a.harness, job], capture_output=True, text=True)
+    def run(name, tests):
+        job = os.path.join(a.work, name)
+        with open(job, 'w') as f:
+            f.write('size %d\nseed 1\n' % a.size)
+            for test, _h, _label, side_a, side_b, _b in tests:
+                f.write('test %s\nside a\n%s\nside b\n%s\nend\n' % (test, '\n'.join(side_a), '\n'.join(side_b)))
+        proc = subprocess.run([os.path.abspath(a.harness), job], capture_output=True, text=True)
         if proc.returncode:
             sys.exit('the harness stopped: %s' % proc.stderr[-500:])
+        return {line.split(None, 1)[0]: line for line in proc.stdout.splitlines() if '~' in line.split(None, 1)[0]}
+
+    print('%d PS4 pixel programs, %d comparisons to run; %d read CBMain constants at other offsets than the PC '
+          '(given the PC values by name)' % (len(results), len(tests), moved_total[True]), flush=True)
+    rank = {'ok': 0, 'differs': 1, 'discard': 2, 'untested': 3, 'failed': 4}
+    if tests:
+        lines = run('job.txt', tests)
+        again = []
+        for t in tests:
+            if lines.get(t[0], '').split()[1:2] == ['untested']:
+                alt, _ = ps4_cbmain(rec_of[t[1]], pc_alt, layout)
+                again.append(t[:3] + ([x.replace(t[5].hex(), alt.hex()) for x in t[3]],
+                                      [x.replace(pc_cbmain.hex(), pc_alt.hex()) for x in t[4]], alt))
+        if again:
+            print('%d comparisons drew nothing; running them again with alphaTestRef.w = %g' % (len(again), ALPHA_REF_KEEP),
+                  flush=True)
+            lines.update(run('job-alpha.txt', again))
         best = {}
-        for line in proc.stdout.splitlines():
+        for line in lines.values():
             w = line.split(None, 4)
             if len(w) < 4 or '~' not in w[0]:
                 continue
@@ -460,13 +490,15 @@ def main():
         for h, v in list(results.items()):
             if v[1] == 'pending':
                 results[h] = (v[0], 'failed', 'the harness gave no result', '')
+            elif v[1] == 'untested':
+                results[h] = (v[0], 'untested', 'both sides discard every pixel', v[3])
 
     counts = collections.Counter(v[1] for v in results.values())
     report = os.path.join(a.work, 'report.md')
     with open(report, 'w') as f:
         f.write('# Wrong-draw check: PS4 pixel shaders against Blizzard-Shaders\n\n')
         f.write(', '.join('%s %d' % kv for kv in sorted(counts.items())) + '\n\n')
-        order = {'differs': 0, 'discard': 1, 'failed': 2, 'known': 3, 'ok': 4, 'skipped': 5}
+        order = {'differs': 0, 'discard': 1, 'failed': 2, 'untested': 3, 'known': 4, 'ok': 5, 'skipped': 6}
         f.write('| Result | Shader file | Pass | Program | PC slot | Detail |\n|---|---|---|---|---|---|\n')
         for h, (rec, verdict, detail, label) in sorted(results.items(), key=lambda kv: (order.get(kv[1][1], 9),
                                                                                          kv[1][0]['file'])):

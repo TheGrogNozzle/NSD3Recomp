@@ -27,7 +27,8 @@
 //                                          first components of input KEY; the key @fragcoord
 //                                          gives the pixel's position as gl_FragCoord has it
 //   end                                    runs the test
-// Output, one line per test: NAME ok|differs|discard|failed PIXELS-DIFFERING MAX-ERROR [why].
+// Output, one line per test: NAME ok|differs|discard|untested|failed PIXELS-DIFFERING MAX-ERROR [why]
+// (untested: both sides discarded every pixel).
 // When side a never leaves [0, 1] (the PS4 compiler clamps a pass that writes a UNORM target),
 // side b is clamped too before comparing, and the line says clamped=1.
 // D3_CHECK_DUMP=TEXT prints the first differing pixels of the tests whose name holds TEXT.
@@ -628,7 +629,7 @@ void RunTest(const Test & t)
             }
         }
     }
-    const char * verdict = discard ? "discard" : differ ? "differs" : "ok";
+    const char * verdict = discard ? "discard" : differ ? "differs" : drawn ? "ok" : "untested";
     printf("%s %s %zu %g drawn=%zu discard-mismatch=%zu clamped=%d\n", t.name.c_str(), verdict, differ + discard, worst, drawn,
            discard, unit ? 1 : 0);
     fflush(stdout);
