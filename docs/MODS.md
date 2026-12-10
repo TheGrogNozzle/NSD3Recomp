@@ -117,7 +117,11 @@ The pages:
   the PS4's on the PlayStation/Xbox one. Settings `controls`, `controls_p2` to
   `controls_p4` in `mods.txt`: `switch`, `playstation`, or a layout with changes, such as
   `playstation:potion=rb,skill5=lb` (buttons named as on an Xbox pad: `a b x y lb rb lt rt
-  right`). `src/mods/controls.cpp`.
+  right`). `src/mods/controls.cpp`. The layout only moves buttons: which controller's
+  pictures the prompts show is **Button Prompts**, the page's last row (the same setting as
+  Options > Video's, issue #189). Its Auto picks by the controller, and most PC pads, such
+  as 8BitDo's in their X-input mode, count as Xbox; choose PlayStation for PlayStation
+  pictures.
 - **Keyboard and Mouse**: the keyboard's keys (it is player 1's controller) and the mouse's
   buttons. A row for each way the keys push the sticks and each controller button they press
   shows its keys; press accept on it, then the new key (Escape cancels, except on the B
