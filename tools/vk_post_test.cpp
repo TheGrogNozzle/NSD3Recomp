@@ -1,6 +1,6 @@
 // Tries the Vulkan renderer's picture passes (src/gfx/vulkan/vk_post.cpp) without the game:
 // draws a test picture and a made-up depth buffer, runs plain stretching, FSR 1 with and
-// without RCAS, and the picture filters (ambient occlusion, looks) over them, and writes each
+// without RCAS, and the picture filters (ambient occlusion, looks, colour-blind correction) over them, and writes each
 // result as a .ppm file into the folder given. Any Vulkan 1.3 driver will do, Mesa's software
 // one (lavapipe) included, so it runs on a machine with no GPU:
 //
@@ -330,12 +330,15 @@ int main(int argc, char ** argv)
     base.proj[3] = p43;
     base.width = sw;
     base.height = sh;
-    FilterCase fcases[4] = {{"5-ao-only", base, 1}, {"6-ao", base, 0}, {"7-noir-vignette", base, 0}, {"8-fog-outline", base, 0}};
+    FilterCase fcases[6] = {{"5-ao-only", base, 1}, {"6-ao", base, 0}, {"7-noir-vignette", base, 0}, {"8-fog-outline", base, 0},
+                            {"9-colorblind-deuteranopia", base, 0}, {"10-colorblind-sim-deuteranopia", base, 0}};
     fcases[0].f.ao = fcases[1].f.ao = 1;
     fcases[2].f.look = 3;
     fcases[2].f.vignette = 1;
     fcases[3].f.fog = 1;
     fcases[3].f.outline = 1;
+    fcases[4].f.colorblind = 2;     // correction (src/mods/filters.cpp, kColorblind)
+    fcases[5].f.colorblind = 13;    // what a deuteranope sees
     for (const FilterCase & k : fcases)
     {
         upload();

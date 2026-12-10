@@ -2,8 +2,10 @@
 // renderer draws them (src/gfx/metal/nvn_metal.mm, kFilterSource); keep the two in step.
 // a: look, strength, vignette, grain; b: fringe, crt, pixel, tilt-shift;
 // c: ao, fog, outline, time; proj: _11, _22, _33 (signed), _43;
-// size: picture width, height, then the 3D picture's width and height in the depth buffer.
-layout(push_constant) uniform Constants { vec4 a, b, c, proj, size; } p;
+// size: picture width, height, then the 3D picture's width and height in the depth buffer;
+// d: colour-blind mode (src/mods/filters.cpp's kColorblind), 1 when the picture is sRGB (read
+// linear), unused, unused.
+layout(push_constant) uniform Constants { vec4 a, b, c, proj, size, d; } p;
 layout(set = 0, binding = 0) uniform sampler2D picture;
 layout(set = 0, binding = 1) uniform sampler2D depthTexture;
 layout(set = 0, binding = 2) uniform sampler2D aoTexture;

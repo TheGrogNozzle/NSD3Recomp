@@ -421,6 +421,18 @@ the stash. Choose mods in the game.
     game flashes when it is hit) no longer flash bright for a moment when hit, for players
     sensitive to flashing light (issue #133). The hit still shakes the monster as usual.
     It changes at once.
+  - **Colour-blind filter** (the `filter_colorblind` setting, also on the **Mods >
+    Accessibility** page): the PC game's colour-blind correction (daltonization) for
+    protanopia, deuteranopia or tritanopia, which the console builds left out. It works out
+    which colours a player with that kind of colour blindness can't tell apart and moves the
+    difference into colours they can, over the 3D picture (the HUD keeps its colours). The
+    shader is ported from [Blizzard-Shaders](https://github.com/FernandoS27/Blizzard-Shaders)'
+    reconstruction of the PC pass (BSD 3-Clause, `src/gfx/vulkan/post/LICENSE-Blizzard-Shaders.txt`)
+    with the game's own matrices. `sim_protanopia`, `sim_deuteranopia` and `sim_tritanopia`
+    (**Sim Protan**, **Sim Deutan**, **Sim Tritan** on the page) show what such a player
+    sees, to check the correction; the game's `sim_protanomaly`, `sim_deuteranomaly`,
+    `sim_tritanomaly`, `sim_achromatopsia` and `sim_achromatomaly` can be set with
+    `--set filter_colorblind=...` or in a `D3_FILTERS` file. It changes at once.
   - `HoldRepeat` (**Hold to repeat dashes**, issue #155): with a controller, the skills
     the console fires at full range when held (Monk's Dashing Strike, Barbarian's Leap and
     Furious Charge, Necromancer's Blood Rush, the golem commands and the Command Skeletons
