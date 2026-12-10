@@ -1,4 +1,4 @@
-# Hides issue comments that ask readers to download and run code (malware spam), and warns
+# Deletes issue comments that ask readers to download and run code (malware spam), and warns
 # on new issues that do. The patterns are in tools/github/suspicious_commands.js.
 name: Comment guard
 

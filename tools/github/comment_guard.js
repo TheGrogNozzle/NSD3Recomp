@@ -1,11 +1,11 @@
-// Hides issue comments that ask readers to download and run code (malware spam), and warns
+// Deletes issue comments that ask readers to download and run code (malware spam), and warns
 // on issues whose text does. Run by .github/workflows/comment-guard.yml with the event in
 // GITHUB_EVENT_PATH and a token in GITHUB_TOKEN. People with write access are never checked.
 const fs = require('fs');
 const { suspicious } = require('./suspicious_commands.js');
 
 const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
-const WARNING = '**Warning:** a comment here was hidden because it asked readers to download and run a command. ' +
+const WARNING = '**Warning:** a comment here was deleted because it asked readers to download and run a command. ' +
   'Never paste commands from comments into PowerShell or a terminal. This project only ever asks you to start ' +
   'the game itself with settings (for example `NSD3Recomp.exe --set name=value`), never to download and run ' +
   'anything else.';
@@ -40,10 +40,17 @@ async function main() {
   if (!match) return;
   console.log(`suspicious ${comment ? 'comment ' + comment.id : 'issue #' + issue.number} by ${item.user.login}: ${match}`);
   if (comment) {
-    await api('/graphql', 'POST', {
-      query: 'mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } } }',
-      variables: { id: comment.node_id },
-    });
+    // Deleted, so nobody sees the command (people watching the issue may still have had it by
+    // email). If deleting fails, it is at least hidden as spam.
+    try {
+      await api(`/repos/${repo}/issues/comments/${comment.id}`, 'DELETE');
+    } catch (e) {
+      console.error(`delete failed, hiding instead: ${e.message}`);
+      await api('/graphql', 'POST', {
+        query: 'mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: SPAM}) { minimizedComment { isMinimized } } }',
+        variables: { id: comment.node_id },
+      });
+    }
     await api(`/repos/${repo}/issues/${issue.number}/comments`, 'POST', { body: WARNING });
   } else {
     await api(`/repos/${repo}/issues/${issue.number}/comments`, 'POST', { body: ISSUE_WARNING });
