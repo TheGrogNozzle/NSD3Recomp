@@ -1126,6 +1126,8 @@ struct CachedSwitch
     std::atomic<unsigned> nGeneration{~0u};
     std::atomic<bool> bOn{false};
 
+    CachedSwitch(const char * szSet, const char * szEffect) : szSetting(szSet), szCheatEffect(szEffect) {}
+
     bool On()
     {
         const unsigned nNow = d3_mod_generation();
