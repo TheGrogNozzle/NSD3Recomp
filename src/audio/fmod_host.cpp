@@ -1598,8 +1598,21 @@ void Render(Channel & c, int start, int frames, double step)
             {
                 int at = static_cast<int>(k * step);
                 at = at >= source ? source - 1 : at;
-                float l = chunk[at * s->channels];
-                float r = s->channels > 1 ? chunk[at * s->channels + 1] : l;
+                const int16_t * p = chunk + at * s->channels;
+                float l = p[0];
+                float r = s->channels > 1 ? p[1] : l;
+                if (s->channels == 6 || s->channels == 8)
+                {
+                    // CutsceneDecodeAudioConsole supplies FL, FR, center, LFE, back L/R, then side L/R.
+                    // Send dialogue to both speakers and leave LFE out of the stereo mix.
+                    constexpr float centerGain = 0.70710678f;
+                    const bool hasSides = s->channels == 8;
+                    const float surroundGain = hasSides ? 0.5f : centerGain;
+                    const float headroom = 1.0f / (1.0f + centerGain + (hasSides ? 2.0f : 1.0f) * surroundGain);
+                    const float center = centerGain * p[2];
+                    l = (l + center + surroundGain * (p[4] + (hasSides ? p[6] : 0))) * headroom;
+                    r = (r + center + surroundGain * (p[5] + (hasSides ? p[7] : 0))) * headroom;
+                }
                 g_voice[(f + k) * 2] = l * (1.0f / 32768.0f);
                 g_voice[(f + k) * 2 + 1] = r * (1.0f / 32768.0f);
             }
