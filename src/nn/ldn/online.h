@@ -10,6 +10,12 @@ extern "C" {
 // server goes back to D3_ONLINE_SERVER and D3_ONLINE_CODE (none: the LAN, as before).
 void d3_online_select(const char * server, const char * passcode);
 
+// The LAN addresses typed in Network Settings (lan_peers.txt in the save folder): asked
+// directly by Local Communication's scans as well as D3_LDN_PEERS, "host[:port]" separated by
+// commas. Get answers 0 when none were ever typed; set keeps the text (empty: none).
+int d3_lan_peers_get(char * out, int size);
+int d3_lan_peers_set(const char * text);
+
 enum {
     D3_ONLINE_OK = 0,
     D3_ONLINE_NEW_KEY,        // first visit, no key given: the key, to show the player

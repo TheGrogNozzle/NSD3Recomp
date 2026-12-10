@@ -12,6 +12,10 @@
 //  - A server in the list is checked the same way with its saved passcode (asked again if
 //    the server refuses it), then chosen: the game switches to Local Communication, which
 //    then asks only that server for games.
+//  - "LAN addresses" asks for addresses that Local Communication's scans then ask directly,
+//    as D3_LDN_PEERS does (host or host:port, separated by commas): for a VPN such as
+//    Tailscale, which carries no LAN broadcasts, and for phones, which have no environment.
+//    They are kept in lan_peers.txt in the save folder (src/nn/ldn/ldn.cpp reads it).
 //  - The list is servers.txt in the save folder, a line for each: name, address (with its
 //    #key) and passcode, separated by tabs. Passcodes are remembered, as asked; the file
 //    stays on this computer.
@@ -49,7 +53,7 @@ struct Server {
     std::string passcode;
 };
 
-enum Kind { KIND_SERVER, KIND_ADD, KIND_REMOVE, KIND_LOCAL };
+enum Kind { KIND_SERVER, KIND_ADD, KIND_REMOVE, KIND_PEERS, KIND_LOCAL };
 enum { NETWORK_STATE_ONLINE = 0, NETWORK_STATE_LOCAL = 1 };   // the file's NetworkState
 const int kPartyAdHoc = 1;                                     // Console::Online::PARTY_ADHOC
 
@@ -405,6 +409,63 @@ void AskRemove()
     Tell("Remove an online server", "Remove " + shown + " from the list?", Button<OnRemoveYes>(), &no);
 }
 
+// LAN addresses: kept, then Local Communication (which asks them) is chosen.
+void OnPeers(bool accepted, const char * text)
+{
+    if (!accepted)
+    {
+        return;
+    }
+    std::string peers;
+    for (char c : Clean(text))
+    {
+        // "a b", "a;b" and "a, b" all become "a,b".
+        const bool cut = c == ' ' || c == ';' || c == ',';
+        if (!cut)
+        {
+            peers += c;
+        }
+        else if (!peers.empty() && peers[peers.size() - 1] != ',')
+        {
+            peers += ',';
+        }
+    }
+    while (!peers.empty() && peers[peers.size() - 1] == ',')
+    {
+        peers.erase(peers.size() - 1);
+    }
+    if (!d3_lan_peers_set(peers.c_str()))
+    {
+        Tell("LAN addresses", "Cannot save the LAN addresses in the save folder.", Button<Nothing>(), NULL);
+        return;
+    }
+    g_chosen.clear();
+    d3_online_select(NULL, NULL);
+    D3OnlineUseLocalCommunication();
+    std::string shown = peers;
+    for (size_t at = 0; (at = shown.find(',', at)) != std::string::npos; at += 2)
+    {
+        shown.replace(at, 1, ", ");
+    }
+    Tell("LAN addresses",
+         peers.empty() ? std::string("No LAN addresses: Local Communication finds games on this network only.")
+                       : "Local Communication now also asks " + shown + " for games. Their games are listed with the games nearby.",
+         Button<Nothing>(), NULL);
+}
+
+void AskPeers()
+{
+    char current[1024];
+    d3_lan_peers_get(current, sizeof(current));
+    if (!D3TextPromptShow(g.controller, "LAN addresses",
+                          "Type the addresses of other players' computers or phones, separated by commas (host or host:port). "
+                          "For a VPN such as Tailscale, where games are not found by themselves. Leave it empty for none.",
+                          current, 200, false, OnPeers))
+    {
+        fprintf(stderr, "online: cannot ask for the LAN addresses now\n");
+    }
+}
+
 void Update()
 {
     if (g.checking && d3_online_check_poll(&g.result))
@@ -432,6 +493,10 @@ Kind KindOf(int index)
     {
         return KIND_REMOVE;
     }
+    if (index == n + (n > 0 ? 2 : 1))
+    {
+        return KIND_PEERS;
+    }
     return KIND_LOCAL;
 }
 
@@ -443,16 +508,17 @@ void D3OnlineMenuOpen()
     g_list = Load();
 }
 
-// The list's length: the servers, Add, Remove (when there are servers), Local Communication.
+// The list's length: the servers, Add, Remove (when there are servers), LAN addresses, Local
+// Communication.
 int D3OnlineMenuItemCount()
 {
-    return (int)g_list.size() + (g_list.empty() ? 2 : 3);
+    return (int)g_list.size() + (g_list.empty() ? 3 : 4);
 }
 
 // Which of the file's two pictures the item shows: Online's or Local Communication's.
 int D3OnlineMenuIconKind(int index)
 {
-    return KindOf(index) == KIND_LOCAL ? NETWORK_STATE_LOCAL : NETWORK_STATE_ONLINE;
+    return KindOf(index) == KIND_LOCAL || KindOf(index) == KIND_PEERS ? NETWORK_STATE_LOCAL : NETWORK_STATE_ONLINE;
 }
 
 // The item's words (Local Communication keeps the game's own).
@@ -476,6 +542,22 @@ void D3OnlineMenuLabel(int index, CRefString & sText)
     case KIND_REMOVE:
         sText = "Remove an online server";
         break;
+    case KIND_PEERS:
+    {
+        char peers[1024];
+        d3_lan_peers_get(peers, sizeof(peers));
+        std::string shown = peers;
+        for (size_t at = 0; (at = shown.find(',', at)) != std::string::npos; at += 2)
+        {
+            shown.replace(at, 1, ", ");
+        }
+        if (shown.size() > 40)
+        {
+            shown = shown.substr(0, 37) + "...";
+        }
+        sText = shown.empty() ? "LAN addresses (for VPNs such as Tailscale)" : ("LAN addresses: " + shown).c_str();
+        break;
+    }
     case KIND_LOCAL:
         break;
     }
@@ -508,7 +590,7 @@ int D3OnlineMenuState(int index)
     return kPartyAdHoc;
 }
 
-// The player accepted an item. True when it is this mod's (a server, Add, Remove): the
+// The player accepted an item. True when it is this mod's (a server, Add, Remove, LAN addresses): the
 // patched code closes the dialog and calls D3OnlineMenuStart. Local Communication goes
 // back to the LAN and is left to the game.
 bool D3OnlineMenuAccept(int32 nControllerIndex, int index)
@@ -566,6 +648,9 @@ void D3OnlineMenuStart()
     case KIND_REMOVE:
         g.removing = 0;
         AskRemove();
+        break;
+    case KIND_PEERS:
+        AskPeers();
         break;
     default:
         break;

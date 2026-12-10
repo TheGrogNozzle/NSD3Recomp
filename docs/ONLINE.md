@@ -63,6 +63,8 @@ which a computer cannot reach, it lists:
 - **Add online server**: type the server's address (`host`, `host:port`, or the
   `host:port#key` the owner gave you), then its passcode. The passcode shows as stars;
 - **Remove an online server** (once you have one): asks about each server in turn;
+- **LAN addresses**: other players' addresses that LAN play asks directly, for a VPN such as
+  Tailscale ([LAN-COOP.md](LAN-COOP.md#when-a-game-is-not-listed));
 - **Local Communication**: LAN play, as before.
 
 While "Connecting" shows, the game checks the passcode with the server. Then it switches to
