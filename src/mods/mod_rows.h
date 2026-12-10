@@ -200,7 +200,7 @@ static const char * const kD3ModVideoRows[][3] = {
     {"Ambient occlusion", "set filter_ao 0=off|0.5|1",
      "Soft shading where surfaces meet, worked out from the depth of the picture."},
     {"Button prompts", "set* controller_icons Auto|Switch|Xbox|PlayStation",
-     "Which controller's buttons are shown. Auto follows your controller."},
+     "Which controller's buttons are shown. Auto follows your controller; most PC pads, such as 8BitDo's, count as Xbox."},
     {"Text size", "set* text_size 0=normal|2=larger",
      "Draws menu and HUD text bigger. A few labels, such as Equipped in the inventory, get clipped."},
     {"Full effects in co-op", "item qol CoopEffects",

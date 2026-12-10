@@ -238,8 +238,11 @@ void sPageTitle(LPCSTR szTitle, CRefString & sOut)
 
 // "Mods: Controls": row 0 chooses the player whose layout the page shows, row 1 the layout,
 // and the rest each action's button (src/mods/controls.cpp). Each player's pad has a layout of
-// its own; the page starts on the player whose pad opened the Options menu.
-enum { CONTROLS_PLAYER = 0, CONTROLS_LAYOUT = 1, CONTROLS_ACTION = 2, CONTROLS_PLAYERS = 4 };
+// its own; the page starts on the player whose pad opened the Options menu. After them comes
+// Video's "Button prompts" row again (CONTROLS_PROMPTS, the same setting; sModRow), since the
+// layout row only moves buttons and players looked here for the pictures (issue #189).
+enum { CONTROLS_PLAYER = 0, CONTROLS_LAYOUT = 1, CONTROLS_ACTION = 2, CONTROLS_PLAYERS = 4,
+       CONTROLS_PROMPTS = 90 };
 int32 sgnControlsPlayer;
 
 // The page's row an option id stands for, or -1.
@@ -286,7 +289,8 @@ void sControlsDescription(int32 nRow, CRefString & sText)
     }
     else if (nRow == CONTROLS_LAYOUT)
     {
-        sText = "Switch: potion R, lock L. PlayStation/Xbox: potion L1, lock L2, skills R1 and R2.";
+        sText = "Switch: potion R, lock L. PlayStation/Xbox: potion L1, lock L2, skills R1, R2. "
+                "Pictures: Button Prompts below.";
     }
     else
     {
@@ -474,11 +478,34 @@ void sKeysDescription(int32 nRow, CRefString & sText)
 bool sModRow(int32 nOptionID, D3ModRow & tRow, const char ** pszLabel = NULL, const char ** pszHelp = NULL)
 {
     const int32 n = nOptionID - MOD_ROW;
-    if (n < 0 || n / 100 >= cnModPages || n % 100 >= sgarModPages[n / 100].nRows)
+    if (n < 0 || n / 100 >= cnModPages)
     {
         return false;
     }
-    const char * const * arRow = sgarModPages[n / 100].arRows[n % 100];
+    const char * const * arRow = NULL;
+    if (n / 100 == PAGE_CONTROLS && n % 100 == CONTROLS_PROMPTS)
+    {
+        // Mods: Controls' copy of Video's Button prompts row (issue #189).
+        for (const auto & arVideo : kD3ModVideoRows)
+        {
+            if (strstr(arVideo[1], " controller_icons "))
+            {
+                arRow = arVideo;
+            }
+        }
+        if (!arRow)
+        {
+            return false;
+        }
+    }
+    else if (n % 100 >= sgarModPages[n / 100].nRows)
+    {
+        return false;
+    }
+    else
+    {
+        arRow = sgarModPages[n / 100].arRows[n % 100];
+    }
     if (pszLabel)
     {
         *pszLabel = arRow[0];
@@ -650,6 +677,17 @@ void sFillList(int32 nPage)
             tSelection.m_sDisplayText = i == CONTROLS_PLAYER ? "Player" : i == CONTROLS_LAYOUT ? "Layout" : D3ModControlsActionLabel(i - CONTROLS_ACTION);
             sTitleCase(tSelection.m_sDisplayText);
             tList.push_back(tSelection);
+        }
+        D3ModRow tRow;
+        const char * szLabel = "";
+        const OptionID ePrompts = (OptionID)(MOD_ROW + nPage * 100 + CONTROLS_PROMPTS);
+        if (sModRow(ePrompts, tRow, &szLabel))
+        {
+            Selection tSelection;
+            tSelection.Initialize(SELECTOR, "", "", ePrompts);
+            sLabel(tRow, szLabel, tSelection.m_sDisplayText);
+            tList.push_back(tSelection);
+            sAddRestart(tList, nPage);
         }
         return;
     }
