@@ -2,6 +2,7 @@ package com.nsd3recomp.game;
 
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.system.Os;
 import android.util.Log;
 import android.view.View;
@@ -62,7 +63,7 @@ public class D3Activity extends SDLActivity {
                         }
                         int eq = line.indexOf('=');
                         String key = eq > 0 ? line.substring(0, eq).trim() : "";
-                        if (key.startsWith("D3_")) {
+                        if (key.startsWith("D3_") || key.equals("SDL_GAMECONTROLLERCONFIG")) {
                             Os.setenv(key, line.substring(eq + 1).trim(), true);
                         }
                     }
@@ -75,6 +76,38 @@ public class D3Activity extends SDLActivity {
         } catch (Exception e) {
             Log.w("NSD3Recomp", "could not set the game's folders: " + e);
         }
+    }
+
+    // Android's low-memory warnings and the phone's heat, for the log (src/host/android.cpp
+    // asks for them every 2 s from a thread of its own).
+    private static volatile int sTrimLevel = 0;
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        sTrimLevel = Math.max(sTrimLevel, level);
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        sTrimLevel = 1000;
+    }
+
+    // The highest warning since the last call, then none (0).
+    public int takeTrimLevel() {
+        int level = sTrimLevel;
+        sTrimLevel = 0;
+        return level;
+    }
+
+    // PowerManager's THERMAL_STATUS_* (0 none to 6 shutdown), or -1 before Android 10.
+    public int heatStatus() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return -1;
+        }
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        return power != null ? power.getCurrentThermalStatus() : -1;
     }
 
     private void hideSystemBars() {

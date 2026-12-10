@@ -14,6 +14,7 @@
 #include <SDL.h>
 #include <SDL_system.h>
 #include <android/log.h>
+#include <jni.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -92,8 +93,9 @@ void ReadConfig(const std::string & path)
         if (eq == std::string::npos)
             continue;
         std::string key = Trim(line.substr(0, eq)), value = Trim(line.substr(eq + 1));
-        // Only the program's own settings: nothing that changes how the system's libraries behave.
-        if (key.compare(0, 3, "D3_") != 0)
+        // Only the program's own settings, nothing that changes how the system's libraries behave;
+        // and SDL_GAMECONTROLLERCONFIG, a controller's mapping, for a pad SDL reads wrongly (#41).
+        if (key.compare(0, 3, "D3_") != 0 && key != "SDL_GAMECONTROLLERCONFIG")
         {
             __android_log_print(ANDROID_LOG_WARN, "NSD3Recomp", "d3.cfg: %s is not a D3_ setting; ignored", key.c_str());
             continue;
@@ -150,6 +152,106 @@ bool CheckFiles(const std::string & base)
     return false;
 }
 
+// ---- The phone's memory and heat, in the log (#41) ----
+//
+// A phone that runs short of memory slows the game down long before Android closes it, and one
+// that is too hot slows its processors down: both look the same in the frame times. So every
+// 30 s, and at once when either changes, the log says how much memory the game uses, how much
+// the phone has free, Android's low-memory warnings (onTrimMemory) and its heat status
+// (PowerManager.getCurrentThermalStatus, Android 10 and later), from D3Activity.
+
+int ActivityInt(JNIEnv * env, const char * method)
+{
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!activity)
+    {
+        return -1;
+    }
+    int result = -1;
+    jclass cls = env->GetObjectClass(activity);
+    jmethodID id = cls ? env->GetMethodID(cls, method, "()I") : nullptr;
+    if (id)
+    {
+        result = env->CallIntMethod(activity, id);
+    }
+    if (env->ExceptionCheck())
+    {
+        env->ExceptionClear();
+        result = -1;
+    }
+    if (cls)
+    {
+        env->DeleteLocalRef(cls);
+    }
+    env->DeleteLocalRef(activity);
+    return result;
+}
+
+long MegabytesIn(const char * path, const char * key)
+{
+    FILE * f = fopen(path, "r");
+    if (!f)
+    {
+        return -1;
+    }
+    char line[256];
+    long kb = -1;
+    const size_t n = strlen(key);
+    while (fgets(line, sizeof line, f))
+    {
+        if (strncmp(line, key, n) == 0)
+        {
+            kb = atol(line + n);
+            break;
+        }
+    }
+    fclose(f);
+    return kb < 0 ? -1 : kb / 1024;
+}
+
+const char * HeatName(int status)
+{
+    static const char * const kNames[] = {"normal", "light", "moderate", "severe", "critical", "emergency", "shutdown"};
+    return status >= 0 && status <= 6 ? kNames[status] : "unknown";
+}
+
+const char * TrimName(int level)
+{
+    switch (level)
+    {
+    case 5: return "running moderate";
+    case 10: return "running low";
+    case 15: return "running critical";
+    case 20: return "in the background";
+    case 40: return "background";
+    case 60: return "moderate";
+    case 80: return "complete";
+    case 1000: return "low memory";
+    default: return "none";
+    }
+}
+
+void * Watch(void *)
+{
+    JNIEnv * env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());    // attaches this thread
+    int lastHeat = -2;
+    int seconds = 0;
+    for (;; sleep(2), seconds += 2)
+    {
+        const int heat = env ? ActivityInt(env, "heatStatus") : -1;
+        const int trim = env ? ActivityInt(env, "takeTrimLevel") : -1;
+        if (heat == lastHeat && trim <= 0 && seconds % 30 != 0)
+        {
+            continue;
+        }
+        lastHeat = heat;
+        fprintf(stderr, "android: memory: game %ld MB, phone %ld MB free of %ld MB; heat %s; low-memory warning %s\n",
+                MegabytesIn("/proc/self/status", "VmRSS:"), MegabytesIn("/proc/meminfo", "MemAvailable:"),
+                MegabytesIn("/proc/meminfo", "MemTotal:"), HeatName(heat), TrimName(trim));
+    }
+    return nullptr;
+}
+
 }  // namespace
 
 // The thread running SDL_main, where the window and input live (src/nn/oe/oe.cpp).
@@ -183,6 +285,13 @@ extern "C" int d3_android_prepare(void)
         pthread_t thread;
         pthread_create(&thread, nullptr, Forward, nullptr);
         pthread_detach(thread);
+    }
+    {
+        pthread_t watch;
+        if (pthread_create(&watch, nullptr, Watch, nullptr) == 0)
+        {
+            pthread_detach(watch);
+        }
     }
     fprintf(stderr, "android: files in %s; game %s, save %s, shaders %s\n", base.c_str(), getenv("D3_GAME_DIR"),
             save.c_str(), getenv("D3_SHADER_CACHE"));
