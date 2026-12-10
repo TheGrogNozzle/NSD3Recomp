@@ -114,9 +114,12 @@ D3_CONTROLLER_SCHEME=xbox %command%
   controller, so `auto` picks the Xbox scheme (and, with PS4 data, Blizzard's Xbox One
   button pictures). The right-hand face button is the Switch's A; see the README's
   [Controls](INSTALL.md#controls).
-- **Screen**: the game opens full screen and keeps its 16:9 shape on the Deck's 16:10
-  screen, with thin black bars above and below. The Switch's handheld text sizes suit the
-  Deck's 7" screen.
+- **Screen**: the game opens full screen at its render size's shape: 1920x1080 leaves thin
+  black bars on the Deck's 16:10 screen, 1920x1200 (16:10) fills it. The Switch's handheld text
+  sizes suit the Deck's 7" screen.
+- **Settings**: on a Deck (Steam's `SteamDeck=1`, or a Valve Jupiter/Galileo board) the game
+  starts with MSAA and ambient occlusion off and FSR 1 and dynamic resolution on, unless chosen
+  otherwise (src/host/mod_settings.cpp; `D3_STEAM_DECK=0` or `1` overrides the check).
 - **Frame rate**: the game paces itself to 60 frames a second, or the Video page's frame cap
   (30, 40, 45 and up); the Deck's own frame-rate limiter (Steam's quick-access menu) can lower
   it further. Options > Video > Dynamic resolution draws the world smaller in busy fights to
