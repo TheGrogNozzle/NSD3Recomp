@@ -25,6 +25,50 @@ vec3 grade(vec3 c, int look)
     return clamp(c, 0.0, 1.0);
 }
 
+// Colour-blind correction and simulation: the PC game's "postfx colorblind daltonize" and
+// "postfx colorblind sim" passes, which the console builds left out. Ported from
+// Blizzard-Shaders' reconstruction (d3_shaders/roots/utility/postfx_ps.slang,
+// ColorblindDaltonize and ColorblindSimulate; Copyright (c) 2026, Fernando Sahmkow, BSD 3-Clause,
+// see LICENSE-Blizzard-Shaders.txt in this folder). The matrices are the game's own
+// (sGetColorBlindTransform in X/Client/PostFX.cpp), by row; Metal has the same code
+// (src/gfx/metal/nvn_metal.mm, kFilterSource).
+void colorblindRows(int mode, out vec3 r0, out vec3 r1, out vec3 r2)
+{
+    r0 = vec3(1.0, 0.0, 0.0); r1 = vec3(0.0, 1.0, 0.0); r2 = vec3(0.0, 0.0, 1.0);
+    switch (mode)
+    {
+    case 1: r0 = vec3(0.0, 2.02344, -2.52581); break;
+    case 2: r1 = vec3(0.494207, 0.0, 1.24827); break;
+    case 3: r2 = vec3(-0.395913, 0.801109, 0.0); break;
+    case 11: r0 = vec3(0.567, 0.433, 0.0); r1 = vec3(0.558, 0.442, 0.0); r2 = vec3(0.0, 0.242, 0.758); break;
+    case 12: r0 = vec3(0.817, 0.183, 0.0); r1 = vec3(0.337, 0.667, 0.0); r2 = vec3(0.0, 0.125, 0.875); break;
+    case 13: r0 = vec3(0.625, 0.375, 0.0); r1 = vec3(0.7, 0.3, 0.0); r2 = vec3(0.0, 0.3, 0.7); break;
+    case 14: r0 = vec3(0.8, 0.2, 0.0); r1 = vec3(0.258, 0.742, 0.0); r2 = vec3(0.0, 0.142, 0.858); break;
+    case 15: r0 = vec3(0.95, 0.05, 0.0); r1 = vec3(0.0, 0.433, 0.567); r2 = vec3(0.0, 0.475, 0.525); break;
+    case 16: r0 = vec3(0.967, 0.033, 0.0); r1 = vec3(0.0, 0.733, 0.267); r2 = vec3(0.0, 0.183, 0.817); break;
+    case 17: r0 = vec3(0.299, 0.587, 0.114); r1 = r0; r2 = r0; break;
+    case 18: r0 = vec3(0.618, 0.32, 0.062); r1 = vec3(0.163, 0.775, 0.062); r2 = vec3(0.163, 0.32, 0.516); break;
+    }
+}
+
+vec3 colorblind(vec3 c, int mode)
+{
+    vec3 r0, r1, r2;
+    colorblindRows(mode, r0, r1, r2);
+    if (mode > 10) return clamp(vec3(dot(r0, c), dot(r1, c), dot(r2, c)), 0.0, 1.0);
+    // Daltonize: what the viewer sees, worked out in LMS cone space; the colour they lose
+    // goes into the green and blue channels they can still tell apart.
+    vec3 lms = vec3(dot(vec3(17.8824005, 43.5161018, 4.119349956), c),
+                    dot(vec3(3.455650091, 27.1553993, 3.867140055), c),
+                    dot(vec3(0.0299565997, 0.184309006, 1.467090011), c));
+    vec3 seen = vec3(dot(r0, lms), dot(r1, lms), dot(r2, lms));
+    vec3 sim = vec3(dot(vec3(0.0809444487, -0.130504414, 0.116721064), seen),
+                    dot(vec3(-0.0102485335, 0.0540193282, -0.113614708), seen),
+                    dot(vec3(-0.000365296932, -0.00412161462, 0.693511426), seen));
+    vec3 lost = c - sim;
+    return clamp(c + vec3(0.0, lost.r * 0.7 + lost.g, lost.r * 0.7 + lost.b), 0.0, 1.0);
+}
+
 void main()
 {
     vec2 size = p.size.xy;
@@ -107,5 +151,14 @@ void main()
         c += n * p.a.w * 0.16;
     }
     if (p.b.z >= 2.0) c = floor(c * 24.0 + 0.5) / 24.0;
+    if (p.d.x > 0.0)
+    {
+        // The game's pass works on the picture as stored (gamma-encoded): an sRGB picture is
+        // read linear, so it is encoded for the correction and decoded after.
+        c = clamp(c, 0.0, 1.0);
+        if (p.d.y > 0.0) c = pow(c, vec3(1.0 / 2.2));
+        c = colorblind(c, int(p.d.x));
+        if (p.d.y > 0.0) c = pow(c, vec3(2.2));
+    }
     result = vec4(clamp(c, 0.0, 1.0), 1.0);
 }

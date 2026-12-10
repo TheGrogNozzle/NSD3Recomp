@@ -425,7 +425,7 @@ bool Start(PFN_vkGetInstanceProcAddr getInstanceProcAddr, VkInstance instance, V
     {
         return false;
     }
-    VkPushConstantRange range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
+    VkPushConstantRange range = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 96};
     VkPipelineLayoutCreateInfo pl = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pl.setLayoutCount = 1;
     pl.pSetLayouts = &g_setLayout;
@@ -599,7 +599,7 @@ bool SceneFilters(VkCommandBuffer cb, const Source & color, VkImageView colorAtt
         depth = nullptr;        // not the scene's
     }
     const bool useDepth = depth && (f.ao > 0 || f.fog > 0 || f.outline > 0);
-    struct { float a[4], b[4], c[4], proj[4], size[4]; } gpu = {};
+    struct { float a[4], b[4], c[4], proj[4], size[4], d[4]; } gpu = {};
     gpu.a[0] = static_cast<float>(f.look);
     if (debug == 1) gpu.a[0] = 100;     // D3_FILTER_DEBUG=ao: the ambient occlusion alone
     if (debug == 2) gpu.a[0] = 101;     // =depth: the distance in bands of 20
@@ -619,6 +619,8 @@ bool SceneFilters(VkCommandBuffer cb, const Source & color, VkImageView colorAtt
     gpu.size[1] = static_cast<float>(color.height);
     gpu.size[2] = static_cast<float>(f.width > 0 ? f.width : (depth ? depth->width : color.width));
     gpu.size[3] = static_cast<float>(f.height > 0 ? f.height : (depth ? depth->height : color.height));
+    gpu.d[0] = static_cast<float>(f.colorblind);
+    gpu.d[1] = color.format == VK_FORMAT_R8G8B8A8_SRGB || color.format == VK_FORMAT_B8G8R8A8_SRGB ? 1.0f : 0.0f;
 
     if (!Ensure(g_picture, color.format, color.width, color.height, VK_IMAGE_USAGE_TRANSFER_DST_BIT))
     {

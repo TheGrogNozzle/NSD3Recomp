@@ -3284,6 +3284,7 @@ struct D3SceneFilters
     int upscale;
     float proj[4];
     int width, height;
+    int colorblind;
 };
 
 const char * kFilterSource =
@@ -3296,8 +3297,9 @@ const char * kFilterSource =
     "}\n"
     // a: look, strength, vignette, grain; b: fringe, crt, pixel, tilt-shift;
     // c: ao, fog, outline, time; proj: _11, _22, _33 (signed), _43;
-    // size: picture width, height, then the 3D picture's width and height in the depth buffer.
-    "struct P { float4 a, b, c, proj, size; };\n"
+    // size: picture width, height, then the 3D picture's width and height in the depth buffer;
+    // d: colour-blind mode (src/mods/filters.cpp's kColorblind), 1 when the picture is sRGB.
+    "struct P { float4 a, b, c, proj, size, d; };\n"
     // Distance and view-space position from a depth value.
     "float dist(constant P & p, float d) { return p.proj.w / (d - p.proj.z); }\n"
     "float3 viewpos(constant P & p, float2 uv, float d) {\n"
@@ -3354,6 +3356,34 @@ const char * kFilterSource =
     "              c = mix(float3(l), mix(c, o, 0.7), 0.75); } break;\n"
     "    }\n"
     "    return saturate(c);\n"
+    "}\n"
+    // Colour-blind correction and simulation, as filter.frag has them (ported from
+    // Blizzard-Shaders, BSD 3-Clause: src/gfx/vulkan/post/LICENSE-Blizzard-Shaders.txt).
+    "float3 colorblind(float3 c, int mode) {\n"
+    "    float3 r0 = float3(1.0, 0.0, 0.0), r1 = float3(0.0, 1.0, 0.0), r2 = float3(0.0, 0.0, 1.0);\n"
+    "    switch (mode) {\n"
+    "    case 1: r0 = float3(0.0, 2.02344, -2.52581); break;\n"
+    "    case 2: r1 = float3(0.494207, 0.0, 1.24827); break;\n"
+    "    case 3: r2 = float3(-0.395913, 0.801109, 0.0); break;\n"
+    "    case 11: r0 = float3(0.567, 0.433, 0.0); r1 = float3(0.558, 0.442, 0.0); r2 = float3(0.0, 0.242, 0.758); break;\n"
+    "    case 12: r0 = float3(0.817, 0.183, 0.0); r1 = float3(0.337, 0.667, 0.0); r2 = float3(0.0, 0.125, 0.875); break;\n"
+    "    case 13: r0 = float3(0.625, 0.375, 0.0); r1 = float3(0.7, 0.3, 0.0); r2 = float3(0.0, 0.3, 0.7); break;\n"
+    "    case 14: r0 = float3(0.8, 0.2, 0.0); r1 = float3(0.258, 0.742, 0.0); r2 = float3(0.0, 0.142, 0.858); break;\n"
+    "    case 15: r0 = float3(0.95, 0.05, 0.0); r1 = float3(0.0, 0.433, 0.567); r2 = float3(0.0, 0.475, 0.525); break;\n"
+    "    case 16: r0 = float3(0.967, 0.033, 0.0); r1 = float3(0.0, 0.733, 0.267); r2 = float3(0.0, 0.183, 0.817); break;\n"
+    "    case 17: r0 = float3(0.299, 0.587, 0.114); r1 = r0; r2 = r0; break;\n"
+    "    case 18: r0 = float3(0.618, 0.32, 0.062); r1 = float3(0.163, 0.775, 0.062); r2 = float3(0.163, 0.32, 0.516); break;\n"
+    "    }\n"
+    "    if (mode > 10) return saturate(float3(dot(r0, c), dot(r1, c), dot(r2, c)));\n"
+    "    float3 lms = float3(dot(float3(17.8824005, 43.5161018, 4.119349956), c),\n"
+    "                        dot(float3(3.455650091, 27.1553993, 3.867140055), c),\n"
+    "                        dot(float3(0.0299565997, 0.184309006, 1.467090011), c));\n"
+    "    float3 seen = float3(dot(r0, lms), dot(r1, lms), dot(r2, lms));\n"
+    "    float3 sim = float3(dot(float3(0.0809444487, -0.130504414, 0.116721064), seen),\n"
+    "                        dot(float3(-0.0102485335, 0.0540193282, -0.113614708), seen),\n"
+    "                        dot(float3(-0.000365296932, -0.00412161462, 0.693511426), seen));\n"
+    "    float3 lost = c - sim;\n"
+    "    return saturate(c + float3(0.0, lost.r * 0.7 + lost.g, lost.r * 0.7 + lost.b));\n"
     "}\n"
     "fragment float4 filter_fragment(V v [[stage_in]], texture2d<float> t [[texture(0)]], depth2d<float> dt [[texture(1)]],\n"
     "                                texture2d<float> aot [[texture(2)]], constant P & p [[buffer(0)]]) {\n"
@@ -3423,6 +3453,12 @@ const char * kFilterSource =
     "        c += n * p.a.w * 0.16;\n"
     "    }\n"
     "    if (p.b.z >= 2.0) c = floor(c * 24.0 + 0.5) / 24.0;\n"
+    "    if (p.d.x > 0.0) {\n"     // on the picture as stored (gamma-encoded), as the game's pass
+    "        c = saturate(c);\n"
+    "        if (p.d.y > 0.0) c = pow(c, float3(1.0 / 2.2));\n"
+    "        c = colorblind(c, int(p.d.x));\n"
+    "        if (p.d.y > 0.0) c = pow(c, float3(2.2));\n"
+    "    }\n"
     "    return float4(saturate(c), 1.0);\n"
     "}\n";
 
@@ -3430,7 +3466,7 @@ double NowSeconds();
 
 struct FilterGpu
 {
-    float a[4], b[4], c[4], proj[4], size[4];
+    float a[4], b[4], c[4], proj[4], size[4], d[4];
 };
 
 id<MTLLibrary> g_filterLibrary;
@@ -3541,6 +3577,8 @@ void SceneFilters(const D3SceneFilters & f)
     gpu.size[1] = static_cast<float>(color.height);
     gpu.size[2] = static_cast<float>(f.width > 0 ? f.width : (depth ? depth.width : color.width));
     gpu.size[3] = static_cast<float>(f.height > 0 ? f.height : (depth ? depth.height : color.height));
+    gpu.d[0] = static_cast<float>(f.colorblind);
+    gpu.d[1] = color.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB || color.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB ? 1.0f : 0.0f;
     id<MTLTexture> picture = CopyOfTarget(color);           // ends the game's pass
     id<MTLTexture> depthCopy = useDepth ? CopyOfDepth(depth) : g_noDepth;
     if (gpu.c[0] > 0)

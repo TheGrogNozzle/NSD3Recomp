@@ -29,6 +29,7 @@ struct Filters
     int upscale;
     float proj[4];
     int width, height;
+    int colorblind;
 };
 
 // Loads the functions and makes the shaders. False (and every call after does nothing) when

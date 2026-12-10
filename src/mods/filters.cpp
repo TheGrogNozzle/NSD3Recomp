@@ -21,6 +21,9 @@
 //   outline    0 to 1: dark lines where the depth jumps, a cel-shaded look
 //   retro      1: the Darkening of Tristram's Diablo 1 look everywhere (see below)
 //   upscale    1: Apple's MetalFX upscaler from the game's picture to the window's size
+//   colorblind none, protanopia, deuteranopia or tritanopia: the PC game's colour-blind
+//              correction (daltonization), on Options > Mods: Accessibility; sim_<kind> shows
+//              what a player with that kind of colour blindness sees, to check the correction
 // Unset ones are off.
 //
 // retro: 2.7.7 still has the 2017 anniversary event's filter, which the Darkening of
@@ -57,6 +60,8 @@ struct D3SceneFilters
     int upscale;
     float proj[4];      // the projection's _11, _22, _33 (times _34's sign) and _43, to turn depth into distance
     int width, height;  // the part of the depth buffer the 3D picture used
+    int colorblind;     // 0 off, 1-3 correct (daltonize) protanopia, deuteranopia, tritanopia,
+                        // 11-18 simulate (kColorblind): the game's DebugColorBlindMode + 10
 };
 extern "C" __attribute__((weak)) void d3_scene_filters(const D3SceneFilters * ptFilters);
 extern "C" __attribute__((weak)) void d3_set_upscale(int nOn);
@@ -75,7 +80,39 @@ float sClamp(float f, float lo, float hi)
 }
 
 const char * const kNames[] = {"look", "strength", "vignette", "grain", "fringe", "crt", "pixel", "tiltshift", "ao", "fog",
-                               "outline", "retro", "upscale"};
+                               "outline", "retro", "upscale", "colorblind"};
+
+// The colorblind setting's values: the corrections, then the simulations in the order of the
+// game's DebugColorBlindMode (X/Common/Game.h), whose matrices the shaders use (PostFX.cpp's
+// sGetColorBlindTransform).
+const struct
+{
+    const char * szName;
+    int nMode;
+} kColorblind[] = {{"none", 0},
+                   {"protanopia", 1},
+                   {"deuteranopia", 2},
+                   {"tritanopia", 3},
+                   {"sim_protanopia", 11},
+                   {"sim_protanomaly", 12},
+                   {"sim_deuteranopia", 13},
+                   {"sim_deuteranomaly", 14},
+                   {"sim_tritanopia", 15},
+                   {"sim_tritanomaly", 16},
+                   {"sim_achromatopsia", 17},
+                   {"sim_achromatomaly", 18}};
+
+const char * sColorblindName(int nMode)
+{
+    for (const auto & t : kColorblind)
+    {
+        if (t.nMode == nMode)
+        {
+            return t.szName;
+        }
+    }
+    return "none";
+}
 
 void sSet(D3SceneFilters & t, bool & bRetro, const char * szName, const char * szValue)
 {
@@ -102,6 +139,16 @@ void sSet(D3SceneFilters & t, bool & bRetro, const char * szName, const char * s
     else if (strcmp(szName, "outline") == 0) t.outline = sClamp(f, 0, 1);
     else if (strcmp(szName, "retro") == 0) bRetro = f != 0;
     else if (strcmp(szName, "upscale") == 0) t.upscale = f != 0;
+    else if (strcmp(szName, "colorblind") == 0)
+    {
+        for (const auto & tMode : kColorblind)
+        {
+            if (strcmp(szValue, tMode.szName) == 0)
+            {
+                t.colorblind = tMode.nMode;
+            }
+        }
+    }
 }
 
 void sTake(const D3SceneFilters & t, bool bRetro)
@@ -110,13 +157,13 @@ void sTake(const D3SceneFilters & t, bool bRetro)
     sgtFilters = t;
     sgbRetro = bRetro;
     sgbAny = (t.look && t.strength > 0) || t.vignette || t.grain || t.fringe || t.crt || t.pixel ||
-             t.tiltshift || t.ao || t.fog || t.outline;
+             t.tiltshift || t.ao || t.fog || t.outline || t.colorblind;
     if (bChanged)
     {
         fprintf(stderr, "filters: look %s %.2f, vignette %.2f, grain %.2f, fringe %.2f, crt %.2f, pixel %.0f, "
-                        "tilt-shift %.2f, ao %.2f, fog %.2f, outline %.2f, retro %s, upscale %s\n",
+                        "tilt-shift %.2f, ao %.2f, fog %.2f, outline %.2f, retro %s, upscale %s, colorblind %s\n",
                 kLooks[t.look], t.strength, t.vignette, t.grain, t.fringe, t.crt, t.pixel, t.tiltshift, t.ao, t.fog,
-                t.outline, bRetro ? "on" : "off", t.upscale ? "on" : "off");
+                t.outline, bRetro ? "on" : "off", t.upscale ? "on" : "off", sColorblindName(t.colorblind));
         if (d3_set_upscale)
         {
             d3_set_upscale(t.upscale);

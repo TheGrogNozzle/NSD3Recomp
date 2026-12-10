@@ -253,6 +253,8 @@ static const char * const kD3ModCrusaderRows[][3] = {
 static const char * const kD3ModAccessibilityRows[][3] = {
     {"No hit flash", "item qol NoHitFlash",
      "Monsters don't flash bright when hit, for players sensitive to flashing light."},
+    {"Colour-blind filter", "set filter_colorblind none=Off|protanopia=Protanopia|deuteranopia=Deuteranopia|tritanopia=Tritanopia",
+     "The PC game's colour-blind correction: moves colours you can't tell apart into ones you can. The HUD keeps its colours."},
 };
 
 // HUD: the Options menu's "Mods: HUD" > "Buff Countdown" submenu.
