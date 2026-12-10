@@ -456,6 +456,10 @@ def waiting_shaders(data):
     cache = shader_cache(data)
     wanted = ".metal" if mp.HOST == "macos" else ".spv"
     codes = cache.glob("*.code") if cache.is_dir() else []
+    if wanted == ".spv" and cache.is_dir():
+        from shader_translate import glsl_outdated
+        if glsl_outdated(cache):
+            return list(codes)      # translated by an older translator: all of them again
     return [c for c in codes if not c.with_suffix(wanted).exists() and not c.with_suffix(".failed").exists()]
 
 
