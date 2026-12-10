@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -126,6 +127,7 @@ Terminal=false
 PROTOBUF = ("https://github.com/protocolbuffers/protobuf/releases/download/v2.6.0/protobuf-2.6.0.tar.bz2",
             "0a2f8533b2e0587a2b4efce0c4c8aea21bbfae1c41c466634d958dedf580f6aa")
 UBUNTU_POOL = "http://archive.ubuntu.com/ubuntu/pool/main"
+UBUNTU_LAUNCHPAD = "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles"
 # The files' date in the tarballs (as make_release.py's ZIP_DATE): 2020-01-01.
 TAR_DATE = "2020-01-01 00:00:00 UTC"
 
@@ -290,16 +292,27 @@ def make_appimage(stage, out, cache):
 
 
 def ubuntu_source(package, version, target):
-    """A package's Ubuntu source (its .dsc and the files it names) from Ubuntu's archive."""
-    upstream = version.split(":")[-1].rsplit("-", 1)[0]
+    """A package's Ubuntu source (its .dsc and the files it names) from Ubuntu's archive.
+
+    The archive keeps only the newest version of each package, so when Ubuntu has updated it
+    since the runner's image was made, the installed version's files come from Launchpad,
+    which keeps every version."""
+    plain = version.split(":")[-1]
+    upstream = plain.rsplit("-", 1)[0]
     folder = f"{UBUNTU_POOL}/{package[0]}/{package}"
-    names = [f"{package}_{version.split(':')[-1]}.dsc", f"{package}_{upstream}.orig.tar.xz",
-             f"{package}_{version.split(':')[-1]}.debian.tar.xz"]
+    kept = f"{UBUNTU_LAUNCHPAD}/{package}/{plain}"
+    names = [f"{package}_{plain}.dsc", f"{package}_{upstream}.orig.tar.xz", f"{package}_{plain}.debian.tar.xz"]
     target.mkdir(parents=True, exist_ok=True)
     for name in names:
-        say(f"Downloading {folder}/{name}")
-        with urllib.request.urlopen(f"{folder}/{name}", timeout=300) as response:
-            (target / name).write_bytes(response.read())
+        for where in (folder, kept):
+            say(f"Downloading {where}/{name}")
+            try:
+                with urllib.request.urlopen(f"{where}/{name}", timeout=300) as response:
+                    (target / name).write_bytes(response.read())
+                break
+            except urllib.error.HTTPError as error:
+                if error.code != 404 or where == kept:
+                    raise
 
 
 def main():
