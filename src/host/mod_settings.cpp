@@ -143,6 +143,50 @@ Str Trim(const Str & s)
     return s.substr(a, b - a);
 }
 
+// Whether this is a Steam Deck: Steam sets SteamDeck=1 in its games' environment there, and the
+// board is Valve's Jupiter (LCD) or Galileo (OLED). D3_STEAM_DECK=1 or 0 says so instead.
+bool IsSteamDeck()
+{
+    static const bool deck = [] {
+        const char * forced = getenv("D3_STEAM_DECK");
+        if (forced && *forced)
+        {
+            return strcmp(forced, "0") != 0;
+        }
+        const char * steam = getenv("SteamDeck");
+        if (steam && strcmp(steam, "1") == 0)
+        {
+            return true;
+        }
+#if defined(__linux__) && !defined(__ANDROID__)
+        char vendor[64] = {}, board[64] = {};
+        if (FILE * f = fopen("/sys/devices/virtual/dmi/id/board_vendor", "r"))
+        {
+            if (!fgets(vendor, sizeof vendor, f))
+                vendor[0] = 0;
+            fclose(f);
+        }
+        if (FILE * f = fopen("/sys/devices/virtual/dmi/id/board_name", "r"))
+        {
+            if (!fgets(board, sizeof board, f))
+                board[0] = 0;
+            fclose(f);
+        }
+        return strncmp(vendor, "Valve", 5) == 0 && (strncmp(board, "Jupiter", 7) == 0 || strncmp(board, "Galileo", 7) == 0);
+#else
+        return false;
+#endif
+    }();
+    return deck;
+}
+
+// Defaults for the machine, over the build's and under the player's choices (issue #162): a
+// Steam Deck's 15 W chip holds 60 in rifts with MSAA and ambient occlusion off, FSR 1 on and
+// dynamic resolution taking the busiest fights.
+const char * const kSteamDeckDefaults[][2] = {
+    {"msaa", "1"}, {"filter_ao", "0"}, {"fsr", "1"}, {"dynamic_res", "1"}, {nullptr, nullptr},
+};
+
 // The chosen values over the build's. Called with g_mutex held.
 void Publish()
 {
@@ -150,6 +194,32 @@ void Publish()
     for (int i = 0; kDefaults[i][0]; i++)
     {
         t->values.emplace_back(kDefaults[i][0], kDefaults[i][1]);
+    }
+    if (IsSteamDeck())
+    {
+        static bool said;
+        if (!said)
+        {
+            said = true;
+            fprintf(stderr, "settings: Steam Deck: MSAA and ambient occlusion off, FSR 1 and dynamic resolution on "
+                            "unless chosen otherwise\n");
+        }
+        for (int i = 0; kSteamDeckDefaults[i][0]; i++)
+        {
+            bool found = false;
+            for (auto & existing : t->values)
+            {
+                if (existing.first == kSteamDeckDefaults[i][0])
+                {
+                    existing.second = kSteamDeckDefaults[i][1];
+                    found = true;
+                }
+            }
+            if (!found)
+            {
+                t->values.emplace_back(kSteamDeckDefaults[i][0], kSteamDeckDefaults[i][1]);
+            }
+        }
     }
     Pairs all = g_chosen;
     for (const auto & kv : Overrides())

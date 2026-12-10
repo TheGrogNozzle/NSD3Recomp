@@ -256,11 +256,19 @@ back, and the other buttons are laid out as in the console versions of Diablo II
 game's Options screen lists them). The trackpads and back buttons can be mapped in Steam's
 controller settings for the game, as for any game.
 
-The picture keeps the game's 16:9 shape on the Deck's 16:10 screen, with thin black bars
-above and below. The Deck's frame-rate limit and TDP settings in the quick-access menu (the
-**...** button) work as for any game.
+The picture keeps the render size's shape. At 16:9 (such as 1920x1080) the Deck's 16:10 screen
+shows thin black bars above and below; Options > Video > **Render size** 1920x1200 (16:10) fills
+it with a slightly taller view. Docked to a 16:9 TV, keep 1920x1080. The Deck's frame-rate limit
+and TDP settings in the quick-access menu (the **...** button) work as for any game.
 
 ### Smoother busy fights on the Deck
+
+On a Steam Deck the game starts with lighter settings unless you've chosen your own: MSAA and
+ambient occlusion off, FSR 1 and dynamic resolution on. A player's Deck holds 60 frames a second
+at 1920x1080 in rifts that way (since v0.4.35, which draws the next frame while the GPU works
+when both together miss the frame). Settings saved by RecompLauncher's settings page count as
+your own. `d3.log` says "settings: Steam Deck" when it applied them; `D3_STEAM_DECK=0` in the
+launch options turns them off.
 
 Options > Video has the settings that matter most on the Deck's 15 W chip:
 
