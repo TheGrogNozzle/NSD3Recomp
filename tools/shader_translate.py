@@ -55,7 +55,7 @@ ROUND = {"floor": "floor", "ceil": "ceil", "trunc": "trunc", "round": "rint"}
 IGNORED = {"nop", "depbar"}
 # Vertex -> fragment locations every GLSL vertex shader declares (Translator.vertex_outputs).
 # 16 vec4s is Vulkan's guaranteed minimum (maxVertexOutputComponents 64), and covers every
-# location the game's pixel shaders read.
+# location the game's pixel shaders read (the highest is 10).
 VARYINGS = 16
 # Bumped when the GLSL the translator writes changes in a way old translations must not keep:
 # fill_cache then translates the whole cache again (glsl-version.txt in the cache folder).

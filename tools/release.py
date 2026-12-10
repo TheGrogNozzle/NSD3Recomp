@@ -470,7 +470,11 @@ def translate_shaders(data):
     waiting = waiting_shaders(data)
     if not waiting:
         return True
-    say(f"Translating {len(waiting)} new shader{'s' if len(waiting) != 1 else ''}.")
+    from shader_translate import glsl_outdated
+    if mp.HOST != "macos" and glsl_outdated(shader_cache(data)):
+        say(f"Translating all {len(waiting)} shaders again: this release translates them differently.")
+    else:
+        say(f"Translating {len(waiting)} new shader{'s' if len(waiting) != 1 else ''}.")
     command = [sys.executable, ROOT / "tools" / "shader_translate.py", "--cache", shader_cache(data)]
     if mp.HOST != "macos":
         command.append("--glsl")
