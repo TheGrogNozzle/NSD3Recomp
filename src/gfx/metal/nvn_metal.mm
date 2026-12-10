@@ -526,6 +526,8 @@ bool MakeMsaa(TextureState * t, int samples)
     return true;
 }
 
+void QueueMsaaAhead(int samples);
+
 // The msaa setting, read at the start of each frame; the multisampled textures go when it changes.
 void MsaaSetting()
 {
@@ -548,6 +550,10 @@ void MsaaSetting()
     }
     fprintf(stderr, "metal: MSAA %s\n", want > 1 ? (want == 2 ? "2x" : want == 4 ? "4x" : "8x") : "off");
     g_msaa = want;
+    if (want > 1)
+    {
+        QueueMsaaAhead(want);
+    }
     while (!g_msaaHolders.empty())
     {
         DropMsaa(g_msaaHolders.back());
@@ -1681,44 +1687,114 @@ NSString * Ps4Folder()
     return folder;
 }
 
-// The Graphics mod's texture detail: a fragment shader's plain texture samples (those
-// that leave the mip level to the GPU) get a bias, so a sharper mip level is used.
-// Metal samplers have no bias of their own, so it goes into the translated source.
-NSString * WithMipBias(NSString * source, float bias)
+// Texture mip bias: a fragment shader's plain texture samples (those that leave the mip level
+// to the GPU) get a bias, so a sharper or softer mip level is used. Metal's samplers have no
+// bias of their own, so it goes into the shader's source as it is compiled: d3_fragment gets a
+// constant (buffer kLodBiasBuffer, set by every draw) and its samples bias(d3LodBias). The
+// bias is the Graphics mod's TextureDetail plus, while the 3D picture is drawn smaller for
+// temporal upscaling, src/mods/fsr3.cpp's (d3_scene_lod_bias). Only samples of the forms
+// sample(s, coord) and sample(s, coord, uint(layer)) get it; others keep theirs.
+constexpr int kLodBiasBuffer = 26;
+float g_sceneLodBias;           // d3_scene_lod_bias
+
+NSString * WithLodBias(NSString * source)
 {
-    std::string in = source.UTF8String, out;
-    out.reserve(in.size() + 256);
-    char extra[32];
-    snprintf(extra, sizeof extra, ", bias(%.2f)", bias);
-    size_t at = 0;
-    for (;;)
+    std::string in = source.UTF8String;
+    size_t name = in.find("d3_fragment(");
+    if (name == std::string::npos)
     {
-        size_t call = in.find(".sample(s", at);
-        if (call == std::string::npos)
+        return source;
+    }
+    // The body of d3_fragment: from the brace after its parameters to the one that closes it.
+    size_t open = name + 11, i = open;
+    int depth = 0;
+    for (; i < in.size(); i++)
+    {
+        depth += in[i] == '(';
+        if (in[i] == ')' && --depth == 0)
         {
             break;
         }
-        size_t open = call + 7, i = open, depth = 0;
-        for (; i < in.size(); i++)
+    }
+    size_t bodyBegin = in.find('{', i);
+    if (i >= in.size() || bodyBegin == std::string::npos)
+    {
+        return source;
+    }
+    size_t bodyEnd = bodyBegin;
+    depth = 0;
+    for (; bodyEnd < in.size(); bodyEnd++)
+    {
+        depth += in[bodyEnd] == '{';
+        if (in[bodyEnd] == '}' && --depth == 0)
         {
-            depth += in[i] == '(';
-            if (in[i] == ')' && --depth == 0)
+            break;
+        }
+    }
+    if (bodyEnd >= in.size())
+    {
+        return source;
+    }
+    std::string out;
+    out.reserve(in.size() + 1024);
+    out.append(in, 0, open + 1);
+    char param[64];
+    snprintf(param, sizeof param, "constant float & d3LodBias [[buffer(%d)]]", kLodBiasBuffer);
+    out += param;
+    size_t next = open + 1;
+    while (next < in.size() && (in[next] == ' ' || in[next] == '\n'))
+    {
+        next++;
+    }
+    if (in[next] != ')')
+    {
+        out += ", ";
+    }
+    size_t at = open + 1;
+    for (;;)
+    {
+        size_t call = in.find(".sample(", at);
+        if (call == std::string::npos || call > bodyEnd)
+        {
+            break;      // helpers after d3_fragment are left alone (d3LodBias is not theirs)
+        }
+        size_t args = call + 8, j = args;
+        int d = 1, commas = 0;
+        size_t thirdAt = 0;
+        for (; j < in.size(); j++)
+        {
+            const char c = in[j];
+            d += c == '(' || c == '[' || c == '{';
+            d -= c == ')' || c == ']' || c == '}';
+            if (d == 0)
             {
                 break;
             }
+            if (c == ',' && d == 1 && ++commas == 2)
+            {
+                thirdAt = j + 1;
+            }
         }
-        if (i >= in.size())
+        if (j >= in.size())
         {
             break;
         }
-        std::string args = in.substr(open, i - open);
-        out.append(in, at, i - at);
-        if (args.find("level(") == std::string::npos && args.find("bias(") == std::string::npos &&
-            args.find("gradient") == std::string::npos)
+        bool plain = commas == 1;
+        if (commas == 2)
         {
-            out += extra;
+            size_t k = thirdAt;
+            while (k < j && in[k] == ' ')
+            {
+                k++;
+            }
+            plain = in.compare(k, 5, "uint(") == 0;     // an array texture's layer
         }
-        at = i;
+        out.append(in, at, j - at);
+        if (plain)
+        {
+            out += ", bias(d3LodBias)";
+        }
+        at = j;
     }
     out.append(in, at, std::string::npos);
     return @(out.c_str());
@@ -1744,8 +1820,9 @@ std::condition_variable g_compiledDone;
 std::unordered_map<uint64_t, Compiled> g_compiled[2];       // [0] the cache's shaders, [1] the PS4's, by code hash
 std::atomic<unsigned> g_preparedFromLib{0};
 
-// The library for one translated shader: from its .metallib when there is a current one,
-// else compiled from its source (with the mip bias for a fragment shader).
+// The library for one translated shader: from its .metallib when there is a current one (iOS,
+// tools/ios_setup.py: no mip bias then), else compiled from its source (a fragment shader with
+// the mip bias, WithLodBias).
 id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, float bias, NSError ** error)
 {
     if (!(fragment && bias != 0.0f))
@@ -1771,9 +1848,9 @@ id<MTLLibrary> CompileShader(NSString * base, NSString * source, bool fragment, 
     {
         return nil;
     }
-    if (fragment && bias != 0.0f)
+    if (fragment)
     {
-        source = WithMipBias(source, bias);
+        source = WithLodBias(source);
     }
     return [g_device newLibraryWithSource:source options:nil error:error];
 }
@@ -1807,7 +1884,7 @@ Compiled CompiledFunction(uint64_t hash, bool ps4, bool onlyQueued = false)
         {
             const bool fragment = [source rangeOfString:@"d3_fragment"].location != NSNotFound;
             NSError * error = nil;
-            id<MTLLibrary> library = ps4 ? [g_device newLibraryWithSource:source options:nil error:&error]
+            id<MTLLibrary> library = ps4 ? [g_device newLibraryWithSource:fragment ? WithLodBias(source) : source options:nil error:&error]
                                          : CompileShader(base, source, fragment, D3_MOD_GFX_MIP_BIAS, &error);
             made.function = [library newFunctionWithName:fragment ? @"d3_fragment" : @"d3_vertex"];
             made.error = error;
@@ -2432,6 +2509,8 @@ struct ShaderPass {       // what d3_gfx_shader_pass was told
     StreamState streams[16];
     BlendDesc blend;
     uint32_t color, mask;
+    int samples;                // MSAA: the pipelines for multisampled scene passes (QueueMsaaAhead)
+    bool noDepth;               // and the colour-only ones that continue them
 };
 struct Ahead {
     bool done;
@@ -2440,6 +2519,7 @@ struct Ahead {
 std::mutex g_aheadLock;
 std::condition_variable g_aheadDone;
 std::deque<ShaderPass> g_passes;                              // not looked at yet
+std::vector<ShaderPass> g_allPasses;                          // every one told, for MSAA's (QueueMsaaAhead)
 std::unordered_map<std::string, Ahead> g_ahead;         // by Bytes(PipelineKey): made, being made, or made by a draw
 int g_aheadWorkers;                                     // running now
 double g_aheadBegan;
@@ -2470,7 +2550,8 @@ void MakeAhead(const ShaderPass & pass)
         return;
     }
     const PipelineKey key = MakeKey(pass.vertex, pass.fragment, ps4, vertex, pass.attribs, pass.attribCount, pass.streams, pass.blend,
-                                    pass.color, pass.mask, MTLPixelFormatRGBA8Unorm, MTLPixelFormatDepth32Float_Stencil8);
+                                    pass.color, pass.mask, MTLPixelFormatRGBA8Unorm,
+                                    pass.noDepth ? MTLPixelFormatInvalid : MTLPixelFormatDepth32Float_Stencil8, pass.samples);
     const std::string bytes = Bytes(key);
     {
         std::lock_guard<std::mutex> lock(g_aheadLock);
@@ -2516,6 +2597,18 @@ void AheadWorker()
 }
 
 extern "C" void d3_at_quit(void (*handler)(void));   // src/nn/oe/oe.cpp
+
+// Starts workers for g_passes (with g_aheadLock held). Some cores are left for the game,
+// which is loading or playing meanwhile.
+void StartAheadWorkers()
+{
+    static const int kWorkers = std::max(1, static_cast<int>([NSProcessInfo processInfo].activeProcessorCount) - 4);
+    while (g_aheadWorkers < kWorkers && static_cast<size_t>(g_aheadWorkers) < g_passes.size())
+    {
+        g_aheadWorkers++;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ AheadWorker(); });
+    }
+}
 
 void AheadReport()
 {
@@ -2958,6 +3051,9 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
                 [pass setFragmentBytes:data->data() length:data->size() atIndex:kPs4DataBuffer];
             }
         }
+
+        const float lodBias = D3_MOD_GFX_MIP_BIAS + g_sceneLodBias;     // see WithLodBias
+        [pass setFragmentBytes:&lodBias length:sizeof lodBias atIndex:kLodBiasBuffer];
 
         // Constant blocks (a copy per draw), literal pools, textures.
         for (int stage = 0; stage < 2; stage++)
@@ -4474,11 +4570,12 @@ extern "C" int d3_gpu_frame_us(void)
     const double seconds = g_gpuFrameSeconds;
     return seconds > 0 ? static_cast<int>(seconds * 1e6) : -1;
 }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
-// The 3D picture's texture mip bias while it is drawn smaller (src/mods/fsr3.cpp). Metal's
-// samplers have no bias of their own (the Graphics mod's goes into each shader's source as it is
-// compiled), so the bias is not applied here: MetalFX is handed the smaller picture as drawn.
-// src/mods/fsr3.cpp refers to this weakly, but Apple's linker wants a definition.
-extern "C" void d3_scene_lod_bias(float) {}
+// The 3D picture's texture mip bias while it is drawn smaller for temporal upscaling
+// (src/mods/fsr3.cpp), so textures keep the detail of the full size (see WithLodBias).
+extern "C" void d3_scene_lod_bias(float bias)
+{
+    g_sceneLodBias = bias;
+}
 
 // Temporal upscaling (src/mods/fsr3.cpp calls this once the game has stretched its 3D picture
 // into the window texture, the current colour target): MetalFX's temporal scaler builds the
@@ -4609,21 +4706,55 @@ extern "C" void d3_gfx_shader_pass(const void * vertex, const void * fragment, c
     {
         return;
     }
-    // Some cores are left for the game, which is loading or playing meanwhile.
-    static const int kWorkers = std::max(1, static_cast<int>([NSProcessInfo processInfo].activeProcessorCount) - 4);
     std::lock_guard<std::mutex> lock(g_aheadLock);
     if (g_aheadBegan == 0)
     {
         g_aheadBegan = d3_startup_seconds();
         d3_at_quit(AheadReport);
     }
+    pass.samples = 1;
     g_passes.push_back(pass);
-    if (g_aheadWorkers < kWorkers)
+    g_allPasses.push_back(pass);
+    if (g_msaa > 1)
     {
-        g_aheadWorkers++;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ AheadWorker(); });
+        for (int noDepth = 0; noDepth < 2; noDepth++)
+        {
+            ShaderPass msaa = pass;
+            msaa.samples = g_msaa;
+            msaa.noDepth = noDepth != 0;
+            g_passes.push_back(msaa);
+        }
     }
+    StartAheadWorkers();
 }
+
+namespace {
+// MSAA was turned on: the pipelines for multisampled passes are made ahead as well, as the
+// first draws would otherwise make them (8 to 16 ms each, a hitch in a fight).
+void QueueMsaaAhead(int samples)
+{
+    if (!g_device || !AheadOn())
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(g_aheadLock);
+    for (const ShaderPass & pass : g_allPasses)
+    {
+        for (int noDepth = 0; noDepth < 2; noDepth++)
+        {
+            ShaderPass msaa = pass;
+            msaa.samples = samples;
+            msaa.noDepth = noDepth != 0;
+            g_passes.push_back(msaa);
+        }
+    }
+    if (!g_passes.empty())
+    {
+        fprintf(stderr, "metal: making the %zu MSAA %dx pipelines ahead\n", g_passes.size(), samples);
+    }
+    StartAheadWorkers();
+}
+}  // namespace
 
 // Sets Metal up on the host window's layer. False when there is no window (headless
 // runs), in which case the do-nothing driver handles everything.
