@@ -295,8 +295,9 @@ the stash. Choose mods in the game.
   of seasonal content that repeat, so 1 to 12 already cover every Season Journey; 14 to 37
   also give that season's theme with `-DD3_MOD_THEME=Season` (the Mods menu offers only
   these). Seasonal heroes belong to the season they were made in, so changing the number
-  turns them into normal heroes, as when a season ended online. Leaderboards and the
-  other online parts of seasons stay unavailable. Turn it off with `-DD3_MOD_SEASON=`.
+  turns them into normal heroes, as when a season ended online. Leaderboards open (pause
+  menu, or More on the main menu) for the season's Conquests and their details; the score
+  lists stay empty, as they come from Blizzard's servers. Turn it off with `-DD3_MOD_SEASON=`.
 - `-DD3_MOD_SEASON_ROTATE=30` (Mods > World and Events > New season every): a
   new season starts by itself every 15, 30, 60 or 90 days, at the first start of the game on
   or after its day. The game then rolls the ended season's heroes, stash and Paragon levels
@@ -375,8 +376,8 @@ the stash. Choose mods in the game.
   they hold another player's hero and account; use files you saved yourself. With
   `rotate` the distinct challenges in the folder take turns, moving on each time a reward
   is earned; a number (`-DD3_MOD_CHALLENGE=3`) always plays `challengerift_03.dat`.
-  The challenge never expires, the reward cache counts offline, and leaderboards stay
-  unavailable. Challenge Rifts open once a hero on the account has cleared a solo
+  The challenge never expires, the reward cache counts offline, and its leaderboard
+  stays empty. Challenge Rifts open once a hero on the account has cleared a solo
   Greater Rift; the `rifts 70` cheat below does that. `src/mods/challenge.cpp`; turn it
   off with `-DD3_MOD_CHALLENGE=`.
 - `-DD3_MOD_QOL=InstantPortal,InstantIdentify,InstantCraft,QuietStart,NoAutosaveNotice`: quality-of-life changes for

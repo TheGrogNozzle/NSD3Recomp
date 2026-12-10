@@ -1064,6 +1064,58 @@ list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/season_cache.cpp")
 d3_patch_source("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp"
     --replace "                !sVerifyAllLocalPlayersSignedInOnline(nProfileUserIdx))"
               "                ${_season} <= 0 && !sVerifyAllLocalPlayersSignedInOnline(nProfileUserIdx))")
+# Leaderboards offline (issue #221). The game opens Leaderboards only for a player signed in
+# online, which the port never is, so the pause menu's entry stayed grey in a seasonal game and
+# the main menu's More list left it out. Its Conquests tab needs no server: it lists the
+# season's conquests from the game's own challenge data, with each one's details. The pause
+# entry is always open (the game lists it only in seasonal and Challenge Rift games); the main
+# menu shows it while a season is active (the season mod). Offline, the leaderboard requests
+# answer at once with "not connected", so the lists show no entries rather than waiting on
+# Blizzard's servers, and the game shows no error for that.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp" [=[            case BANNER:
+                return FALSE;
+            case NETWORK_SETTINGS:
+                return bIsPrimaryHost;
+            case LEADERBOARDS:
+                return ::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex());]=] [=[            case BANNER:
+                return FALSE;
+            case NETWORK_SETTINGS:
+                return bIsPrimaryHost;
+            case LEADERBOARDS:
+                return TRUE;]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsolePause.cpp" [=[                return bIsPrimaryHost && !bIsHardcore;
+            }
+            case NETWORK_SETTINGS:
+                return bIsPrimaryHost;
+            case LEADERBOARDS:
+                return ::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex());]=] [=[                return bIsPrimaryHost && !bIsHardcore;
+            }
+            case NETWORK_SETTINGS:
+                return bIsPrimaryHost;
+            case LEADERBOARDS:
+                return TRUE;]=])
+set(_d3_leaderboards_open [=[(::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex()) || (::Console::Online::IsSeasonsInitialized() && OnlineService::GetSeasonState() == OnlineService::SEASON_STATE_ACTIVE))]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp" [=[    case OPTION_LEADERBOARDS:
+        if (eMenuLevel == MenuLevel::MORE)
+        {
+            if (::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex()))]=] "    case OPTION_LEADERBOARDS:
+        if (eMenuLevel == MenuLevel::MORE)
+        {
+            if ${_d3_leaderboards_open}")
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleMainMenu.cpp" [=[        case OPTION_LEADERBOARDS:
+        {
+            if (::Console::GamerProfile::IsSignedInOnline(::Console::GamerProfile::GetPrimaryProfileUserIndex()))]=] "        case OPTION_LEADERBOARDS:
+        {
+            if ${_d3_leaderboards_open}")
+set(_d3_lb_offline "if (!GamerProfile::IsSignedInOnline(nUserIndex)) { ProcessLeaderboardResults(nUserIndex, pfnCallback, LeaderboardResult::FAILED_NOT_CONNECTED, blz::vector<LeaderboardStatsInfo>())$<SEMICOLON> return$<SEMICOLON> }")
+foreach(_read ReadStatsByEntityId ReadStatsByPivot ReadStatsByRank ReadMetadata)
+    d3_patch_source("X/Client/Console/LobbyService.cpp"
+        --replace "    ScopedNetworkThreadLock tLock$<SEMICOLON>@D3_PATCH_NEWLINE@    LobbyService::Get(nUserIndex)->Leaderboard${_read}("
+                  "    ${_d3_lb_offline}@D3_PATCH_NEWLINE@    ScopedNetworkThreadLock tLock$<SEMICOLON>@D3_PATCH_NEWLINE@    LobbyService::Get(nUserIndex)->Leaderboard${_read}(")
+endforeach()
+d3_patch_source("X/Client/Console/LobbyService.cpp"
+    --replace "    BatchResults * ptBatcher = new BatchResults(nUserIndex, pfnCallback)$<SEMICOLON>"
+              "    ${_d3_lb_offline}@D3_PATCH_NEWLINE@    BatchResults * ptBatcher = new BatchResults(nUserIndex, pfnCallback)$<SEMICOLON>")
 
 # D3_MOD_EXIT_GAME (on unless set OFF) adds Exit Game to the bottom of the main menu, so
 # the game can be left from full screen. The Switch build has an unused entry for this,
