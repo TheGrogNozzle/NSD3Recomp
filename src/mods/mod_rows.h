@@ -189,8 +189,8 @@ static const char * const kD3ModVideoRows[][3] = {
      "Scales the picture up to the window with Apple's MetalFX."},
     {"FSR 1 upscaling", "on fsr",
      "AMD FSR 1 scales the picture up to the window, sharper than a plain stretch."},
-    {"FSR 3 upscaling", "set fsr3 0=off|1=quality|2=balanced|3=performance|4=native",
-     "Experimental. Draws the world smaller and rebuilds it with AMD FSR 3. Moving things may smear."},
+    {"Temporal upscaling", "set fsr3 0=off|1=quality|2=balanced|3=performance|4=native",
+     "Experimental. Draws the world smaller and rebuilds it from several frames: AMD FSR 3, or MetalFX on a Mac. Moving things may smear."},
     {"Sharpening", "set sharpen 0=off|0.25|0.5|0.75|1",
      "AMD's RCAS sharpening on the whole picture. Goes well with FSR 1."},
     {"FXAA", "on fxaa",
@@ -438,9 +438,10 @@ static const char * const kD3ModWorldRows[][3] = {
 
 // Whether a row's setting does anything with this renderer, which says what it draws
 // (d3_renderer_filters): 1 the picture filters (looks, ambient occlusion; both renderers),
-// 2 MetalFX and Sharpen (src/gfx/metal/nvn_metal.mm), 4 FSR 1, RCAS sharpening and MSAA,
-// 8 FSR 3 (src/gfx/vulkan/nvn_vulkan.cpp), 16 the GPU's frame time for dynamic resolution
-// (both). Headless builds draw none of them.
+// 2 MetalFX and Sharpen (src/gfx/metal/nvn_metal.mm), 4 FSR 1, RCAS sharpening and MSAA
+// (src/gfx/vulkan/nvn_vulkan.cpp), 8 temporal upscaling (the fsr3 setting: FSR 3 on Vulkan,
+// MetalFX's temporal scaler on Metal), 16 the GPU's frame time for dynamic resolution (both),
+// 32 MSAA (Metal). Headless builds draw none of them.
 extern "C" __attribute__((weak)) int d3_renderer_filters(void);
 
 // The hideout is built in only with the Loose Files mod (src/mods/hideout.cpp).
@@ -466,9 +467,13 @@ static inline bool sRowShown(const char * szCommand)
     {
         return (nDrawn & 2) != 0;
     }
-    if (strcmp(tRow.szName, "fsr") == 0 || strcmp(tRow.szName, "sharpen") == 0 || strcmp(tRow.szName, "msaa") == 0)
+    if (strcmp(tRow.szName, "fsr") == 0 || strcmp(tRow.szName, "sharpen") == 0)
     {
         return (nDrawn & 4) != 0;
+    }
+    if (strcmp(tRow.szName, "msaa") == 0)
+    {
+        return (nDrawn & (4 | 32)) != 0;
     }
     if (strcmp(tRow.szName, "fsr3") == 0)
     {

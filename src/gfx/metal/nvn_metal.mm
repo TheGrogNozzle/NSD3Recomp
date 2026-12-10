@@ -184,6 +184,9 @@ struct TextureState {               // Texture is 0xc0 bytes
     int clearStencil;
     bool clearDepthPending, clearStencilPending;
     unsigned usedFrame;             // 1 + the last frame (g_frame) a draw read it in; 0 for none
+    void * msaa;                    // retained id<MTLTexture>: the multisampled one passes draw into instead (MSAA)
+    int msaaSamples;
+    bool msaaFresh;                 // msaa holds what this one holds
 };
 static_assert(sizeof(TextureDesc) <= 0x80 && sizeof(TextureState) <= 0xc0, "texture state must fit the game's objects");
 
@@ -360,6 +363,7 @@ struct FrameSlot {
     id<MTLBuffer> visibility;                   // kQueryCount sample counts
     uint32_t queriesUsed;                       // since the counts were last read
     std::vector<CounterReport> reports;
+    uint8_t querySamples[kQueryCount];          // each count's samples a pixel (MSAA): counts are of pixels, as on the Switch
     std::vector<id<MTLCommandBuffer>> committed;    // the slot's frame's command buffers, not yet waited for
     unsigned frame;                             // g_frame while it was recorded
     bool copied;                                // every draw read copies: it may stay on the GPU
@@ -396,6 +400,160 @@ void EndPass()
     }
 }
 
+// ---- MSAA (setting msaa: 1, 2 or 4), as in the Vulkan driver ----
+// The game draws its 3D scene with one sample a pixel, as on the Switch. With MSAA on, the
+// passes that draw the scene (its colour and depth targets, at the size of the picture the
+// window shows) draw into multisampled textures instead, which each pass resolves into the
+// game's own as it ends (the colour averaged, depth and stencil from the first sample).
+// Everything that reads those targets afterwards, the game's post effects included, sees the
+// smoothed picture.
+//
+// A multisampled texture holds the scene only while nothing else has written the game's
+// texture: a pass with one sample, an upload or a copy into it leaves it stale (msaaFresh
+// false), and the next pass on it then also draws with one sample, until a clear starts the
+// picture again. Colour-only passes continue an MSAA picture but do not start one, which keeps
+// the full-screen post passes (no depth) at one sample.
+int g_msaa = 1;                         // the setting, as this GPU allows
+int g_sceneWidth, g_sceneHeight;        // the size of the picture the window shows
+int g_passSamples = 1;                  // the open pass's (Pass)
+std::vector<TextureState *> g_msaaHolders;
+
+bool MsaaFormat(MTLPixelFormat f)
+{
+    switch (f)
+    {
+    case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB: case MTLPixelFormatBGRA8Unorm: case MTLPixelFormatBGRA8Unorm_sRGB:
+    case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatRGBA16Float: case MTLPixelFormatRG11B10Float: case MTLPixelFormatRG16Float:
+    case MTLPixelFormatR32Float: case MTLPixelFormatR16Float: case MTLPixelFormatR8Unorm: case MTLPixelFormatRG8Unorm:
+    case MTLPixelFormatDepth32Float: case MTLPixelFormatDepth32Float_Stencil8: case MTLPixelFormatDepth16Unorm:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool MsaaCurrent(const TextureState * t)
+{
+    return t->msaa && t->msaaFresh && t->msaaSamples == g_msaa;
+}
+
+void DropMsaa(TextureState * t)
+{
+    if (t->msaa)
+    {
+        CFRelease(t->msaa);     // a frame still on the GPU keeps its own reference
+        t->msaa = nullptr;
+    }
+    t->msaaFresh = false;
+    g_msaaHolders.erase(std::remove(g_msaaHolders.begin(), g_msaaHolders.end(), t), g_msaaHolders.end());
+}
+
+// The samples the pass on the current targets draws with (the one open, or the next).
+int PassSamples()
+{
+    if (g_pass)
+    {
+        return g_passSamples;
+    }
+    if (g_msaa <= 1)
+    {
+        return 1;
+    }
+    id<MTLTexture> color = Metal(g_color), depth = Metal(g_depth);
+    if (!color && !depth)
+    {
+        return 1;
+    }
+    id<MTLTexture> size = color ? color : depth;
+    if (static_cast<int>(size.width) != g_sceneWidth || static_cast<int>(size.height) != g_sceneHeight || size.mipmapLevelCount != 1 ||
+        size.textureType != MTLTextureType2D)
+    {
+        return 1;
+    }
+    if (color && (!MsaaFormat(color.pixelFormat) || (depth && (depth.width != color.width || depth.height != color.height))))
+    {
+        return 1;
+    }
+    if (color && !g_color->cleared && !MsaaCurrent(g_color))
+    {
+        return 1;
+    }
+    if (!depth && !MsaaCurrent(g_color))
+    {
+        return 1;     // a colour-only pass continues an MSAA picture, never starts one
+    }
+    if (depth)
+    {
+        const bool stencil = depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
+        const bool clearing = g_depth->clearDepthPending && (!stencil || g_depth->clearStencilPending);
+        if (!MsaaFormat(depth.pixelFormat) || (!clearing && !MsaaCurrent(g_depth)))
+        {
+            return 1;
+        }
+    }
+    return g_msaa;
+}
+
+// `t`'s multisampled texture at `samples`, made when missing (false when it cannot be).
+bool MakeMsaa(TextureState * t, int samples)
+{
+    if (t->msaa && t->msaaSamples == samples)
+    {
+        return true;
+    }
+    DropMsaa(t);
+    id<MTLTexture> real = Metal(t);
+    MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:real.pixelFormat width:real.width height:real.height mipmapped:NO];
+    d.textureType = MTLTextureType2DMultisample;
+    d.sampleCount = static_cast<NSUInteger>(samples);
+    d.usage = MTLTextureUsageRenderTarget;
+    d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> m = [g_device newTextureWithDescriptor:d];
+    if (!m)
+    {
+        return false;
+    }
+    t->msaa = (__bridge_retained void *)m;
+    t->msaaSamples = samples;
+    t->msaaFresh = false;
+    g_msaaHolders.push_back(t);
+    static bool s_told;
+    if (!s_told)
+    {
+        s_told = true;
+        fprintf(stderr, "metal: MSAA %dx at %lux%lu\n", samples, static_cast<unsigned long>(real.width), static_cast<unsigned long>(real.height));
+    }
+    return true;
+}
+
+// The msaa setting, read at the start of each frame; the multisampled textures go when it changes.
+void MsaaSetting()
+{
+    static unsigned s_generation = ~0u;
+    const unsigned generation = d3_mod_generation();
+    if (generation == s_generation)
+    {
+        return;
+    }
+    s_generation = generation;
+    int want = d3_mod_int("msaa", 1);
+    want = want >= 8 ? 8 : want >= 4 ? 4 : want >= 2 ? 2 : 1;
+    while (want > 1 && ![g_device supportsTextureSampleCount:static_cast<NSUInteger>(want)])
+    {
+        want /= 2;
+    }
+    if (want == g_msaa)
+    {
+        return;
+    }
+    fprintf(stderr, "metal: MSAA %s\n", want > 1 ? (want == 2 ? "2x" : want == 4 ? "4x" : "8x") : "off");
+    g_msaa = want;
+    while (!g_msaaHolders.empty())
+    {
+        DropMsaa(g_msaaHolders.back());
+    }
+}
+
 // Starts a render pass on the current targets if none is open. Clears that were
 // requested since the last pass are applied as the pass begins.
 id<MTLRenderCommandEncoder> Pass()
@@ -408,12 +566,30 @@ id<MTLRenderCommandEncoder> Pass()
     {
         return nil;
     }
+    g_passSamples = PassSamples();
+    if (g_passSamples > 1 && ((Metal(g_color) && !MakeMsaa(g_color, g_passSamples)) || (Metal(g_depth) && !MakeMsaa(g_depth, g_passSamples))))
+    {
+        fprintf(stderr, "metal: no memory for MSAA; turned off\n");
+        g_msaa = 1;
+        g_passSamples = 1;
+    }
+    const bool multisampled = g_passSamples > 1;
     MTLRenderPassDescriptor * d = [MTLRenderPassDescriptor renderPassDescriptor];
     d.visibilityResultBuffer = Cur().visibility;
     if (id<MTLTexture> color = Metal(g_color))
     {
         d.colorAttachments[0].texture = color;
         d.colorAttachments[0].storeAction = MTLStoreActionStore;
+        if (multisampled)
+        {
+            d.colorAttachments[0].texture = (__bridge id<MTLTexture>)g_color->msaa;
+            d.colorAttachments[0].resolveTexture = color;
+            d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        }
+        if (g_color->msaa)
+        {
+            g_color->msaaFresh = multisampled;
+        }
         d.colorAttachments[0].loadAction = g_color->cleared ? MTLLoadActionClear : MTLLoadActionLoad;
         const float * c = g_color->clearColor;
         d.colorAttachments[0].clearColor = MTLClearColorMake(c[0], c[1], c[2], c[3]);
@@ -421,14 +597,30 @@ id<MTLRenderCommandEncoder> Pass()
     }
     if (id<MTLTexture> depth = Metal(g_depth))
     {
-        d.depthAttachment.texture = depth;
+        id<MTLTexture> drawn = multisampled ? (__bridge id<MTLTexture>)g_depth->msaa : depth;
+        d.depthAttachment.texture = drawn;
         d.depthAttachment.storeAction = MTLStoreActionStore;
+        if (multisampled)
+        {
+            d.depthAttachment.resolveTexture = depth;
+            d.depthAttachment.depthResolveFilter = MTLMultisampleDepthResolveFilterSample0;
+            d.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        }
+        if (g_depth->msaa)
+        {
+            g_depth->msaaFresh = multisampled;
+        }
         d.depthAttachment.loadAction = g_depth->clearDepthPending ? MTLLoadActionClear : MTLLoadActionLoad;
         d.depthAttachment.clearDepth = g_depth->clearDepth;
         if (depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8)
         {
-            d.stencilAttachment.texture = depth;
+            d.stencilAttachment.texture = drawn;
             d.stencilAttachment.storeAction = MTLStoreActionStore;
+            if (multisampled)
+            {
+                d.stencilAttachment.resolveTexture = depth;
+                d.stencilAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+            }
             d.stencilAttachment.loadAction = g_depth->clearStencilPending ? MTLLoadActionClear : MTLLoadActionLoad;
             d.stencilAttachment.clearStencil = static_cast<uint32_t>(g_depth->clearStencil);
         }
@@ -468,7 +660,8 @@ void ResolveCounters(FrameSlot & f)
         uint64_t samples = 0;
         for (uint32_t i = r.first; results && i < r.first + r.count && i < f.queriesUsed; i++)
         {
-            samples += results[i];
+            const uint64_t perPixel = f.querySamples[i] > 1 ? f.querySamples[i] : 1;
+            samples += (results[i] + perPixel - 1) / perPixel;
         }
         // A count that could not be made whole says "visible": a wall silhouette drawn
         // over an actor in the open is worse than one missing behind a wall.
@@ -981,6 +1174,7 @@ void TextureFinalize(TextureState * t)
             g_depth = g_depth == t ? nullptr : g_depth;
             g_lastDepth = g_lastDepth == t ? nullptr : g_lastDepth;
         }
+        DropMsaa(t);
         CFRelease(t->metal);
         t->metal = nullptr;
     }
@@ -1162,6 +1356,7 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
         return;
     }
     WaitForTexture(t);
+    t->msaaFresh = false;
     if (t->desc.target == 2)
     {
         @autoreleasepool
@@ -2092,13 +2287,14 @@ struct PipelineKey {
     BlendDesc blend;                // zero when not blending
     uint32_t blendEnable, mask;
     uint32_t colorFormat, depthFormat;
+    uint32_t samples;               // MSAA: 1 for none
 };
 
 std::string Bytes(const PipelineKey & key) { return std::string(reinterpret_cast<const char *>(&key), sizeof key); }
 
 PipelineKey MakeKey(uint64_t vertexHash, uint64_t fragmentHash, bool ps4, id<MTLFunction> vertex, const AttribState * attribs,
                     int attribCount, const StreamState * streams, const BlendDesc & blend, uint32_t colorState, uint32_t mask,
-                    MTLPixelFormat color, MTLPixelFormat depth)
+                    MTLPixelFormat color, MTLPixelFormat depth, int samples = 1)
 {
     PipelineKey key;
     memset(&key, 0, sizeof(key));
@@ -2122,6 +2318,7 @@ PipelineKey MakeKey(uint64_t vertexHash, uint64_t fragmentHash, bool ps4, id<MTL
     key.mask = mask & 15;
     key.colorFormat = static_cast<uint32_t>(color);
     key.depthFormat = static_cast<uint32_t>(depth);
+    key.samples = samples > 1 ? static_cast<uint32_t>(samples) : 1;
     return key;
 }
 
@@ -2188,6 +2385,7 @@ id<MTLRenderPipelineState> BuildPipeline(const PipelineKey & key, id<MTLFunction
         layout.layouts[16 + stream].stepFunction = MTLVertexStepFunctionPerVertex;
     }
     d.vertexDescriptor = layout;
+    d.rasterSampleCount = key.samples > 1 ? key.samples : 1;
     if (key.colorFormat)
     {
         MTLRenderPipelineColorAttachmentDescriptor * c = d.colorAttachments[0];
@@ -2328,13 +2526,16 @@ void AheadReport()
 NSMutableDictionary<NSData *, id> * g_pipelines;        // the draws' own, by PipelineKey
 NSMutableDictionary<NSNumber *, id<MTLDepthStencilState>> * g_depthStates;
 
+int g_pipelineSamples;      // the samples the last Pipeline() was made for
+
 id<MTLRenderPipelineState> Pipeline()
 {
     id<MTLFunction> vertex = (__bridge id<MTLFunction>)ActiveFunction(0);
     id<MTLFunction> fragment = (__bridge id<MTLFunction>)ActiveFunction(1);
     const PipelineKey key = MakeKey(g_draw.program[0]->hash, g_draw.program[1]->hash, g_usePs4, vertex, g_draw.attribs, g_draw.attribCount,
                                     g_draw.streams, g_draw.blend, g_draw.color.blendEnable, g_draw.mask.mask,
-                                    Metal(g_color).pixelFormat, Metal(g_depth).pixelFormat);
+                                    Metal(g_color).pixelFormat, Metal(g_depth).pixelFormat, PassSamples());
+    g_pipelineSamples = static_cast<int>(key.samples);
     if (!g_pipelines)
     {
         g_pipelines = [NSMutableDictionary dictionary];
@@ -2630,6 +2831,15 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
             g_depthCopyOf = nil;        // this draw changes the depth buffer
         }
         id<MTLRenderCommandEncoder> pass = Pass();
+        if (pass && g_pipelineSamples != g_passSamples)
+        {
+            pipeline = Pipeline();      // the copies above ended the pass, and the new one draws with other samples
+            if (!pipeline)
+            {
+                g_stats[kNoPipeline]++;
+                return;
+            }
+        }
         NSUInteger offset = 0;
         id<MTLBuffer> indexBuffer = g_hostIndices ? nil : BufferAt(indices, static_cast<size_t>(count) * (indexType == 1 ? 2 : 4), &offset);
         bool indexInPlace = indexBuffer != nil;
@@ -2864,6 +3074,7 @@ void DrawElementsBaseVertex(void * cb, int primitive, int indexType, int count, 
         if (query)
         {
             static_cast<uint64_t *>(slot.visibility.contents)[slot.queriesUsed] = 0;
+            slot.querySamples[slot.queriesUsed] = static_cast<uint8_t>(g_passSamples);
             [pass setVisibilityResultMode:MTLVisibilityResultModeCounting offset:slot.queriesUsed * sizeof(uint64_t)];
             slot.queriesUsed++;
         }
@@ -3145,6 +3356,7 @@ void SceneFilters(const D3SceneFilters & f)
     {
         return;
     }
+    g_color->msaaFresh = false;     // the picture changes under any multisampled one
     if (!g_filterPipelines)
     {
         g_filterPipelines = [NSMutableDictionary dictionary];
@@ -3303,6 +3515,299 @@ id<MTLTexture> Upscaled(id<MTLTexture> source, NSUInteger width, NSUInteger heig
     return g_upscaled;
 #endif
 }
+
+// ---- temporal upscaling (the fsr3 setting): Apple's MetalFX temporal scaler ----
+// src/mods/fsr3.cpp draws the 3D picture smaller, with the camera moved by a fraction of a
+// pixel each frame, and calls d3_fsr3_upscale once the game has stretched it over the window
+// texture. On Vulkan AMD's FSR 3 builds the full-size picture from it and the frames before;
+// here MetalFX's temporal scaler does, from the same inputs. The motion vectors the game does
+// not make come from the depth and the camera, as on Vulkan (src/gfx/vulkan/fsr3/inputs.comp,
+// ported below): the ground and walls are right, the hero gets their own, and where neither the
+// camera's guess nor "stayed still" fits the previous frame's depth the pixel is marked reactive
+// (where this macOS's MetalFX takes a reactive mask).
+//
+// D3_METALFX_JITTER="<x>,<y>" and D3_METALFX_MOTION="<x>,<y>" scale the jitter and the motion
+// vectors handed to MetalFX (1,1 by default; -1 flips one), for checking their signs.
+
+const char * kTemporalInputsSource =
+    "#include <metal_stdlib>\n"
+    "using namespace metal;\n"
+    "struct C { float4x4 reproject; float4x4 hero; float4 a; float4 b; int4 c; float4 e; };\n"
+    // a: jitter in clip units (x, y), near, far. b: the picture's width, height; the hero's move.
+    // c: flags (1 previous frame there, 2 hero set). e: hero floor, mismatch threshold, most reactive.
+    "static float Dist(float d, constant C & p) { float n = p.a.z, f = p.a.w; return n * f / max(f - d * (f - n), 1e-6); }\n"
+    "kernel void temporal_inputs(depth2d<float, access::read> gameDepth [[texture(0)]],\n"
+    "                            texture2d<float, access::read> previousDepth [[texture(1)]],\n"
+    "                            texture2d<float, access::write> outDepth [[texture(2)]],\n"
+    "                            texture2d<float, access::write> outMotion [[texture(3)]],\n"
+    "                            texture2d<float, access::write> outReactive [[texture(4)]],\n"
+    "                            constant C & p [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {\n"
+    "    int2 size = int2(p.b.xy);\n"
+    "    if (int(gid.x) >= size.x || int(gid.y) >= size.y) return;\n"
+    "    float d = gameDepth.read(gid);\n"
+    "    outDepth.write(float4(d), gid);\n"
+    "    float2 uv = (float2(gid) + 0.5) / float2(size);\n"
+    "    float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0) - p.a.xy;\n"
+    "    float2 here = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);\n"
+    "    float4 prev = p.reproject * float4(ndc, d, 1.0);\n"
+    "    float2 motion = float2(0.0);\n"
+    "    float reactive = 0.0;\n"
+    "    if (prev.w > 1e-6) {\n"
+    "        float2 pn = prev.xy / prev.w;\n"
+    "        float2 there = float2(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);\n"
+    "        motion = there - here;\n"
+    "        float z = Dist(d, p);\n"
+    "        float4 h = p.hero * float4(ndc, d, 1.0);\n"
+    "        float3 local = h.xyz / max(abs(h.w), 1e-6) * sign(h.w);\n"
+    "        if ((p.c.x & 2) != 0 && d < 0.99999 && dot(local.xy, local.xy) <= 1.0 && local.z >= p.e.x && local.z <= 1.0) {\n"
+    "            motion = p.b.zw;\n"
+    "        } else if ((p.c.x & 1) != 0 && d < 0.99999) {\n"
+    "            float expected = Dist(clamp(prev.z / prev.w, 0.0, 1.0), p);\n"
+    "            uint2 at = uint2(clamp(int2(there * float2(size)), int2(0), size - 1));\n"
+    "            float errCamera = abs(Dist(previousDepth.read(at).r, p) - expected) / max(expected, 1e-4);\n"
+    "            float errStill = abs(Dist(previousDepth.read(gid).r, p) - z) / max(z, 1e-4);\n"
+    "            float t = p.e.y;\n"
+    "            float miss = smoothstep(t, 4.0 * t, errCamera);\n"
+    "            if (errCamera > t && errStill <= t) { motion = float2(0.0); miss = 0.0; }\n"
+    "            reactive = miss * p.e.z;\n"
+    "        }\n"
+    "    }\n"
+    "    outMotion.write(float4(motion, 0.0, 0.0), gid);\n"
+    "    outReactive.write(float4(reactive), gid);\n"
+    "}\n";
+
+struct TemporalConstants {
+    float reproject[16];
+    float hero[16];
+    float a[4], b[4];
+    int32_t c[4];
+    float e[4];
+};
+
+// Shared with src/mods/fsr3.cpp (keep the two in step).
+struct D3Fsr3Frame
+{
+    const void * color;         // NVN textures: the 3D picture (drawn at 0, 0) and its depth
+    const void * depth;
+    int renderWidth, renderHeight;
+    float jitter[2];            // render pixels, x right and y down
+    float reproject[16];        // column-major: this frame's unjittered clip position to the last frame's
+    float nearPlane, farPlane, fovY, deltaMs;
+    int reset;
+    int hero;
+    float heroLocal[16];
+    float heroFloor;
+    float heroMotion[2];
+    int maxRenderWidth, maxRenderHeight;
+};
+
+bool g_temporalPossible;        // this Mac's MetalFX has the temporal scaler (set at start)
+#if D3_METALFX
+id<MTLFXTemporalScaler> g_temporal API_AVAILABLE(macos(13.0), ios(16.0));
+id<MTLComputePipelineState> g_temporalInputs;
+id<MTLTexture> g_temporalMotion, g_temporalReactive, g_temporalDepth[2], g_temporalOut;
+int g_temporalParity;
+bool g_temporalHavePrevious;
+bool g_temporalReactiveOn;      // the scaler takes the reactive mask
+
+void ReadPair(const char * name, float out[2])
+{
+    out[0] = out[1] = 1.0f;
+    if (const char * v = getenv(name))
+    {
+        sscanf(v, "%f,%f", &out[0], &out[1]);
+    }
+}
+
+id<MTLTexture> TemporalTexture(MTLPixelFormat format, NSUInteger w, NSUInteger h, MTLTextureUsage usage)
+{
+    MTLTextureDescriptor * d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
+    d.usage = usage;
+    d.storageMode = MTLStorageModePrivate;
+    return [g_device newTextureWithDescriptor:d];
+}
+
+int TemporalUpscale(const D3Fsr3Frame & frame)
+{
+    if (@available(macOS 13.0, iOS 16.0, *))
+    {
+        id<MTLTexture> target = Metal(g_color);
+        id<MTLTexture> color = Metal(static_cast<const TextureState *>(frame.color));
+        id<MTLTexture> depth = Metal(static_cast<const TextureState *>(frame.depth));
+        const bool depthOk = depth && (depth.pixelFormat == MTLPixelFormatDepth32Float || depth.pixelFormat == MTLPixelFormatDepth32Float_Stencil8 ||
+                                       depth.pixelFormat == MTLPixelFormatDepth16Unorm);
+        if (!g_temporalPossible || !target || !color || !depthOk || color == target || frame.renderWidth < 16 || frame.renderHeight < 16 ||
+            static_cast<NSUInteger>(frame.maxRenderWidth) > color.width || static_cast<NSUInteger>(frame.maxRenderHeight) > color.height)
+        {
+            static bool s_logged;
+            if (!s_logged)
+            {
+                s_logged = true;
+                fprintf(stderr, "metalfx: nothing to upscale (target %p, colour %p, depth %p format %d)\n", (__bridge void *)target,
+                        (__bridge void *)color, (__bridge void *)depth, depth ? static_cast<int>(depth.pixelFormat) : 0);
+            }
+            return 0;
+        }
+        const NSUInteger inW = static_cast<NSUInteger>(std::max(frame.maxRenderWidth, frame.renderWidth));
+        const NSUInteger inH = static_cast<NSUInteger>(std::max(frame.maxRenderHeight, frame.renderHeight));
+        const NSUInteger outW = target.width, outH = target.height;
+        bool reset = frame.reset != 0;
+        if (!g_temporal || g_temporal.inputWidth != inW || g_temporal.inputHeight != inH || g_temporal.outputWidth != outW ||
+            g_temporal.outputHeight != outH || g_temporal.colorTextureFormat != color.pixelFormat ||
+            g_temporal.depthTextureFormat != depth.pixelFormat || g_temporal.outputTextureFormat != target.pixelFormat)
+        {
+            g_temporal = nil;
+            MTLFXTemporalScalerDescriptor * d = [MTLFXTemporalScalerDescriptor new];
+            d.inputWidth = inW;
+            d.inputHeight = inH;
+            d.outputWidth = outW;
+            d.outputHeight = outH;
+            d.colorTextureFormat = color.pixelFormat;
+            d.depthTextureFormat = depth.pixelFormat;
+            d.motionTextureFormat = MTLPixelFormatRG16Float;
+            d.outputTextureFormat = target.pixelFormat;
+            d.autoExposureEnabled = NO;
+            if (@available(macOS 14.0, iOS 17.0, *))
+            {
+                // Dynamic resolution moves the render size below its largest from frame to frame.
+                d.inputContentPropertiesEnabled = YES;
+                d.inputContentMinScale = std::max(1.0f, [MTLFXTemporalScalerDescriptor supportedInputContentMinScaleForDevice:g_device]);
+                d.inputContentMaxScale = std::min(4.0f, [MTLFXTemporalScalerDescriptor supportedInputContentMaxScaleForDevice:g_device]);
+            }
+            g_temporalReactiveOn = false;
+#if defined(__MAC_15_0) || defined(__IPHONE_18_0)
+            if (@available(macOS 15.0, iOS 18.0, *))
+            {
+                d.reactiveMaskTextureEnabled = YES;
+                d.reactiveMaskTextureFormat = MTLPixelFormatR8Unorm;
+                g_temporalReactiveOn = true;
+            }
+#endif
+            g_temporal = [d newTemporalScalerWithDevice:g_device];
+            if (!g_temporal)
+            {
+                fprintf(stderr, "metalfx: no temporal scaler for %lux%lu to %lux%lu (colour format %d, depth format %d); the picture is stretched\n",
+                        static_cast<unsigned long>(inW), static_cast<unsigned long>(inH), static_cast<unsigned long>(outW),
+                        static_cast<unsigned long>(outH), static_cast<int>(color.pixelFormat), static_cast<int>(depth.pixelFormat));
+                g_temporalPossible = false;
+                return 0;
+            }
+            const MTLTextureUsage rw = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+            g_temporalMotion = TemporalTexture(MTLPixelFormatRG16Float, inW, inH, rw | g_temporal.motionTextureUsage);
+            g_temporalReactive = TemporalTexture(MTLPixelFormatR8Unorm, inW, inH, rw);
+            g_temporalDepth[0] = TemporalTexture(MTLPixelFormatR32Float, inW, inH, rw);
+            g_temporalDepth[1] = TemporalTexture(MTLPixelFormatR32Float, inW, inH, rw);
+            g_temporalOut = TemporalTexture(target.pixelFormat, outW, outH, g_temporal.outputTextureUsage | MTLTextureUsageShaderRead);
+            g_temporalHavePrevious = false;
+            reset = true;
+            fprintf(stderr, "metalfx: temporal upscaling up to %lux%lu to %lux%lu (colour format %d, depth format %d%s)\n",
+                    static_cast<unsigned long>(inW), static_cast<unsigned long>(inH), static_cast<unsigned long>(outW),
+                    static_cast<unsigned long>(outH), static_cast<int>(color.pixelFormat), static_cast<int>(depth.pixelFormat),
+                    g_temporalReactiveOn ? ", reactive mask" : "");
+        }
+        if (!g_temporalInputs)
+        {
+            NSError * error = nil;
+            id<MTLLibrary> library = [g_device newLibraryWithSource:@(kTemporalInputsSource) options:nil error:&error];
+            id<MTLFunction> fn = [library newFunctionWithName:@"temporal_inputs"];
+            g_temporalInputs = fn ? [g_device newComputePipelineStateWithFunction:fn error:&error] : nil;
+            if (!g_temporalInputs)
+            {
+                fprintf(stderr, "metalfx: the motion vector pass did not build: %s\n", error.localizedDescription.UTF8String);
+                g_temporalPossible = false;
+                return 0;
+            }
+        }
+        FlushClears();
+        EndPass();
+        if (reset)
+        {
+            g_temporalHavePrevious = false;
+        }
+        static float s_jitterSign[2], s_motionSign[2];
+        static bool s_read;
+        if (!s_read)
+        {
+            s_read = true;
+            ReadPair("D3_METALFX_JITTER", s_jitterSign);
+            ReadPair("D3_METALFX_MOTION", s_motionSign);
+        }
+        static float s_threshold = getenv("D3_FSR3_THRESHOLD") ? static_cast<float>(atof(getenv("D3_FSR3_THRESHOLD"))) : 0.02f;
+        static float s_reactive = getenv("D3_FSR3_REACTIVE") ? static_cast<float>(atof(getenv("D3_FSR3_REACTIVE"))) : 0.8f;
+
+        // The motion vectors, the reactive mask and a copy of the depth for the next frame.
+        TemporalConstants k = {};
+        memcpy(k.reproject, frame.reproject, sizeof k.reproject);
+        memcpy(k.hero, frame.heroLocal, sizeof k.hero);
+        k.a[0] = 2.0f * frame.jitter[0] / static_cast<float>(frame.renderWidth);
+        k.a[1] = -2.0f * frame.jitter[1] / static_cast<float>(frame.renderHeight);
+        k.a[2] = frame.nearPlane;
+        k.a[3] = frame.farPlane;
+        k.b[0] = static_cast<float>(frame.renderWidth);
+        k.b[1] = static_cast<float>(frame.renderHeight);
+        k.b[2] = frame.heroMotion[0];
+        k.b[3] = frame.heroMotion[1];
+        k.c[0] = (g_temporalHavePrevious ? 1 : 0) | (frame.hero ? 2 : 0);
+        k.e[0] = frame.heroFloor;
+        k.e[1] = s_threshold;
+        k.e[2] = s_reactive;
+        id<MTLTexture> previous = g_temporalDepth[g_temporalParity ^ 1];
+        id<MTLTexture> current = g_temporalDepth[g_temporalParity];
+        g_temporalParity ^= 1;
+        id<MTLComputeCommandEncoder> compute = [Commands() computeCommandEncoder];
+        [compute setComputePipelineState:g_temporalInputs];
+        [compute setTexture:depth atIndex:0];
+        [compute setTexture:previous atIndex:1];
+        [compute setTexture:current atIndex:2];
+        [compute setTexture:g_temporalMotion atIndex:3];
+        [compute setTexture:g_temporalReactive atIndex:4];
+        [compute setBytes:&k length:sizeof k atIndex:0];
+        [compute dispatchThreadgroups:MTLSizeMake((static_cast<NSUInteger>(frame.renderWidth) + 7) / 8, (static_cast<NSUInteger>(frame.renderHeight) + 7) / 8, 1)
+                threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+        [compute endEncoding];
+        g_temporalHavePrevious = true;
+
+        g_temporal.colorTexture = color;
+        g_temporal.depthTexture = depth;
+        g_temporal.motionTexture = g_temporalMotion;
+        g_temporal.outputTexture = g_temporalOut;
+        g_temporal.inputContentWidth = static_cast<NSUInteger>(frame.renderWidth);
+        g_temporal.inputContentHeight = static_cast<NSUInteger>(frame.renderHeight);
+        g_temporal.jitterOffsetX = frame.jitter[0] * s_jitterSign[0];
+        g_temporal.jitterOffsetY = frame.jitter[1] * s_jitterSign[1];
+        // inputs' motion is in units of the picture (0 to 1); MetalFX wants pixels.
+        g_temporal.motionVectorScaleX = static_cast<float>(frame.renderWidth) * s_motionSign[0];
+        g_temporal.motionVectorScaleY = static_cast<float>(frame.renderHeight) * s_motionSign[1];
+        g_temporal.reset = reset;
+        g_temporal.depthReversed = NO;
+#if defined(__MAC_15_0) || defined(__IPHONE_18_0)
+        if (@available(macOS 15.0, iOS 18.0, *))
+        {
+            if (g_temporalReactiveOn)
+            {
+                g_temporal.reactiveMaskTexture = g_temporalReactive;
+            }
+        }
+#endif
+        [g_temporal encodeToCommandBuffer:Commands()];
+        g_color->msaaFresh = false;     // the picture changes under any multisampled one
+        id<MTLBlitCommandEncoder> blit = [Commands() blitCommandEncoder];
+        [blit copyFromTexture:g_temporalOut sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                   sourceSize:MTLSizeMake(outW, outH, 1)
+                    toTexture:target destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+        static int s_logged[4];
+        const int now[4] = {frame.renderWidth, frame.renderHeight, static_cast<int>(outW), static_cast<int>(outH)};
+        if (memcmp(now, s_logged, sizeof now) != 0)
+        {
+            memcpy(s_logged, now, sizeof now);
+            fprintf(stderr, "metalfx: 3D picture %dx%d to %dx%d\n", now[0], now[1], now[2], now[3]);
+        }
+        return 1;
+    }
+    return 0;
+}
+#endif
 
 // ---- presenting ----
 
@@ -3853,7 +4358,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         {
             g_presentWidth = static_cast<int>(source.width);
             g_presentHeight = static_cast<int>(source.height);
+            g_sceneWidth = g_presentWidth;      // the scene's targets are this size (MSAA)
+            g_sceneHeight = g_presentHeight;
         }
+        MsaaSetting();
         id<CAMetalDrawable> drawable = source ? [g_layer nextDrawable] : nil;
         if (drawable)
         {
@@ -3955,7 +4463,9 @@ extern "C" void d3_set_upscale(int on)
 }
 
 // The picture filters, Sharpen and MetalFX are this renderer's: the Options menu shows them.
-extern "C" int d3_renderer_filters(void) { return 1 | 2 | 16; }  // 16: d3_gpu_frame_us below
+// 8: temporal upscaling (the fsr3 setting, MetalFX here) where this Mac's MetalFX has it.
+// 32: MSAA.
+extern "C" int d3_renderer_filters(void) { return 1 | 2 | (g_temporalPossible ? 8 : 0) | 16 | 32; }  // 16: d3_gpu_frame_us below
 
 // The GPU's time for the last finished frame in microseconds, or -1 before the first: the
 // game's dynamic resolution goes by it (src/mods/dynamic_res.cpp).
@@ -3964,8 +4474,21 @@ extern "C" int d3_gpu_frame_us(void)
     const double seconds = g_gpuFrameSeconds;
     return seconds > 0 ? static_cast<int>(seconds * 1e6) : -1;
 }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
-// FSR 3 is the Vulkan renderer's. src/mods/fsr3.cpp refers to this weakly, but Apple's linker wants a definition.
-extern "C" int d3_fsr3_upscale(const void *) { return 0; }
+// Temporal upscaling (src/mods/fsr3.cpp calls this once the game has stretched its 3D picture
+// into the window texture, the current colour target): MetalFX's temporal scaler builds the
+// full-size picture over the stretched one. 0 when it could not.
+extern "C" int d3_fsr3_upscale(const D3Fsr3Frame * frame)
+{
+#if D3_METALFX
+    @autoreleasepool
+    {
+        return frame ? TemporalUpscale(*frame) : 0;
+    }
+#else
+    (void)frame;
+    return 0;
+#endif
+}
 
 extern "C" void d3_present_size(int * width, int * height)
 {
@@ -4133,6 +4656,12 @@ extern "C" int d3_nvn_metal_start(void)
             g_framesInFlight = std::min(std::max(atoi(inFlight), 1), kMaxFramesInFlight);
             g_framesInFlightAsked = true;
         }
+#if D3_METALFX
+        if (@available(macOS 13.0, iOS 16.0, *))
+        {
+            g_temporalPossible = [MTLFXTemporalScalerDescriptor supportsDevice:g_device];
+        }
+#endif
         fprintf(stderr, "metal: up to %d frames in flight%s\n", g_framesInFlight,
                 g_framesInFlightAsked ? " (D3_FRAMES_IN_FLIGHT)" : ", the second while the GPU sets the pace");
         g_layer = (__bridge CAMetalLayer *)layer;
