@@ -15,7 +15,13 @@ textures, constants and inputs the same way, so for each PS4 pixel program this:
   3. has harness.cpp run both on the same random inputs, textures and constants (one point
      per pixel of a small target) and compare the results;
   4. writes a report: per program ok, differs (with how many pixels and by how much),
-     discard (one side drops pixels the other draws), failed, or why it was not compared.
+     discard (one side drops pixels the other draws), known (differs, but the console pass
+     is written differently from the PC one: KNOWN_DIFFERENT), failed, or why it was not
+     compared.
+
+A PC program is not compared when it reads a texture the PS4 one does not (it is another
+pass of the shader file) or reads a texture as another kind (the PC tonemap's 2D LUT strip
+against the PS4's 3D LUT).
 
 A difference is a lead, not a verdict: the PC program may not be the one the PS4 pass was
 built from, and constants the game never sets to random values can send both down paths
@@ -58,6 +64,14 @@ CB_BINDING, TEX_BINDING, SAMP_BINDING = 24, 64, 96
 # The PS4 shader's CBMain is constant block 3 (slot 0 + 3), the lights block 5.
 CBMAIN_BLOCK, LIGHTS_BLOCK = 3, 5
 # PS4 textures the game's Switch build never binds: the renderer gives a stand-in (direct.py).
+# Passes whose console and PC versions are known to be written differently, so a difference is
+# expected: shader file (lower case, no .shd) -> what differs.
+KNOWN_DIFFERENT = {
+    'postfx vsm filter horizontal': 'the console blurs with 5 taps, the PC with 7',
+    'postfx vsm filter vertical': 'the console blurs with 5 taps, the PC with 7',
+}
+# Texture kinds that hold the same data: a cube the PS4 reads as six layers is still a cube.
+VIEW_GROUP = {'2d': '2d', '3d': '3d', 'cube': 'cube', 'cubearray': 'cube', '2darray': 'cube'}
 STUB_TEXTURES = {'ssaoSampler', 'normalMapSampler', 'normalMapSampler0', 'normalMapSampler1', 'texNormal0',
                  'texNormal1', 'texNormal2', 'texNormal3', 'texNormal4'}
 
@@ -220,7 +234,7 @@ class Reference:
         scored.sort(key=lambda s: -s[0])
         return scored[:limit]
 
-    def compile(self, slot, r, units, out, cbmain_hex):
+    def compile(self, slot, r, units, vk, out, cbmain_hex):
         """The PC slot as SPIR-V for the harness, its textures at our translation's units.
         Returns (side lines, why not) for the job file."""
         m = slot['measured']
@@ -254,6 +268,9 @@ class Reference:
               'D3_VK_S_BASE=%d' % SAMP_BINDING]
         free = [u for u in range(15, -1, -1) if u not in units.values()]
         extra = {}
+        pc_tex = sorted(role(n) for _r, k, _d, _c, n in m['resources'] if k == 'texture' and role(n) not in units)
+        if pc_tex:
+            return None, 'reads %s, which the PS4 program does not (another pass?)' % ', '.join(pc_tex)
         for reg, kind, dim, cmp, name in m['resources']:
             r_ = role(name)
             if r_ not in units and r_ not in extra:
@@ -266,12 +283,16 @@ class Reference:
                 view = {'texture2d': '2d', 'texturecube': 'cubearray', 'texture3d': '3d'}.get(dim)
                 if not view:
                     return None, '%s is a %s' % (r_, dim)
+                ps4_view = vk['textures'].get(unit)
+                if ps4_view and VIEW_GROUP.get(ps4_view) != VIEW_GROUP[view]:
+                    return None, 'the PS4 reads %s as %s, the PC as %s' % (r_, ps4_view, dim[7:].upper())
                 side.append('tex 1 %d %s rand:%s' % (TEX_BINDING + unit, view, r_))
             else:
                 if cmp:
                     return None, 'a shadow-map comparison (%s)' % r_
                 d.append('D3_VK_S_%s=%d' % (r_, SAMP_BINDING + unit))
-                side.append('samp 2 %d plain' % (SAMP_BINDING + unit))
+                # A PS4 program that reads the texture with no sampler fetches texels.
+                side.append('samp 2 %d %s' % (SAMP_BINDING + unit, 'plain' if unit in vk['samplers'] else 'nearest'))
         if extra:
             side.append('# the PC program reads %s, which the PS4 one does not' % ', '.join(sorted(extra)))
         if any(b == '0' for b in m.get('banks', {})):
@@ -357,7 +378,8 @@ def main():
         units, stubs = ps4_textures(rec)
         ps4_bytes, moved = ps4_cbmain(rec, pc_cbmain, layout)
         moved_total[moved > 0] += 1
-        side_a, why = ps4_side(rec, read_vk(vk_path), units, stubs, spv, ps4_bytes.hex())
+        vk = read_vk(vk_path)
+        side_a, why = ps4_side(rec, vk, units, stubs, spv, ps4_bytes.hex())
         if side_a is None:
             results[h] = (rec, 'skipped', why, '')
             continue
@@ -368,7 +390,7 @@ def main():
         whys = []
         for score, bundle, slot, r in cands:
             label = '%s/%d' % (bundle, slot['slot'])
-            side_b, why = ref.compile(slot, r, units, os.path.join(spv_dir, '%s_%04d_%s' % (bundle, slot['slot'], h)),
+            side_b, why = ref.compile(slot, r, units, vk, os.path.join(spv_dir, '%s_%04d_%s' % (bundle, slot['slot'], h)),
                                       pc_cbmain.hex())
             if side_b is None:
                 whys.append('%s: %s' % (label, why))
@@ -403,6 +425,9 @@ def main():
                 best[h] = (key, verdict, '%d of %d pixels, worst %.3g %s' % (pixels, a.size * a.size, err,
                                                                              w[4] if len(w) > 4 else ''), label)
         for h, (_k, verdict, detail, label) in best.items():
+            known = KNOWN_DIFFERENT.get(results[h][0]['file'].lower().removesuffix('.shd'))
+            if known and verdict != 'ok':
+                verdict, detail = 'known', '%s; %s' % (known, detail)
             results[h] = (results[h][0], verdict, detail, label)
         for h, v in list(results.items()):
             if v[1] == 'pending':
@@ -413,7 +438,7 @@ def main():
     with open(report, 'w') as f:
         f.write('# Wrong-draw check: PS4 pixel shaders against Blizzard-Shaders\n\n')
         f.write(', '.join('%s %d' % kv for kv in sorted(counts.items())) + '\n\n')
-        order = {'differs': 0, 'discard': 1, 'failed': 2, 'ok': 3, 'skipped': 4}
+        order = {'differs': 0, 'discard': 1, 'failed': 2, 'known': 3, 'ok': 4, 'skipped': 5}
         f.write('| Result | Shader file | Pass | Program | PC slot | Detail |\n|---|---|---|---|---|---|\n')
         for h, (rec, verdict, detail, label) in sorted(results.items(), key=lambda kv: (order.get(kv[1][1], 9),
                                                                                          kv[1][0]['file'])):

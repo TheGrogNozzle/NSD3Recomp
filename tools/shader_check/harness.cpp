@@ -19,13 +19,17 @@
 //   cb SET BINDING ubo|ssbo SIZE FILL      a constant buffer: FILL is main (random floats,
 //                                          the same for both sides), zero, or hex:BYTES
 //   tex SET BINDING 2d|2darray|cube|cubearray|3d CONTENT   CONTENT: rand:K, white or flatnormal
-//                                          (2darray: six layers, a cube as the PS4's are read)
-//   samp SET BINDING plain|cmp
+//                                          (2darray: six layers, a cube as the PS4's are read;
+//                                          a cube's rand content changes smoothly with direction,
+//                                          so the PS4's own face maths and a cube lookup agree)
+//   samp SET BINDING plain|nearest|cmp     plain filters linearly; nearest for a texel fetch
 //   in LOCATION MASK KEY                   location's MASK components (xyzw order) get the
 //                                          first components of input KEY; the key @fragcoord
 //                                          gives the pixel's position as gl_FragCoord has it
 //   end                                    runs the test
 // Output, one line per test: NAME ok|differs|discard|failed PIXELS-DIFFERING MAX-ERROR [why].
+// When side a never leaves [0, 1] (the PS4 compiler clamps a pass that writes a UNORM target),
+// side b is clamped too before comparing, and the line says clamped=1.
 // D3_CHECK_DUMP=TEXT prints the first differing pixels of the tests whose name holds TEXT.
 //
 // Build: c++ -std=c++17 -O2 tools/shader_check/harness.cpp -o shader_check_harness (-ldl on
@@ -229,6 +233,19 @@ Img MakeTexture(const std::string & kind, const std::string & content, std::vect
         uint8_t v;
         if (content == "white") v = 255;
         else if (content == "flatnormal") v = (i % 4 == 0 || i % 4 == 1) ? 128 : 255;
+        else if (cube)
+        {
+            // The texel's direction (Vulkan's cube face table), then a smooth function of it.
+            const uint32_t face = static_cast<uint32_t>(i / (n * n * 4)), x = (i / 4) % n, y = (i / 4 / n) % n;
+            const float s = 2.0f * (x + 0.5f) / n - 1.0f, t = 2.0f * (y + 0.5f) / n - 1.0f;
+            const float dirs[6][3] = {{1, -t, -s}, {-1, -t, s}, {s, 1, t}, {s, -1, -t}, {s, -t, 1}, {-s, -t, -1}};
+            const float * d = dirs[face];
+            const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            const uint32_t c = static_cast<uint32_t>(i % 4);
+            float dot = 0;
+            for (uint32_t k = 0; k < 3; k++) dot += d[k] / len * (Rand(seed, c, 11 + k) * 2.0f - 1.0f);
+            v = static_cast<uint8_t>((0.5f + 0.45f * sinf(dot + 6.2832f * Rand(seed, c, 17))) * 255.0f + 0.5f);
+        }
         else v = static_cast<uint8_t>(Rand(seed, static_cast<uint32_t>(i), 7) * 256.0f);
         b.mapped[i] = v;
     }
@@ -294,6 +311,9 @@ bool ReadSpirv(const std::string & path, std::vector<uint32_t> & out)
 int g_size = 64;
 uint32_t g_seed = 1;
 const float kSentinel = -12345.0f;
+// How far apart two results may be: a little over one step of an 8-bit target, since GPUs filter
+// textures with 8-bit weights (a cube lookup and the PS4's own face maths land within that).
+const float kTolerance = 1.25f / 255.0f;
 std::vector<uint8_t> g_main;        // the random constant buffer bytes both sides read
 VkShaderModule g_vert;
 VkDescriptorPool g_pool;
@@ -432,7 +452,7 @@ std::string DrawSide(const Side & s, std::vector<float> & out)
         else
         {
             VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-            si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+            si.magFilter = si.minFilter = b.kind == "nearest" ? VK_FILTER_NEAREST : VK_FILTER_LINEAR;
             si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
             si.maxLod = 0;
             si.compareEnable = b.kind == "cmp";
@@ -552,6 +572,16 @@ void RunTest(const Test & t)
     }
     size_t differ = 0, discard = 0, drawn = 0;
     float worst = 0;
+    bool unit = true;          // side a stays in [0, 1]: clamp side b as a UNORM target would
+    for (size_t p = 0; p < a.size() / 4 && unit; p++)
+    {
+        if (a[p * 4] == kSentinel && a[p * 4 + 3] == kSentinel) continue;
+        for (int c = 0; c < 4; c++) unit = unit && a[p * 4 + c] >= 0.0f && a[p * 4 + c] <= 1.0f;
+    }
+    if (unit)
+        for (size_t p = 0; p < b.size() / 4; p++)
+            if (!(b[p * 4] == kSentinel && b[p * 4 + 3] == kSentinel))
+                for (int c = 0; c < 4; c++) b[p * 4 + c] = b[p * 4 + c] != b[p * 4 + c] ? 0.0f : fminf(fmaxf(b[p * 4 + c], 0.0f), 1.0f);
     for (size_t p = 0; p < a.size() / 4; p++)
     {
         const bool ka = a[p * 4] == kSentinel && a[p * 4 + 3] == kSentinel;
@@ -569,7 +599,7 @@ void RunTest(const Test & t)
             float x = a[p * 4 + c], y = b[p * 4 + c];
             if (isnan(x) && isnan(y)) continue;
             float e = fabsf(x - y) / (1.0f + fabsf(y));
-            if (!(e <= 2e-3f))
+            if (!(e <= kTolerance))
             {
                 bad = true;
                 if (!(e <= worst)) worst = isnan(e) ? INFINITY : e;
@@ -594,7 +624,8 @@ void RunTest(const Test & t)
         }
     }
     const char * verdict = discard ? "discard" : differ ? "differs" : "ok";
-    printf("%s %s %zu %g drawn=%zu discard-mismatch=%zu\n", t.name.c_str(), verdict, differ + discard, worst, drawn, discard);
+    printf("%s %s %zu %g drawn=%zu discard-mismatch=%zu clamped=%d\n", t.name.c_str(), verdict, differ + discard, worst, drawn,
+           discard, unit ? 1 : 0);
     fflush(stdout);
 }
 
