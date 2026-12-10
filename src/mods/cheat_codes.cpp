@@ -3,8 +3,9 @@
 // we know switch on the same effect in this build. A Switch code writes ARM instructions at
 // an address in the Switch's main; this build is the decomp compiled for the PC, so those
 // bytes mean nothing here. Instead each known write (address, width and value, for the
-// game version the decomp matches, 2.7.7) is listed below with the effect it has, and the
-// effect is one of our own mods, the same one its Options row turns on.
+// game version the code was made for: 2.7.7, which the decomp matches, or 2.7.6) is listed
+// below with the effect it has, and the effect is one of our own mods, the same one its
+// Options row turns on.
 //
 // Files read, from the save folder:
 //   cheats/codes.txt     one cheat file, for example the Switch's <build id>.txt renamed
@@ -41,6 +42,9 @@ namespace {
 // The effects a known code can have: each is the setting of the mod that does it.
 const char * const kEffects[] = {
     "unlimited_resource",  // src/mods/cheats.cpp, D3ModUnlimitedResource
+    "no_cooldown",         // D3ModNoCooldown
+    "no_paragon_reset",    // D3ModNoParagonReset
+    "huge_pickup_radius",  // D3ModPickupRadius
 };
 const int cnEffects = (int)(sizeof(kEffects) / sizeof(kEffects[0]));
 
@@ -59,7 +63,34 @@ const KnownWrite kKnown[] = {
     // [Unlimited MP] (issue 69): a NOP over the store in ActorCommonData::SpendResource
     // (0x7100'47acb0, 516 bytes), so spending leaves the pool as it was.
     {0x0047ACFC, 4, 0xD503201F, 0, "skills cost no resource"},
+
+    // Jester God's codes, made for 2.7.6, so the functions named here are 2.7.6's and the
+    // addresses are a little off from 2.7.7's. Every word of each code is listed.
+    // [No cooldown] (issue 171): zero the casting cooldown (PowerGetCastingCooldown), the
+    // recharge time of skills with charges (SPlayerGetPowerChargeTime) and both script
+    // cooldowns (PowerSetCooldown).
+    {0x007396D0, 4, 0x1E2703E0, 1, "skills have no cooldown"},
+    {0x007F8960, 4, 0x2A0003E0, 1, "skills have no cooldown"},
+    {0x009BC53C, 4, 0x1E2703E8, 1, "skills have no cooldown"},
+    {0x009BC828, 4, 0x1E2703E8, 1, "skills have no cooldown"},
+    // [No paragon reset (stat cap bypass)] (issue 172): two branches over the resets in
+    // SPlayerApplyParagonBuff (a bonus over its cap, a category over its cap).
+    {0x007F7230, 4, 0x1400001F, 2, "paragon points over the caps are kept"},
+    {0x007F72B0, 4, 0x1400003C, 2, "paragon points over the caps are kept"},
+    // [Pickup Radius +10 billion] (issue 173): a branch from ActorCommonData::AttributesGetFloat
+    // to code in spare space that returns 1e10 for Gold Pickup Radius (attribute 1076).
+    {0x00C72E28, 4, 0x12817962, 3, "pickup radius is 10 billion"},
+    {0x00C72E2C, 4, 0x6B02003F, 3, "pickup radius is 10 billion"},
+    {0x00C72E30, 4, 0xF940B400, 3, "pickup radius is 10 billion"},
+    {0x00C72E34, 4, 0x54000081, 3, "pickup radius is 10 billion"},
+    {0x00C72E38, 4, 0x1000000A, 3, "pickup radius is 10 billion"},
+    {0x00C72E3C, 4, 0xBD401140, 3, "pickup radius is 10 billion"},
+    {0x00C72E40, 4, 0xD65F03C0, 3, "pickup radius is 10 billion"},
+    {0x00C72E44, 4, 0x17DFF320, 3, "pickup radius is 10 billion"},
+    {0x00C72E48, 4, 0x501502F9, 3, "pickup radius is 10 billion"},
+    {0x0046FAC0, 4, 0x14200CDA, 3, "pickup radius is 10 billion"},
 };
+const size_t cnKnown = sizeof(kKnown) / sizeof(kKnown[0]);
 
 std::atomic<unsigned> gEffectsOn(0);
 
@@ -93,6 +124,7 @@ bool IsHexWord(const std::string & s)
 void ReadWords(Cheat & tCheat, const std::vector<uint32_t> & arWords)
 {
     char szWhy[160];
+    bool arSeen[cnKnown] = {};
     for (size_t i = 0; i < arWords.size();)
     {
         const uint32_t w0 = arWords[i];
@@ -122,11 +154,13 @@ void ReadWords(Cheat & tCheat, const std::vector<uint32_t> & arWords)
             return;
         }
         const KnownWrite * ptKnown = NULL;
-        for (const KnownWrite & tKnown : kKnown)
+        for (size_t k = 0; k < cnKnown; k++)
         {
+            const KnownWrite & tKnown = kKnown[k];
             if (tKnown.uAddress == uAddress && tKnown.nWidth == nWidth && tKnown.uValue == uValue)
             {
                 ptKnown = &tKnown;
+                arSeen[k] = true;
             }
         }
         if (!ptKnown)
@@ -140,6 +174,20 @@ void ReadWords(Cheat & tCheat, const std::vector<uint32_t> & arWords)
         if (std::find(tCheat.arWhat.begin(), tCheat.arWhat.end(), ptKnown->szWhat) == tCheat.arWhat.end())
         {
             tCheat.arWhat.push_back(ptKnown->szWhat);
+        }
+    }
+    // A code made of several writes (a branch and the code it jumps to) is whole or not on:
+    // every known write that belongs with the ones given must be there too.
+    for (size_t k = 0; k < cnKnown; k++)
+    {
+        if (!arSeen[k] && std::find(tCheat.arWhat.begin(), tCheat.arWhat.end(), kKnown[k].szWhat) != tCheat.arWhat.end())
+        {
+            snprintf(szWhy, sizeof szWhy, "part of a known code: main+0x%llX = %0*llX is missing",
+                     (unsigned long long)kKnown[k].uAddress, (int)kKnown[k].nWidth * 2, (unsigned long long)kKnown[k].uValue);
+            tCheat.sUnsupported = szWhy;
+            tCheat.uEffects = 0;
+            tCheat.arWhat.clear();
+            return;
         }
     }
 }
@@ -301,7 +349,7 @@ void Read(const std::vector<std::string> & arFiles)
         ReadFile(Folder() + "/" + sFile, sFile, arCheats);
     }
     unsigned uEffects = 0;
-    std::string sStatus = "Cheat codes for the Switch's Diablo III 2.7.7, read from cheats/codes.txt and cheats/codes/*.txt.\n"
+    std::string sStatus = "Cheat codes for the Switch's Diablo III (2.7.7, and some made for 2.7.6), read from cheats/codes.txt and cheats/codes/*.txt.\n"
                           "A cheat is on when all of its codes are known. Ask for one that is not on GitHub, with its line below.\n\n";
     int nOn = 0;
     for (const Cheat & tCheat : arCheats)

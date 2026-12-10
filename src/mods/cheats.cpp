@@ -1115,6 +1115,63 @@ bool D3ModUnlimitedResource()
     return d3_mod_on("unlimited_resource") != 0 || D3ModCheatCodeOn("unlimited_resource");
 }
 
+// Three Switch cheats from Jester God's list, done in the game's own code (issues 171-173).
+// Each asks through one of these. The cooldown one runs every time a skill is used, so the
+// settings are read again only when they change.
+namespace {
+struct CachedSwitch
+{
+    const char * szSetting;
+    const char * szCheatEffect;
+    std::atomic<unsigned> nGeneration{~0u};
+    std::atomic<bool> bOn{false};
+
+    bool On()
+    {
+        const unsigned nNow = d3_mod_generation();
+        if (nGeneration.load(std::memory_order_relaxed) != nNow)
+        {
+            bOn.store(d3_mod_on(szSetting) != 0, std::memory_order_relaxed);
+            nGeneration.store(nNow, std::memory_order_relaxed);
+        }
+        return bOn.load(std::memory_order_relaxed) || D3ModCheatCodeOn(szCheatEffect);
+    }
+};
+CachedSwitch gNoCooldown{"no_cooldown", "no_cooldown"};
+CachedSwitch gNoParagonReset{"no_paragon_reset", "no_paragon_reset"};
+CachedSwitch gHugePickupRadius{"huge_pickup_radius", "huge_pickup_radius"};
+}  // namespace
+
+// No cooldown (setting no_cooldown, issue 171): heroes' skills, and the passives and item
+// effects that set a cooldown on them, never go on cooldown, and skills with charges get
+// them back at once. Patched into PowerGetCastingCooldown (X/Common/Powers/PowersCommon.cpp),
+// both PowerSetCooldown (X/Server/Powers/PowersSwig.cpp, the game's own god-mode check sits
+// beside ours) and SPlayerGetPowerChargeTime (X/Server/SPlayer.cpp): the same four places the
+// Switch cheat zeroes. Monsters and followers keep theirs.
+bool D3ModNoCooldown(const ActorCommonData & tACD)
+{
+    return gNoCooldown.On() && ACDIsPlayer(tACD.id);
+}
+
+// No paragon reset (setting no_paragon_reset, issue 172): SPlayerApplyParagonBuff
+// (X/Server/SPlayer.cpp) no longer empties a paragon category whose points are over a
+// bonus's cap or the category's cap, so points past the caps stay where they are. Like the
+// Switch cheat ("stat cap bypass"), spending in the Paragon menu still stops at each cap.
+bool D3ModNoParagonReset()
+{
+    return gNoParagonReset.On();
+}
+
+// Huge pickup radius (setting huge_pickup_radius, issue 173): the Switch cheat makes the
+// Gold Pickup Radius attribute read 10 billion yards, so gold, health globes and anything
+// else picked up by walking near it comes from anywhere in the area. Patched into
+// ActorCommonData::PickupNearby (X/Common/ActorCommonData.cpp) and the Greater Rift glyph
+// pickup (X/Server/SItems.cpp), the game's two uses of the radius for picking up.
+float D3ModPickupRadius(float flRadius)
+{
+    return gHugePickupRadius.On() ? 1.0e10f : flRadius;
+}
+
 // Once per server update with the setting on: every hero's resources are topped up, so a
 // pool that was low when it was turned on, or that drains by itself (Fury out of a fight),
 // is full and no skill is greyed out for want of it.
