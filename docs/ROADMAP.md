@@ -6,7 +6,39 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.36
+## Latest release: v0.4.37
+
+Released on 2026-12-10. New since v0.4.36:
+
+- **Fewer hitches when entering a new area**
+  ([#194](https://github.com/loremipsum1077/NSD3Recomp/pull/194), from Steam Deck reports on
+  [#162](https://github.com/loremipsum1077/NSD3Recomp/issues/162)). Arriving somewhere new could
+  stall the game for a few frames of 35 to 160 ms. About half of that was the game waiting on files
+  that had already been read in the background but were loaded strictly in order. Ready files are
+  now loaded first, and the game no longer blocks on a file another thread is still reading. With a
+  loose-files folder, the sound banks (about 1.3 MB) are also kept in memory, so a new area no
+  longer opens over a hundred small files in one frame. On the test PC, a cold run through 17 new
+  areas had about half the stutter time it had before.
+- **FSR 3 is sharper, and works with dynamic resolution** ([#194](https://github.com/loremipsum1077/NSD3Recomp/pull/194),
+  [#162](https://github.com/loremipsum1077/NSD3Recomp/issues/162)). While FSR 3 draws the picture
+  smaller, the world's textures now use a matching mip bias, so ground and walls stay close to
+  native sharpness instead of going soft; the HUD is unchanged. Dynamic resolution now also shrinks
+  FSR 3's render size when the GPU is busy: at 8K in a fight on the test PC, 100 fps went to 120.
+- **Lighter settings on a Steam Deck** ([#196](https://github.com/loremipsum1077/NSD3Recomp/pull/196),
+  [#162](https://github.com/loremipsum1077/NSD3Recomp/issues/162)). On a Deck, settings you haven't
+  chosen yourself now start with MSAA and ambient occlusion off and FSR 1 and dynamic resolution on.
+  Anything you have set still wins. `D3_STEAM_DECK=0` turns this off. Not yet confirmed on a real
+  Steam Deck.
+- **A Mods menu of its own** ([#188](https://github.com/loremipsum1077/NSD3Recomp/pull/188),
+  contributed by @TheGrogNozzle, thank you). The main and pause menus have **Mods** right below
+  **Options**, opening straight onto the mod categories. The old menu entry for the developer menu is
+  now called **Designer Menu**, and mod labels are in Title Case.
+- **Vsync changes apply at once on Vulkan** ([#193](https://github.com/loremipsum1077/NSD3Recomp/pull/193),
+  contributed by @TheGrogNozzle, fixes [#192](https://github.com/loremipsum1077/NSD3Recomp/issues/192)).
+  Turning Vsync on or off in Options now changes how frames are shown right away, and Vsync on no
+  longer tears.
+
+## v0.4.36
 
 Released on 2026-12-09. New since v0.4.35:
 
@@ -758,7 +790,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.36 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.37 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
