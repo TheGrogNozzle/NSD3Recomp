@@ -808,6 +808,21 @@ bool g_rendering;
 unsigned g_frame;
 unsigned g_drawIndex;
 
+// A troubleshooting setting: the environment variable (D3_...) when set, else the mod
+// setting of that name (--set name=value on the command line, which needs no Command
+// Prompt syntax). Leading and trailing spaces are dropped (cmd's "set X=0 " keeps one).
+std::string Troubleshooting(const char * env, const char * setting)
+{
+    const char * v = getenv(env);
+    if (!v || !*v)
+    {
+        v = d3_mod_str(setting);
+    }
+    std::string s = v ? v : "";
+    const size_t a = s.find_first_not_of(" \t\"'"), b = s.find_last_not_of(" \t\"'");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
 // ---- when the GPU stops (issue 169) ----
 // A draw that runs too long on the GPU makes Windows reset the graphics card after 2 s
 // (TDR); the device is then lost and nothing can be drawn again. Unnoticed, the last
@@ -2385,7 +2400,8 @@ Shader * ShaderFor(const void * code, size_t size, size_t instructionBytes, int 
     char name[32];
     snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
     std::string base = CacheFolder() + "/" + name;
-    static const char * skip = getenv("D3_SHADER_SKIP");
+    static const std::string skipList = Troubleshooting("D3_SHADER_SKIP", "shader_skip");
+    const char * skip = skipList.empty() ? nullptr : skipList.c_str();
     Shader * s = nullptr;
     std::vector<char> spv, glsl;
     if (!(skip && strstr(skip, name)) && ReadFile(base + ".spv", spv) && spv.size() >= 4 && ReadFile(base + ".glsl", glsl))
@@ -3569,6 +3585,11 @@ Shader * WarmShader(uint64_t hash, bool ps4, int stage)
     char name[32];
     snprintf(name, sizeof name, "%016llx", static_cast<unsigned long long>(hash));
     std::string base = (ps4 ? Ps4Folder() : CacheFolder()) + "/" + name;
+    static const std::string skip = Troubleshooting("D3_SHADER_SKIP", "shader_skip");  // a skipped shader is never made ahead
+    if (!ps4 && !skip.empty() && strstr(skip.c_str(), name))
+    {
+        return nullptr;
+    }
     std::vector<char> spv, meta;
     if (!ReadFile(base + ".spv", spv) || spv.size() < 4 || !ReadFile(base + (ps4 ? ".vk" : ".glsl"), meta))
     {
@@ -3724,8 +3745,8 @@ void StartPipelineCache()
             g_pipelineCache ? (data.empty() ? "new" : "read") : "not available", data.size() / 1024, list.size());
     fprintf(stderr, "vulkan: pipelines: libraries %s\n",
             g_gpl ? "on: each shader is compiled ahead as the game loads it"
-                  : getenv("D3_VULKAN_GPL") && strcmp(getenv("D3_VULKAN_GPL"), "0") == 0
-                      ? "off (D3_VULKAN_GPL=0)"
+                  : Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0"
+                      ? "off (D3_VULKAN_GPL=0 or vulkan_gpl 0)"
                       : "off (the driver has no VK_EXT_graphics_pipeline_library)");
     if (g_gpl)
     {
@@ -5574,8 +5595,8 @@ bool Start()
         has13.pNext = &hasGpl;
     }
     vkGetPhysicalDeviceFeatures2(g_gpu, &has2);
-    const char * gplSetting = getenv("D3_VULKAN_GPL");
-    g_gpl = gplListed && hasGpl.graphicsPipelineLibrary && !(gplSetting && strcmp(gplSetting, "0") == 0);
+    const bool gplOff = Troubleshooting("D3_VULKAN_GPL", "vulkan_gpl") == "0";
+    g_gpl = gplListed && hasGpl.graphicsPipelineLibrary && !gplOff;
     want.shaderInt16 = have.shaderInt16;
     want.shaderInt64 = have.shaderInt64;
     want.shaderImageGatherExtended = have.shaderImageGatherExtended;
@@ -5676,10 +5697,10 @@ bool Start()
     VkCommandPoolCreateInfo cpi = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     cpi.queueFamilyIndex = g_queueFamily;
     cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;   // command buffers are begun again without a pool reset
-    const char * inFlight = getenv("D3_FRAMES_IN_FLIGHT");
-    if (inFlight && *inFlight)
+    const std::string inFlight = Troubleshooting("D3_FRAMES_IN_FLIGHT", "frames_in_flight");
+    if (!inFlight.empty())
     {
-        g_framesInFlight = std::min(std::max(atoi(inFlight), 1), kMaxFramesInFlight);
+        g_framesInFlight = std::min(std::max(atoi(inFlight.c_str()), 1), kMaxFramesInFlight);
         g_framesInFlightAsked = true;
     }
     VkQueryPoolCreateInfo qpi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
