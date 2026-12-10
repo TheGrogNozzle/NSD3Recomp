@@ -544,18 +544,34 @@ void D3OnlineMenuLabel(int index, CRefString & sText)
         break;
     case KIND_PEERS:
     {
+        // The list's box holds about 34 characters: the first address, and how many more.
         char peers[1024];
         d3_lan_peers_get(peers, sizeof(peers));
-        std::string shown = peers;
-        for (size_t at = 0; (at = shown.find(',', at)) != std::string::npos; at += 2)
+        std::vector<std::string> all;
+        for (const char * p = peers; *p;)
         {
-            shown.replace(at, 1, ", ");
+            const char * end = strchr(p, ',');
+            const std::string one(p, end ? (size_t)(end - p) : strlen(p));
+            if (!one.empty())
+            {
+                all.push_back(one);
+            }
+            p = end ? end + 1 : p + one.size();
         }
-        if (shown.size() > 40)
+        std::string label = "LAN addresses (for VPNs)";
+        if (!all.empty())
         {
-            shown = shown.substr(0, 37) + "...";
+            label = "LAN addresses: " + all[0];
+            if (all.size() > 1)
+            {
+                label += " +" + std::to_string(all.size() - 1);
+            }
+            if (label.size() > 32)
+            {
+                label = "LAN addresses (" + std::to_string(all.size()) + ")";
+            }
         }
-        sText = shown.empty() ? "LAN addresses (for VPNs such as Tailscale)" : ("LAN addresses: " + shown).c_str();
+        sText = label.c_str();
         break;
     }
     case KIND_LOCAL:

@@ -1333,6 +1333,18 @@ void d3_text_capture(int on)
     g_typed.clear();
     if (g_typing)
     {
+#ifdef __ANDROID__
+        // Where the game's text prompt draws its field (the middle of the screen). Android
+        // pans the picture up to keep this above the on-screen keyboard (adjustPan in
+        // AndroidManifest.xml); without it the keyboard covered what was typed (#41).
+        if (g_window)
+        {
+            int w = 0, h = 0;
+            SDL_GetWindowSize(g_window, &w, &h);
+            SDL_Rect field = {w / 4, h * 40 / 100, w / 2, h * 22 / 100};
+            SDL_SetTextInputRect(&field);
+        }
+#endif
         SDL_StartTextInput();
     }
     else
