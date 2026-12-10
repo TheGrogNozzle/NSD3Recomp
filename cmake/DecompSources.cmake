@@ -3105,6 +3105,8 @@ d3_patch_source_lines("X/Client/RActors/RActors.cpp"
 # game lets the power start (the same check that paces every other held skill), and the
 # button's release, which would fire the tap's dash too, is swallowed. The flag is per
 # controller and button and is dropped whenever the game sets or clears that button's down bit.
+d3_patch_source("X/Client/CPlayerInput.cpp"
+    --replace "#include \"CPlayerInput.h\"" "#include \"CPlayerInput.h\"@D3_PATCH_NEWLINE@#include <stdio.h>")
 d3_patch_source_lines("X/Client/CPlayerInput.cpp"
     "BOOL CPlayerConsoleProcessHeldButton(const BufferedInput & tInput)"
     "static uint32 sD3ModHoldFired[16];
@@ -3127,7 +3129,15 @@ d3_patch_source_lines("X/Client/CPlayerInput.cpp"
     [=[            if (CPlayerConsoleUseSkill(ptPlayer, tResolvedClick, FALSE, FALSE))
             {
                 if (d3_mod_has("qol", "HoldRepeat"))
+                {
                     sD3ModHoldFiredMark(tInput);
+                    static int snD3ModHoldLogged = 0;
+                    if (snD3ModHoldLogged < 40)
+                    {
+                        snD3ModHoldLogged++;
+                        fprintf(stderr, "hold repeat: power %d fired while held (pad %d, button %d)\n", (int)snoPower, (int)tInput.tBufControllerData.nControllerIndex, (int)tInput.tBufControllerData.eInputButton);
+                    }
+                }
                 else
                 CPlayerInputClearHeldButton(tInput);
             }]=])
