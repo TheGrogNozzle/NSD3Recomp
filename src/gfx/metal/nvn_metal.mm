@@ -3716,6 +3716,7 @@ extern "C" int d3_gpu_frame_us(void)
 }  // the filters, and MetalFX and Sharpen (src/mods/mod_rows.h)
 // FSR 3 is the Vulkan renderer's. src/mods/fsr3.cpp refers to this weakly, but Apple's linker wants a definition.
 extern "C" int d3_fsr3_upscale(const void *) { return 0; }
+extern "C" void d3_scene_lod_bias(float) {}     // FSR 3 is Vulkan only (src/mods/fsr3.cpp)
 
 extern "C" void d3_present_size(int * width, int * height)
 {
