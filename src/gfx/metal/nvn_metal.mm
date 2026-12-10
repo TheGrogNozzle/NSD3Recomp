@@ -367,6 +367,7 @@ struct FrameSlot {
     std::vector<id<MTLCommandBuffer>> committed;    // the slot's frame's command buffers, not yet waited for
     unsigned frame;                             // g_frame while it was recorded
     bool copied;                                // every draw read copies: it may stay on the GPU
+    std::vector<id> keep;                       // objects its commands use that nothing else may hold (MetalFX's)
 };
 FrameSlot g_slots[kMaxFramesInFlight];
 int g_slot;                                     // the slot being recorded
@@ -782,6 +783,10 @@ void Recycle(int i)
     if (waited && gpu > 0)
     {
         g_gpuFrameSeconds = gpu;
+    }
+    if (f.committed.empty())
+    {
+        f.keep.clear();
     }
     ResolveCounters(f);
 }
@@ -3886,6 +3891,13 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
         }
 #endif
         [g_temporal encodeToCommandBuffer:Commands()];
+        // Held until the GPU has finished this frame: the scaler (made again when the size
+        // changes) and every texture it was given, in case MetalFX's own commands don't hold them.
+        for (id o : {(id)g_temporal, (id)color, (id)depth, (id)g_temporalMotion, (id)g_temporalReactive, (id)previous, (id)current,
+                     (id)g_temporalOut})
+        {
+            Cur().keep.push_back(o);
+        }
         g_color->msaaFresh = false;     // the picture changes under any multisampled one
         id<MTLBlitCommandEncoder> blit = [Commands() blitCommandEncoder];
         [blit copyFromTexture:g_temporalOut sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
