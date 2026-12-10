@@ -18,6 +18,8 @@ Released on 2026-12-10. New since v0.4.37:
   `gpu_checkpoints`, for example `NSD3Recomp.exe --set gpu_checkpoints=1 --set vulkan_gpl=0`. Before,
   they had to be environment variables, and a stray space or PowerShell's `set` meant they were quietly
   ignored. Skipping a shader now also covers the pipelines built ahead at start-up.
+- **The Mac game builds again** ([#203](https://github.com/loremipsum1077/NSD3Recomp/pull/203)).
+  v0.4.37's change for fewer area-entry hitches left the macOS game unable to link.
 
 ## v0.4.37
 
