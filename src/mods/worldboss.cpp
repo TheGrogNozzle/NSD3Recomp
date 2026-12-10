@@ -6,6 +6,14 @@
 // map. It then shows on the minimap as a quest monster, and its death is announced too. A boss
 // nobody comes for leaves after a while, and the next one is announced later.
 //
+// The boss must be one the hero can walk to (issue 238): a scene's box also covers cliffs,
+// water and the map's edges. Once the hero is near and that part of the map is loaded, the
+// spot is checked with the game's own path finder (NavCellFindPath, as monsters use) and
+// moved to reachable ground if no path leads there; the boss is only ever placed on ground the
+// path finder reaches from the hero, near the hero if nowhere else; and a boss the hero cannot
+// reach for a few seconds after all is brought next to the hero (ACDWarpToACD, as followers
+// that fall behind are).
+//
 // The pieces are the game's own:
 //   the boss     the rift guardian encounter (GLOBALSNO_ENCOUNTER_DUNGEON_FINDER_BOSS), the
 //                pool SWorldDungeonFinderSpawnBoss picks a rift's guardian from;
@@ -37,6 +45,7 @@
 #include "X/Common/GlobalSNO.h"
 #include "X/Common/Marker/Marker.h"
 #include "X/Common/Monsters.h"
+#include "X/Common/Nav/NavCellPath.h"
 #include "X/Common/Networking/GameMessage.h"
 #include "X/Common/Player.h"
 #include "X/Common/SceneCommon.h"
@@ -58,6 +67,10 @@ BOOL EncounterResolveToActorSpawnInfo(SNO snoEncounter, RNG & rng, SNOName & tSN
 ActorID GBAddWithEncounterAddStruct(ActorAddStruct & tActorAdd, EncounterAddStruct & tEncounterAdd);  // Actors.cpp
 BOOL SPlayerFindGoodSpawnLocation(const WorldPlace & placeStart, WorldPlace & placeResult, float flSearchRadius);  // SPlayer.cpp
 BOOL ScenesCommonNavMeshNodeFromPlace(const WorldPlace & tPlace, NavMeshHandle * ptNavMeshHandle, const BOOL fCanActivateScenes, const BOOL fProcessInactive);  // SceneCommon.cpp
+struct NavZoneInstance;
+BOOL NavCellHandleFromWorldPlace(const WorldPlace & tPlace, NavCellHandle & hNavCell);  // NavZone.cpp
+const NavZoneInstance * NavCellHandleToZoneInstance(const NavCellHandle & hNavCell);  // NavZone.cpp
+BOOL ACDWarpToACD(ActorCommonData & tACDToWarp, const ActorCommonData & tACDTarget, const int32 eReason, float flMinWarpRadius);  // ActorAI.cpp
 
 // Act.h:13-19 in the DWARF, as Act.cpp and SPlayer.cpp repeat it.
 struct CachedWaypoint {  // size 0x2c
@@ -75,6 +88,12 @@ const float kNearDistance = 70.0f;  // D3_WORLD_BOSS_NEAR: close, for testing
 const float kWakeDistance = 90.0f;  // the boss appears when the hero is this close
 const int kMaxScenes = 1024;
 const int kMinLeaveSeconds = 30 * 60;  // an announced boss nobody comes for leaves after this
+const float kCheckDistance = 200.0f;  // the spot is checked for a path once the hero is this close
+const float kArriveRange = 20.0f;  // a path that ends this close to a place reaches it
+const uint16 kMaxPathNodes = 6000;  // the path finder gives up after this many cells: "not sure"
+const int kStuckChecks = 3;  // a fighting boss with no path to it this many checks in a row...
+const int kCheckSeconds = 2;  // ...made this often, is brought to the hero
+const int kMaxWarps = 3;  // at most this many times per boss
 
 enum State
 {
@@ -93,6 +112,10 @@ SNO gZoneWorld = SNO_NONE;  // the announced zone: its world
 SNO gZoneArea = SNO_NONE;  // and its level area
 time_t gLeaves = 0;
 ACDID gBoss = ACDID_INVALID;
+bool gSpotChecked = false;  // the path finder reached the spot from the hero
+time_t gLastCheck = 0;
+int gStuck = 0;
+int gWarps = 0;
 char gAnnounced[256];
 char gAppeared[256];
 char gSlain[256];
@@ -119,6 +142,83 @@ int IntervalSeconds()
 float Distance(const WorldPlace & tA, const WorldPlace & tB)
 {
     return sqrtf(Vector3D::Distance2DSquared(tA.wp, tB.wp));
+}
+
+enum Path
+{
+    PATH_NO,  // the path finder looked everywhere it could and found no way
+    PATH_YES,
+    PATH_UNSURE,  // part of the way is not loaded, or the search was cut short
+};
+
+// Whether the hero can walk from tFrom to within kArriveRange of tTo, by the path finder that
+// moves monsters (ActorMovement::FindPath's NavCellFindPath, walkable cells only).
+Path FindWalkPath(const WorldPlace & tFrom, const WorldPlace & tTo)
+{
+    if (tFrom.idSWorld != tTo.idSWorld)
+    {
+        return PATH_UNSURE;
+    }
+    NavCellHandle hStart;
+    NavCellHandle hEnd;
+    if (!NavCellHandleFromWorldPlace(tFrom, hStart) || !NavCellHandleFromWorldPlace(tTo, hEnd) ||
+        hStart.idSScene == SSCENEID_INVALID || hStart.uCellIndex == (uint32)-1)
+    {
+        return PATH_UNSURE;
+    }
+    if (hEnd.idSScene == SSCENEID_INVALID || hEnd.uCellIndex == (uint32)-1)
+    {
+        return PATH_NO;  // loaded, but no ground there at all
+    }
+    if (hStart == hEnd || Distance(tFrom, tTo) < kArriveRange)
+    {
+        return PATH_YES;
+    }
+    if (!NavCellHandleToZoneInstance(hStart) || !NavCellHandleToZoneInstance(hEnd))
+    {
+        return PATH_UNSURE;
+    }
+    NavCellPathFindData tData;
+    NavCellPathFindDataInitialize(tData);
+    tData.uOneRequiredFlags = 1;  // walkable, as ActorMovement::FindPath is called for walkers
+    tData.uMaxNodesToExplore = kMaxPathNodes;
+    tData.hNavCellStart = hStart;
+    tData.wpPosStart = tFrom.wp;
+    tData.hNavCellEnd = hEnd;
+    tData.wpNavCellEnd = tTo.wp;
+    tData.flMaxRangeFromDest = kArriveRange;
+    tData.ptListPathPoints = NULL;  // only whether there is one
+    if (NavCellFindPath(tData))
+    {
+        return PATH_YES;
+    }
+    return tData.uNodesExplored > kMaxPathNodes ? PATH_UNSURE : PATH_NO;
+}
+
+// Walkable ground the hero can reach, about flDistance from the hero, or the hero's own
+// place when there is none.
+WorldPlace NearHero(const WorldPlace & tHero, float flDistance)
+{
+    for (int nTry = 0; nTry < 24; nTry++)
+    {
+        float flAngle = 6.2831853f * rand() / RAND_MAX;
+        WorldPlace tPoint = tHero;
+        tPoint.wp.x += cosf(flAngle) * flDistance;
+        tPoint.wp.y += sinf(flAngle) * flDistance;
+        WorldPlace tFound;
+        if (SPlayerFindGoodSpawnLocation(tPoint, tFound, 15.0f) && FindWalkPath(tHero, tFound) == PATH_YES)
+        {
+            tFound.wp.z = tHero.wp.z;
+            return tFound;
+        }
+    }
+    WorldPlace tFound;
+    if (SPlayerFindGoodSpawnLocation(tHero, tFound, 30.0f) && FindWalkPath(tHero, tFound) == PATH_YES)
+    {
+        tFound.wp.z = tHero.wp.z;
+        return tFound;
+    }
+    return tHero;
 }
 
 void Announce(const char * szLabel)
@@ -315,6 +415,8 @@ bool Announce(const Player & tPlayer, const ActorCommonData & tACDHero, bool bHe
         return false;
     }
     gSpotScene = SSCENEID_INVALID;
+    gSpotChecked = false;
+    gLastCheck = 0;
     RNG tRNG;
     RandSetSeed_Internal(tRNG, (uint32)rand());
     if (!EncounterResolveToActorSpawnInfo(GlobalSNOGet(GLOBALSNO_ENCOUNTER_DUNGEON_FINDER_BOSS), tRNG, gBossName, gBossTeam))
@@ -338,33 +440,145 @@ bool Announce(const Player & tPlayer, const ActorCommonData & tACDHero, bool bHe
     return true;
 }
 
-ACDID SpawnBoss()
+// Moves the spot to ground the hero can walk to: the marked spot snapped to walkable ground,
+// else a reachable point in a loaded scene of the zone, else near the hero. Returns false while
+// the path finder can't tell yet.
+bool CheckSpot(const WorldPlace & tHero)
 {
-    WorldPlace tPlace = gSpot;
+    WorldPlace tSpot = gSpot;
     WorldPlace tFound;
-    if (SPlayerFindGoodSpawnLocation(gSpot, tFound, 40.0f) || SPlayerFindGoodSpawnLocation(gSpot, tFound, 80.0f))
+    bool bSnapped = SPlayerFindGoodSpawnLocation(gSpot, tFound, 40.0f) || SPlayerFindGoodSpawnLocation(gSpot, tFound, 80.0f);
+    if (bSnapped)
     {
-        tPlace = tFound;
+        tSpot = tFound;
+        tSpot.wp.z = tHero.wp.z;
     }
+    Path ePath = bSnapped ? FindWalkPath(tHero, tSpot) : PATH_NO;
+    if (ePath == PATH_UNSURE)
+    {
+        if (Trace())
+        {
+            fprintf(stderr, "worldboss: can't tell yet whether the spot can be reached\n");
+        }
+        return false;
+    }
+    const WorldPlace tOld = gSpot;
+    if (ePath == PATH_YES)
+    {
+        gSpot = tSpot;
+    }
+    else
+    {
+        // Somewhere else in the zone's loaded scenes, out of the hero's sight if there is such a place.
+        SceneCommonData * aptScenes[kMaxScenes];
+        int nScenes = 0;
+        SceneCommonDataIterator tIterator;
+        SceneCommonData * ptSCD = NULL;
+        while (SceneCommonDataArrayIterate(tIterator, ptSCD, SkipHolodeckScenes) && nScenes < kMaxScenes)
+        {
+            if (ptSCD->idSWorld == tHero.idSWorld && (ptSCD->dwSceneFlags & (1 << SCENE_ACTIVATED)) &&
+                (gZoneArea == SNO_NONE || ptSCD->tSceneSpec.arSnoLevelAreas[0] == gZoneArea))
+            {
+                aptScenes[nScenes++] = ptSCD;
+            }
+        }
+        bool bMoved = false;
+        for (int nTry = 0; nTry < 60 && nScenes > 0 && !bMoved; nTry++)
+        {
+            SceneCommonData * ptScene = aptScenes[rand() % nScenes];
+            const AABB & tBox = ptScene->aabbBoundsLocalLogical;
+            WorldPlace tPoint = tHero;
+            tPoint.wp = ptScene->transformWorld.wp + tBox.wp;
+            tPoint.wp.x += tBox.wvExt.x * (2.0f * rand() / RAND_MAX - 1.0f) * 0.9f;
+            tPoint.wp.y += tBox.wvExt.y * (2.0f * rand() / RAND_MAX - 1.0f) * 0.9f;
+            tPoint.wp.z = tHero.wp.z;
+            float flDistance = Distance(tPoint, tHero);
+            if (flDistance < 60.0f || flDistance > kCheckDistance)
+            {
+                continue;
+            }
+            if (SPlayerFindGoodSpawnLocation(tPoint, tFound, 15.0f) && FindWalkPath(tHero, tFound) == PATH_YES)
+            {
+                gSpot = tFound;
+                gSpot.wp.z = tHero.wp.z;
+                bMoved = true;
+            }
+        }
+        if (!bMoved)
+        {
+            gSpot = NearHero(tHero, 60.0f);
+        }
+    }
+    NavCellHandle hCell;
+    if (NavCellHandleFromWorldPlace(gSpot, hCell) && hCell.idSScene != SSCENEID_INVALID)
+    {
+        gSpotScene = hCell.idSScene;
+    }
+    float flMoved = Distance(tOld, gSpot);
+    fprintf(stderr, "worldboss: the spot %s (%.0f, %.0f), %.0f from where it was marked\n",
+            ePath == PATH_YES ? "can be reached at" : "can't be reached; moved to", gSpot.wp.x, gSpot.wp.y, flMoved);
+    if (flMoved > 10.0f)
+    {
+        SendSpotMarker(true);
+    }
+    return true;
+}
+
+ACDID AddBoss(const WorldPlace & tPlace, bool bExact)
+{
     ActorAddStruct tActorAdd;
     tActorAdd.tSNOName = gBossName;
     tActorAdd.snoActor = gBossName.snoHandle;
     tActorAdd.tPlace = tPlace;
     tActorAdd.eMonsterRarity = MR_BOSS;
     tActorAdd.eTeam = gBossTeam;
-    tActorAdd.dwActorAddFlags |= (1 << ACTORADD_EVEN_WHEN_STUCK);
-    tActorAdd.dwActorAddFlags |= (1 << ACTORADD_DONT_PERTURB);
+    // Not ACTORADD_EVEN_WHEN_STUCK: off walkable ground the game would add it anyway (issue 238).
+    if (bExact)
+    {
+        tActorAdd.dwActorAddFlags |= (1 << ACTORADD_DONT_PERTURB);
+    }
     ScenesCommonNavMeshNodeFromPlace(tActorAdd.tPlace, &tActorAdd.tNavMeshHandle, FALSE, FALSE);
     GBHandleList listGroupAffixes(GBGetHandlePool());
     EncounterAddStruct tEncounterAdd;
     EncounterAddInitialize(tEncounterAdd, listGroupAffixes);
     ActorID idActor = GBAddWithEncounterAddStruct(tActorAdd, tEncounterAdd);
     ACDID idBoss = idActor != ACTORID_INVALID ? ACDFindByActor(idActor) : ACDID_INVALID;
-    if (!ACDTryToGet(idBoss))
+    return ACDTryToGet(idBoss) ? idBoss : ACDID_INVALID;
+}
+
+ACDID SpawnBoss(const WorldPlace & tHero)
+{
+    // Ground near the spot that the hero can walk to; else near the hero.
+    WorldPlace tPlace;
+    WorldPlace tFound;
+    bool bSnapped = SPlayerFindGoodSpawnLocation(gSpot, tFound, 40.0f) || SPlayerFindGoodSpawnLocation(gSpot, tFound, 80.0f);
+    Path ePath = bSnapped ? FindWalkPath(tHero, tFound) : PATH_NO;
+    if (bSnapped && ePath != PATH_NO)
+    {
+        tPlace = tFound;
+        tPlace.wp.z = tHero.wp.z;
+    }
+    else
+    {
+        tPlace = NearHero(tHero, 40.0f);
+        fprintf(stderr, "worldboss: %s; the boss comes near the hero\n",
+                bSnapped ? "no way from the hero to the spot" : "no walkable ground at the spot");
+    }
+    ACDID idBoss = AddBoss(tPlace, true);
+    if (idBoss == ACDID_INVALID)
+    {
+        // Let the game look for a place itself, next to the hero.
+        tPlace = tHero;
+        idBoss = AddBoss(tPlace, false);
+    }
+    if (idBoss == ACDID_INVALID)
     {
         fprintf(stderr, "worldboss: the game would not add the boss\n");
         return ACDID_INVALID;
     }
+    gStuck = 0;
+    gWarps = 0;
+    gLastCheck = time(NULL);
 
     // On the minimap, from anywhere in the area.
     RegisterQuestActor(idBoss, TRUE);
@@ -535,11 +749,17 @@ void D3ModWorldBossUpdate()
             fprintf(stderr, "worldboss: hero at (%.0f, %.0f), %.0f from the spot, its scene %s\n", tHero.wp.x, tHero.wp.y,
                     Distance(tHero, gSpot), bLoaded ? "loaded" : "not loaded");
         }
+        if (!gSpotChecked && bLoaded && Distance(tHero, gSpot) <= kCheckDistance && tNow - gLastCheck >= kCheckSeconds)
+        {
+            gLastCheck = tNow;
+            gSpotChecked = CheckSpot(tHero);
+            return;
+        }
         if (Distance(tHero, gSpot) > kWakeDistance || !bLoaded)
         {
             return;
         }
-        gBoss = SpawnBoss();
+        gBoss = SpawnBoss(tHero);
         SendSpotMarker(false);
         if (gBoss != ACDID_INVALID)
         {
@@ -557,6 +777,22 @@ void D3ModWorldBossUpdate()
         ActorCommonData * ptBoss = ACDTryToGet(gBoss);
         if (ptBoss && ptBoss->IsAlive() && ptBoss->GetPlace().idSWorld == tHero.idSWorld)
         {
+            // A boss the hero has no way to: after a few checks in a row, it comes to the hero.
+            if (gWarps < kMaxWarps && tNow - gLastCheck >= kCheckSeconds && Distance(tHero, ptBoss->GetPlace()) <= kCheckDistance)
+            {
+                gLastCheck = tNow;
+                Path ePath = FindWalkPath(tHero, ptBoss->GetPlace());
+                gStuck = ePath == PATH_NO ? gStuck + 1 : 0;
+                if (gStuck >= kStuckChecks)
+                {
+                    WorldPlace tFrom = ptBoss->GetPlace();
+                    ACDWarpToACD(*ptBoss, *ptHero, 0, 0.0f);
+                    fprintf(stderr, "worldboss: no way from the hero to the boss at (%.0f, %.0f); brought it to (%.0f, %.0f)\n",
+                            tFrom.wp.x, tFrom.wp.y, ptBoss->GetPlace().wp.x, ptBoss->GetPlace().wp.y);
+                    gStuck = 0;
+                    gWarps++;
+                }
+            }
             return;
         }
         if (ptBoss && !ptBoss->IsAlive())
