@@ -289,8 +289,8 @@ void sControlsDescription(int32 nRow, CRefString & sText)
     }
     else if (nRow == CONTROLS_LAYOUT)
     {
-        sText = "Switch: potion R, lock L. PlayStation/Xbox: potion L1, lock L2, skills R1 and R2. "
-                "Only moves buttons; Button Prompts below picks the pictures.";
+        sText = "Switch: potion R, lock L. PlayStation/Xbox: potion L1, lock L2, skills R1, R2. "
+                "Pictures: Button Prompts below.";
     }
     else
     {
