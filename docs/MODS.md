@@ -428,10 +428,11 @@ the stash. Choose mods in the game.
     difference into colours they can, over the 3D picture (the HUD keeps its colours). The
     shader is ported from [Blizzard-Shaders](https://github.com/FernandoS27/Blizzard-Shaders)'
     reconstruction of the PC pass (BSD 3-Clause, `src/gfx/vulkan/post/LICENSE-Blizzard-Shaders.txt`)
-    with the game's own matrices. `sim_protanopia`, `sim_deuteranopia`, `sim_tritanopia`
-    (and the game's `sim_protanomaly`, `sim_deuteranomaly`, `sim_tritanomaly`,
-    `sim_achromatopsia`, `sim_achromatomaly`), set with `--set filter_colorblind=...` or in a
-    `D3_FILTERS` file, show what such a player sees, to check the correction. It changes at once.
+    with the game's own matrices. `sim_protanopia`, `sim_deuteranopia` and `sim_tritanopia`
+    (**Sim Protan**, **Sim Deutan**, **Sim Tritan** on the page) show what such a player
+    sees, to check the correction; the game's `sim_protanomaly`, `sim_deuteranomaly`,
+    `sim_tritanomaly`, `sim_achromatopsia` and `sim_achromatomaly` can be set with
+    `--set filter_colorblind=...` or in a `D3_FILTERS` file. It changes at once.
   - `HoldRepeat` (**Hold to repeat dashes**, issue #155): with a controller, the skills
     the console fires at full range when held (Monk's Dashing Strike, Barbarian's Leap and
     Furious Charge, Necromancer's Blood Rush, the golem commands and the Command Skeletons
