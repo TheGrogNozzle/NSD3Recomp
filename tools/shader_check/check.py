@@ -75,6 +75,7 @@ KNOWN_DIFFERENT = {
     'alphaerosion': 'another erosion curve: clamp(4a - COLOR1.w) on the console, pow(a, 10 COLOR1.w) on the PC',
     'softparticle_transparent_am4x_cm4x': 'the console clamps colour x4 before the fog mix',
     'softparticle_transparent_cm2x_am4x': 'the console clamps colour x4 before the fog mix',
+    'postfx ssao': "each pixel's random rotation comes from fract(cos(big number)), which rounds differently",
 }
 # CBMain constants given set values rather than random ones, (constant, component) -> value:
 # dbgReg0 is (1, 0, 0) in the game (other values blow up a mix the PS4 clamps first); the PS4's
