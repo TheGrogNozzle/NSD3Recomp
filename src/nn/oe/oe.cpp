@@ -204,7 +204,8 @@ extern "C" bool d3_game_has_file(const char * relative);   // src/nn/fs/fs.cpp
 // (en-US, fr, de, ja ...); otherwise American English, or the language of a copy with no
 // American English archives: British English for the European PS4 release (CUSA00433 has
 // enGB_*.cpk and no enUS_*.cpk), Brazilian Portuguese for a Brazilian one (CUSA00243) with no
-// English archives ("pt" is the game's ptBR). The game opens the archives of the language it runs
+// English archives ("pt" is the game's ptBR), Russian for the Polish and Russian one (CUSA00434,
+// only plPL and ruRU; the Switch has no Polish system language). The game opens the archives of the language it runs
 // in, and tools/ps4/ps4pack.py (GAME_LOCALES) picks the same one.
 settings::LanguageCode GetDesiredLanguage()
 {
@@ -220,6 +221,10 @@ settings::LanguageCode GetDesiredLanguage()
         if (d3_game_has_file("romfs/CPKs/ptBR_Common.cpk"))
         {
             return settings::Language_Portuguese;
+        }
+        if (d3_game_has_file("romfs/CPKs/ruRU_Common.cpk"))
+        {
+            return settings::Language_Russian;
         }
         return settings::Language_AmericanEnglish;
     }();
@@ -240,6 +245,10 @@ settings::LanguageCode GetDesiredLanguage()
         else if (fallback == settings::Language_Portuguese)
         {
             fprintf(stderr, "language: pt (ptBR; the copy has no English archives)\n");
+        }
+        else if (fallback == settings::Language_Russian)
+        {
+            fprintf(stderr, "language: ru (ruRU; the copy has no English or Brazilian Portuguese archives)\n");
         }
         return true;
     }();

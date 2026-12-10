@@ -215,7 +215,7 @@ class ZarCopyTest(unittest.TestCase):
         self.assertIn("base game archives", out)
         found, out = self.run_copy(self.archive("fr.zar", update=True, langs=("frFR",)))
         self.assertIsNone(found)
-        self.assertIn("no English or Brazilian Portuguese archives (enUS, enGB or ptBR)", out)
+        self.assertIn("no English, Brazilian Portuguese or Russian archives (enUS, enGB, ptBR or ruRU)", out)
 
     def run_check(self, game, expect="ps4"):
         args = types.SimpleNamespace(data=str(self.root / "data"), game=game, update=None, expect=expect)

@@ -15,19 +15,19 @@
     {
       "id": "ps4",
       "role": "game",
-      "label": "Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition: your dumped game folder (CUSA00242, or the Brazilian CUSA00243 or European CUSA00433), or its .zar.",
-      "help": "Pick the CUSA00242 (or CUSA00243, CUSA00433) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place). Setup needs about 40 GB. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
+      "label": "Your PS4 copy of Diablo III: Reaper of Souls – Ultimate Evil Edition: your dumped game folder (CUSA00242, or the Brazilian CUSA00243 or European CUSA00433 / CUSA00434), or its .zar.",
+      "help": "Pick the CUSA00242 (or CUSA00243, CUSA00433, CUSA00434) folder itself, not its update, or the game kept as a .zar (CUSA00242.zar, as shadPS4 runs it; read in place). Setup needs about 40 GB. The game is built from your copy on your PC. Keep a folder where it is after setup: the game reads its archives from there.",
       "formats": [{ "type": "file", "extensions": ["zar"] }, { "type": "folder" }],
-      "check": { "ids": ["CUSA00242", "CUSA00243", "CUSA00433"] }
+      "check": { "ids": ["CUSA00242", "CUSA00243", "CUSA00433", "CUSA00434"] }
     },
     {
       "id": "update",
       "role": "update",
       "label": "PS4 update to game version 2.7.7",
-      "help": "Choose the update's folder or .zar (it holds Update/CPKs) if you keep it elsewhere. Leave this empty if the update is merged into the game folder or .zar, or sits beside the game as a -patch or -UPDATE folder or .zar (CUSA00242-patch, CUSA00243-patch, CUSA00433-patch).",
+      "help": "Choose the update's folder or .zar (it holds Update/CPKs) if you keep it elsewhere. Leave this empty if the update is merged into the game folder or .zar, or sits beside the game as a -patch or -UPDATE folder or .zar (CUSA00242-patch, CUSA00243-patch, CUSA00433-patch, CUSA00434-patch).",
       "optional": true,
       "formats": [{ "type": "folder" }, { "type": "file", "extensions": ["zar"] }],
-      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00243", "CUSA00433"] }
+      "check": { "file": "eboot.bin", "ids": ["CUSA00242", "CUSA00243", "CUSA00433", "CUSA00434"] }
     }
   ],
   "start": {

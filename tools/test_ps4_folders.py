@@ -441,7 +441,7 @@ class PS4FoldersTest(unittest.TestCase):
         self.folder("CUSA00433-patch", "gp", "01.47", "CUSA00433", update=True, langs=())
         found, out = self.run_copy(game)
         self.assertIsNone(found)
-        self.assertIn("no English or Brazilian Portuguese archives (enUS, enGB or ptBR)", out)
+        self.assertIn("no English, Brazilian Portuguese or Russian archives (enUS, enGB, ptBR or ruRU)", out)
         self.assertIn("Its languages: deDE, frFR.", out)
 
     def test_brazilian_copy(self):
@@ -454,6 +454,20 @@ class PS4FoldersTest(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
         import ps4pack
         self.assertEqual(ps4pack.game_locale([game, upd]), "enUS")
+
+    def test_polish_russian_copy(self):
+        # CUSA00434 has only plPL and ruRU archives (issue 212): the game runs in Russian.
+        game = self.folder("CUSA00434", "gd", title="CUSA00434", langs=("plPL", "ruRU"))
+        upd = self.folder("CUSA00434-patch", "gp", "01.47", "CUSA00434", update=True, langs=())
+        found, out = self.run_copy(game)
+        self.assertEqual(found, [game, upd], out)
+        self.assertIn("CUSA00434 (European), languages plPL, ruRU", out)
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "ps4"))
+        import ps4pack
+        import stage_desktop_metadata as sdm
+        self.assertEqual(ps4pack.game_locale([game, upd]), "ruRU")
+        self.assertEqual(ps4pack.font_locales([game, upd]), ["plPL", "ruRU"])
+        self.assertEqual(sdm.game_locale([Path(game), Path(upd)]), "ruRU")
 
     def test_brazilian_portuguese_only_copy(self):
         # A Brazilian copy with no English archives runs in Brazilian Portuguese (ptBR).
