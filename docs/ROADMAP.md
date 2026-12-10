@@ -6,7 +6,45 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.42
+## Latest release: v0.4.43
+
+Released on 2026-12-10. New since v0.4.42:
+
+- **Colour-blind filter on Mods > Accessibility**
+  ([#226](https://github.com/loremipsum1077/NSD3Recomp/pull/226)), off by default: Protanopia,
+  Deuteranopia or Tritanopia correct the picture as the PC game's colour-blind option did (the
+  consoles kept its colour tables but not the pass that uses them). Simulation modes, which show
+  what a colour-blind player sees, are there too for checking. The HUD keeps its colours. Also on
+  the F10 overlay. Vulkan and Metal; tested on Windows with our PS4 copy, not yet on a Mac.
+- **Shadow detail up to 4096** ([#220](https://github.com/loremipsum1077/NSD3Recomp/pull/220),
+  for [#160](https://github.com/loremipsum1077/NSD3Recomp/issues/160)). **Options > Video > Shadow
+  detail** (at the next start) picks a 1024 (console), 2048 or 4096 shadow map and replaces the
+  "Sharper shadows" row; existing settings are kept. 4096 is clearly sharper and cost no
+  measurable GPU time on our RTX test card, but takes about 320 MB more graphics memory. Also fixed:
+  `--set render_size` or `--set shadow_size` with a large size could crash at start.
+- **Button Prompts on Mods > Controls**
+  ([#225](https://github.com/loremipsum1077/NSD3Recomp/pull/225), for
+  [#189](https://github.com/loremipsum1077/NSD3Recomp/issues/189)). The Layout row there only moves
+  buttons, so picking PlayStation with a pad that reports as Xbox (most PC pads, such as 8BitDo's)
+  still showed Xbox pictures. Controls now ends with the same Button Prompts row as Video, plus
+  Restart.
+- **Android: memory, heat and controller details in the log**
+  ([#228](https://github.com/loremipsum1077/NSD3Recomp/pull/228), for
+  [#41](https://github.com/loremipsum1077/NSD3Recomp/issues/41)). Every 30 seconds, and whenever
+  Android warns about low memory or heat, the log says how much memory the game and phone use and
+  the phone's heat status. Each controller's buttons, axes and mapping are logged when it connects
+  (`D3_INPUT_TRACE=1` in `d3.cfg` adds the raw presses), and `SDL_GAMECONTROLLERCONFIG` in `d3.cfg`
+  lets a corrected pad mapping be tried without a new build. This is to find why the game slowed
+  down after about 20 minutes on a reporter's phone; nothing changes in play. See
+  [ANDROID.md](ANDROID.md).
+- **A wrong-draw checker for PS4 shaders**
+  ([#227](https://github.com/loremipsum1077/NSD3Recomp/pull/227)), `tools/shader_check`, for
+  developers: it runs each translated PS4 pixel shader beside the PC game's version of the same
+  pass (from the Blizzard-Shaders reconstruction) and reports where they differ. With our PS4 copy,
+  770 of 836 agree, 7 are known console/PC differences and no translation bugs were found. See
+  [SHADERS.md](SHADERS.md). Nothing changes in the game.
+
+## v0.4.42
 
 Released on 2026-12-10. New since v0.4.41:
 
@@ -882,7 +920,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.42 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.43 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
