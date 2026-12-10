@@ -128,6 +128,11 @@ D3_FPS=1
 D3_VULKAN_STATS=1
 ```
 
+`SDL_GAMECONTROLLERCONFIG` is the one other name it takes: a corrected SDL mapping line for a
+controller whose buttons come out wrong. The log's `controller: player 1 has ... mapping ...` line
+shows the mapping SDL uses, and `D3_INPUT_TRACE=1` logs each button and axis the controller sends
+(`input: joystick 0 button 7 down`), so the line can be fixed by hand.
+
 ### The log
 
 Everything the game prints goes to logcat, tag `NSD3Recomp`, and to `save/d3.log`:
@@ -135,6 +140,10 @@ Everything the game prints goes to logcat, tag `NSD3Recomp`, and to `save/d3.log
 ```sh
 adb logcat -s NSD3Recomp
 ```
+
+Every 30 s, and whenever either changes, the log notes memory and heat:
+`android: memory: game 2900 MB, phone 4100 MB free of 11500 MB; heat light; low-memory warning none`.
+A phone short of memory, or too hot, slows the game down long before Android closes it.
 
 A crash is reported by Android itself (`adb logcat`, tag `DEBUG`), with `libmain.so`'s
 function names.

@@ -540,6 +540,17 @@ void OpenControllers()
                 taken = true;
                 fprintf(stderr, "controller: player %d: %s\n", p + 1,
                         g_controllers[p] ? SDL_GameControllerName(g_controllers[p]) : SDL_GetError());
+                // How SDL reads it, to fix a pad whose buttons come out wrong (SDL_GAMECONTROLLERCONFIG
+                // takes a corrected line; in d3.cfg on Android). #41: a pad's R2 did nothing.
+                if (g_controllers[p])
+                {
+                    SDL_Joystick * j = SDL_GameControllerGetJoystick(g_controllers[p]);
+                    char * mapping = SDL_GameControllerMapping(g_controllers[p]);
+                    fprintf(stderr, "controller: player %d has %d axes, %d buttons, %d hats; mapping %s\n", p + 1,
+                            SDL_JoystickNumAxes(j), SDL_JoystickNumButtons(j), SDL_JoystickNumHats(j),
+                            mapping ? mapping : "none");
+                    SDL_free(mapping);
+                }
             }
         }
     }
@@ -1147,6 +1158,34 @@ int d3_window_pump(void)
         {
         case SDL_QUIT:
             g_quit = true;
+            break;
+        // D3_INPUT_TRACE: the controllers' own buttons and axes as SDL gets them, before any
+        // mapping, to see what a button the game misses sends.
+        case SDL_JOYBUTTONDOWN:
+            if (getenv("D3_INPUT_TRACE"))
+            {
+                fprintf(stderr, "input: joystick %d button %d down\n", static_cast<int>(e.jbutton.which), e.jbutton.button);
+            }
+            break;
+        case SDL_JOYHATMOTION:
+            if (getenv("D3_INPUT_TRACE"))
+            {
+                fprintf(stderr, "input: joystick %d hat %d = %d\n", static_cast<int>(e.jhat.which), e.jhat.hat, e.jhat.value);
+            }
+            break;
+        case SDL_JOYAXISMOTION:
+            if (getenv("D3_INPUT_TRACE"))
+            {
+                // Only crossing half tilt either way, so a stick at rest doesn't fill the log.
+                static int s_half[8][16];
+                const int half = e.jaxis.value > 16000 ? 1 : e.jaxis.value < -16000 ? -1 : 0;
+                int & was = s_half[e.jaxis.which & 7][e.jaxis.axis & 15];
+                if (half != was)
+                {
+                    was = half;
+                    fprintf(stderr, "input: joystick %d axis %d = %d\n", static_cast<int>(e.jaxis.which), e.jaxis.axis, e.jaxis.value);
+                }
+            }
             break;
         case SDL_KEYDOWN:
             // F10 opens or closes the overlay menu, which has the keyboard while it is open
