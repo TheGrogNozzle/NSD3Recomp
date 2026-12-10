@@ -302,6 +302,8 @@ static const char * const kD3ModGameplayRows[][3] = {
      "How far a stick must move before it counts. Raise it if your hero drifts."},
     {"Stick sensitivity", "set stick_sens 1=normal|1.25|1.5|2|0.75|0.5",
      "Above 1 the sticks reach full speed sooner, below 1 later."},
+    {"Hold to repeat dashes", "item qol HoldRepeat",
+     "Holding Dashing Strike, Leap and other dash skills keeps dashing full distance. A tap fires on release."},
     {"Instant Town Portal", "item qol InstantPortal",
      "Town Portal opens at once, without its 3-second channel."},
     {"Instant identify", "item qol InstantIdentify",
