@@ -3104,7 +3104,8 @@ d3_patch_source_lines("X/Client/RActors/RActors.cpp"
 # hold fire leaves the hold in place, so the next held-button events fire it again whenever the
 # game lets the power start (the same check that paces every other held skill), and the
 # button's release, which would fire the tap's dash too, is swallowed. The flag is per
-# controller and button and is dropped whenever the game sets or clears that button's down bit.
+# controller and button and is dropped on a new press of that button (not its held events,
+# which set the same down bit) and whenever the game clears the button's down bit.
 d3_patch_source("X/Client/CPlayerInput.cpp"
     --replace "#include \"CPlayerInput.h\"" "#include \"CPlayerInput.h\"@D3_PATCH_NEWLINE@#include <stdio.h>")
 d3_patch_source_lines("X/Client/CPlayerInput.cpp"
@@ -3114,12 +3115,20 @@ static uint32 * sD3ModHoldFiredWord(const BufferedInput & tInput) { const uint32
 static uint32 sD3ModHoldFiredBit(const BufferedInput & tInput) { return 1u << ((uint32)tInput.tBufControllerData.eInputButton & 31); }
 static void sD3ModHoldFiredReset(const BufferedInput & tInput) { if (uint32 * p = sD3ModHoldFiredWord(tInput)) *p &= ~sD3ModHoldFiredBit(tInput); }
 static void sD3ModHoldFiredMark(const BufferedInput & tInput) { if (uint32 * p = sD3ModHoldFiredWord(tInput)) *p |= sD3ModHoldFiredBit(tInput); }
+static BOOL sD3ModHoldFiredIsMarked(const BufferedInput & tInput) { uint32 * p = sD3ModHoldFiredWord(tInput); return p && (*p & sD3ModHoldFiredBit(tInput)); }
 static BOOL sD3ModHoldFiredTake(const BufferedInput & tInput) { uint32 * p = sD3ModHoldFiredWord(tInput); if (!p || !(*p & sD3ModHoldFiredBit(tInput))) return FALSE; *p &= ~sD3ModHoldFiredBit(tInput); return TRUE; }
 BOOL CPlayerConsoleProcessHeldButton(const BufferedInput & tInput)")
 d3_patch_source_lines("X/Client/CPlayerInput.cpp"
     "    if (bSet) ptControllingPlayer->tClientInfo.dwDownEventBits |="
-    "    sD3ModHoldFiredReset(tInput);
+    "    if (!bSet || tInput.eInputMsg == INPUTMSG_CONTROLLERBUTTONDOWN) sD3ModHoldFiredReset(tInput);
     if (bSet) ptControllingPlayer->tClientInfo.dwDownEventBits |=")
+# Once a hold has dashed, a repeat waits quietly until the power can start (a charge back, the
+# dash over) rather than asking and showing "requires a charge" for the rest of the hold.
+d3_patch_source_lines("X/Client/CPlayerInput.cpp"
+    "            Targeting::Console::TargetSetToGround(ptPlayer, tResolvedClick.tTarget, pdefPower);"
+    "            Targeting::Console::TargetSetToGround(ptPlayer, tResolvedClick.tTarget, pdefPower);
+            if (sD3ModHoldFiredIsMarked(tInput) && PowerACDCanStartPowerFailureReasons(*ptACDPlayer, AutoPowerDefinitionR(snoPower), NULL, FALSE, FALSE))
+                return TRUE;")
 d3_patch_source_lines("X/Client/CPlayerInput.cpp"
     [=[            if (CPlayerConsoleUseSkill(ptPlayer, tResolvedClick, FALSE, FALSE))
             {
