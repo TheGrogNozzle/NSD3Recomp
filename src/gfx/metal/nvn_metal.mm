@@ -3675,6 +3675,19 @@ const char * kTemporalInputsSource =
     "    }\n"
     "    outMotion.write(float4(motion, 0.0, 0.0), gid);\n"
     "    outReactive.write(float4(reactive), gid);\n"
+    "}\n"
+    // MetalFX's colour and depth: the part of the game's targets the 3D picture was drawn in,
+    // copied into textures of exactly the size MetalFX takes (its inputs must all be one size).
+    "struct CopyV { float4 position [[position]]; };\n"
+    "vertex CopyV copy_vertex(uint id [[vertex_id]]) {\n"
+    "    float2 p = float2((id << 1) & 2, id & 2);\n"
+    "    CopyV v; v.position = float4(p * 2.0 - 1.0, 0.0, 1.0); return v;\n"
+    "}\n"
+    "struct CopyOut { float4 color [[color(0)]]; float depth [[depth(any)]]; };\n"
+    "fragment CopyOut copy_fragment(CopyV in [[stage_in]], texture2d<float, access::read> color [[texture(0)]],\n"
+    "                               depth2d<float, access::read> depth [[texture(1)]]) {\n"
+    "    uint2 at = uint2(in.position.xy);\n"
+    "    CopyOut o; o.color = color.read(at); o.depth = depth.read(at); return o;\n"
     "}\n";
 
 struct TemporalConstants {
@@ -3706,7 +3719,10 @@ bool g_temporalPossible;        // this Mac's MetalFX has the temporal scaler (s
 #if D3_METALFX
 id<MTLFXTemporalScaler> g_temporal API_AVAILABLE(macos(13.0), ios(16.0));
 id<MTLComputePipelineState> g_temporalInputs;
+id<MTLRenderPipelineState> g_temporalCopy;
+id<MTLDepthStencilState> g_temporalCopyDepth;
 id<MTLTexture> g_temporalMotion, g_temporalReactive, g_temporalDepth[2], g_temporalOut;
+id<MTLTexture> g_temporalColorIn, g_temporalDepthIn;      // MetalFX's colour and depth, copied (copy_fragment)
 int g_temporalParity;
 bool g_temporalHavePrevious;
 bool g_temporalReactiveOn;      // the scaler takes the reactive mask
@@ -3755,7 +3771,7 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
         bool reset = frame.reset != 0;
         if (!g_temporal || g_temporal.inputWidth != inW || g_temporal.inputHeight != inH || g_temporal.outputWidth != outW ||
             g_temporal.outputHeight != outH || g_temporal.colorTextureFormat != color.pixelFormat ||
-            g_temporal.depthTextureFormat != depth.pixelFormat || g_temporal.outputTextureFormat != target.pixelFormat)
+            g_temporal.outputTextureFormat != target.pixelFormat)
         {
             g_temporal = nil;
             MTLFXTemporalScalerDescriptor * d = [MTLFXTemporalScalerDescriptor new];
@@ -3763,8 +3779,8 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
             d.inputHeight = inH;
             d.outputWidth = outW;
             d.outputHeight = outH;
-            d.colorTextureFormat = color.pixelFormat;
-            d.depthTextureFormat = depth.pixelFormat;
+            d.colorTextureFormat = MTLPixelFormatRGBA16Float;
+            d.depthTextureFormat = MTLPixelFormatDepth32Float;
             d.motionTextureFormat = MTLPixelFormatRG16Float;
             d.outputTextureFormat = target.pixelFormat;
             d.autoExposureEnabled = NO;
@@ -3799,6 +3815,10 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
             g_temporalDepth[0] = TemporalTexture(MTLPixelFormatR32Float, inW, inH, rw);
             g_temporalDepth[1] = TemporalTexture(MTLPixelFormatR32Float, inW, inH, rw);
             g_temporalOut = TemporalTexture(target.pixelFormat, outW, outH, g_temporal.outputTextureUsage | MTLTextureUsageShaderRead);
+            g_temporalColorIn = TemporalTexture(MTLPixelFormatRGBA16Float, inW, inH,
+                                                MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g_temporal.colorTextureUsage);
+            g_temporalDepthIn = TemporalTexture(MTLPixelFormatDepth32Float, inW, inH,
+                                                MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | g_temporal.depthTextureUsage);
             g_temporalHavePrevious = false;
             reset = true;
             fprintf(stderr, "metalfx: temporal upscaling up to %lux%lu to %lux%lu (colour format %d, depth format %d%s)\n",
@@ -3812,7 +3832,17 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
             id<MTLLibrary> library = [g_device newLibraryWithSource:@(kTemporalInputsSource) options:nil error:&error];
             id<MTLFunction> fn = [library newFunctionWithName:@"temporal_inputs"];
             g_temporalInputs = fn ? [g_device newComputePipelineStateWithFunction:fn error:&error] : nil;
-            if (!g_temporalInputs)
+            MTLRenderPipelineDescriptor * cp = [MTLRenderPipelineDescriptor new];
+            cp.vertexFunction = [library newFunctionWithName:@"copy_vertex"];
+            cp.fragmentFunction = [library newFunctionWithName:@"copy_fragment"];
+            cp.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+            cp.depthAttachmentPixelFormat = MTLPixelFormatDepth32Float;
+            g_temporalCopy = g_temporalInputs ? [g_device newRenderPipelineStateWithDescriptor:cp error:&error] : nil;
+            MTLDepthStencilDescriptor * always = [MTLDepthStencilDescriptor new];
+            always.depthCompareFunction = MTLCompareFunctionAlways;
+            always.depthWriteEnabled = YES;
+            g_temporalCopyDepth = [g_device newDepthStencilStateWithDescriptor:always];
+            if (!g_temporalInputs || !g_temporalCopy)
             {
                 fprintf(stderr, "metalfx: the motion vector pass did not build: %s\n", error.localizedDescription.UTF8String);
                 g_temporalPossible = false;
@@ -3868,8 +3898,24 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
         [compute endEncoding];
         g_temporalHavePrevious = true;
 
-        g_temporal.colorTexture = color;
-        g_temporal.depthTexture = depth;
+        MTLRenderPassDescriptor * copy = [MTLRenderPassDescriptor renderPassDescriptor];
+        copy.colorAttachments[0].texture = g_temporalColorIn;
+        copy.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        copy.colorAttachments[0].storeAction = MTLStoreActionStore;
+        copy.depthAttachment.texture = g_temporalDepthIn;
+        copy.depthAttachment.loadAction = MTLLoadActionDontCare;
+        copy.depthAttachment.storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> copier = [Commands() renderCommandEncoderWithDescriptor:copy];
+        [copier setViewport:(MTLViewport){0.0, 0.0, static_cast<double>(frame.renderWidth), static_cast<double>(frame.renderHeight), 0.0, 1.0}];
+        [copier setRenderPipelineState:g_temporalCopy];
+        [copier setDepthStencilState:g_temporalCopyDepth];
+        [copier setFragmentTexture:color atIndex:0];
+        [copier setFragmentTexture:depth atIndex:1];
+        [copier drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [copier endEncoding];
+
+        g_temporal.colorTexture = g_temporalColorIn;
+        g_temporal.depthTexture = g_temporalDepthIn;
         g_temporal.motionTexture = g_temporalMotion;
         g_temporal.outputTexture = g_temporalOut;
         g_temporal.inputContentWidth = static_cast<NSUInteger>(frame.renderWidth);
@@ -3891,13 +3937,16 @@ int TemporalUpscale(const D3Fsr3Frame & frame)
         }
 #endif
         [g_temporal encodeToCommandBuffer:Commands()];
-        // Held until the GPU has finished this frame: the scaler (made again when the size
-        // changes) and every texture it was given, in case MetalFX's own commands don't hold them.
-        for (id o : {(id)g_temporal, (id)color, (id)depth, (id)g_temporalMotion, (id)g_temporalReactive, (id)previous, (id)current,
-                     (id)g_temporalOut})
-        {
-            Cur().keep.push_back(o);
-        }
+        // Held until the GPU has finished this frame: the scaler and its textures (made again
+        // when the size changes), in case MetalFX's own commands don't hold them. MetalFX is never
+        // given the game's own textures.
+        std::vector<id> & keep = Cur().keep;
+        keep.push_back(g_temporal);
+        keep.push_back(g_temporalColorIn);
+        keep.push_back(g_temporalDepthIn);
+        keep.push_back(g_temporalMotion);
+        keep.push_back(g_temporalReactive);
+        keep.push_back(g_temporalOut);
         g_color->msaaFresh = false;     // the picture changes under any multisampled one
         id<MTLBlitCommandEncoder> blit = [Commands() blitCommandEncoder];
         [blit copyFromTexture:g_temporalOut sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
