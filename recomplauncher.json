@@ -121,7 +121,7 @@
       "defaults": { "fsr": "0" }
     },
     {
-      "id": "fsr3", "label": "FSR 3 upscaling (experimental)", "group": "Display", "help": "Windows and Linux: draws the world smaller and rebuilds it with AMD FSR 3. Moving things may smear.",
+      "id": "fsr3", "label": "Temporal upscaling (experimental)", "group": "Display", "help": "Draws the world smaller and rebuilds it from several frames: AMD FSR 3 on Windows and Linux, Apple MetalFX on a Mac. Moving things may smear.",
       "choices": [
         { "label": "Off", "set": { "fsr3": "0" } },
         { "label": "Quality", "set": { "fsr3": "1" } },
@@ -143,7 +143,7 @@
       "defaults": { "sharpen": "0" }
     },
     {
-      "id": "msaa", "label": "MSAA", "group": "Display", "help": "Windows and Linux: smooths the edges of the world's shapes. 4x is slowest.",
+      "id": "msaa", "label": "MSAA", "group": "Display", "help": "Smooths the edges of the world's shapes. 4x is slowest.",
       "choices": [
         { "label": "Off", "set": { "msaa": "1" } },
         { "label": "2x", "set": { "msaa": "2" } },
