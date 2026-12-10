@@ -66,10 +66,24 @@ CBMAIN_BLOCK, LIGHTS_BLOCK = 3, 5
 # PS4 textures the game's Switch build never binds: the renderer gives a stand-in (direct.py).
 # Passes whose console and PC versions are known to be written differently, so a difference is
 # expected: shader file (lower case, no .shd) -> what differs.
+# Matched as part of the file's name, lower case.
 KNOWN_DIFFERENT = {
-    'postfx vsm filter horizontal': 'the console blurs with 5 taps, the PC with 7',
-    'postfx vsm filter vertical': 'the console blurs with 5 taps, the PC with 7',
+    'vsm filter': 'the console blurs with 5 taps, the PC with 7',
 }
+# CBMain constants given set values rather than random ones, (constant, component) -> value:
+# dbgReg0 is (1, 0, 0) in the game (other values blow up a mix the PS4 clamps first); the PS4's
+# lightmaps are atlases (lightMapVScale), which 1 makes the PC's plain lightmap; and an
+# alphaTestRef.w of -1 keeps the PS4's in-shader alpha test from dropping pixels the PC tests
+# with render state.
+SET_CONSTANTS = {('dbgReg0', 0): 1.0, ('dbgReg0', 1): 0.0, ('dbgReg0', 2): 0.0, ('dbgReg0', 3): 0.0,
+                 ('lightMapVScale', 0): 1.0, ('lightMapVScale', 1): 1.0, ('lightMapVScale', 2): 1.0,
+                 ('lightMapVScale', 3): 1.0, ('alphaTestRef', 3): -1.0}
+# The PS4's lightmaps hold their shadow term in .y where the PC's hold it in .w: the PS4 side's
+# lightmap gets the PC one's .w copied into .y.
+LIGHTMAPS = {'lightMapSampler', 'texLightmap'}
+# Depth textures get one depth everywhere: the PS4's soft particles take the farthest of four
+# texels (a gather) where the PC reads one, so random depths would make them disagree.
+DEPTH_TEXTURES = {'texDepth'}
 # Texture kinds that hold the same data: a cube the PS4 reads as six layers is still a cube.
 VIEW_GROUP = {'2d': '2d', '3d': '3d', 'cube': 'cube', 'cubearray': 'cube', '2darray': 'cube'}
 STUB_TEXTURES = {'ssaoSampler', 'normalMapSampler', 'normalMapSampler0', 'normalMapSampler1', 'texNormal0',
@@ -271,6 +285,8 @@ class Reference:
         pc_tex = sorted(role(n) for _r, k, _d, _c, n in m['resources'] if k == 'texture' and role(n) not in units)
         if pc_tex:
             return None, 'reads %s, which the PS4 program does not (another pass?)' % ', '.join(pc_tex)
+        if set(units) - STUB_TEXTURES and not any(k == 'texture' for _r, k, _d, _c, _n in m['resources']):
+            return None, 'reads no textures (a depth-only or other pass)'
         for reg, kind, dim, cmp, name in m['resources']:
             r_ = role(name)
             if r_ not in units and r_ not in extra:
@@ -286,7 +302,7 @@ class Reference:
                 ps4_view = vk['textures'].get(unit)
                 if ps4_view and VIEW_GROUP.get(ps4_view) != VIEW_GROUP[view]:
                     return None, 'the PS4 reads %s as %s, the PC as %s' % (r_, ps4_view, dim[7:].upper())
-                side.append('tex 1 %d %s rand:%s' % (TEX_BINDING + unit, view, r_))
+                side.append('tex 1 %d %s %s' % (TEX_BINDING + unit, view, content(r_, unit, vk)))
             else:
                 if cmp:
                     return None, 'a shadow-map comparison (%s)' % r_
@@ -308,6 +324,16 @@ class Reference:
         return ['frag ' + os.path.abspath(out_spv)] + side, None
 
 
+def content(name, unit, vk, ps4=False):
+    """A texture's content in the job file: the PS4 side's stand-in where it has one, on both
+    sides, so they read the same."""
+    if unit in vk['stubs']:
+        return vk['stubs'][unit]
+    if name in DEPTH_TEXTURES:
+        return 'white'
+    return 'rand:%s%s' % (name, '@w2y' if ps4 and name in LIGHTMAPS else '')
+
+
 def ps4_side(rec, vk, units, stubs, spv, cbmain_hex):
     """The job file's lines for our translation of the PS4 program, or (None, why)."""
     if vk['lights']:
@@ -325,8 +351,7 @@ def ps4_side(rec, vk, units, stubs, spv, cbmain_hex):
             side.append('cb 0 %d %s 16384 zero' % (CB_BINDING + n, kind))
     by_unit = {u: r for r, u in units.items()}
     for u, kind in sorted(vk['textures'].items()):
-        content = vk['stubs'].get(u) or ('rand:%s' % by_unit[u] if u in by_unit else 'rand:unit%d' % u)
-        side.append('tex 0 %d %s %s' % (TEX_BINDING + u, kind, content))
+        side.append('tex 0 %d %s %s' % (TEX_BINDING + u, kind, content(by_unit.get(u, 'unit%d' % u), u, vk, True)))
     for u in vk['samplers']:
         side.append('samp 0 %d plain' % (SAMP_BINDING + u))
     for key, loc in ps4_inputs(rec):
@@ -355,7 +380,10 @@ def main():
 
     layout = cbmain_layout(repo)
     rng = random.Random(1)
-    pc_cbmain = b''.join(struct.pack('<f', rng.random()) for _ in range(CBMAIN_SIZE // 4))
+    pc_cbmain = bytearray(b''.join(struct.pack('<f', rng.random()) for _ in range(CBMAIN_SIZE // 4)))
+    for (name, comp), v in SET_CONSTANTS.items():
+        struct.pack_into('<f', pc_cbmain, layout[name][0] + 4 * comp, v)
+    pc_cbmain = bytes(pc_cbmain)
     moved_total = collections.Counter()
     spv_dir = os.path.join(a.work, 'pc_spirv')
     os.makedirs(spv_dir, exist_ok=True)
@@ -425,7 +453,7 @@ def main():
                 best[h] = (key, verdict, '%d of %d pixels, worst %.3g %s' % (pixels, a.size * a.size, err,
                                                                              w[4] if len(w) > 4 else ''), label)
         for h, (_k, verdict, detail, label) in best.items():
-            known = KNOWN_DIFFERENT.get(results[h][0]['file'].lower().removesuffix('.shd'))
+            known = next((why for k, why in KNOWN_DIFFERENT.items() if k in results[h][0]['file'].lower()), None)
             if known and verdict != 'ok':
                 verdict, detail = 'known', '%s; %s' % (known, detail)
             results[h] = (results[h][0], verdict, detail, label)

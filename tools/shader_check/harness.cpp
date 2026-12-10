@@ -18,7 +18,7 @@
 //   push BYTES                             the size of its push constant block (zeros)
 //   cb SET BINDING ubo|ssbo SIZE FILL      a constant buffer: FILL is main (random floats,
 //                                          the same for both sides), zero, or hex:BYTES
-//   tex SET BINDING 2d|2darray|cube|cubearray|3d CONTENT   CONTENT: rand:K, white or flatnormal
+//   tex SET BINDING 2d|2darray|cube|cubearray|3d CONTENT   CONTENT: rand:K[@w2y], white or flatnormal
 //                                          (2darray: six layers, a cube as the PS4's are read;
 //                                          a cube's rand content changes smoothly with direction,
 //                                          so the PS4's own face maths and a cube lookup agree)
@@ -227,7 +227,10 @@ Img MakeTexture(const std::string & kind, const std::string & content, std::vect
 
     const size_t bytes = size_t(n) * n * depth * layers * 4;
     Buf b = MakeBuf(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-    const uint32_t seed = content.rfind("rand:", 0) == 0 ? KeyId(content) : 0;
+    // rand:K@w2y is rand:K with each texel's .w copied into .y (the PS4 packs lightmaps so).
+    const size_t at = content.find('@');
+    const bool w2y = at != std::string::npos && content.compare(at, std::string::npos, "@w2y") == 0;
+    const uint32_t seed = content.rfind("rand:", 0) == 0 ? KeyId(content.substr(0, at)) : 0;
     for (size_t i = 0; i < bytes; i++)
     {
         uint8_t v;
@@ -249,6 +252,8 @@ Img MakeTexture(const std::string & kind, const std::string & content, std::vect
         else v = static_cast<uint8_t>(Rand(seed, static_cast<uint32_t>(i), 7) * 256.0f);
         b.mapped[i] = v;
     }
+    if (w2y)
+        for (size_t i = 0; i + 3 < bytes; i += 4) b.mapped[i + 1] = b.mapped[i + 3];
     ToGeneral(im.image, layers);
     VkBufferImageCopy c = {};
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
