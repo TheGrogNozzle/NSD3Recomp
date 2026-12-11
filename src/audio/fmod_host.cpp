@@ -100,6 +100,12 @@ struct Sound {
     unsigned loopStart, loopEnd;
     Stream * stream;            // decoded as it plays (music); shared with a bank's only sample
     bool streamBorrowed;        // stream belongs to the parent
+    bool atrac9;                // decoded from a PS4 bank (ATRAC9)
+    // The PS4's bank definitions (.sbk) give every sample 44100 or 22050 Hz, but the
+    // samples are 48000 Hz, and the game passes the .sbk's rate to SetDefaults and
+    // SetFrequency (issue 242). For such a sound this is its real rate over the rate the
+    // game gave, and the game's frequencies are scaled by it; 0 when they agree.
+    float rateScale;
 };
 
 struct FileSystem {
@@ -129,6 +135,7 @@ struct Channel {
     Group * group;
     double position;            // in frames of the sound
     float volume, frequency;
+    float rateScale;            // the sound's rateScale when it started, or 1
     bool playing, paused, is3d;
     int loopsLeft;
     unsigned generation;
@@ -709,6 +716,7 @@ bool DecodeBankAtrac9(const uint8_t * data, unsigned size, int channels, int rat
     s->channels = channels;
     s->rate = rate;
     s->frames = made;
+    s->atrac9 = true;
     return true;
 }
 
@@ -910,6 +918,7 @@ bool DecodeBank(const uint8_t * d, unsigned size, Sound * s)
             Sound * only = s->subSounds[0];
             s->pcm = only->pcm;
             only->borrowed = true;
+            s->atrac9 = only->atrac9;
             s->channels = only->channels;
             s->rate = only->rate;
             s->frames = only->frames;
@@ -2134,6 +2143,7 @@ FMOD_RESULT FMOD_System_PlaySound(FMOD_SYSTEM *, FMOD_SOUND * sound, FMOD_CHANNE
         c.group = reinterpret_cast<Group *>(group);
         c.volume = 1.0f;
         c.frequency = s->defaultFrequency > 0 ? s->defaultFrequency : static_cast<float>(s->rate);
+        c.rateScale = s->rateScale > 0 ? s->rateScale : 1.0f;
         c.playing = true;
         c.paused = paused != 0;
         c.is3d = (s->mode & FMOD_3D) != 0;
@@ -2265,7 +2275,18 @@ FMOD_RESULT FMOD_Sound_Release(FMOD_SOUND * sound)
 FMOD_RESULT FMOD_Sound_SetDefaults(FMOD_SOUND * sound, float frequency, int priority)
 {
     Sound * s = reinterpret_cast<Sound *>(sound);
-    s->defaultFrequency = frequency;
+    s->rateScale = 0;
+    if (s->atrac9 && frequency > 0 && s->rate > 0 && static_cast<int>(frequency) != s->rate)
+    {
+        s->rateScale = static_cast<float>(s->rate) / frequency;     // issue 242
+        static bool told;
+        if (!told)
+        {
+            told = true;
+            fprintf(stderr, "sound: PS4 samples play at their own rate (%d Hz; the game gave %.0f Hz)\n", s->rate, frequency);
+        }
+    }
+    s->defaultFrequency = s->rateScale > 0 ? static_cast<float>(s->rate) : frequency;
     s->defaultPriority = priority;
     return FMOD_OK;
 }
@@ -2274,6 +2295,7 @@ FMOD_RESULT FMOD_Sound_GetDefaults(FMOD_SOUND * sound, float * frequency, int * 
 {
     Sound * s = reinterpret_cast<Sound *>(sound);
     if (frequency) *frequency = s->defaultFrequency > 0 ? s->defaultFrequency : static_cast<float>(s->rate);
+    if (frequency && s->rateScale > 0) *frequency /= s->rateScale;     // the rate the game gave
     if (priority) *priority = s->defaultPriority;
     return FMOD_OK;
 }
@@ -2393,14 +2415,14 @@ FMOD_RESULT FMOD_Channel_GetVolume(FMOD_CHANNEL * channel, float * volume)
 FMOD_RESULT FMOD_Channel_SetFrequency(FMOD_CHANNEL * channel, float frequency)
 {
     CHANNEL(c)
-    c->frequency = frequency;
+    c->frequency = frequency * (c->rateScale > 0 ? c->rateScale : 1.0f);     // issue 242
     return FMOD_OK;
 }
 
 FMOD_RESULT FMOD_Channel_GetFrequency(FMOD_CHANNEL * channel, float * frequency)
 {
     CHANNEL(c)
-    *frequency = c->frequency;
+    *frequency = c->frequency / (c->rateScale > 0 ? c->rateScale : 1.0f);
     return FMOD_OK;
 }
 
