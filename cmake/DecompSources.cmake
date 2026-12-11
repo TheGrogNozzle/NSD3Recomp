@@ -669,6 +669,20 @@ d3_patch_source("X/Client/Gfx/NX64/NX64NVNCore.cpp"
 d3_patch_source("X/Client/Gfx/Gfx.cpp"
     --replace "        GfxIdleLoop( nLastTime, Prefs::GetVideoPrefs().GetForegroundFPSLimit() )$<SEMICOLON>"
               "        (void)nLastTime$<SEMICOLON>  // paced by the renderer instead (d3_present_pace)")
+# Game speed above 60 frames a second (issue 247): the game smooths the client's clock for
+# the consoles' 60, and faster it races ahead and stops still after every hitch. Above about
+# 75 frames a second the client gets the time itself (src/host/game_clock.cpp), which also
+# counts, for the frame log's "clock:" line, how often the predicted server time catches up.
+# Each patch stays on its line, so the files' line numbers (in "Game check failed") hold.
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[static uint64 sSmoothGameClockTime(const uint64 dwGameClockTime)]=]
+    [=[extern "C" unsigned long long d3_game_clock(unsigned long long, unsigned long long); static uint64 sSmoothGameClockTime(const uint64 dwGameClockTime)]=])
+d3_patch_source_lines("X/Common/Game.cpp"
+    [=[    dwGameClockTime = (uint32)sSmoothGameClockTime(dwGameClockTime);]=]
+    [=[    dwGameClockTime = (uint32)d3_game_clock(dwGameClockTime, sSmoothGameClockTime(dwGameClockTime));]=])
+d3_patch_source_lines("X/Client/CGame.cpp"
+    [=[void sClientCheckClock(uint32 uTicksElapsed) {]=]
+    [=[extern "C" void d3_game_clock_check(float, unsigned); void sClientCheckClock(uint32 uTicksElapsed) { d3_game_clock_check(CGameGlobalsGet().flPredictedTimeDeltaDesired - CGameGlobalsGet().flPredictedTimeDeltaCurrent, uTicksElapsed);]=])
 d3_patch_source("X/Client/Camera/Camera.cpp"
     --replace "    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aFOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
               "    float D3ModTallFOV(float, float)$<SEMICOLON> const Angle aD3FOV = D3ModTallFOV(aFOV, flAspectRatio)$<SEMICOLON>@D3_PATCH_NEWLINE@    GfxBuildPerspectiveProjectionMatrix(cam.mProjectionUnadjusted, aD3FOV, flAspectRatio, flNearPlane, flFarPlane, 1)$<SEMICOLON>"
