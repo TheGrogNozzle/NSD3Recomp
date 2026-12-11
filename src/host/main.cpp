@@ -166,8 +166,9 @@ static bool prepare_desktop_save()
             std::ofstream file(mark, std::ios::trunc);
             file << kDesktopSaveSignature << "\n";
             file.close();
-            std::printf("saves: upgraded %d save files to the console's format (old copies in %s)\n",
-                        count, (save / "desktop-v1-backup").string().c_str());
+            // stderr: unbuffered, so the line reaches the log although the game ends with _exit().
+            std::fprintf(stderr, "saves: upgraded %d save files to the console's format (old copies in %s)\n",
+                         count, (save / "desktop-v1-backup").string().c_str());
             return static_cast<bool>(file);
         }
 #else
