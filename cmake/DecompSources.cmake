@@ -3781,16 +3781,42 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const UIID & i
                 vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
                 vecDim = Vector2D(tGeom.dim.x, tGeom.dim.y * fScale);
             }
-            if (bOn && !bRoot && id == idStat) vecTL.y -= 5.0f;  // stat number sits higher, as in vanilla
+            if (bOn && !bRoot && id == idStat)
+            {
+                vecTL.y -= 5.0f;  // stat number sits higher, as in vanilla
+                // Never sit on the name text: three-line names reach further than the
+                // scaled row expects. Keep the stat at least 1 unit below the name bottom.
+                UIID idName;
+                idName.SetFromParent(tControl.GetParent(), "ItemName");
+                const std::map<uint64, RowGeom>::const_iterator itName = UI_TestID(idName) ? s_rowGeom.find(idName.nIDHash) : s_rowGeom.end();
+                if (itName != s_rowGeom.end())
+                {
+                    Vector2D vecNameSize;
+                    UI_GetTextFromID(idName).GetTextRenderedSizeUIC(vecNameSize, FALSE);
+                    const float flNameBottom = itName->second.tl.y * fScale + vecNameSize.y;
+                    if (vecTL.y < flNameBottom + 1.0f) vecTL.y = flNameBottom + 1.0f;
+                }
+            }
             // Twice: the first call lets anchor adjustment run, the second sets it exactly.
             tWnd.SetRelativePosition(vecTL, vecDim);
             tWnd.SetRelativePosition(vecTL, vecDim);
             if (tControl.IsType(4))
             {
                 UIText & tText = UI_GetTextFromID(id);
-                if (tGeom.fontOrig > 1) tText.m_nFontSizeOriginal = bOn ? (int32)(tGeom.fontOrig * 0.8f) : tGeom.fontOrig;
-                if (tGeom.fontCur > 1) tText.m_nFontSize = bOn ? (int32)(tGeom.fontCur * 0.8f) : tGeom.fontCur;
-                if (tGeom.fontFallback > 1) tText.m_nFontSizeFallback = bOn ? (int32)(tGeom.fontFallback * 0.8f) : tGeom.fontFallback;
+                bool bFontChanged = false;
+                if (tGeom.fontOrig > 1) { const int32 nNewFont = bOn ? (int32)(tGeom.fontOrig * 0.8f) : tGeom.fontOrig; if (tText.m_nFontSizeOriginal != nNewFont) { tText.m_nFontSizeOriginal = nNewFont; bFontChanged = true; } }
+                if (tGeom.fontCur > 1) { const int32 nNewFont = bOn ? (int32)(tGeom.fontCur * 0.8f) : tGeom.fontCur; if (tText.m_nFontSize != nNewFont) { tText.m_nFontSize = nNewFont; bFontChanged = true; } }
+                if (tGeom.fontFallback > 1) { const int32 nNewFont = bOn ? (int32)(tGeom.fontFallback * 0.8f) : tGeom.fontFallback; if (tText.m_nFontSizeFallback != nNewFont) { tText.m_nFontSizeFallback = nNewFont; bFontChanged = true; } }
+                // Lines are formatted inside SetText at the then-current font/box, and
+                // SetText early-outs on an unchanged string, so a row created or toggled
+                // since keeps wraps made at the wrong size (the same name wrapping to
+                // two lines in one row and three in another). Reformat at the current
+                // font/box whenever this apply actually changed the font.
+                if (bFontChanged)
+                {
+                    const LPCSTR szText = tText.GetText().GetText();
+                    if (szText && *szText) { CRefString sText(szText); tText.SetText("", FALSE); tText.SetText(sText.str(), FALSE); }
+                }
             }
         }
     }
@@ -3838,6 +3864,20 @@ static void sCompactBackground(const UIConsoleListBox & tListBox)
     static std::map<uint64, RowGeom> s_bgParentGeom;
     static std::map<uint64, UIID> s_bgClone;
     const UIID & idParent = tListBox.GetParent();
+    // If the setting flipped while this list is open (e.g. mods.txt edited), refresh
+    // once so every visible row picks up the new layout, not only refreshed rows.
+    static std::map<uint64, bool> s_bCompactLastOn;
+    {
+        const bool bNowOn = sCompactInvOn();
+        std::map<uint64, bool>::iterator itFlip = s_bCompactLastOn.find(idParent.nIDHash);
+        if (itFlip != s_bCompactLastOn.end() && itFlip->second != bNowOn)
+        {
+            itFlip->second = bNowOn;
+            const_cast<UIConsoleListBox &>(tListBox).RefreshVisibleItems();
+        }
+        else if (itFlip == s_bCompactLastOn.end())
+            s_bCompactLastOn[idParent.nIDHash] = bNowOn;
+    }
     if (UI_TestID(idParent))
     {
         UIWindow & tParent = UI_GetWindowFromID(idParent);
@@ -3988,6 +4028,41 @@ d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.c
     const bool bCompactList = (GetID() == s_idInventoryList || GetID() == s_idFollowerList || GetID() == s_idStashList) && d3_mod_on("compact_inventory");
     const float flRowHeight = bCompactList ? flItemHeight * 0.8f : flItemHeight;
     m_nMaxVisibleItems = (int32)(vecDim.y / (flRowHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=])
+
+# Recalculate the visible count on refresh and on reopen with the same data source:
+# setup alone only runs once, so toggling Compact Inventory mid-game kept the stale
+# count (four rows after turning on; a fifth overflowing row after turning off).
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[    if (m_dwFlags & (1 << UIWINDOW_RESIZE_TO_ENCLOSE_CHILDREN_BIT))
+    {
+        CalculateMaxNumberOfVisibleItems();
+    }]=]
+    [=[    static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
+    static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
+    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel
+    const bool bCompactList = (GetID() == s_idInventoryList || GetID() == s_idFollowerList || GetID() == s_idStashList);
+    if ((m_dwFlags & (1 << UIWINDOW_RESIZE_TO_ENCLOSE_CHILDREN_BIT)) || bCompactList)
+    {
+        CalculateMaxNumberOfVisibleItems();
+    }]=])
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[void UIConsoleListBox::SetDataSource(ConsoleListBoxDataSource & tDataSource)
+{
+    if (m_ptDataSource == &tDataSource)
+    {
+        return;
+    }]=]
+    [=[void UIConsoleListBox::SetDataSource(ConsoleListBoxDataSource & tDataSource)
+{
+    if (m_ptDataSource == &tDataSource)
+    {
+        static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
+        static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
+        static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel
+        if (GetID() == s_idInventoryList || GetID() == s_idFollowerList || GetID() == s_idStashList)
+            CalculateMaxNumberOfVisibleItems();  // reopen still recalcs, so a live toggle applies without restart
+        return;
+    }]=])
 
 # Same compact treatment for the BAG category tiles (same listbox, own datasource).
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
@@ -4143,9 +4218,20 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUn
             if (tControl.IsType(4))
             {
                 UIText & tText = UI_GetTextFromID(id);
-                if (tGeom.fontOrig > 1) tText.m_nFontSizeOriginal = bOn ? (int32)(tGeom.fontOrig * 0.8f) : tGeom.fontOrig;
-                if (tGeom.fontCur > 1) tText.m_nFontSize = bOn ? (int32)(tGeom.fontCur * 0.8f) : tGeom.fontCur;
-                if (tGeom.fontFallback > 1) tText.m_nFontSizeFallback = bOn ? (int32)(tGeom.fontFallback * 0.8f) : tGeom.fontFallback;
+                bool bFontChanged = false;
+                if (tGeom.fontOrig > 1) { const int32 nNewFont = bOn ? (int32)(tGeom.fontOrig * 0.8f) : tGeom.fontOrig; if (tText.m_nFontSizeOriginal != nNewFont) { tText.m_nFontSizeOriginal = nNewFont; bFontChanged = true; } }
+                if (tGeom.fontCur > 1) { const int32 nNewFont = bOn ? (int32)(tGeom.fontCur * 0.8f) : tGeom.fontCur; if (tText.m_nFontSize != nNewFont) { tText.m_nFontSize = nNewFont; bFontChanged = true; } }
+                if (tGeom.fontFallback > 1) { const int32 nNewFont = bOn ? (int32)(tGeom.fontFallback * 0.8f) : tGeom.fontFallback; if (tText.m_nFontSizeFallback != nNewFont) { tText.m_nFontSizeFallback = nNewFont; bFontChanged = true; } }
+                // Lines are formatted inside SetText at the then-current font/box, and
+                // SetText early-outs on an unchanged string, so a row created or toggled
+                // since keeps wraps made at the wrong size (the same name wrapping to
+                // two lines in one row and three in another). Reformat at the current
+                // font/box whenever this apply actually changed the font.
+                if (bFontChanged)
+                {
+                    const LPCSTR szText = tText.GetText().GetText();
+                    if (szText && *szText) { CRefString sText(szText); tText.SetText("", FALSE); tText.SetText(sText.str(), FALSE); }
+                }
             }
         }
     }
@@ -4174,6 +4260,20 @@ void CategoryViewDataSource::InitializeItemUI(const UIConsoleListBox & tListBox,
     static std::map<uint64, RowGeom> s_bgParentGeom;
     static std::map<uint64, UIID> s_bgClone;
     const UIID & idParent = tListBox.GetParent();
+    // If the setting flipped while this list is open (e.g. mods.txt edited), refresh
+    // once so every visible row picks up the new layout, not only refreshed rows.
+    static std::map<uint64, bool> s_bCompactLastOn;
+    {
+        const bool bNowOn = sCompactInvOn();
+        std::map<uint64, bool>::iterator itFlip = s_bCompactLastOn.find(idParent.nIDHash);
+        if (itFlip != s_bCompactLastOn.end() && itFlip->second != bNowOn)
+        {
+            itFlip->second = bNowOn;
+            const_cast<UIConsoleListBox &>(tListBox).RefreshVisibleItems();
+        }
+        else if (itFlip == s_bCompactLastOn.end())
+            s_bCompactLastOn[idParent.nIDHash] = bNowOn;
+    }
     if (UI_TestID(idParent))
     {
         UIWindow & tParent = UI_GetWindowFromID(idParent);
