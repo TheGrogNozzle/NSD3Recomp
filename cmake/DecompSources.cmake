@@ -1130,6 +1130,45 @@ endforeach()
 d3_patch_source("X/Client/Console/LobbyService.cpp"
     --replace "    BatchResults * ptBatcher = new BatchResults(nUserIndex, pfnCallback)$<SEMICOLON>"
               "    ${_d3_lb_offline}@D3_PATCH_NEWLINE@    BatchResults * ptBatcher = new BatchResults(nUserIndex, pfnCallback)$<SEMICOLON>")
+# Conquests with no conquest in the list (issue #273). The game builds the Conquests ring's
+# list from the season's conquests, then reads entry N for ring icon N with no check, as it
+# never opened Leaderboards outside a season online. Offline the pause menu opens it in any
+# game (above), and in a game with no season (season 0) the list is empty, so R1 to Conquests
+# read past the list's end, got no definition and crashed (read at 0x38). Every reader of the
+# list now goes through one checked lookup: an icon with no conquest shows a blank
+# description, and its details and leaderboard are not opened.
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleLeaderboards.cpp" [=[void UpdateConquestDescription(int32 nSelectedCategory)
+{
+    const OnlineService::AchievementDefinition * ptAchievementDefinition = sgtAppGlobals.ptAchievements->GetAchievementDefinition(sgtUILeaderboardData.arConquestAchievementIds[nSelectedCategory]);]=] [=[static const OnlineService::AchievementDefinition * sD3ConquestDefinition(int32 nIndex)
+{
+    if (nIndex < 0 || (size_t)nIndex >= sgtUILeaderboardData.arConquestAchievementIds.size())
+        return NULL;
+    return sgtAppGlobals.ptAchievements->GetAchievementDefinition(sgtUILeaderboardData.arConquestAchievementIds[nIndex]);
+}
+
+void UpdateConquestDescription(int32 nSelectedCategory)
+{
+    const OnlineService::AchievementDefinition * ptAchievementDefinition = sD3ConquestDefinition(nSelectedCategory);
+    if (ptAchievementDefinition == NULL)
+    {
+        UI_GetTextFromID(UITEXT_CONSOLE_LEADERBOARDS_CONQUESTS_DESCRIPTION_TEXT).SetText("", FALSE);
+        UI_GetTextFromID(UITEXT_CONSOLE_LEADERBOARDS_CONQUESTS_DESCRIPTION_VALUE).SetText("", FALSE);
+        return;
+    }]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleLeaderboards.cpp" [=[        const OnlineService::AchievementDefinition * ptAchievementDefinition = sgtAppGlobals.ptAchievements->GetAchievementDefinition(sgtUILeaderboardData.arConquestAchievementIds[nIndex]);
+        return StringListFetch(ptAchievementDefinition->m_pszNameKey);]=] [=[        const OnlineService::AchievementDefinition * ptAchievementDefinition = sD3ConquestDefinition(nIndex);
+        if (ptAchievementDefinition != NULL)
+            return StringListFetch(ptAchievementDefinition->m_pszNameKey);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleLeaderboards.cpp" [=[        const OnlineService::AchievementDefinition * ptAchievementDefinition = tAchievements.GetAchievementDefinition(sgtUILeaderboardData.arConquestAchievementIds[nIndex]);
+        sUpdateConquestDetails(ptAchievementDefinition->m_id);]=] [=[        const OnlineService::AchievementDefinition * ptAchievementDefinition = sD3ConquestDefinition(nIndex);
+        (void)tAchievements;
+        if (ptAchievementDefinition != NULL)
+            sUpdateConquestDetails(ptAchievementDefinition->m_id);]=])
+d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleLeaderboards.cpp" [=[        tKey.m_scope = LP_SEASONAL;
+        tKey.m_id = sgtUILeaderboardData.arConquestAchievementIds[nIndex];]=] [=[        tKey.m_scope = LP_SEASONAL;
+        if (sD3ConquestDefinition(nIndex) == NULL)
+            return FALSE;
+        tKey.m_id = sgtUILeaderboardData.arConquestAchievementIds[nIndex];]=])
 
 # D3_MOD_EXIT_GAME (on unless set OFF) adds Exit Game to the bottom of the main menu, so
 # the game can be left from full screen. The Switch build has an unused entry for this,
