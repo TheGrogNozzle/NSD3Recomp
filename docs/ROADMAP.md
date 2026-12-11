@@ -6,7 +6,39 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.46
+## Latest release: v0.4.47
+
+Released on 2026-12-11. New since v0.4.46:
+
+- **Linux full screen fills the screen on Wayland**
+  ([#258](https://github.com/loremipsum1077/NSD3Recomp/pull/258), for
+  [#256](https://github.com/loremipsum1077/NSD3Recomp/issues/256)). On native Wayland (for
+  example CachyOS and other Arch-based systems, whose SDL2 runs on SDL3) the picture kept the
+  window's old size after going full screen and was squashed into a stretched strip. The game now
+  resizes its picture whenever the window changes. Windows, X11, Android and Mac are unchanged.
+  Tested in WSL on Wayland and X11, not yet on a real KDE or GNOME desktop.
+- **Follower Equipped pane updates on the first equip**
+  (NSDiablo3Decomp 74dfef7, for
+  [#235](https://github.com/loremipsum1077/NSD3Recomp/issues/235)). The first follower item
+  equipped after starting the game could leave the Equipped pane on "No Items" until you left the
+  screen. A bug in the original game; the pane now redraws after every change. Thanks to
+  TheGrogNozzle for finding the cause.
+- **Compact Inventory and PC Fonts fixes**
+  ([#234](https://github.com/loremipsum1077/NSD3Recomp/pull/234), by TheGrogNozzle). The HUD
+  mods page is now called **User Interface** and has a new **Compact Inventory** row (off by
+  default) that shows five rows at a time in the inventory, follower inventory, stash list and
+  bag screens instead of four. With PC Fonts on, shrine and Pool of Reflection text is no longer
+  oversized, and a name already on screen no longer loses its first and last letters when PC
+  Fonts is switched.
+- **Android (beta): optional smaller textures**
+  ([#259](https://github.com/loremipsum1077/NSD3Recomp/pull/259), for
+  [#41](https://github.com/loremipsum1077/NSD3Recomp/issues/41)). Phones without BC texture
+  support unpack every texture in memory. `D3_VULKAN_TEXTURE_HALF=1` in `d3.cfg` skips the
+  largest level of big textures to save some memory (about 8% in our test), at the cost of softer
+  heroes up close. Off by default. docs/ANDROID.md also notes that pads with an "Android HID" mode
+  show up as two devices (R2 goes to player 2); switch the pad to its Xbox mode.
+
+## v0.4.46
 
 Released on 2026-12-11. New since v0.4.45:
 
@@ -1011,7 +1043,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.46 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.47 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
