@@ -11,7 +11,9 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   decoding for flagged zlib packets. The one exception to not reading PS4 executables:
   it looks for the game's text colour and error sound tables in the copy's own `eboot.bin`
   (as stored, no decryption) by SHA-256 and stages them as `font-colors.bin` and
-  `error-sounds.bin`, and the actor particle table as `actor-particles.bin` (issues 245, 252). Nothing else.
+  `error-sounds.bin`, the actor particle table as `actor-particles.bin` (issues 245, 252), and the
+  game's 24 protobuf descriptors and four saved-attribute tables as `console-formats/` (the
+  console's save and message formats; NSDiablo3Decomp `tools/desktop_console_formats.py`). Nothing else.
   `--allow-missing-coretoc` creates a names-only catalog for SNO previews. It is
   not a standalone runtime asset pack or a complete CoreTOC.
 - Use `tools/ps4/ps4game.py --ps4 /path/to/PS4 --out /path/to/runtime-assets`
@@ -48,7 +50,10 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   audio test once configuration succeeds. This probe can also be built using
   `-DD3_PCM_BANKS=ON` in an ordinary test configuration without game files.
 - Do not import console or legacy Recomp saves. Desktop v1 initializes a fresh
-  save directory and refuses an existing unmarked one. Never use `build/macos-277`
+  save directory and refuses an existing unmarked one. A build with the console formats
+  (`D3_CONSOLE_FORMATS`, from the bootstrap marker's `"formats": "console"`) marks its folder
+  "Desktop Save v2" and upgrades a v1 folder once (`src/desktop/save_upgrade.cpp`, tables in the
+  decomp's private `save_upgrade.inc`), copying the old files to `desktop-v1-backup/` first. Never use `build/macos-277`
   or the Mods page's Build button for worktree probes; never run two game instances
   during a test.
 - Never track game files or generated inputs and do not open PS4 executable or

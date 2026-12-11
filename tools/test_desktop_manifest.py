@@ -49,6 +49,20 @@ class DesktopManifestTest(unittest.TestCase):
             good = configure("valid", "ON")
             self.assertEqual(good.returncode, 0, good.stdout)
             self.assertIn("Desktop-generated inputs require", configure("wrong-profile", "OFF").stdout)
+            # The console's formats keep every family and add the save upgrade tables.
+            manifest.write_text(json.dumps({"profile": "desktop-v1", "formats": "console", "files": signature}))
+            self.assertIn("Incomplete desktop bootstrap profile", configure("console-partial", "ON").stdout)
+            console = dict(signature)
+            for file in (protobuf / "Settings.pb.cc", protobuf / "Settings.pb.h", game_data / "save_upgrade.inc"):
+                file.write_text("Example\n")
+                console[file.relative_to(decomp).as_posix()] = hashlib.sha256(file.read_bytes()).hexdigest()
+            manifest.write_text(json.dumps({"profile": "desktop-v1", "formats": "console", "files": console}))
+            good = configure("console", "ON")
+            self.assertEqual(good.returncode, 0, good.stdout)
+            self.assertIn("formats: console", good.stdout)
+            manifest.write_text(json.dumps({"profile": "desktop-v1", "formats": "other", "files": console}))
+            self.assertIn("Unrecognized desktop bootstrap formats", configure("bad-formats", "ON").stdout)
+            manifest.write_text(json.dumps({"profile": "desktop-v1", "files": signature}))
             files[0].write_text("modified")
             self.assertIn("Desktop bootstrap output changed", configure("wrong-hash", "ON").stdout)
             elf = decomp / "data/2.7.7/main.elf"

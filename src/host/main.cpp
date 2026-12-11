@@ -120,9 +120,20 @@ static bool prepare_desktop_pack()
     return false;
 }
 
-// A deliberate format boundary: never initialize desktop v1 against an existing
+#ifdef D3_CONSOLE_FORMATS
+// Built with the console's own save format (from the copy's eboot.bin, see
+// NSDiablo3Decomp tools/desktop_console_formats.py). Saves made by a desktop v1 build are
+// upgraded once (src/desktop/save_upgrade.cpp), keeping a copy in desktop-v1-backup.
+int d3_upgrade_desktop_saves(const fs::path & save, std::string & error);
+static const char kDesktopSaveSignature[] = "NSD3Recomp Desktop Save v2";
+#else
+static const char kDesktopSaveSignature[] = "NSD3Recomp Desktop Save v1";
+#endif
+
+// A deliberate format boundary: never initialize a desktop save folder against an existing
 // console/Recomp save tree. Empty directories (but for the settings files) become desktop
-// v1 on first use.
+// saves on first use. The marker names the format: v1 is desktop v1's renumbered schemas,
+// v2 the console's own format.
 static bool prepare_desktop_save()
 {
     const char * setting = std::getenv("D3_SAVE_DIR");
@@ -133,9 +144,38 @@ static bool prepare_desktop_save()
         return false;
     if (fs::exists(mark, ec))
     {
-        std::ifstream file(mark);
         std::string signature;
-        return std::getline(file, signature) && signature == "NSD3Recomp Desktop Save v1";
+        {
+            std::ifstream file(mark);
+            std::getline(file, signature);
+        }
+        if (signature == kDesktopSaveSignature)
+            return true;
+#ifdef D3_CONSOLE_FORMATS
+        if (signature == "NSD3Recomp Desktop Save v1")
+        {
+            std::string error;
+            const int count = d3_upgrade_desktop_saves(save, error);
+            if (count < 0)
+            {
+                std::fprintf(stderr, "Could not upgrade the saves to the console's format: %s\n"
+                             "Nothing was lost: the old saves are in %s.\n", error.c_str(),
+                             (save / "desktop-v1-backup").string().c_str());
+                return false;
+            }
+            std::ofstream file(mark, std::ios::trunc);
+            file << kDesktopSaveSignature << "\n";
+            file.close();
+            std::printf("saves: upgraded %d save files to the console's format (old copies in %s)\n",
+                        count, (save / "desktop-v1-backup").string().c_str());
+            return static_cast<bool>(file);
+        }
+#else
+        if (signature == "NSD3Recomp Desktop Save v2")
+            std::fputs("These saves are in the console's format, which this build was not made with: "
+                       "run setup again with the 2.7.7 update's eboot.bin.\n", stderr);
+#endif
+        return false;
     }
     if (ec || (!fs::create_directories(save, ec) && ec))
         return false;
@@ -156,7 +196,7 @@ static bool prepare_desktop_save()
     if (ec)
         return false;
     std::ofstream file(mark);
-    file << "NSD3Recomp Desktop Save v1\n";
+    file << kDesktopSaveSignature << "\n";
     file.close();
     return static_cast<bool>(file);
 }

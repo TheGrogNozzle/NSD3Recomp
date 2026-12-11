@@ -146,3 +146,33 @@ class ActorParticlesTest(unittest.TestCase):
         self.assertIsNone(sdm.find_actor_particles(b"\0" * 5000 + b"\xff" * 5000))
         self.assertIsNone(sdm.find_actor_particles(self.TABLE[:-16]))
 
+
+
+class ConsoleFormatsTest(unittest.TestCase):
+    """Synthetic descriptors and attribute tables stand in for the pinned ones."""
+    DESCRIPTOR = b"\x0a\x0bThing.proto\x12\x02T1" + b"rest of a descriptor"
+    TABLE = struct.pack("<6i", 0, 100, 80, 57, 502, 170)
+
+    def pins(self):
+        from unittest.mock import patch
+        return (patch.object(sdm, "CONSOLE_DESCRIPTORS",
+                             {"Thing": (len(self.DESCRIPTOR), hashlib.sha256(self.DESCRIPTOR).hexdigest())}),
+                patch.object(sdm, "CONSOLE_ATTRIBUTE_TABLES",
+                             {"hero_attribs": (3, hashlib.sha256(self.TABLE).hexdigest())}))
+
+    def test_found_among_look_alikes(self):
+        a, b = self.pins()
+        decoy = b"\x0a\x0bThing.proto\x12\x02T2" + b"rest of a descriptor"
+        data = b"\0" * 7 + decoy + b"\x01\0\0\0" * 3 + self.DESCRIPTOR
+        data += b"\0" * (8 - len(data) % 4)     # tables are word-aligned
+        data += self.TABLE + b"\xff" * 9
+        with a, b:
+            found = sdm.find_console_formats(data)
+        self.assertEqual(found, {"console-formats/Thing.desc": self.DESCRIPTOR,
+                                 "console-formats/hero_attribs.bin": self.TABLE})
+
+    def test_all_or_nothing(self):
+        a, b = self.pins()
+        with a, b:
+            self.assertIsNone(sdm.find_console_formats(b"\0" * 64 + self.DESCRIPTOR))
+            self.assertIsNone(sdm.find_console_formats(self.TABLE + b"\0" * 64))

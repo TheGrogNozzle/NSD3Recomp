@@ -210,6 +210,74 @@ def find_actor_particles(data):
     return None
 
 
+# The console's own message and save formats (issue: PS4-only builds used renumbered desktop
+# schemas, so their saves and network messages were their own). The 2.7.7 eboot.bin carries the
+# same 24 protobuf FileDescriptorProtos and the four saved-attribute tables as the Switch's
+# main.elf; they are found by SHA-256 (the pins in NSDiablo3Decomp's
+# tools/desktop_console_formats.py, which checks them again) and staged in console-formats/.
+CONSOLE_FORMATS_DIR = "console-formats"
+CONSOLE_DESCRIPTORS = {
+    "Account": (5933, "44283afbbee94a41cd6743c3508f466bab0150318e8447b3e15c5828bf801d75"),
+    "AccountMigration": (4621, "3819150e118b2dd92b4d1cd7427318a5aaa7808932510b90f50da976eaee9684"),
+    "Achievements": (863, "b09a5f72cdb62cc92dd1d6a6b74c3bb6a80ed1c425ea45c991a6a322c813779a"),
+    "AchievementsStaticData": (1574, "b4a2b51db7c804bcb4adbaba0f5fb8bce18efcb1dde519822a10399f757b1b51"),
+    "AttributeSerializer": (238, "ff7582e4bb95dc5c5f0a2b23fa752b8c8f1b8d31754fe87d85787ba49e338d5d"),
+    "CS": (2517, "595ad46389bb728437a32c5bc000ec41e3d7f7f84e5496194cdfc10d509d69e8"),
+    "ChallengeRifts": (435, "6fce2f6af12b77b57dc0bc7d4afd9e9d967499751859e2e9d18f9a44f4ca995f"),
+    "Console": (1283, "1b19c3c7ec432367c1c6400a1417a4ad0f39aa2363c217c09de4b354733a0484"),
+    "ConsoleMail": (669, "acd183a3475c8c6bf3e51d3cab4b868446b610b2851de7aeb6f26d079794487d"),
+    "CosmeticItems": (271, "e4707e60c046b3cc7182d69aad6d6a3497ff270993b14aba48e65c3404e204b2"),
+    "GameBalance": (189, "d0d69539adc434c7e21c1892b48638071cc1186a6bfe542dbbf733ec505a3ab7"),
+    "GameMessage": (13047, "f3010b78b68e8cfa85805c34c5b548bb92f0d4cf89e3e041538d7986bcc227a0"),
+    "Guild": (3409, "81c840167221cc6a4b926d31eb777358cf7e9b96ebb485f714d1b91bcd3dd2c2"),
+    "Hero": (3066, "5c1970bb363e80756eb9847ffca4ff3233ba39eb86a37eac9927fc58c6b8ff16"),
+    "HeroCommon": (1841, "d5562cf6e45443f3b46f09329351600cef383777c9472b5a5a97880f6ce53183"),
+    "Hireling": (320, "f9ff3110e17a232b931d4230a4f120af44357f99d9290e6df4494c7ec97b5ae7"),
+    "ItemCrafting": (557, "f37dcf7054fa871534410ade8c21d6b6030c6438efd413af0e5c90e0916a7c01"),
+    "Items": (2628, "6457ca14d74228b2d82f2a0b9e82610458d593297baa12d51011b89744d08c61"),
+    "Leaderboard": (3373, "1bf0931f380e38b61e98760217667e7972585d36be2a46ed3ec3c13814d22857"),
+    "OnlineService": (1803, "b1386e5977878bd5a9193a873cb313adf9c2cb2ac38f5a3f1768a8f44254816f"),
+    "PartyMessage": (754, "fff62d638243bda58ad80c1b25f5da0ed389a5b1c763cb7827dba1e00a58c5eb"),
+    "Profile": (3781, "3234fe8aae66b84756ba08d4940c21c12a78a31feaf76ba30a56d88298017434"),
+    "Quest": (497, "8dd921f6da4ffbfe9c9c488d55c301e543c2fc948ed0cdba80128bbe1ee61070"),
+    "Settings": (7852, "e3bbbae2d259f54990b6153492c5b395df816947a9a688de7385ac71ade194f2"),
+}
+CONSOLE_ATTRIBUTE_TABLES = {
+    "account_attribs": (23, "7de26e1ed87a973aec5b8a7e7ecf3daeb48ad0f6146cb6c9d336a1fb70ff270c"),
+    "account_wide_attribs": (10, "623841f1d1fc66bbdb49612796d980744445b0eea7c6632f8b645be518c834b5"),
+    "partition_attribs": (13, "1499a16678d6586de2a18f6a03e897ca2a58355767b8ae5d3f7ac16f69139651"),
+    "hero_attribs": (27, "45ada685b591d664bf0a7310492232072aaf76d3a5b6f6b3f6bfde730f5b3a30"),
+}
+# A saved-attribute row: a saved id below 2^12 and an attribute below 2^16.
+_ATTRIB_ROW = rb"[\x00-\xff][\x00-\x0f]\x00\x00[\x00-\xff][\x00-\xff]\x00\x00"
+
+
+def find_console_formats(data):
+    """{relative path: bytes} of every pinned descriptor and table in an executable's bytes, or
+    None unless all of them are there (a partial set would mix two formats)."""
+    found = {}
+    for name, (size, sha) in CONSOLE_DESCRIPTORS.items():
+        file = f"{name}.proto".encode()
+        anchor = b"\x0a" + bytes([len(file)]) + file
+        for match in re.finditer(re.escape(anchor), data):
+            window = data[match.start():match.start() + size]
+            if hashlib.sha256(window).hexdigest() == sha:
+                found[f"{CONSOLE_FORMATS_DIR}/{name}.desc"] = window
+                break
+        else:
+            return None
+    for name, (rows, sha) in CONSOLE_ATTRIBUTE_TABLES.items():
+        table = re.compile(rb"(?=(?:" + _ATTRIB_ROW + rb"){%d})" % rows, re.S)
+        for match in table.finditer(data):
+            window = data[match.start():match.start() + rows * 8]
+            if match.start() % 4 == 0 and hashlib.sha256(window).hexdigest() == sha:
+                found[f"{CONSOLE_FORMATS_DIR}/{name}.bin"] = window
+                break
+        else:
+            return None
+    return found
+
+
 def eboot_table(folders, find):
     """A table from the copy's eboot.bin: the update's first (the base game's 1.0x executable
     has none), then an update inside the game folder, then each folder's own (a merged copy)."""
@@ -234,6 +302,10 @@ def error_sounds(folders):
 
 def actor_particles(folders):
     return eboot_table(folders, find_actor_particles)
+
+
+def console_formats(folders):
+    return eboot_table(folders, find_console_formats)
 
 
 def stage(folders, output, allow_missing_coretoc=False, locale=None):
@@ -267,6 +339,17 @@ def stage(folders, output, allow_missing_coretoc=False, locale=None):
             count += 1
         else:
             print(f"{what}: not found in the copy's eboot.bin (the 2.7.7 update's); {fallback}.")
+    formats, source = console_formats(folders)
+    if formats:
+        for name, data in sorted(formats.items()):
+            target = output / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+        print(f"Save and message formats: the game's own, from {source.name} in {source.parent.name}.")
+        count += len(formats)
+    else:
+        print("Save and message formats: not found in the copy's eboot.bin (the 2.7.7 update's); "
+              "saves use the desktop v1 format and LAN play only reaches other PS4-only copies.")
     return count
 
 

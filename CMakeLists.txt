@@ -376,6 +376,10 @@ set(D3_MOD_LAN "1" CACHE STRING "LAN play through Local Communication; 1 for on 
 # differently and cannot play together).
 if(D3_NO_SWITCH)
     target_compile_definitions(d3_platform PRIVATE D3_NO_SWITCH=1)
+    # Built with the console's own message formats: its games are the Switch builds' kind.
+    if(D3_CONSOLE_FORMATS)
+        target_compile_definitions(d3_platform PRIVATE D3_CONSOLE_FORMATS=1)
+    endif()
 endif()
 # D3_MOD_VSYNC=1 (setting vsync) presents in step with the display (src/gfx/metal/nvn_metal.mm),
 # which then paces the game at its refresh rate; D3_VSYNC=1 or 0 when starting the game
@@ -643,6 +647,13 @@ if(D3_NO_SWITCH OR TARGET d3_extracted)
     if(D3_NO_SWITCH)
         target_compile_definitions(d3 PRIVATE D3_NO_SWITCH=1 D3_DEFAULT_SAVE_DIR="${D3_SAVE_DIR}"
             D3_DEFAULT_SNO_DIR="${D3_DESKTOP_PACK_DIR}")
+        # The console's own save format (cmake/Decomp.cmake): desktop v1 saves are upgraded once.
+        if(D3_CONSOLE_FORMATS)
+            target_sources(d3 PRIVATE src/desktop/save_upgrade.cpp)
+            target_compile_definitions(d3 PRIVATE D3_CONSOLE_FORMATS=1)
+            set_property(SOURCE src/desktop/save_upgrade.cpp TARGET_DIRECTORY d3 APPEND PROPERTY
+                COMPILE_DEFINITIONS "D3_SAVE_UPGRADE_INC=\"${D3_SAVE_UPGRADE_INC}\"")
+        endif()
     endif()
     # zstd's decoder, for a PS4 copy kept as a .zar (D3_ZAR above): d3_platform is an object
     # library taken in as its objects, so its own link items don't reach this link line.
