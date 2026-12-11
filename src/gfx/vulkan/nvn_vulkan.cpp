@@ -4402,6 +4402,48 @@ void UnturnSurface(VkSurfaceCapabilitiesKHR & caps)
     }
 }
 
+// The swap chain's size when the system leaves it to us (Wayland gives no current size): the
+// window's drawable size, within what the surface takes. False when the system gives its own
+// size, or the window has none (minimised).
+bool UndefinedSurfaceSize(const VkSurfaceCapabilitiesKHR & caps, VkExtent2D & size)
+{
+    if (caps.currentExtent.width != UINT32_MAX)
+    {
+        return false;
+    }
+    int w = 0, h = 0;
+    SDL_Vulkan_GetDrawableSize(static_cast<SDL_Window *>(d3_window_sdl()), &w, &h);
+    if (w <= 0 || h <= 0)
+    {
+        return false;
+    }
+    size.width = std::max(caps.minImageExtent.width, std::min(caps.maxImageExtent.width, static_cast<uint32_t>(w)));
+    size.height = std::max(caps.minImageExtent.height, std::min(caps.maxImageExtent.height, static_cast<uint32_t>(h)));
+    return true;
+}
+
+// The window's size changed under a swap chain the system doesn't size (#256). On Wayland the
+// surface has no current size and a present rarely says the swap chain is out of date, so a
+// window that went full screen after the swap chain was made kept its old size, which the
+// compositor then stretched over the screen. Checked once a frame; cheap (SDL keeps the size).
+bool g_swapSizeOurs;   // the last swap chain was sized from the window, not the surface
+
+bool WindowOutgrewSwapchain()
+{
+    if (!g_swapchain || !g_swapSizeOurs)
+    {
+        return false;
+    }
+    VkSurfaceCapabilitiesKHR caps;
+    if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(g_gpu, g_surface, &caps) != VK_SUCCESS)
+    {
+        return false;
+    }
+    UnturnSurface(caps);
+    VkExtent2D size;
+    return UndefinedSurfaceSize(caps, size) && (size.width != g_swapExtent.width || size.height != g_swapExtent.height);
+}
+
 // VK_SUBOPTIMAL_KHR from a present. Android says it on every frame while the swap chain's
 // transform differs from the screen's, which ours does on purpose (UnturnSurface), so a new
 // swap chain is made only when the size it would have has changed.
@@ -4413,6 +4455,11 @@ bool SwapchainStale()
         return true;
     }
     UnturnSurface(caps);
+    VkExtent2D size;
+    if (UndefinedSurfaceSize(caps, size))
+    {
+        return size.width != g_swapExtent.width || size.height != g_swapExtent.height;
+    }
     return caps.currentExtent.width != UINT32_MAX &&
            (caps.currentExtent.width != g_swapExtent.width || caps.currentExtent.height != g_swapExtent.height);
 }
@@ -4460,11 +4507,23 @@ bool MakeSwapchain()
     }
     g_swapFormat = chosen.format;
     g_swapExtent = caps.currentExtent;
-    if (g_swapExtent.width == UINT32_MAX)
+    g_swapSizeOurs = g_swapExtent.width == UINT32_MAX;
+    if (g_swapSizeOurs)
     {
         int w = 1280, h = 720;
         SDL_Vulkan_GetDrawableSize(static_cast<SDL_Window *>(d3_window_sdl()), &w, &h);
+        if (w <= 0 || h <= 0)
+        {
+            w = 1280;
+            h = 720;
+        }
         g_swapExtent = {static_cast<uint32_t>(w), static_cast<uint32_t>(h)};
+        static bool s_told;
+        if (!s_told)
+        {
+            s_told = true;
+            fprintf(stderr, "vulkan: the system gives the window no size (Wayland); the swap chain follows the window's\n");
+        }
     }
     g_swapExtent.width = std::max(caps.minImageExtent.width, std::min(caps.maxImageExtent.width, g_swapExtent.width));
     g_swapExtent.height = std::max(caps.minImageExtent.height, std::min(caps.maxImageExtent.height, g_swapExtent.height));
@@ -5252,6 +5311,11 @@ void LoadingFrame(double seconds)
             memcpy(s_buffer.mapped + (static_cast<size_t>(py) * w + px) * 4, c, 4);
         }
     }
+    if (WindowOutgrewSwapchain())
+    {
+        MakeSwapchain();    // the window was resized or went full screen (#256)
+        return;
+    }
     uint32_t imageIndex = 0;
     VkResult r = vkAcquireNextImageKHR(g_device, g_swapchain, 0, s_acquired, VK_NULL_HANDLE, &imageIndex);
     if (r == VK_ERROR_OUT_OF_DATE_KHR)
@@ -5334,6 +5398,10 @@ void PresentTexture(void * queue, WindowDesc * window, int index)
         if (source && !g_swapchain)
         {
             MakeSwapchain();        // after a failed one (#15); does nothing until it may try again
+        }
+        else if (source && WindowOutgrewSwapchain())
+        {
+            MakeSwapchain();        // the window was resized or went full screen (#256)
         }
         static bool s_lastVsync = d3_vsync();
         if (d3_vsync() != s_lastVsync)
