@@ -93,3 +93,56 @@ class FontColorsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ErrorSoundsTest(unittest.TestCase):
+    # Synthetic tags only.
+    TABLE = struct.pack("<196I", *[0xffffffff if i % 4 else 0x10000 + i for i in range(196)])
+
+    def setUp(self):
+        self.saved = sdm.ERROR_SOUNDS_SHA256
+        sdm.ERROR_SOUNDS_SHA256 = hashlib.sha256(self.TABLE).hexdigest()
+
+    def tearDown(self):
+        sdm.ERROR_SOUNDS_SHA256 = self.saved
+
+    def test_found_among_look_alikes(self):
+        for lead in (0, 1, 3, 8):
+            data = b"\xff" * 2000 + b"\0" * 4000 + b"z" * lead + self.TABLE + b"\xff" * 900
+            self.assertEqual(sdm.find_error_sounds(data), self.TABLE)
+
+    def test_absent_or_altered(self):
+        self.assertIsNone(sdm.find_error_sounds(b"\xff" * 4000 + b"\0" * 4000))
+        altered = bytearray(self.TABLE)
+        altered[0] ^= 1
+        self.assertIsNone(sdm.find_error_sounds(bytes(altered)))
+
+    def test_staged_beside_the_colours(self):
+        with tempfile.TemporaryDirectory() as d:
+            patch = Path(d, "game-patch")
+            patch.mkdir()
+            (patch / "eboot.bin").write_bytes(b"\0" * 64 + self.TABLE)
+            self.assertEqual(sdm.error_sounds([Path(d, "game"), patch]), (self.TABLE, patch / "eboot.bin"))
+
+
+class ActorParticlesTest(unittest.TestCase):
+    # Synthetic rows only.
+    TABLE = b"".join(struct.pack("<iiiI", 300 + i, -1 if i % 2 else i, -1 if i % 3 else 40 + i,
+                                 0xffffffff if i % 3 == 0 else 0x1000 + i) for i in range(51))
+
+    def setUp(self):
+        self.saved = sdm.ACTOR_PARTICLES_SHA256
+        sdm.ACTOR_PARTICLES_SHA256 = hashlib.sha256(self.TABLE).hexdigest()
+
+    def tearDown(self):
+        sdm.ACTOR_PARTICLES_SHA256 = self.saved
+
+    def test_found_among_look_alikes(self):
+        for lead in (0, 2, 5, 16):
+            data = b"\0" * 3000 + b"\xff" * 3000 + b"q" * lead + self.TABLE + b"\0" * 100
+            self.assertEqual(sdm.find_actor_particles(data), self.TABLE)
+
+    def test_absent(self):
+        self.assertIsNone(sdm.find_actor_particles(b"\0" * 5000 + b"\xff" * 5000))
+        self.assertIsNone(sdm.find_actor_particles(self.TABLE[:-16]))
+

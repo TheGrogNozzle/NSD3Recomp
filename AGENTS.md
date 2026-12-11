@@ -9,8 +9,9 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
 - `tools/stage_desktop_metadata.py --ps4 /path/to/base --ps4 /path/to/update --out /path/to/empty-scratch`
   reads selected metadata from local PS4 CPKs, using the game's XOR64 packet
   decoding for flagged zlib packets. The one exception to not reading PS4 executables:
-  it looks for the game's text colour table in the copy's own `eboot.bin` (as stored, no
-  decryption) by SHA-256 and stages it as `font-colors.bin` (issue 245). Nothing else.
+  it looks for the game's text colour and error sound tables in the copy's own `eboot.bin`
+  (as stored, no decryption) by SHA-256 and stages them as `font-colors.bin` and
+  `error-sounds.bin`, and the actor particle table as `actor-particles.bin` (issues 245, 252). Nothing else.
   `--allow-missing-coretoc` creates a names-only catalog for SNO previews. It is
   not a standalone runtime asset pack or a complete CoreTOC.
 - Use `tools/ps4/ps4game.py --ps4 /path/to/PS4 --out /path/to/runtime-assets`
@@ -51,6 +52,6 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   or the Mods page's Build button for worktree probes; never run two game instances
   during a test.
 - Never track game files or generated inputs and do not open PS4 executable or
-  module files (beyond the colour table lookup above), decrypt protected content, or copy SDK headers. Do not put absolute
+  module files (beyond the table lookups above), decrypt protected content, or copy SDK headers. Do not put absolute
   personal paths in tracked files. GPL code stays in NSD3Recomp. Follow the current
   file-ownership boundaries for concurrent work.
