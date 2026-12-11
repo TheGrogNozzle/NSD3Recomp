@@ -10,6 +10,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#ifdef _WIN32
+#define unsetenv(name) _putenv_s(name, "")    // MinGW has no unsetenv
+#endif
 #include <string.h>
 #include <unistd.h>
 

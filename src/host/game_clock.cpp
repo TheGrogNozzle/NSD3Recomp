@@ -5,8 +5,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include <atomic>
 #include <mutex>
+
+extern "C" int d3_present_cap(void);        // src/gfx/null/nvn_null.cpp: frames a second presenting is paced to, 0 for none
+extern "C" int d3_window_refresh(void);     // src/host/window.cpp: the display's refresh rate, 0 when unknown
 
 // Once a frame, before the client updates, the game smooths the time it gives the client
 // (sSmoothGameClockTime in X/Common/Game.cpp): each frame moves the clock on by a running
@@ -18,15 +20,20 @@
 // races ahead again, and so on for many frames, longer the faster the frame rate. The game
 // looks to speed up and slow down after every hitch.
 //
-// Above about 75 frames a second the frames are short and even enough (the renderer paces
-// them to the microsecond, src/gfx/null/nvn_null.cpp) that the time itself is used, as on
-// PC. At about 60 or slower the game's own smoothing is kept, as it always was. The clock
-// never goes back when it changes from one to the other.
+// When frames are paced faster than 75 a second (the Frame cap, or with no cap the display's
+// refresh rate), the frames are short and even enough (the renderer paces them to the
+// microsecond, src/gfx/null/nvn_null.cpp) that the time itself is used, as on PC. Paced at 60
+// or slower the game's own smoothing is kept, as it always was. The choice follows the pacing,
+// not each frame's length, so a run of hitches does not flip it back and forth (the first
+// version did, and each flip held the clock still for a frame). Only when neither the cap nor
+// the refresh rate is known does it follow the frame rate, averaged over about a second.
+// The clock never goes back when it changes from one to the other.
 // D3_CLOCK_SMOOTH=1 when starting the game always smooths (as before), 0 never does.
 
 namespace {
 
-const double kFastBelow = 38;   // game clock ticks (3000 a second) a frame: about 79 a second
+const int kFastAbove = 75;      // frames a second paced faster than this use the time itself
+const double kFastBelow = 38;   // unknown pacing: game clock ticks (3000 a second) a frame, about 79 a second
 const double kSlowAbove = 42;   // about 71 a second; between the two the last choice stands
 
 struct Window
@@ -68,13 +75,23 @@ extern "C" unsigned long long d3_game_clock(unsigned long long now, unsigned lon
         const long long step = (long long)(now - lastNow);
         if (step > 0 && step < 3000)
         {
-            average = average * 0.9 + step * 0.1;
+            const double weight = step / 3000.0;   // about a second's worth of frames
+            average = average * (1 - weight) + step * weight;
         }
     }
     const int forced = Forced();
+    int paced = forced >= 0 ? 0 : d3_present_cap();
+    if (forced < 0 && paced == 0)
+    {
+        paced = d3_window_refresh();
+    }
     if (forced >= 0)
     {
         fast = forced == 0;
+    }
+    else if (paced > 0)
+    {
+        fast = paced > kFastAbove;
     }
     else if (average < kFastBelow)
     {
