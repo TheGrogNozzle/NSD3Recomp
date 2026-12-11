@@ -1180,8 +1180,10 @@ const char * D3ModIconsActionName(const char * sz)
 // effect group console_Button_PS3_X there (GLOBALSNO_EFFECT_GROUP_INTERACT_ICON; the Switch's
 // neutral one is not in the PS4's data), whose picture, Textures/Console_Button_PS3_X, is the
 // PlayStation cross. For the Xbox and Switch schemes it is repainted as their button that
-// talks or uses (issue #120): Xbox A, and the Switch's A, its right button. The PlayStation
-// scheme keeps Blizzard's picture.
+// talks or uses (issue #120): Xbox A, and for the Switch scheme the right button. The Switch
+// scheme leaves the PS4's button sheet as it is, so the HUD and menus show that right button
+// as the PlayStation circle ("circle Accept"), and so does this prompt (it showed the Switch's
+// A, the only Switch picture on screen). The PlayStation scheme keeps Blizzard's picture.
 namespace {
 
 SNO WorldPromptTexture()
@@ -1208,7 +1210,7 @@ void DrawWorldPrompt(Canvas & c, int scheme, bool useXboxArt)
     }
     else
     {
-        DrawGlyph(c, Text("A", cx, cy, size), size * 0.17f, Rgb(240, 240, 240));
+        DrawFaceSymbol(c, SCHEME_PLAYSTATION, 1, cx, cy, size);  // circle, as the PS4 sheet shows it
     }
 }
 
@@ -1242,8 +1244,8 @@ void PaintWorldPrompt1555(const TextureDefinition * pdef, uint8_t * pTexels, uin
         at += layout.Size();
         levels++;
     }
-    fprintf(stderr, "controller icons: the prompt over people and things shows %s A (%dx%d, 16-bit, %d of %d levels)\n",
-            scheme == SCHEME_XBOX ? "Xbox" : "the Switch's", (int)pdef->dwWidth, (int)pdef->dwHeight, levels,
+    fprintf(stderr, "controller icons: the prompt over people and things shows %s (%dx%d, 16-bit, %d of %d levels)\n",
+            scheme == SCHEME_XBOX ? "Xbox A" : "the PlayStation circle (Switch scheme)", (int)pdef->dwWidth, (int)pdef->dwHeight, levels,
             (int)pdef->dwMipMapLevelMax + 1);
 }
 
@@ -1307,8 +1309,8 @@ bool PaintWorldPrompt(const TextureDefinition * pdef, void * pTexels, uint32 dwS
             PaintFrameRgba((uint8_t *)pTexels, layout, rects[i], rects[i + 1], c);
         }
     }
-    fprintf(stderr, "controller icons: the prompt over people and things shows %s A (%dx%d, %d frames)\n",
-            scheme == SCHEME_XBOX ? "Xbox" : "the Switch's", width, height, (int)(rects.size() / 4));
+    fprintf(stderr, "controller icons: the prompt over people and things shows %s (%dx%d, %d frames)\n",
+            scheme == SCHEME_XBOX ? "Xbox A" : "the PlayStation circle (Switch scheme)", width, height, (int)(rects.size() / 4));
     return true;
 }
 
