@@ -164,18 +164,48 @@ def find_font_colors(data):
     return None
 
 
-def font_colors(folders):
-    """The table from the copy's eboot.bin: the update's first (the base game's 1.0x executable
+# The game's error sound table: the actor tag of the line the hero says for each GAMEERROR_
+# (196 little-endian words, 0xffffffff for none), found and kept the same way (the hash is the
+# one in desktop_small_tables.py). The hand-made fallback left many errors silent (issue 252).
+ERROR_SOUNDS_SHA256 = "a224e86a2059a2a5d74d77577c3c9103d8e7e90d2dd1bce7d0ac8f8c8af9e932"
+ERROR_SOUNDS_COUNT = 196
+ERROR_SOUNDS_FILE = "error-sounds.bin"
+# A word of the table: none (0xffffffff) or a non-zero tag below 2^20.
+_SOUND_WORD = rb"(?:\xff\xff\xff\xff|(?!\x00\x00\x00\x00)[\x00-\xff][\x00-\xff][\x00-\x0f]\x00)"
+_SOUND_TABLE = re.compile(rb"(?=(?:" + _SOUND_WORD + rb"){%d})" % ERROR_SOUNDS_COUNT, re.S)
+
+
+def find_error_sounds(data):
+    """The error sound table in an executable's bytes, or None: windows whose every word could
+    be an entry are hashed."""
+    size = ERROR_SOUNDS_COUNT * 4
+    for match in _SOUND_TABLE.finditer(data):
+        window = data[match.start():match.start() + size]
+        if hashlib.sha256(window).hexdigest() == ERROR_SOUNDS_SHA256:
+            return window
+    return None
+
+
+def eboot_table(folders, find):
+    """A table from the copy's eboot.bin: the update's first (the base game's 1.0x executable
     has none), then an update inside the game folder, then each folder's own (a merged copy)."""
     for folder in [*reversed(folders)]:
         for path in (folder / "eboot.bin", folder / "Update" / "eboot.bin"):
             if not zar.isfile(path):
                 continue
             with closing(zar.open_file(path)) as f:
-                table = find_font_colors(f.read())
+                table = find(f.read())
             if table:
                 return table, path
     return None, None
+
+
+def font_colors(folders):
+    return eboot_table(folders, find_font_colors)
+
+
+def error_sounds(folders):
+    return eboot_table(folders, find_error_sounds)
 
 
 def stage(folders, output, allow_missing_coretoc=False, locale=None):
@@ -197,13 +227,18 @@ def stage(folders, output, allow_missing_coretoc=False, locale=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     (output / "archive-catalog.txt").write_text("\n".join(sorted(catalog)) + "\n")
-    table, source = font_colors(folders)
-    if table:
-        (output / FONT_COLORS_FILE).write_bytes(table)
-        print(f"Text colours: the game's own, from {source.name} in {source.parent.name}.")
-        return len(files) + 1
-    print("Text colours: not found in the copy's eboot.bin (the 2.7.7 update's); item names use stand-in colours.")
-    return len(files)
+    count = len(files)
+    for what, find, file, fallback in (
+            ("Text colours", font_colors, FONT_COLORS_FILE, "item names use stand-in colours"),
+            ("Error voice lines", error_sounds, ERROR_SOUNDS_FILE, "the hero stays silent for some errors")):
+        table, source = find(folders)
+        if table:
+            (output / file).write_bytes(table)
+            print(f"{what}: the game's own, from {source.name} in {source.parent.name}.")
+            count += 1
+        else:
+            print(f"{what}: not found in the copy's eboot.bin (the 2.7.7 update's); {fallback}.")
+    return count
 
 
 def main():
