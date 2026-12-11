@@ -6,7 +6,24 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.44
+## Latest release: v0.4.45
+
+Released on 2026-12-10. New since v0.4.44:
+
+- **Instant Town Portal works**
+  ([#243](https://github.com/loremipsum1077/NSD3Recomp/pull/243), for
+  [#237](https://github.com/loremipsum1077/NSD3Recomp/issues/237)). The mod never worked on any
+  system: it shortened an old spell's timer that the Town Portal button doesn't use. With the mod
+  on, Town Portal now skips the channel and the hero reaches town in about a second. Tested with
+  our PS4 copy and Switch data.
+- **World Bosses spawn where the hero can reach them**
+  ([#244](https://github.com/loremipsum1077/NSD3Recomp/pull/244), for
+  [#238](https://github.com/loremipsum1077/NSD3Recomp/issues/238)). The World Boss event could
+  place the boss on a cliff, in water or at the map's edge, out of reach. The spot is now checked
+  with the game's path finder and moved to ground the hero can walk to, and a boss that still
+  can't be reached is brought to the hero. Tested with Switch data.
+
+## v0.4.44
 
 Released on 2026-12-10. New since v0.4.43:
 
@@ -947,7 +964,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.44 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.45 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
