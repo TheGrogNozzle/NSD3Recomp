@@ -146,6 +146,13 @@ VkFormat g_depthStencilFormat = VK_FORMAT_D24_UNORM_S8_UINT;   // D32_SFLOAT_S8_
 // decoded on upload, into the format DecodedFormat names (D3_BC_DECODE builds; set
 // D3_VULKAN_DECODE_BC=1 to decode on any GPU, to test it).
 bool g_decodeBC = false;
+// With BC decoded on the CPU, each texture takes 4 to 8 times its BC size, and a phone ran at
+// over 5 GB with under 1 GB of the phone's memory left (#41). D3_VULKAN_TEXTURE_HALF=1 makes
+// decoded textures 512 texels or more on a side that have mipmaps skip their largest level and
+// keep the next one, a quarter of their memory. Off by default: in a test it saved only about
+// 8% (most of the memory is in large one-level textures it can't shrink) and made heroes
+// visibly softer up close; it is for a phone that runs out of memory.
+bool g_halfDecoded = false;
 
 VkFormat DecodedFormat(VkFormat bc)
 {
@@ -320,6 +327,7 @@ struct Image {
     VkImageView arrayView = VK_NULL_HANDLE;     // a cube map's six faces as a 2D array (see ArrayViewOf)
     VkFormat format = VK_FORMAT_UNDEFINED;
     int width = 0, height = 0, depth = 1, levels = 1, layers = 1;
+    int skip = 0;                               // the game's levels below this aren't kept (g_halfDecoded)
     bool isDepth = false, hasStencil = false;
     VkImageViewType viewType = VK_IMAGE_VIEW_TYPE_2D;
     // MSAA (setting msaa): the multisampled image the scene's passes draw into in this one's
@@ -1563,8 +1571,15 @@ int TextureInitialize(TextureState * t, const TextureDesc * b)
     bool identity = b->swizzle[0] == 2 && b->swizzle[1] == 3 && b->swizzle[2] == 4 && b->swizzle[3] == 5;
     VkImageViewType type = b->target == 8 ? VK_IMAGE_VIEW_TYPE_CUBE : b->target == 2 ? VK_IMAGE_VIEW_TYPE_3D : VK_IMAGE_VIEW_TYPE_2D;
     bool renderable = !f.block && identity && type == VK_IMAGE_VIEW_TYPE_2D;
-    t->image = MakeImage(f.block && g_decodeBC ? DecodedFormat(f.vk) : f.vk, b->width, b->height, type == VK_IMAGE_VIEW_TYPE_3D ? b->depth : 1, b->levels,
+    const int skip = f.block && g_decodeBC && g_halfDecoded && type != VK_IMAGE_VIEW_TYPE_3D && b->levels > 1 &&
+                             (b->width >= 512 || b->height >= 512) ? 1 : 0;
+    t->image = MakeImage(f.block && g_decodeBC ? DecodedFormat(f.vk) : f.vk, std::max(b->width >> skip, 1), std::max(b->height >> skip, 1),
+                         type == VK_IMAGE_VIEW_TYPE_3D ? b->depth : 1, b->levels - skip,
                          type == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : 1, type, f.depth, f.stencil, swizzle, renderable);
+    if (t->image)
+    {
+        t->image->skip = skip;
+    }
     if (!t->image)
     {
         fprintf(stderr, "vulkan: could not create a %dx%d texture of format %d\n", b->width, b->height, b->format);
@@ -1691,7 +1706,11 @@ void UploadLevel(Image * im, int level, int layer, int w, int h, int d, const vo
 #ifdef D3_BC_DECODE
     if (f.block && g_decodeBC)
     {
-        UploadDecoded(im, level, layer, w, h, static_cast<const uint8_t *>(plain), rowBytes, rows, f);
+        if (level < im->skip)
+        {
+            return;     // a level not kept (g_halfDecoded): not even decoded
+        }
+        UploadDecoded(im, level - im->skip, layer, w, h, static_cast<const uint8_t *>(plain), rowBytes, rows, f);
         return;
     }
 #endif
@@ -5679,8 +5698,10 @@ bool Start()
 #ifdef D3_BC_DECODE
     g_decodeBC = !have.textureCompressionBC || (getenv("D3_VULKAN_DECODE_BC") && atoi(getenv("D3_VULKAN_DECODE_BC")) != 0);
 #endif
-    fprintf(stderr, "vulkan: BC textures %s\n",
-            g_decodeBC ? "decoded on the CPU" : have.textureCompressionBC ? "on the GPU" : "not supported; they stay blank");
+    g_halfDecoded = g_decodeBC && getenv("D3_VULKAN_TEXTURE_HALF") && atoi(getenv("D3_VULKAN_TEXTURE_HALF")) != 0;
+    fprintf(stderr, "vulkan: BC textures %s%s\n",
+            g_decodeBC ? "decoded on the CPU" : have.textureCompressionBC ? "on the GPU" : "not supported; they stay blank",
+            g_halfDecoded ? ", those 512 or larger with mipmaps kept from their second level (D3_VULKAN_TEXTURE_HALF)" : "");
     want.occlusionQueryPrecise = have.occlusionQueryPrecise;
     g_queryFlags = have.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0;
     // FSR 3 (vk_fsr3.cpp) writes images from compute shaders in formats beyond the basic ones,

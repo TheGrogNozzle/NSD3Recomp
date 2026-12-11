@@ -154,8 +154,12 @@ function names.
   phone GPUs (Mali, Adreno, PowerVR) do not. Where the GPU lacks them
   (`textureCompressionBC`), each is decoded to plain RGBA on the CPU as it is uploaded, with
   [bcdec](https://github.com/iOrange/bcdec). That takes more memory and time than on a
-  desktop GPU. `D3_VULKAN_DECODE_BC=1` decodes on any GPU, to test it; `-DD3_BC_DECODE=ON`
-  builds the decoder into a desktop build too.
+  desktop GPU: a phone ran at over 5 GB (#41). On a phone that runs out of memory,
+  `D3_VULKAN_TEXTURE_HALF=1` in `d3.cfg` keeps decoded textures 512 texels or larger that have
+  mipmaps from their second level. That saved about 8% in a test (most of the memory is in large
+  textures without mipmaps) and makes heroes a little softer up close.
+  `D3_VULKAN_DECODE_BC=1` decodes on any GPU, to test it; `-DD3_BC_DECODE=ON` builds the decoder
+  into a desktop build too.
 - **Restarting.** Settings that apply at the next start end the game instead of restarting
   it; start it again from the launcher.
 - **Shaders** are only read (above).
@@ -165,6 +169,10 @@ function names.
   (`src/host/touch.cpp`; [IOS.md](IOS.md#on-screen-controls) describes them). Here the Vulkan
   renderer draws them with a small pipeline of its own (`src/gfx/vulkan/touch/`, compiled to
   SPIR-V by `tools/touch_shaders.py`). `D3_TOUCH=0` in `d3.cfg` turns them off.
+- **Controllers with several modes.** Some pads (for example LiteEMF-based ones) have an
+  "Android HID" mode in which Android sees them as two devices, sticks on one and triggers on the
+  other, so R2 never reaches the player (#41). Switch such a pad to its Xbox mode. The log's
+  `controller: player N has ... mapping ...` lines show how each device is read.
 - **LAN play over a VPN** (Tailscale and the like, which carry no broadcasts): type the other
   players' addresses in **Options > Network Settings > LAN addresses**
   ([LAN-COOP.md](LAN-COOP.md#when-a-game-is-not-listed)), or put `D3_LDN_PEERS=...` in `d3.cfg`.
