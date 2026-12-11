@@ -257,27 +257,28 @@ static const char * const kD3ModAccessibilityRows[][3] = {
      "The PC game's colour-blind correction. Sim modes show what a colour-blind player sees. The HUD keeps its colours."},
 };
 
-// HUD: the Options menu's "Mods: HUD" > "Buff Countdown" submenu.
+// User Interface: the Options menu's "Mods: User Interface" > "Buff Countdown" submenu.
 static const char * const kD3ModBuffRows[][3] = {
     {"Enable", "on buff_countdown", "Show remaining seconds above buff icons."},
     {"Countdown Color", "set buff_countdown_color white=White|gold=Gold", "Color of the countdown text."},
     {"All Timers Inside Icons", "on buff_countdown_inside", "Center every number inside its buff icon."},
 };
 
-// HUD: the Options menu's "Mods: HUD" > "Status" submenu.
+// User Interface: the Options menu's "Mods: User Interface" > "Status" submenu.
 static const char * const kD3ModStatusRows[][3] = {
     {"Enable", "on pcf_corner_info", "Show location, difficulty and level in the top right."},
     {"Show Time", "on pcf_corner_show_time", "Include the clock on the status line."},
     {"Time Format", "set pcf_corner_time_format 24h=24h|12h=12h", "24-hour (18:07) or 12-hour (6:07 PM)."},
 };
 
-// HUD: the Options menu's "Mods: HUD", with two rows that open sub-pages.
+// User Interface: the Options menu's "Mods: User Interface", with two rows that open sub-pages.
 static const char * const kD3ModHudRows[][3] = {
     {"Buff Countdown", "page Buff", "Buff countdown settings."},
     {"Status", "page Status", "Status display settings."},
     {"Xbox Controller Buttons", "on xbox_art", "Plain Xbox button letters on the skill bar and Skills menu."},
     {"PC Fonts", "on pc_fonts", "PC-style fonts for enemy names, damage and pickup text. (WIP)"},
     {"Anointed Item Level", "on anointed_item_level", "Show the real required level under Anointed."},
+    {"Compact Inventory", "on compact_inventory", "Show five rows in the inventory instead of four."},
 };
 
 // Gameplay.
