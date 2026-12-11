@@ -1014,15 +1014,31 @@ extern "C" CRefString D3ModSkillIconName(const char * sz)
     return result;
 }
 
-// Called with each picture the game looks up by name (ImageCollectionGetImageInfo): from the
+// Called with each picture the game looks up by name (ImageCollectionGetImageInfo): first the
+// Loose Files mod's own pictures (icons.txt), then, from the
 // PS4's data, a picture of the PS4 sheet becomes the scheme's (see the top). Returns true when
 // it supplied a picture the game's list lacks, so the look-up reports it found.
 //
 // The hero creation screen's prompts (UIConsoleHeroCreate.cpp, gControllerInputIcon) name
 // l_stick_H_Button and l_stick_V_Button, which only the Switch's sheet has. The PS4's list has
 // neither, so the prompts were blank (issue #3); they show the left stick's picture.
+// The Loose Files mod's icons.txt (src/mods/loose_files.cpp), when that mod is built in.
+bool D3ModLooseImage(int eCollection, uint32 hImage, SNO & snoTexture, int32 & nFrame) __attribute__((weak));
+
 bool D3ModIconsImage(int eCollection, uint32 hImage, ImageTextureFrame & tFrame)
 {
+    // A picture of the loose folder's (a new item's icon) comes first, in every collection.
+    if (D3ModLooseImage)
+    {
+        SNO snoTexture = SNO_NONE;
+        int32 nFrame = 0;
+        if (D3ModLooseImage(eCollection, hImage, snoTexture, nFrame))
+        {
+            tFrame.snoTexture = snoTexture;
+            tFrame.nFrame = nFrame;
+            return true;
+        }
+    }
     if (eCollection != 2 /* IMAGE_COLLECTION_UI */)
     {
         return false;
