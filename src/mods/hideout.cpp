@@ -78,6 +78,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <fstream>
 #include <map>
 #include <random>
@@ -2182,6 +2183,15 @@ namespace
 // The machine in the middle of Kulle's court, a lock of his in the story.
 const char * const kMachine = "a2dun_Zolt_Centerpiece_A";
 std::atomic<bool> gHere, gAskedToOpen;
+// When the obelisk last turned down a rift in the story (steady clock, ms): the game's
+// "can't do that right now" says why for a few seconds (D3ModHideoutString).
+std::atomic<long long> gRiftRefusedAt{-1000000};
+const char * const kObelisk = "x1_OpenWorld_LootRunObelisk_B";
+
+long long NowMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 }  // namespace
 
 static bool sGo(ACDID idACDPlayer, bool bReady, uint32 uWorld, uint32 uStart);
@@ -2265,6 +2275,18 @@ bool D3ModHideoutOperate(ActorCommonData & tACDGizmo, ActorCommonData * ptACDOpe
     {
         return ExitUsed(tACDGizmo, ptACDOperator);
     }
+    if (snoWorld == (SNO)kWorldSno && !GameIsOpenWorld() && !GameIsWeeklyChallenge() && tACDGizmo.GetActorSNO() == SNOFileLookupGUID(ACTOR_SNO, kObelisk))
+    {
+        // Rifts are for adventure mode. In the story the game has no rift to make: the portal
+        // opened, but led nowhere and its name changed (issue 265). As in the towns, which have
+        // no obelisk in the story, the hideout's opens none.
+        if (ptACDOperator && PlayerGetByACD(ptACDOperator->id))
+        {
+            gRiftRefusedAt = NowMs();
+            PlayerDisplayErrorMessage(ptACDOperator->id, GAMEERROR_CANNOT_DO_THAT_RIGHT_NOW);
+        }
+        return true;
+    }
     if (snoWorld != (SNO)kWorldSno || tACDGizmo.GetActorSNO() != SNOFileLookupGUID(ACTOR_SNO, kMachine))
     {
         return false;
@@ -2277,6 +2299,10 @@ bool D3ModHideoutOperate(ActorCommonData & tACDGizmo, ActorCommonData * ptACDOpe
 // The area's name, and the machine's.
 const char * D3ModHideoutString(SNO snoStringList, const char * szLabel)
 {
+    if (gReady && szLabel && NowMs() - gRiftRefusedAt < 5000 && strcmp(szLabel, "CannotDoThatRightNow") == 0 && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_GAME_ERRORS))
+    {
+        return "Nephalem Rifts are only open in Adventure Mode.";
+    }
     if (gReady && szLabel && gHere && strcasecmp(szLabel, kMachine) == 0 && snoStringList == GlobalSNOGet(GLOBALSNO_STRINGLIST_GIZMOS))
     {
         return "Hideout Builder";
