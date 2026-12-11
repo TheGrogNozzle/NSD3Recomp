@@ -19,6 +19,8 @@
 //  - The list is servers.txt in the save folder, a line for each: name, address (with its
 //    #key) and passcode, separated by tabs. Passcodes are remembered, as asked; the file
 //    stays on this computer.
+//  - "LAN Play (PS4)" (D3_MOD_PS4_LAN) is the game's own LAN play, as the PS4 version has it:
+//    the main menu then has Find Game, and PS4s on the LAN find this copy's game.
 //
 // The patched UIConsoleNetworkOptionsNX64.cpp (cmake/DecompSources.cmake) calls the
 // D3OnlineMenu functions below; the dialogs' per-frame work comes through name_entry.cpp's
@@ -32,6 +34,7 @@
 #include "X/Sigma/RefString.h"
 
 #include "../nn/ldn/online.h"
+#include "../nn/socket/ps4_lan.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -44,6 +47,9 @@ bool D3TextPromptShow(int32 nUserIndex, const char * szTitle, const char * szMes
                       bool bSecret, void (*done)(bool accepted, const char * text));  // name_entry.cpp
 extern void (*g_d3ModalUpdateHook)();                                                  // name_entry.cpp
 void D3OnlineUseLocalCommunication();   // the patched UIConsoleNetworkOptionsNX64.cpp
+#ifdef D3_MOD_PS4_LAN
+void D3OnlineUsePs4Lan();               // the same file
+#endif
 
 namespace {
 
@@ -53,8 +59,13 @@ struct Server {
     std::string passcode;
 };
 
-enum Kind { KIND_SERVER, KIND_ADD, KIND_REMOVE, KIND_PEERS, KIND_LOCAL };
+enum Kind { KIND_SERVER, KIND_ADD, KIND_REMOVE, KIND_PEERS, KIND_PS4_LAN, KIND_LOCAL };
 enum { NETWORK_STATE_ONLINE = 0, NETWORK_STATE_LOCAL = 1 };   // the file's NetworkState
+#ifdef D3_MOD_PS4_LAN
+const int kPs4LanItems = 1;
+#else
+const int kPs4LanItems = 0;
+#endif
 const int kPartyAdHoc = 1;                                     // Console::Online::PARTY_ADHOC
 
 std::string ListPath()
@@ -319,6 +330,7 @@ void Chosen()
     Save(g_list);
     g_chosen = s.address;
     d3_online_select(s.address.c_str(), s.passcode.c_str());
+    d3_ps4_lan_set(0);
     fprintf(stderr, "online: chose '%s' (%s)\n", s.name.c_str(), Shown(s.address).c_str());
     D3OnlineUseLocalCommunication();
     Tell("Online", "Connected to " + s.name + ". Its game is listed with the games nearby.", Button<Nothing>(), NULL);
@@ -497,7 +509,7 @@ Kind KindOf(int index)
     {
         return KIND_PEERS;
     }
-    return KIND_LOCAL;
+    return kPs4LanItems && index == n + (n > 0 ? 3 : 2) ? KIND_PS4_LAN : KIND_LOCAL;
 }
 
 }  // namespace
@@ -508,17 +520,18 @@ void D3OnlineMenuOpen()
     g_list = Load();
 }
 
-// The list's length: the servers, Add, Remove (when there are servers), LAN addresses, Local
-// Communication.
+// The list's length: the servers, Add, Remove (when there are servers), LAN addresses, LAN
+// Play (PS4) (in builds with it), Local Communication.
 int D3OnlineMenuItemCount()
 {
-    return (int)g_list.size() + (g_list.empty() ? 3 : 4);
+    return (int)g_list.size() + (g_list.empty() ? 3 : 4) + kPs4LanItems;
 }
 
 // Which of the file's two pictures the item shows: Online's or Local Communication's.
 int D3OnlineMenuIconKind(int index)
 {
-    return KindOf(index) == KIND_LOCAL || KindOf(index) == KIND_PEERS ? NETWORK_STATE_LOCAL : NETWORK_STATE_ONLINE;
+    return KindOf(index) == KIND_LOCAL || KindOf(index) == KIND_PEERS || KindOf(index) == KIND_PS4_LAN
+        ? NETWORK_STATE_LOCAL : NETWORK_STATE_ONLINE;
 }
 
 // The item's words (Local Communication keeps the game's own).
@@ -574,6 +587,9 @@ void D3OnlineMenuLabel(int index, CRefString & sText)
         sText = label.c_str();
         break;
     }
+    case KIND_PS4_LAN:
+        sText = "LAN Play (PS4)";
+        break;
     case KIND_LOCAL:
         break;
     }
@@ -585,6 +601,10 @@ int D3OnlineMenuSelectedIndex(int bAdHoc)
     (void)bAdHoc;
     const int count = D3OnlineMenuItemCount();
     fprintf(stderr, "online: menu opens with %d servers, chosen '%s'\n", (int)g_list.size(), Shown(g_chosen).c_str());
+    if (kPs4LanItems && d3_ps4_lan_active())
+    {
+        return count - 2;
+    }
     if (!g_chosen.empty())
     {
         for (size_t i = 0; i < g_list.size(); i++)
@@ -616,6 +636,7 @@ bool D3OnlineMenuAccept(int32 nControllerIndex, int index)
     {
         g_chosen.clear();
         d3_online_select(NULL, NULL);
+        d3_ps4_lan_set(0);
         return false;
     }
     if (g.checking)
@@ -668,6 +689,14 @@ void D3OnlineMenuStart()
     case KIND_PEERS:
         AskPeers();
         break;
+#ifdef D3_MOD_PS4_LAN
+    case KIND_PS4_LAN:
+        g_chosen.clear();
+        d3_online_select(NULL, NULL);
+        d3_ps4_lan_set(1);
+        D3OnlineUsePs4Lan();
+        break;
+#endif
     default:
         break;
     }

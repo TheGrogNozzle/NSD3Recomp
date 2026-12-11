@@ -9,8 +9,12 @@
 // The one exception is local wireless play (src/nn/ldn/ldn.cpp): a UDP socket the game
 // binds to its own address in a local-wireless session sends to, and receives from, the
 // other players in that session only (ldn_lan.h).
+//
+// While "LAN Play (PS4)" is chosen, UDP sockets are real ones that reach the LAN and nothing
+// else (ps4_lan.h).
 #include "nn/nn_types.h"
 #include "nn/ldn/ldn_lan.h"
+#include "ps4_lan.h"
 
 #include <time.h>
 
@@ -57,6 +61,7 @@ static int g_nextSocket = 3;
 struct SocketState {
     bool session;
     unsigned short port;            // network byte order, as bound
+    int real;                       // LAN play with a PS4: its real socket + 1, or 0
 };
 static SocketState g_sockets[kSockets];
 
@@ -82,16 +87,24 @@ static SocketState * Find(int socket)
 }
 
 int GetLastErrno() { return t_error; }
-int Socket(int, int, int)
+int Socket(int, int type, int)
 {
     int socket = __atomic_fetch_add(&g_nextSocket, 1, __ATOMIC_RELAXED) & (kSockets - 1);
     g_sockets[socket] = SocketState{};
+    if (type == 2 && d3_ps4_lan_active())       // SOCK_DGRAM
+    {
+        g_sockets[socket].real = d3_ps4_lan_open() + 1;
+    }
     return socket;
 }
 int Close(int socket)
 {
     if (SocketState * s = Find(socket))
     {
+        if (s->real)
+        {
+            d3_ps4_lan_close(s->real - 1);
+        }
         *s = SocketState{};
     }
     return 0;
@@ -104,6 +117,11 @@ int Bind(int socket, const sockaddr * address, unsigned int size)
         const SwitchAddress * a = reinterpret_cast<const SwitchAddress *>(address);
         s->session = a->family == 2 && d3_ldn_is_own_address(a->address);
         s->port = a->port;
+        if (s->real && !s->session)
+        {
+            int result = d3_ps4_lan_bind(s->real - 1, a->address, a->port);
+            return result < 0 ? Fail(-result) : 0;
+        }
     }
     return 0;
 }
@@ -121,6 +139,23 @@ long Recv(int, void *, unsigned long, int) { return Fail(kWouldBlock); }
 long RecvFrom(int socket, void * buffer, unsigned long size, int, sockaddr * from, unsigned int * fromSize)
 {
     SocketState * s = Find(socket);
+    if (s && s->real && !s->session)
+    {
+        SwitchAddress a = {};
+        long n = d3_ps4_lan_receive(s->real - 1, buffer, size, &a.address, &a.port);
+        if (n < 0)
+        {
+            return Fail(static_cast<int>(-n));
+        }
+        if (from && fromSize && *fromSize >= sizeof(a))
+        {
+            a.length = sizeof(a);
+            a.family = 2;
+            __builtin_memcpy(from, &a, sizeof(a));
+            *fromSize = sizeof(a);
+        }
+        return n;
+    }
     if (!s || !s->session)
     {
         return Fail(kWouldBlock);
@@ -147,6 +182,16 @@ long Send(int, const void *, unsigned long size, int) { return static_cast<long>
 long SendTo(int socket, const void * data, unsigned long size, int, const sockaddr * to, unsigned int toSize)
 {
     SocketState * s = Find(socket);
+    if (s && s->real && !s->session)
+    {
+        const SwitchAddress * a = reinterpret_cast<const SwitchAddress *>(to);
+        if (!a || toSize < sizeof(*a))
+        {
+            return Fail(22);        // EINVAL
+        }
+        long n = d3_ps4_lan_send(s->real - 1, data, size, a->address, a->port);
+        return n < 0 ? Fail(static_cast<int>(-n)) : n;
+    }
     if (s && s->session && to && toSize >= sizeof(SwitchAddress))
     {
         d3_ldn_send(data, size, reinterpret_cast<const SwitchAddress *>(to)->address);
