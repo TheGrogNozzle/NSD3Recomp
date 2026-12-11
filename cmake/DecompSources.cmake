@@ -3640,10 +3640,10 @@ d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=])
 
 # PC Fonts: all in-world nameplates/prompts (NPC names, items, containers, shrine tags).
-# BF-073: same-string SetText early-outs without re-layout, so a nameplate laid out in
-# the old font keeps its old rect after a live PC Fonts toggle and wider serif glyphs
-# clip at both edges; clear the text once when the font actually changes so the
-# following SetText re-measures with the new font.
+# Same-string SetText early-outs without re-layout, so a nameplate laid out in the old
+# font keeps its old rect after a live PC Fonts toggle and wider serif glyphs clip at
+# both edges; clear the text once when the font actually changes so the following
+# SetText re-measures with the new font.
 d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[            tText.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : cgeDefaultFontForInGameText));]=]
     [=[            const SNO snoPrevNameplateFont = tText.GetFont();
@@ -3652,7 +3652,7 @@ d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
 d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[            TextRenderProperties tProps(GlobalSNOGet(cgeDefaultFontForInGameText), FONT_DEFAULT_SIZE, 1.0f, 1.0f);]=]
     [=[            TextRenderProperties tProps(GlobalSNOGet(d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText), FONT_DEFAULT_SIZE, 1.0f, 1.0f);]=])
-# BF-072: shrine/pool reflection tags use serif at size 12 when PC Fonts is on
+# Shrine/pool reflection tags use serif at size 12 when PC Fonts is on
 # (serif 16 renders much larger than sans-serif 16, as in the world-label fix below).
 d3_patch_source_lines("X/Client/Network/ClientMessageReceive.cpp"
     [=[                        UIGame::AddTagToACD(idACDShrine, sUIControlName, sText, GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF), 16, crgbaWhite, crgbaBlack, SHRINE_TEXT_DURATION, 0.0f);]=]
@@ -3667,7 +3667,7 @@ d3_patch_source_lines("X/Client/UserInterface/Interface/UIGame.cpp"
     [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));]=]
     [=[    tTag.SetFont(GlobalSNOGet(CWorldIsRetro() ? cgeDefaultFontForRetroText : (d3_mod_on("pc_fonts") ? GLOBALSNO_FONT_SERIF : cgeDefaultFontForInGameText)));
     if (d3_mod_on("pc_fonts") && !CWorldIsRetro()) tTag.SetFontSize(12);]=])
-# Local only: compact inventory rows at 0.8 height. Remember each row element's original
+# Compact inventory rows at 0.8 height. Remember each row element's original
 # geometry and font sizes once, then set absolute 0.8 geometry on setup and after every row
 # update (SetText resets fonts from the original, so the original is scaled too). Widths and
 # X positions stay untouched everywhere except small icon windows (<=64px), which scale
@@ -3720,7 +3720,7 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const UIID & i
     if (!UI_TestID(id)) return;
     UIControl & tControl = UI_GetControlFromID(id);
     bool bSelfUniform = bUniform;
-    bool bUniformRoot = false;  // BF-071: root of a uniform (small-icon) subtree
+    bool bUniformRoot = false;  // root of a uniform (small-icon) subtree
     if (tControl.IsType(2) && !tControl.IsType(4))  // small icon windows keep their aspect ratio
     {
         const std::map<uint64, RowGeom>::const_iterator it0 = s_rowGeom.find(id.nIDHash);
@@ -3751,7 +3751,7 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const UIID & i
             }
             else if (bSelfUniform)
             {
-                // BF-071: horizontal layout is not compressed (full width kept), so a
+                // Horizontal layout is not compressed (full width kept), so a
                 // uniform subtree root keeps its centre X (or its right edge when
                 // anchored at the parent right edge, e.g. the top-right
                 // transmog/enchant/dye badges) instead of scaling TL.x toward the
@@ -3796,7 +3796,7 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const UIID & i
     }
     if (tControl.IsType(12))  // UIT_PROGRESSBAR (IdentifyProgress)
     {
-        // BF-077: this bar's fill is a clip rect on its foreground child, which
+        // This bar's fill is a clip rect on its foreground child, which
         // SetRelativePosition resets to full -- our per-child positioning painted
         // unidentified rows with a full bar. Skip the children (sOnReposition owns
         // them) and force the bar's own reposition by nudging pos away and back.
@@ -3951,7 +3951,7 @@ d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
     if (!d3_mod_on("compact_inventory")) return FALSE;
     static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
     static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
-    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel (BF-078)
+    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel
     if (!UI_TestID(tControlId)) return FALSE;
     UIID idParent = UI_GetControlFromID(tControlId).GetParent();
     while (idParent != GetUIIDNone() && idParent != cgUIIDRoot)
@@ -3984,12 +3984,12 @@ d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.c
     [=[    m_nMaxVisibleItems = (int32)(vecDim.y / (flItemHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=]
     [=[    static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
     static const UIID s_idFollowerList = UIIDCreate("Root.NormalLayer.ConsoleFollowerInventoryRing_main.LayoutRoot.InventoryPanel.InventoryList.ItemList");
-    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel (BF-078)
+    static const UIID s_idStashList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.MerchantList.ItemList");  // stash panel
     const bool bCompactList = (GetID() == s_idInventoryList || GetID() == s_idFollowerList || GetID() == s_idStashList) && d3_mod_on("compact_inventory");
     const float flRowHeight = bCompactList ? flItemHeight * 0.8f : flItemHeight;
     m_nMaxVisibleItems = (int32)(vecDim.y / (flRowHeight + tStackPanel.GetSpacing())) * m_nNumItemsPerRow;]=])
 
-# Local only: same compact treatment for the BAG category tiles (same listbox, own datasource).
+# Same compact treatment for the BAG category tiles (same listbox, own datasource).
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
     [=[#include "../UIStoryboard.h"]=]
     [=[#include "../UIStoryboard.h"
@@ -4039,9 +4039,9 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUn
             bSelfUniform = true;
     }
     // Tile artwork windows are exactly the template's 230x115 windows (LayoutRoot, panel,
-    // state windows). BF-056 proved applied geometry persists (post-update == later frame,
-    // no probe snap, storyboard touches only the highlight frame), so the BF-046/049 crop
-    // failures were the clip rect being reset by SetRelativePosition itself.
+    // state windows). Applied geometry persists (post-update == later frame, no probe
+    // snap, storyboard touches only the highlight frame), so earlier crop failures were
+    // the clip rect being reset by SetRelativePosition itself.
     bool bTileArt = false;
     if (!bRoot && tControl.IsType(2) && !tControl.IsType(4))
     {
@@ -4077,13 +4077,13 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUn
             else if (bTileArt)
             {
                 // Full default width, compact height; clipped to the window below so
-                // nothing bleeds across seams. Texture windows squash (BF-062, user
-                // choice after BF-060/061 inset-crop trials cut emblem tips).
+                // nothing bleeds across seams. Texture windows squash (inset-crop
+                // trials cut emblem tips, so the full texture is squashed instead).
                 tWnd.SetCenterOnParent(CP_DISABLED);
                 bHasTex = tWnd.GetTextureFrame().snoTexture != SNO_NONE;
                 if (bHasTex)
                 {
-                    // BF-062 (user choice): full texture squashed into the 92px row at full
+                    // Full texture squashed into the 92px row at full
                     // width, so every part (borders, emblems, dividers) is visible with no
                     // crop, inset, or seam overlap. Descendants follow the same Y-squash map.
                     vecTL = Vector2D(tGeom.tl.x, tGeom.tl.y * fScale);
@@ -4292,13 +4292,9 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategory
 }
 } }]=])
 
-# BF-056/BF-059 diagnostics removed (see BUG FIXES.md); texture-frame setters below.
-
-
-
-
 # SetCenterOnParent and the texture-frame setters are declared in UIWindowControl.h but
 # have no definitions in the decomp build; supply the trivial ones the BAG tiles rely on.
+# Remove these definitions if the decomp ever provides its own.
 d3_patch_source("X/Client/UserInterface/Controls/UIWindowControl.cpp"
     --append "void UIWindow::SetCenterOnParent(UICenterOnParent eCenter) { m_eCenterOnParent = eCenter$<SEMICOLON> }")
 d3_patch_source("X/Client/UserInterface/Controls/UIWindowControl.cpp"

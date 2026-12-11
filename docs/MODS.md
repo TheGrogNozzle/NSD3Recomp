@@ -3,7 +3,7 @@
 Every mod is off until you switch it on, in the game. **Mods**, directly below **Options** on
 the main menu and the pause menu, opens the mod categories: **Gameplay**, **Looks**,
 **World and Events**, **Classes**, **Controls**, **Keyboard and Mouse**, **Accessibility** and
-**HUD**. They are no longer tabs of **Options**. Their labels
+**User Interface**. They are no longer tabs of **Options**. Their labels
 and values are Title Cased, with small words such as "and", "on" and "for" left in lower case,
 as in the game's own labels. The PC's display settings
 (render size, frame cap, vsync, texture and shadow detail and the like) are on the game's own
@@ -78,7 +78,7 @@ All are off by default.
 
 **The Mods menu.** The **Mods** entry below **Options** on the main menu and the pause menu
 opens the categories: **Gameplay**, **Looks**, **World and Events**, **Classes**, **Controls**,
-**Keyboard and Mouse**, **Accessibility** and **HUD**. They use the game's Options widgets but
+**Keyboard and Mouse**, **Accessibility** and **User Interface**. They use the game's Options widgets but
 are no longer tabs of **Options**. **B** from a category returns to the Mods list; **B** from
 the Mods list returns to the menu it came from.
 An on/off setting is a checkbox; a setting with several values steps with left and right.
@@ -133,7 +133,7 @@ The pages:
   SDL's names in lower case with `_` for a space) and `mouse_buttons` (such as
   `left=walk,right=a,middle=x,back=none,forward=zr`). `src/host/keys.cpp`,
   `src/mods/mouse.cpp`.
-- **HUD** has **Buff Countdown** and **Status** rows that open sub-pages, alongside the other HUD
+- **User Interface** has **Buff Countdown** and **Status** rows that open sub-pages, alongside the other User Interface
   rows. **Buff Countdown** has **Enable**, **Countdown Color** (white or gold) and **All Timers
   Inside Icons** (otherwise a first-row timer whose column has a buff icon above it moves inside
   automatically). **Status** has **Enable** (location, difficulty and monster level in the top right),
@@ -141,9 +141,12 @@ The pages:
   **Xbox Controller Buttons** (PS4 data, Xbox button layout) shows plain Xbox button letters on the skill bar and Skills menu, and Blizzard's green A on the pickup prompt over people and things.
   **PC Fonts** uses the game's Exo and Serif fonts for enemy names, floating damage numbers and pickup
   text instead of the console sans-serif one. (WIP) **Anointed Item Level** shows the item's real required
-  level in parentheses when Anointed lowers it to 1 (`Required Level 1 (65)`). All off by default;
+  level in parentheses when Anointed lowers it to 1 (`Required Level 1 (65)`). **Compact Inventory**
+  shows five shorter rows at a time in the player, follower and stash lists and the BAG category
+  tiles, instead of four; it applies live without a restart. All off by default;
   settings `buff_countdown`, `buff_countdown_color`, `buff_countdown_inside`, `xbox_art`, `pc_fonts`,
-  `pcf_corner_info`, `pcf_corner_show_time`, `pcf_corner_time_format`, `anointed_item_level`.
+  `pcf_corner_info`, `pcf_corner_show_time`, `pcf_corner_time_format`, `anointed_item_level`,
+  `compact_inventory`.
 
 **Removed option, kept for reference:** Buff Countdown previously had a **Font** row (Sans-serif / Serif). To restore it, add `{"Font", "set buff_countdown_font sans=Sans-serif|serif=Serif", "Font for the countdown text."}` to `kD3ModBuffRows` in `src/mods/mod_rows.h`, and change the two countdown font assignments in `cmake/DecompSources.cmake` (`tCountdownParams.snoFont` and `tNewParams.snoFont`) from `GlobalSNOGet(GLOBALSNO_FONT_SANS_SERIF)` to `GlobalSNOGet(d3_mod_str("buff_countdown_font")[1] == 'e' ? GLOBALSNO_FONT_SERIF : GLOBALSNO_FONT_SANS_SERIF)`.
 
