@@ -27,6 +27,25 @@
 //
 // D3_LOOSE_LOG=1 prints each file the game opens from the folder.
 //
+// Text: strings.txt in the folder gives string-list entries, one per line,
+//
+//     <StringList SNO number>\t<label>\t<text>
+//
+// for example "52021\tMyMonster\tCinder Wisp" (\n, \t and \\ in the text stand for a new
+// line, a tab and a backslash). They are found before the game's own, whether or not the list
+// has the label, so a new name needs no copy of the whole list. strings.<locale>.txt
+// (strings.frFR.txt) has the game's language's own and is taken first. Read once, when the
+// file list is read.
+//
+// Pictures: icons.txt gives pictures the game looks up by handle (an item's inventory icon,
+// ActorDefinition.tInvImages), one per line,
+//
+//     <collection> <image handle> <Textures SNO number> <frame>
+//
+// (spaces or tabs between them), collection 0 for item icons (2DInventory), 1 the map's, 2 the interface's; the frame is an
+// index into the texture's frames (TextureDefinition.ptFrame). They are found before the
+// game's own (src/mods/controller_icons.cpp, D3ModIconsImage, asks D3ModLooseImage).
+//
 // The brawler in New Tristram (PVP_Dueling_NPC) sends heroes to the dueling world,
 // PVP_Duel_Small. When the folder has ported 1.0 arenas, he sends them to those instead,
 // taking each in turn from a random one: the arenas arenas.txt marks with 1 (tools/port10
@@ -718,10 +737,108 @@ struct LooseArena
 static std::vector<LooseArena> sArenaList;
 static std::vector<std::string> sArenas;  // Nek's rotation
 
-// The area name of the dueling world's level area (DuelWorld) in a ported arena: the
-// arena's own. Every other string is the game's (NULL).
+// strings.txt and the game's language's strings.<locale>.txt: "<sno>\t<label>" -> text.
+static std::unordered_map<std::string, std::string> sStrings;
+static std::unordered_map<std::string, std::string> sLocaleStrings;
+
+static void sReadStrings(const std::string & sPath, std::unordered_map<std::string, std::string> & map)
+{
+    FILE * f = fopen(sPath.c_str(), "r");
+    if (!f)
+    {
+        return;
+    }
+    std::string sLine;
+    char szBuf[1024];
+    while (fgets(szBuf, sizeof szBuf, f))
+    {
+        sLine += szBuf;
+        if (sLine.empty() || (sLine.back() != '\n' && !feof(f)))
+        {
+            continue;  // a line longer than the buffer: read the rest
+        }
+        sLine.erase(sLine.find_last_not_of("\r\n") + 1);
+        size_t uTab = sLine.find('\t');
+        size_t uText = uTab == std::string::npos ? uTab : sLine.find('\t', uTab + 1);
+        if (!sLine.empty() && sLine[0] != '#' && uText != std::string::npos)
+        {
+            std::string sText;
+            for (size_t i = uText + 1; i < sLine.size(); i++)
+            {
+                char c = sLine[i];
+                if (c == '\\' && i + 1 < sLine.size())
+                {
+                    char n = sLine[++i];
+                    c = n == 'n' ? '\n' : n == 't' ? '\t' : n;
+                }
+                sText += c;
+            }
+            unsigned long uSno = strtoul(sLine.c_str(), NULL, 10);
+            map[std::to_string(uSno) + "\t" + sLine.substr(uTab + 1, uText - uTab - 1)] = sText;
+        }
+        sLine.clear();
+    }
+    fclose(f);
+}
+
+// icons.txt: (collection << 32 | handle) -> (texture, frame).
+static std::unordered_map<uint64_t, std::pair<uint32_t, int32_t>> sImages;
+
+static void sReadImages(const std::string & sPath)
+{
+    FILE * f = fopen(sPath.c_str(), "r");
+    if (!f)
+    {
+        return;
+    }
+    char szLine[256];
+    while (fgets(szLine, sizeof szLine, f))
+    {
+        unsigned int uCollection = 0, uHandle = 0, uTexture = 0;
+        int nFrame = 0;
+        if (szLine[0] != '#' && sscanf(szLine, "%u %u %u %d", &uCollection, &uHandle, &uTexture, &nFrame) == 4 && uCollection < 3)
+        {
+            sImages[(uint64_t)uCollection << 32 | uHandle] = {uTexture, nFrame};
+        }
+    }
+    fclose(f);
+}
+
+// A picture icons.txt gives for a handle of a collection: true with its texture and frame.
+bool D3ModLooseImage(int eCollection, uint32 hImage, SNO & snoTexture, int32 & nFrame)
+{
+    if (sImages.empty() || eCollection < 0)
+    {
+        return false;
+    }
+    auto it = sImages.find((uint64_t)(uint32)eCollection << 32 | hImage);
+    if (it == sImages.end())
+    {
+        return false;
+    }
+    snoTexture = (SNO)it->second.first;
+    nFrame = it->second.second;
+    return true;
+}
+
+// A string strings.txt gives, the area name of the dueling world's level area (DuelWorld) in
+// a ported arena (the arena's own), or NULL for the game's.
 const char * D3ModLooseString(SNO snoStringList, const char * szLabel)
 {
+    if (szLabel && (!sStrings.empty() || !sLocaleStrings.empty()))
+    {
+        std::string sKey = std::to_string((uint32)snoStringList) + "\t" + szLabel;
+        auto it = sLocaleStrings.find(sKey);
+        if (it != sLocaleStrings.end())
+        {
+            return it->second.c_str();
+        }
+        it = sStrings.find(sKey);
+        if (it != sStrings.end())
+        {
+            return it->second.c_str();
+        }
+    }
     if (!szLabel || strcmp(szLabel, "DuelWorld") != 0 || snoStringList != GlobalSNOGet(GLOBALSNO_STRINGLIST_LEVEL_AREAS))
     {
         return NULL;
@@ -857,6 +974,18 @@ BOOL D3ModLooseRegister(BOOL bRead)
     if (!sArenaList.empty())
     {
         fprintf(stderr, "loose: %zu arenas, %zu in Nek's rotation\n", sArenaList.size(), sArenas.size());
+    }
+    sReadImages(sFolder + "/icons.txt");
+    if (!sImages.empty())
+    {
+        fprintf(stderr, "loose: %zu pictures from icons.txt\n", sImages.size());
+    }
+    sReadStrings(sFolder + "/strings.txt", sStrings);
+    sReadStrings(sFolder + "/strings." + XLocaleToString(UnicodeText::GetCurrentLocale()) + ".txt", sLocaleStrings);
+    if (!sStrings.empty() || !sLocaleStrings.empty())
+    {
+        fprintf(stderr, "loose: %zu strings (%zu for %s)\n", sStrings.size(), sLocaleStrings.size(),
+                XLocaleToString(UnicodeText::GetCurrentLocale()));
     }
     fprintf(stderr, "loose: files from %s (%d added by index.txt)\n", sFolder.c_str(), nAdded);
     return bRead;
