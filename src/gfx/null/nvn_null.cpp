@@ -267,8 +267,9 @@ static void CommandBufferSignalEvent(void * commandBuffer, const EventState * ev
 // not counted in frames, so the game plays at the same speed at any rate.
 
 // The vsync setting (D3_MOD_VSYNC; D3_VSYNC=1 or 0 at launch overrides it) has the renderer present
-// in step with the display, which then paces the game at its refresh rate (up to 120 on a
-// ProMotion display) without tearing; with it, no cap is set here unless one is asked for.
+// in step with the display without tearing. The cap still applies (60 unless another is
+// chosen); with "none" the display paces the game at its refresh rate (up to 120 on a
+// ProMotion display).
 
 
 static int g_presentInterval = 1;
@@ -293,7 +294,12 @@ static int FpsCap()
     int cap = env && *env ? atoi(env) : d3_mod_int("fps_cap", -1);
     if (cap < 0)
     {
-        cap = d3_vsync() ? 0 : 60;  // the display paces, or the Switch's 60
+        // The Switch's 60, which the Frame cap row shows as "60 (console)", with vsync too
+        // (issue 272: vsync on a 120 or 144 Hz display ran at the display's rate). A display
+        // that refreshes 60 times a second or fewer already holds it there with vsync, so
+        // pacing here as well would only fight it.
+        const int refresh = d3_vsync() ? d3_window_refresh() : 0;
+        cap = refresh > 0 && refresh <= 61 ? 0 : 60;
     }
     else if (cap == 0 || cap > kMostFps)
     {

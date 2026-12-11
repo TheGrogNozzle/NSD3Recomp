@@ -143,11 +143,12 @@ The pages:
   text instead of the console sans-serif one. (WIP) **Anointed Item Level** shows the item's real required
   level in parentheses when Anointed lowers it to 1 (`Required Level 1 (65)`). **Compact Inventory**
   shows five shorter rows at a time in the player, follower and stash lists and the BAG category
-  tiles, instead of four; it applies live without a restart. **Menu Wrap** (issue #275) makes
-  the Options, Mods and other menu lists wrap: up on the first entry goes to the last, down on
-  the last goes to the first. Only a new press wraps, so holding the D-pad or stick still stops
-  at the end. Menu Wrap is on by default (setting `menu_wrap`, build option `D3_MOD_MENU_WRAP`);
-  the others are off by default;
+  tiles, instead of four; it applies live without a restart. The BAG Cosmetics categories keep
+  their stock four full-height rows, and the rift entry lists are unaffected. **Menu Wrap**
+  (issue #275) makes the Options, Mods and other menu lists wrap: up on the first entry goes to
+  the last, down on the last goes to the first. Only a new press wraps, so holding the D-pad or
+  stick still stops at the end. Menu Wrap is on by default (setting `menu_wrap`, build option
+  `D3_MOD_MENU_WRAP`); the others are off by default;
   settings `buff_countdown`, `buff_countdown_color`, `buff_countdown_inside`, `xbox_art`, `pc_fonts`,
   `pcf_corner_info`, `pcf_corner_show_time`, `pcf_corner_time_format`, `anointed_item_level`,
   `compact_inventory`, `menu_wrap`.
@@ -481,8 +482,8 @@ the stash. Choose mods in the game.
   speed: a scripted fight lasts the same 85 to 88 seconds at 60 and at 130. `D3_FPS_CAP=N`
   when starting the game overrides it.
 - `-DD3_MOD_VSYNC=1`: show each frame in step with the display, so the picture doesn't tear.
-  The display then sets the frame rate (a steady 120 on a ProMotion MacBook Pro) unless
-  `D3_MOD_FPS_CAP` asks for another. `D3_VSYNC=0` or `1` when starting the game overrides it.
+  The frame cap still applies (60 unless `D3_MOD_FPS_CAP` asks for another); with a cap of
+  `0` ("none") the display sets the frame rate (a steady 120 on a ProMotion MacBook Pro). `D3_VSYNC=0` or `1` when starting the game overrides it.
 - `-DD3_MOD_FPS=1`: a frame-rate counter in the window's top-left corner: frames per
   second, the time per frame, and how much of it the game's own work (CPU) and drawing
   (GPU) took, averaged over half a second and printed every ten seconds. `D3_FPS=0` or `1`
