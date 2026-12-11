@@ -22,6 +22,7 @@
 // draws that are not indexed. D3_METAL_STATS=1 prints what was drawn and skipped.
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
+#include "../block_linear.h"
 #include "../shader_pass.h"
 #include "host/startup.h"
 #include "host/frame_log.h"
@@ -1111,15 +1112,12 @@ size_t RowStride(const TextureDesc & d)
 
 // Size of one mip level in the Switch GPU's block-linear layout: rows of 64-byte
 // by 8-row tiles, stacked into blocks of up to 16 tiles that shrink for small levels.
-size_t LevelSize(const FormatInfo & f, int w, int h, int layers)
+size_t LevelSize(const FormatInfo & f, int w, int h, int layers, int baseHeight)
 {
     size_t wb = f.block ? (static_cast<size_t>(w) + 3) / 4 * f.bytes : static_cast<size_t>(w) * f.bytes;
     size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
-    size_t blockHeight = 16;
-    while (blockHeight > 1 && AlignUp(rows, 8) <= 8 * blockHeight / 2)
-    {
-        blockHeight /= 2;
-    }
+    size_t baseRows = f.block ? (static_cast<size_t>(baseHeight) + 3) / 4 : static_cast<size_t>(baseHeight);
+    size_t blockHeight = BlockLinearBlockHeight(rows, baseRows);
     return AlignUp(wb, 64) * AlignUp(rows, 8 * blockHeight) * layers;
 }
 
@@ -1138,7 +1136,7 @@ size_t TextureBuilderGetStorageSize(const TextureDesc * b)
         int h = b->height >> level ? b->height >> level : 1;
         int d = b->target == 2 ? (b->depth >> level ? b->depth >> level : 1) : 1;
         // A 3D level is stored in whole blocks of up to 16 slices.
-        total += LevelSize(f, w, h, layers * (b->target == 2 ? static_cast<int>(AlignUp(d, 16)) : 1));
+        total += LevelSize(f, w, h, layers * (b->target == 2 ? static_cast<int>(AlignUp(d, 16)) : 1), b->height);
     }
     return AlignUp(total, 0x1000);
 }
@@ -1331,13 +1329,9 @@ size_t TileOffset(size_t x, size_t y)
     return ((x % 64) / 32) * 256 + ((y % 8) / 2) * 64 + ((x % 32) / 16) * 32 + (y % 2) * 16 + (x % 16);
 }
 
-void Deswizzle(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t rows)
+void Deswizzle(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t rows, size_t baseRows)
 {
-    size_t blockHeight = 16;
-    while (blockHeight > 1 && AlignUp(rows, 8) <= 8 * blockHeight / 2)
-    {
-        blockHeight /= 2;
-    }
+    size_t blockHeight = BlockLinearBlockHeight(rows, baseRows);
     size_t tilesAcross = AlignUp(rowBytes, 64) / 64;
     size_t blockBytes = 512 * blockHeight;
     for (size_t y = 0; y < rows; y++)
@@ -1451,12 +1445,13 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
                 size_t rowBytes = f.block ? (static_cast<size_t>(w) + 3) / 4 * f.bytes : static_cast<size_t>(w) * f.bytes;
                 size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
                 plain.length = rowBytes * rows;
-                Deswizzle(src, static_cast<uint8_t *>(plain.mutableBytes), rowBytes, rows);
+                Deswizzle(src, static_cast<uint8_t *>(plain.mutableBytes), rowBytes, rows,
+                          f.block ? (static_cast<size_t>(t->desc.height) + 3) / 4 : static_cast<size_t>(t->desc.height));
 #ifdef D3_BC_DECODE
                 if (f.block && g_decodeBC)
                 {
                     ReplaceDecoded(texture, f, level, face, w, h, static_cast<const uint8_t *>(plain.bytes), rowBytes, rows);
-                    src += LevelSize(f, w, h, 1);
+                    src += LevelSize(f, w, h, 1, t->desc.height);
                     continue;
                 }
 #endif
@@ -1466,7 +1461,7 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
                              withBytes:plain.bytes
                            bytesPerRow:rowBytes
                          bytesPerImage:0];
-                src += LevelSize(f, w, h, 1);
+                src += LevelSize(f, w, h, 1, t->desc.height);
             }
         }
     }

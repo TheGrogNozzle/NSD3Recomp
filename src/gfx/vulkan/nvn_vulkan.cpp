@@ -23,6 +23,7 @@
 #include "compat/d3_host_malloc.h"
 #include "compat/d3_mod_settings.h"
 #include "../null/nvn_null.h"
+#include "../block_linear.h"
 #include "host/startup.h"
 #include "host/frame_log.h"
 #include "host/window.h"
@@ -1511,15 +1512,12 @@ size_t RowStride(const TextureDesc & d)
     return d.stride > 0 ? static_cast<size_t>(d.stride) : static_cast<size_t>(d.width) * Format(d.format).bytes;
 }
 
-size_t LevelSize(const FormatInfo & f, int w, int h, int layers)
+size_t LevelSize(const FormatInfo & f, int w, int h, int layers, int baseHeight)
 {
     size_t wb = f.block ? (static_cast<size_t>(w) + 3) / 4 * f.bytes : static_cast<size_t>(w) * f.bytes;
     size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
-    size_t blockHeight = 16;
-    while (blockHeight > 1 && AlignUp(rows, 8) <= 8 * blockHeight / 2)
-    {
-        blockHeight /= 2;
-    }
+    size_t baseRows = f.block ? (static_cast<size_t>(baseHeight) + 3) / 4 : static_cast<size_t>(baseHeight);
+    size_t blockHeight = BlockLinearBlockHeight(rows, baseRows);
     return AlignUp(wb, 64) * AlignUp(rows, 8 * blockHeight) * layers;
 }
 
@@ -1537,7 +1535,7 @@ size_t TextureBuilderGetStorageSize(const TextureDesc * b)
         int w = b->width >> level ? b->width >> level : 1;
         int h = b->height >> level ? b->height >> level : 1;
         int d = b->target == 2 ? (b->depth >> level ? b->depth >> level : 1) : 1;
-        total += LevelSize(f, w, h, layers * (b->target == 2 ? static_cast<int>(AlignUp(d, 16)) : 1));
+        total += LevelSize(f, w, h, layers * (b->target == 2 ? static_cast<int>(AlignUp(d, 16)) : 1), b->height);
     }
     return AlignUp(total, 0x1000);
 }
@@ -1615,13 +1613,9 @@ size_t TileOffset(size_t x, size_t y)
     return ((x % 64) / 32) * 256 + ((y % 8) / 2) * 64 + ((x % 32) / 16) * 32 + (y % 2) * 16 + (x % 16);
 }
 
-void Deswizzle(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t rows)
+void Deswizzle(const uint8_t * src, uint8_t * dst, size_t rowBytes, size_t rows, size_t baseRows)
 {
-    size_t blockHeight = 16;
-    while (blockHeight > 1 && AlignUp(rows, 8) <= 8 * blockHeight / 2)
-    {
-        blockHeight /= 2;
-    }
+    size_t blockHeight = BlockLinearBlockHeight(rows, baseRows);
     size_t tilesAcross = AlignUp(rowBytes, 64) / 64;
     size_t blockBytes = 512 * blockHeight;
     for (size_t y = 0; y < rows; y++)
@@ -1783,9 +1777,9 @@ void TextureFlushTexels(TextureState * t, const void * view, const void * region
             size_t rowBytes = f.block ? (static_cast<size_t>(w) + 3) / 4 * f.bytes : static_cast<size_t>(w) * f.bytes;
             size_t rows = f.block ? (static_cast<size_t>(h) + 3) / 4 : static_cast<size_t>(h);
             plain.resize(rowBytes * rows);
-            Deswizzle(src, plain.data(), rowBytes, rows);
+            Deswizzle(src, plain.data(), rowBytes, rows, f.block ? (static_cast<size_t>(t->desc.height) + 3) / 4 : static_cast<size_t>(t->desc.height));
             UploadLevel(im, level, face, w, h, 1, plain.data(), plain.size(), rowBytes, rows, f);
-            src += LevelSize(f, w, h, 1);
+            src += LevelSize(f, w, h, 1, t->desc.height);
         }
     }
 }
