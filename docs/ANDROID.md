@@ -154,9 +154,10 @@ function names.
   phone GPUs (Mali, Adreno, PowerVR) do not. Where the GPU lacks them
   (`textureCompressionBC`), each is decoded to plain RGBA on the CPU as it is uploaded, with
   [bcdec](https://github.com/iOrange/bcdec). That takes more memory and time than on a
-  desktop GPU. To keep that down, decoded textures 512 texels or larger on a side that have
-  mipmaps are kept from their second level, a quarter of the memory (a phone ran at over 5 GB
-  without this, #41); `D3_VULKAN_TEXTURE_HALF=0` in `d3.cfg` keeps them whole.
+  desktop GPU: a phone ran at over 5 GB (#41). On a phone that runs out of memory,
+  `D3_VULKAN_TEXTURE_HALF=1` in `d3.cfg` keeps decoded textures 512 texels or larger that have
+  mipmaps from their second level. That saved about 8% in a test (most of the memory is in large
+  textures without mipmaps) and makes heroes a little softer up close.
   `D3_VULKAN_DECODE_BC=1` decodes on any GPU, to test it; `-DD3_BC_DECODE=ON` builds the decoder
   into a desktop build too.
 - **Restarting.** Settings that apply at the next start end the game instead of restarting

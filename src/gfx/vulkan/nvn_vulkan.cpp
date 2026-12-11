@@ -147,10 +147,11 @@ VkFormat g_depthStencilFormat = VK_FORMAT_D24_UNORM_S8_UINT;   // D32_SFLOAT_S8_
 // D3_VULKAN_DECODE_BC=1 to decode on any GPU, to test it).
 bool g_decodeBC = false;
 // With BC decoded on the CPU, each texture takes 4 to 8 times its BC size, and a phone ran at
-// over 5 GB with under 1 GB of the phone's memory left (#41). So decoded textures 512 texels or
-// more on a side that have mipmaps skip their largest level and are kept from the next one, a
-// quarter of the memory; on a phone's screen the difference is hard to see.
-// D3_VULKAN_TEXTURE_HALF=0 keeps them whole.
+// over 5 GB with under 1 GB of the phone's memory left (#41). D3_VULKAN_TEXTURE_HALF=1 makes
+// decoded textures 512 texels or more on a side that have mipmaps skip their largest level and
+// keep the next one, a quarter of their memory. Off by default: in a test it saved only about
+// 8% (most of the memory is in large one-level textures it can't shrink) and made heroes
+// visibly softer up close; it is for a phone that runs out of memory.
 bool g_halfDecoded = false;
 
 VkFormat DecodedFormat(VkFormat bc)
@@ -5629,10 +5630,10 @@ bool Start()
 #ifdef D3_BC_DECODE
     g_decodeBC = !have.textureCompressionBC || (getenv("D3_VULKAN_DECODE_BC") && atoi(getenv("D3_VULKAN_DECODE_BC")) != 0);
 #endif
-    g_halfDecoded = g_decodeBC && !(getenv("D3_VULKAN_TEXTURE_HALF") && atoi(getenv("D3_VULKAN_TEXTURE_HALF")) == 0);
+    g_halfDecoded = g_decodeBC && getenv("D3_VULKAN_TEXTURE_HALF") && atoi(getenv("D3_VULKAN_TEXTURE_HALF")) != 0;
     fprintf(stderr, "vulkan: BC textures %s%s\n",
             g_decodeBC ? "decoded on the CPU" : have.textureCompressionBC ? "on the GPU" : "not supported; they stay blank",
-            g_halfDecoded ? ", those 512 or larger kept from their second level (D3_VULKAN_TEXTURE_HALF=0 keeps them whole)" : "");
+            g_halfDecoded ? ", those 512 or larger with mipmaps kept from their second level (D3_VULKAN_TEXTURE_HALF)" : "");
     want.occlusionQueryPrecise = have.occlusionQueryPrecise;
     g_queryFlags = have.occlusionQueryPrecise ? VK_QUERY_CONTROL_PRECISE_BIT : 0;
     // FSR 3 (vk_fsr3.cpp) writes images from compute shaders in formats beyond the basic ones,
