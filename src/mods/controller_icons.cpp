@@ -30,6 +30,7 @@
 // shows the picture named button2 for its confirm button and button1 for back
 // (AdjustUIButtonIconForSwitch, InputNX64.cpp), so those two swap: on both consoles' sheets
 // button1 is the bottom button. The PlayStation scheme keeps the PS4 sheet with that swap.
+#include "../gfx/block_linear.h"
 #include "X/Client/Definitions/TextureDefinition.h"
 #include "X/Client/Gfx/GfxCommon.h"
 #include "X/Common/SNO/SNOFiles.h"
@@ -475,11 +476,7 @@ struct Layout
     {
         rowBytes = dxt ? Align(width, 4) / 4 * 16 : width * pixel;
         rows = dxt ? Align(height, 4) / 4 : height;
-        blockHeight = 16;
-        while (blockHeight > 1 && Align(rows, 8) <= 8 * blockHeight / 2)
-        {
-            blockHeight /= 2;
-        }
+        blockHeight = BlockLinearBlockHeight(rows, rows);
         tilesAcross = Align(rowBytes, 64) / 64;
     }
     size_t Size() const

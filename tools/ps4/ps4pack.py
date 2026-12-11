@@ -496,9 +496,9 @@ def swizzle3d(plain, row_bytes, rows, slices):
 
 
 @functools.lru_cache(None)
-def _swizzle_map(row_bytes, rows):
+def _swizzle_map(row_bytes, rows, base_rows=None):
     """For each 16 bytes of a Switch block-linear level, which 16 of the plain rows (or -1)."""
-    bh = T._block_height(rows)
+    bh = T._block_height(rows, base_rows)
     ta = T._align(row_bytes, 64) // 64
     bk = 512 * bh
     size = T._align(row_bytes, 64) * T._align(rows, 8 * bh)
@@ -511,11 +511,11 @@ def _swizzle_map(row_bytes, rows):
     return idx, size
 
 
-def swizzle(plain, row_bytes, rows, _slow=T.swizzle):
+def swizzle(plain, row_bytes, rows, base_rows=None, _slow=T.swizzle):
     """texture.swizzle, with numpy (the same bytes; rows of 8 bytes go the slow way)."""
     if row_bytes % 16:
-        return _slow(plain, row_bytes, rows)
-    idx, size = _swizzle_map(row_bytes, rows)
+        return _slow(plain, row_bytes, rows, base_rows)
+    idx, size = _swizzle_map(row_bytes, rows, base_rows)
     src = np.frombuffer(plain, np.uint8).reshape(-1, 16)
     out = np.zeros((size // 16, 16), np.uint8)
     used = idx >= 0
@@ -523,8 +523,8 @@ def swizzle(plain, row_bytes, rows, _slow=T.swizzle):
     return out.tobytes()
 
 
-def deswizzle(data, row_bytes, rows):
-    idx, size = _swizzle_map(row_bytes, rows) if row_bytes % 16 == 0 else (None, 0)
+def deswizzle(data, row_bytes, rows, base_rows=None):
+    idx, size = _swizzle_map(row_bytes, rows, base_rows) if row_bytes % 16 == 0 else (None, 0)
     if idx is None:  # 8-byte rows: a 4-pixel-wide DXT1 level, too small to compare
         return None
     src = np.frombuffer(data, np.uint8)[:size].reshape(-1, 16)
@@ -630,7 +630,7 @@ def switch_level(d, width):
     for i in range(n):
         lw, lh = max(w >> i, 1), max(h >> i, 1)
         if lw == width:
-            plain = deswizzle(pkg[data_at + offsets[i]:], (lw + dim - 1) // dim * bb, (lh + dim - 1) // dim)
+            plain = deswizzle(pkg[data_at + offsets[i]:], (lw + dim - 1) // dim * bb, (lh + dim - 1) // dim, (h + dim - 1) // dim)
             return None if plain is None else (lw, lh, plain)
     return None
 
@@ -650,7 +650,7 @@ def package(fmt, width, height, levels, depth=1, faces=None):
             if depth > 1:
                 data += swizzle3d(plain, w * bb, h, depth)
             else:
-                data += swizzle(plain, (w + dim - 1) // dim * bb, (h + dim - 1) // dim)
+                data += swizzle(plain, (w + dim - 1) // dim * bb, (h + dim - 1) // dim, (height + dim - 1) // dim)
         if f == 0:
             stride = len(data)
     levels = faces[0] if faces else levels

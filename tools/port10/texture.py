@@ -29,8 +29,13 @@ def _align(v, a):
     return (v + a - 1) // a * a
 
 
-def _block_height(rows):
+def _block_height(rows, base_rows=None):
+    """GOBs per block for a level `rows` high of a texture whose first level is `base_rows`
+    high (the level itself if None): src/gfx/block_linear.h's BlockLinearBlockHeight."""
+    base_rows = rows if base_rows is None else base_rows
     bh = 16
+    while bh > 1 and 3 * base_rows <= 16 * bh:
+        bh //= 2
     while bh > 1 and _align(rows, 8) <= 8 * bh // 2:
         bh //= 2
     return bh
@@ -40,9 +45,10 @@ def _tile_offset(x, y):
     return ((x % 64) // 32) * 256 + ((y % 8) // 2) * 64 + ((x % 32) // 16) * 32 + (y % 2) * 16 + (x % 16)
 
 
-def swizzle(plain, row_bytes, rows):
-    """Plain rows -> one level in block-linear layout (LevelSize bytes)."""
-    bh = _block_height(rows)
+def swizzle(plain, row_bytes, rows, base_rows=None):
+    """Plain rows -> one level in block-linear layout (LevelSize bytes); base_rows: the
+    first level's rows, if this is a later one."""
+    bh = _block_height(rows, base_rows)
     tiles_across = _align(row_bytes, 64) // 64
     block_bytes = 512 * bh
     out = bytearray(_align(row_bytes, 64) * _align(rows, 8 * bh))
@@ -116,7 +122,7 @@ def package(fmt, width, height, levels, volume=None):
             w, h = max(width >> i, 1), max(height >> i, 1)
             row_bytes, rows = (w + 3) // 4 * bb, (h + 3) // 4
             offsets.append(len(data))
-            data += swizzle(plain, row_bytes, rows)
+            data += swizzle(plain, row_bytes, rows, (height + 3) // 4)
         header = struct.pack('<QIIIIIIII17I', len(data), DATA_ALIGN, width, height, 1, 1, NVN_FORMAT[fmt],
                              len(levels), len(data), *(offsets + [0] * (17 - len(offsets))))
         header += struct.pack('<Iii', 4, 0x10007, 0)  # layout and sparse, as 2.7.7's own textures have
