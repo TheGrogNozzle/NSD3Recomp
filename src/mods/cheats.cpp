@@ -28,6 +28,8 @@
 //                          alone and stays put, for pictures), by its actor's SNO name, e.g.
 //                          "spawn X1_LR_Boss_MorluSpellcaster_Ice boss": Rime, the ice
 //                          Morlu rift guardian the BlizzCon 2017 rift's encounter names
+//       asset spawn|slam|cancel|auto|hold   private Asset Studio actor test
+//       warden <command>                   legacy alias for asset
 //       fight <actor> <actor> [distance [at <x> <y>]]
 //                          two monsters, on either side of the hero or of world spot x, y
 //                          (40 apart unless given), that fight each other and ignore
@@ -48,6 +50,11 @@
 // The game answers in <save>/cheats/status.json and lists every item, with its in-game
 // name, in <save>/cheats/items.json.
 #include "X/Common/ActorCommonData.h"
+#include "X/Common/AnimPlayer.h"
+#include "X/Server/Powers/PowerAPI.h"
+#include "X/Server/Powers/PowerHelper.h"
+#include <cerrno>
+#include <cmath>
 #include "X/Common/Definitions/GameBalanceDefinition.h"
 #include "X/Common/Items.h"
 #include "X/Common/Player.h"
@@ -125,6 +132,8 @@ float D3ModHideoutMargin(SWorldID idSWorld) __attribute__((weak));
 bool D3ModHideoutGo(ACDID idACDPlayer) __attribute__((weak));  // src/mods/hideout.cpp, built in with Loose Files
 bool D3ModZoneGo(ACDID idACDPlayer, const char * szZone) __attribute__((weak));     // likewise
 enum { D3_HOTKEY_LEVEL_MAX = 1 << 0, D3_HOTKEY_PARAGON = 1 << 1, D3_HOTKEY_GOLD = 1 << 2 };
+
+uint32 GameGetServerTime();  // X/Common/GameCommonData.cpp
 
 namespace {
 
@@ -460,6 +469,9 @@ ACDID Spawn(ActorCommonData & tHero, const char * szName, const char * szRarity,
     gidLastSpawn = idACD;
     return idACD;
 }
+
+
+#include "asset_studio_encounter.inc"
 
 // The last fight's two monsters, whose health the log shows every second.
 ACDID gFightA = ACDID_INVALID, gFightB = ACDID_INVALID;
@@ -834,6 +846,14 @@ void Run(const char * szLine, Player & tPlayer, ACDID idACDPlayer, ActorCommonDa
         wpAt.x = flX;
         wpAt.y = flY;
         Fight(tACD, szName, szOther, (float)(nValue > 0 ? nValue : 40), bAt ? &wpAt : NULL);
+    }
+    else if (strncmp(szLine, "asset ", 6) == 0)
+    {
+        AssetStudioEncounter::Command(szLine + 6, tACD);
+    }
+    else if (strncmp(szLine, "warden ", 7) == 0)
+    {
+        AssetStudioEncounter::Command(szLine + 7, tACD);
     }
     else if (sscanf(szLine, "spawn %127s %15s", szName, szRarity) >= 1)
     {
@@ -1240,6 +1260,7 @@ void D3ModCheatsUpdate()
     ActorCommonData * ptACD = ptPlayer ? ACDTryToGet(ptPlayer->idPlayerACD) : NULL;
     if (!ptACD)
     {
+        AssetStudioEncounter::gTrial = AssetStudioEncounter::Trial{};
         if (++updates % 120 == 0)
         {
             WriteStatus(NULL);
@@ -1252,6 +1273,7 @@ void D3ModCheatsUpdate()
         D3ModHideoutUpdate(*ptACD);
     }
     TraceFight();
+    AssetStudioEncounter::Update(*ptACD);
     UnlimitedResourceTopUp();
     static unsigned s_nGotoUpdates;
     if (gGotoEvery && ++s_nGotoUpdates % gGotoEvery == 0 && !Goto(*ptACD))
