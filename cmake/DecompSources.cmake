@@ -4168,7 +4168,26 @@ BOOL UI_TestID(const UIID & id);
 UIControl & UI_GetControlFromID(const UIID & id);]=])
 d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
     [=[static void sHandleInt32Animation(float flT, UIInt32Animation & tInt32Animation, UIAnimationProperty eProperty, const UIID & tControlId, float flScaleFactor)]=]
-    [=[static BOOL sIsInventoryListControl(const UIID & tControlId)
+    [=[static BOOL sAncestorIsCosmeticsRow(const UIID & idAncestor)
+{
+    const UIID idBackgrounds = UIIDCreateFromParent(idAncestor, ".LayoutRoot.Backgrounds");
+    if (!UI_TestID(idBackgrounds)) return FALSE;
+    UIControl & tControl = UI_GetControlFromID(idBackgrounds);
+    if (!tControl.IsType(37)) return FALSE;
+    const UIControlGroup & tGroup = static_cast<const UIControlGroup &>(tControl);
+    static const char * const s_aszCosmeticBackgrounds[] = {".Wings", ".Pets", ".Pennants", ".Portraits"};
+    for (uint32 i = 0; i < tGroup.GetChildList().size(); i++)
+    {
+        const UIControlItem & tChild = tGroup.GetChildList()[i];
+        if (!UI_TestID(tChild.id) || !UI_GetControlFromID(tChild.id).IsItselfActive()) continue;
+        for (uint32 j = 0; j < 4; j++)
+        {
+            if (tChild.id == UIIDCreateFromParent(idBackgrounds, s_aszCosmeticBackgrounds[j])) return TRUE;
+        }
+    }
+    return FALSE;
+}
+static BOOL sIsInventoryListControl(const UIID & tControlId)
 {
     if (!d3_mod_on("compact_inventory")) return FALSE;
     static const UIID s_idInventoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
@@ -4178,6 +4197,7 @@ d3_patch_source_lines("X/Client/UserInterface/UIStoryboard.cpp"
     UIID idParent = UI_GetControlFromID(tControlId).GetParent();
     while (idParent != GetUIIDNone() && idParent != cgUIIDRoot)
     {
+        if (sAncestorIsCosmeticsRow(idParent)) return FALSE;  // cosmetics rows keep vanilla size, selection animation included
         if (idParent == s_idInventoryList || idParent == s_idFollowerList || idParent == s_idStashList) return TRUE;
         if (!UI_TestID(idParent)) break;
         idParent = UI_GetControlFromID(idParent).GetParent();
@@ -4258,6 +4278,25 @@ d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategory
     [=[struct RowGeom { Vector2D tl; Vector2D dim; int32 fontOrig; int32 fontCur; int32 fontFallback; };
 static std::map<uint64, RowGeom> s_rowGeom;
 static BOOL sCompactInvOn() { return d3_mod_on("compact_inventory"); }
+static BOOL sIsBagCategoryList(const UIConsoleListBox & tListBox)
+{
+    static const UIID s_idBagCategoryList = UIIDCreate("Root.NormalLayer.ConsoleInventoryRing_main.LayoutRoot.InventoryList.ItemList");
+    return tListBox.GetID() == s_idBagCategoryList;
+}
+// The cosmetics subcategories are only four tiles, which fill the panel at vanilla
+// height; squashing them (compact) would leave a partial empty row below.
+static BOOL sIsCosmeticCategoryList(const CategoryViewDataSource & tSource)
+{
+    const CategoryArray & arCategories = tSource.GetCategories();
+    if (arCategories.empty())
+        return FALSE;
+    for (uint32 i = 0; i < arCategories.size(); i++)
+    {
+        if (!IsCosmeticSubCategory(arCategories[i]))
+            return FALSE;
+    }
+    return TRUE;
+}
 static void sRememberRowChild(const UIID & id)
 {
     if (!UI_TestID(id)) return;
@@ -4284,7 +4323,7 @@ static void sRememberRowChild(const UIID & id)
         for (const UIControlItem & tChild : tGroup.GetChildList()) sRememberRowChild(tChild.id);
     }
 }
-static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUniform, const bool bRoot, const float fOffX, const float fOffY, const bool bSquash)
+static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUniform, const bool bRoot, const float fOffX, const float fOffY, const bool bSquash, const bool bAllowCompact)
 {
     if (!UI_TestID(id)) return;
     UIControl & tControl = UI_GetControlFromID(id);
@@ -4315,7 +4354,7 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUn
             UIWindow & tWnd = UI_GetWindowFromID(id);
             const RowGeom & tGeom = it->second;
             Vector2D vecTL, vecDim;
-            const bool bOn = sCompactInvOn();
+            const bool bOn = bAllowCompact && sCompactInvOn();
             if (bRoot)
             {
                 tWnd.GetRelativePosition(vecTL, vecDim);
@@ -4371,6 +4410,16 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUn
                     // (115,57.5) -> (115,46), plus the nearest tile-art ancestor's offset.
                     vecTL = Vector2D(tGeom.tl.x * fScale + fOffX, tGeom.tl.y * fScale + fOffY);
                     vecDim = Vector2D(tGeom.dim.x * fScale, tGeom.dim.y * fScale);
+                    // Edge-flush elements (corner blinkers/badges) stay flush with the
+                    // parent edge instead of scaling about the centre.
+                    {
+                        const UIID & idParent = tControl.GetParent();
+                        const std::map<uint64, RowGeom>::const_iterator itP = s_rowGeom.find(idParent.nIDHash);
+                        if (itP != s_rowGeom.end() && tGeom.tl.x >= 20.0f && tGeom.tl.x + tGeom.dim.x >= itP->second.dim.x * 0.75f && itP->second.dim.x - (tGeom.tl.x + tGeom.dim.x) <= 20.0f)
+                            vecTL.x = tGeom.tl.x + tGeom.dim.x * (1.0f - fScale);
+                        else if (tGeom.tl.x <= 4.0f)
+                            vecTL.x = tGeom.tl.x;
+                    }
                 }
             }
             else if (!tControl.IsType(4) && tGeom.dim.x >= 150.0f && tGeom.dim.y <= 22.0f)
@@ -4427,17 +4476,18 @@ static void sApplyCompactRow(const UIID & id, const float fScale, const bool bUn
         for (const UIControlItem & tChild : tGroup.GetChildList())
         {
             const bool bNext = bSelfUniform || bTileArt || (bStack && UI_TestID(tChild.id) && UI_GetControlFromID(tChild.id).IsType(3));
-            sApplyCompactRow(tChild.id, fScale, bNext, false, fNextOffX, fNextOffY, bNextSquash);
+            sApplyCompactRow(tChild.id, fScale, bNext, false, fNextOffX, fNextOffY, bNextSquash, bAllowCompact);
         }
     }
 }
-static void sCompactWholeRow(const UIID & idItemUI)
+static void sCompactWholeRow(const UIID & idItemUI, const bool bAllowCompact)
 {
-    sApplyCompactRow(idItemUI, 0.8f, false, true, 0.0f, 0.0f, false);
+    sApplyCompactRow(idItemUI, 0.8f, false, true, 0.0f, 0.0f, false, bAllowCompact);
 }
 void CategoryViewDataSource::InitializeItemUI(const UIConsoleListBox & tListBox, const UIID & idItemUI, const int32)
 {
     if (!UI_TestID(idItemUI)) return;
+    if (!sIsBagCategoryList(tListBox)) return;  // other lists sharing this datasource (the rift entry lists) keep the vanilla layout
     static std::map<uint64, RowGeom> s_bgGeom;
     static std::map<uint64, RowGeom> s_bgParentGeom;
     static std::map<uint64, UIID> s_bgClone;
@@ -4475,7 +4525,7 @@ void CategoryViewDataSource::InitializeItemUI(const UIConsoleListBox & tListBox,
             Vector2D vecTL, vecDim;
             tWnd.GetRelativePosition(vecTL, vecDim);
             std::map<uint64, RowGeom>::iterator itBg = s_bgGeom.find(tSibling.id.nIDHash);
-            if (!sCompactInvOn())
+            if (!sCompactInvOn() || sIsCosmeticCategoryList(*this))
             {
                 tWnd.SetActive(TRUE);
                 if (itBg != s_bgGeom.end())
@@ -4563,14 +4613,14 @@ void CategoryViewDataSource::InitializeItemUI(const UIConsoleListBox & tListBox,
         }
     }
     sRememberRowChild(idItemUI);
-    sCompactWholeRow(idItemUI);
+    sCompactWholeRow(idItemUI, !sIsCosmeticCategoryList(*this));
 }]=])
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
     [=[    UpdateSelectionUI(idItemUI, fShowSelection);
 }
 } }]=]
     [=[    UpdateSelectionUI(idItemUI, fShowSelection);
-    sCompactWholeRow(idItemUI);
+    if (sIsBagCategoryList(tListBox)) sCompactWholeRow(idItemUI, !sIsCosmeticCategoryList(*this));
 }
 } }]=])
 
