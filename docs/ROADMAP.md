@@ -6,7 +6,54 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.45
+## Latest release: v0.4.46
+
+Released on 2026-12-11. New since v0.4.45:
+
+**PS4 players: let setup run again after updating to this release.** Several fixes below come
+from tables setup now reads from your own copy, so an old build won't have them. If the game
+starts without running setup, run setup again by hand.
+
+- **PS4 sounds play at the right speed**
+  ([#250](https://github.com/loremipsum1077/NSD3Recomp/pull/250), for
+  [#242](https://github.com/loremipsum1077/NSD3Recomp/issues/242)). Every PS4 sound is 48 kHz,
+  but the PS4's sound banks list 44.1 kHz (or 22.05 kHz for some voice lines), so sounds played
+  about 8% slow and some voice lines at under half speed and deep. They now play at their own
+  rate. Switch data was not affected. Tested with our PS4 copy.
+- **PS4 text colours match the console**
+  ([#248](https://github.com/loremipsum1077/NSD3Recomp/pull/248), for
+  [#245](https://github.com/loremipsum1077/NSD3Recomp/issues/245)). PS4-only builds used a
+  made-up text colour table, so legendary names, blue affixes and flavour text looked washed out.
+  Setup now finds the game's own table in your copy's update `eboot.bin` (only its hash is in this
+  repository). Needs setup to run again. Tested with our PS4 copy.
+- **Challenge checklists show their names with PS4 data**
+  (NSDiablo3Decomp 4384e11, for
+  [#236](https://github.com/loremipsum1077/NSD3Recomp/issues/236)). Lore books, quests, monsters
+  and places in a challenge's checklist had checkboxes with no text. Needs setup to run again.
+  Tested with our PS4 copy.
+- **Hero error voice lines and monster effects match the console with PS4 data**
+  ([#255](https://github.com/loremipsum1077/NSD3Recomp/pull/255), for
+  [#252](https://github.com/loremipsum1077/NSD3Recomp/issues/252)). Like the text colours, these
+  two tables are now read from your own copy: 59 errors that the console voices (mostly "I can't
+  use that") were silent, and some monster effects (such as Sand Dervish whirlwinds) were
+  missing or wrong. Needs setup to run again. Tested with our PS4 copy.
+- **PS4-only saves keep every stat the console saves**
+  (NSDiablo3Decomp df9a878, for
+  [#254](https://github.com/loremipsum1077/NSD3Recomp/issues/254)). 13 stats, such as the skill
+  kit and targeted legendary chances, weren't kept between sessions. Older saves load as before.
+- **No speed bursts above 60 fps**
+  ([#253](https://github.com/loremipsum1077/NSD3Recomp/pull/253), for
+  [#247](https://github.com/loremipsum1077/NSD3Recomp/issues/247)). The game's clock smoothing
+  was tuned for 60 fps; at 144-240 fps a short hitch made the game race ahead, stop, and race
+  ahead again. Above 75 fps the game now uses the real elapsed time. At 60 fps and below nothing
+  changes. Tested on Windows at 144 and 240 fps caps.
+- **PlayStation circle on the world prompt in the Switch button scheme**
+  ([#251](https://github.com/loremipsum1077/NSD3Recomp/pull/251), for
+  [#249](https://github.com/loremipsum1077/NSD3Recomp/issues/249)). With PS4 data and the Switch
+  scheme (or Auto with no pad), the prompt over people and things showed the Switch's A while the
+  rest of the screen showed PlayStation buttons. It now shows the circle.
+
+## v0.4.45
 
 Released on 2026-12-10. New since v0.4.44:
 
@@ -964,7 +1011,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.45 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.46 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
