@@ -2355,6 +2355,13 @@ void UIWaypointMap::SetupWorldControls(
     if (D3ModZoneDensity(tInstance.snoLevelAreaOrig) <= 0)
         return TRUE;
     uint32 dwActorAddFlags = 0x10;]=])
+    # A zone's "monster" lines: some of its ordinary groups are another monster.
+    d3_patch_source_lines("X/Server/Marker/SMarker.cpp"
+        [=[    tActorAdd.snoActor = tActorAdd.tSNOName.snoHandle;]=]
+        [=[    void D3ModZoneSpawn(SNO, int32, SNOName &);
+    if (bSuccess)
+        D3ModZoneSpawn(LevelAreaGetSNO(idLevelArea), tItem.eMonsterRarity, tActorAdd.tSNOName);
+    tActorAdd.snoActor = tActorAdd.tSNOName.snoHandle;]=])
     d3_patch_source_lines("X/Common/Marker/Marker.cpp"
         [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());]=]
         [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());
