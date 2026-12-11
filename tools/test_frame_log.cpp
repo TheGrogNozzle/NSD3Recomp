@@ -3,7 +3,7 @@
 // 10-second lines, the cap of 10 stutter lines in 10 seconds, the summary when it is turned
 // off and at exit, that it turns on again cleanly, and that it stays off once the game closes. No game files are needed:
 //
-//   c++ -std=c++17 -g -fsanitize=address,undefined -I src tools/test_frame_log.cpp src/host/frame_log.cpp
+//   c++ -std=c++17 -g -fsanitize=address,undefined -I src tools/test_frame_log.cpp src/host/frame_log.cpp src/host/game_clock.cpp
 //       -pthread -o build/test_frame_log && build/test_frame_log
 #include "host/frame_log.h"
 #include "host/startup.h"

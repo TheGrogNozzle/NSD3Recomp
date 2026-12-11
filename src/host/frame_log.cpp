@@ -1,5 +1,6 @@
 // The frame-pacing log (frame_log.h).
 #include "host/frame_log.h"
+#include "host/game_clock.h"
 #include "host/startup.h"
 #include "compat/d3_mod_settings.h"
 
@@ -272,6 +273,11 @@ void WindowLine(State & s, double now)
         Emit( "frames: %d more stutter%s in those %.1f s not listed\n", s.windowUnlisted,
                 s.windowUnlisted == 1 ? "" : "s", span);
     }
+    char clock[320];
+    if (d3_game_clock_line(clock, sizeof clock))
+    {
+        Emit("%s\n", clock);
+    }
     s.windowStart = now;
     s.windowMs.clear();
     s.windowGame = s.windowGpu = 0;
@@ -290,6 +296,8 @@ void TurnOn(State & s, double now, const char * renderer, int width, int height)
     memset(s.buckets, 0, sizeof s.buckets);
     memset(s.worst, 0, sizeof s.worst);
     s.frameWork = s.windowWork = TakeWork();
+    char discard[8];
+    d3_game_clock_line(discard, sizeof discard);   // start the "clock:" counts afresh
     const int cap = d3_present_cap(), refresh = d3_window_refresh();
     char capText[32], refreshText[32];
     snprintf(capText, sizeof capText, cap ? "%d" : "none", cap);
