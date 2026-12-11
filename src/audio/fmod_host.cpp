@@ -2279,6 +2279,12 @@ FMOD_RESULT FMOD_Sound_SetDefaults(FMOD_SOUND * sound, float frequency, int prio
     if (s->atrac9 && frequency > 0 && s->rate > 0 && static_cast<int>(frequency) != s->rate)
     {
         s->rateScale = static_cast<float>(s->rate) / frequency;     // issue 242
+        static bool told;
+        if (!told)
+        {
+            told = true;
+            fprintf(stderr, "sound: PS4 samples play at their own rate (%d Hz; the game gave %.0f Hz)\n", s->rate, frequency);
+        }
     }
     s->defaultFrequency = s->rateScale > 0 ? static_cast<float>(s->rate) : frequency;
     s->defaultPriority = priority;
