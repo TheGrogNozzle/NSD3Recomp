@@ -140,7 +140,16 @@ world a1trDun_Level04          whose sky, weather and music
 spawnlike A1_trDun_Level04     whose monsters, elites, chests and shrines
 density 1                      how many monsters, 0 to 10 (1 is as usual)
 pin <x> <y>                    the spot on the map
+monster <actor> <percent>      optional: that share of the ordinary monster groups is this
+                               monster instead (up to 8 lines)
 ```
+
+A `monster` line brings a monster of your own into a zone, such as one made with
+[D3 Ultimate Eternal Asset Studio](https://github.com/loremipsum1077/D3UltimateEternal-AssetStudio):
+`monster AssetStudio_CinderWisp 40` makes about 40 in 100 of the zone's ordinary groups that
+monster, as many as the group had. Elites and bosses stay the place's own. The monster has to be in
+the game's data, or in the folder `D3_SNO_DIR` names; if it is not, the zone keeps its own
+monsters and the log says so once.
 
 Then the tiles (`scene`), where you arrive (`start`), and the things in it (`place`, `boss`,
 `exit`), as in the hideout's [layout file](HIDEOUT.md#the-layout-file). The comment at the top of the

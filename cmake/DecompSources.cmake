@@ -2094,6 +2094,19 @@ if(D3_MOD_LOOSE_FILES)
     d3_patch_source("X/Server/PVP.cpp"
         --replace "    // the original attributes SGameGlobalsGet to column 36 with RandRange_Internal: probably a macro src lacks"
                   "    if (nPossibleGUID == 0) return uEntranceGUID$<SEMICOLON>")
+    # Definitions are kept in an array as long as the game's highest SNO number; one above
+    # it (a file index.txt adds, numbered past the game's) is kept in a table of its own.
+    # LockR looks there, and loads the file if it must; LockRFast, which the animation
+    # trees are taken with (the game loads all of its own at the start), only looked in the
+    # array and took the "bad data" tree instead, so a new monster with its own tree crashed
+    # as it appeared. For such a number it takes LockR's way now. (The lock it adds is
+    # never given back; the definition stays loaded, as the game's own trees do.)
+    d3_patch_source_lines("X/Common/Definitions/Definitions.cpp"
+        [=[        ptDefData = HandleError<false>(sno, FALSE, FALSE);]=]
+        [=[        if ((uint32)sno >= sdwSNOInArray && sno != SNO_NONE && sno != INVALID_SNO)
+            if (const void * lpLoaded = LockR(sno, TRUE))
+                return lpLoaded;
+        ptDefData = HandleError<false>(sno, FALSE, FALSE);]=])
     list(APPEND D3_DECOMP_SOURCES "${PROJECT_SOURCE_DIR}/src/mods/loose_files.cpp")
 endif()
 
@@ -2355,6 +2368,13 @@ void UIWaypointMap::SetupWorldControls(
     if (D3ModZoneDensity(tInstance.snoLevelAreaOrig) <= 0)
         return TRUE;
     uint32 dwActorAddFlags = 0x10;]=])
+    # A zone's "monster" lines: some of its ordinary groups are another monster.
+    d3_patch_source_lines("X/Server/Marker/SMarker.cpp"
+        [=[    tActorAdd.snoActor = tActorAdd.tSNOName.snoHandle;]=]
+        [=[    void D3ModZoneSpawn(SNO, int32, SNOName &);
+    if (bSuccess)
+        D3ModZoneSpawn(LevelAreaGetSNO(idLevelArea), tItem.eMonsterRarity, tActorAdd.tSNOName);
+    tActorAdd.snoActor = tActorAdd.tSNOName.snoHandle;]=])
     d3_patch_source_lines("X/Common/Marker/Marker.cpp"
         [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());]=]
         [=[        SNOName snoname(sMarker.GetSNOGroup(), sMarker.GetSNOHandle());

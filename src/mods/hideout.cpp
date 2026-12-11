@@ -265,6 +265,9 @@ struct Layout
     int nPinX = 0, nPinY = 0;
     std::vector<Scene> aScenes;
     std::vector<Placed> aPlaced;
+    // A zone's only: monsters that take the place of some of the ordinary ones it borrows, as
+    // (actor, percent of the ordinary groups). An Asset Studio monster, say (D3_SNO_DIR).
+    std::vector<std::pair<std::string, float>> aMonsters;
 };
 
 typedef std::vector<uint8> Bytes;
@@ -412,6 +415,16 @@ bool Parse(std::istream & f, Layout & tLayout)
             float fl = 0;
             bOk = s >> fl && fl >= 0 && fl <= 10;
             tLayout.flDensity = bOk ? fl : 1;
+        }
+        else if (sWord == "monster")
+        {
+            std::string sActor;
+            float fl = 0;
+            bOk = s >> sActor >> fl && fl > 0 && fl <= 100 && tLayout.aMonsters.size() < 8;
+            if (bOk)
+            {
+                tLayout.aMonsters.emplace_back(sActor, fl);
+            }
         }
         else if (sWord == "pin")
         {
@@ -1426,6 +1439,8 @@ void Build()
 //                                 than in step (0.4 gave 0.66 times as many, 2 gave 1.75). Elites, which
 //                                 the game counts by the piece, stay as many.
 //     pin <x> <y>                 where on that map (without: the emptiest place)
+//     monster <actor> <percent>   that share of the ordinary monster groups is this actor instead, as
+//                                 many in each group; up to 8 lines (an Asset Studio monster, say)
 //     boss <actor> <x> <y> <angle>            stands there once a hero comes near
 //     exit <to> <x> <y> <angle>   a way out to another zone (its file's name), "hideout" or "town"
 //
@@ -2400,6 +2415,43 @@ float D3ModZoneDensity(SNO snoLevelArea)
     return pt ? pt->tLayout.flDensity : 1.0f;
 }
 
+// An ordinary monster group of a zone with "monster" lines: its actor, or one of those lines' in
+// its place for that share of the groups. The actors are looked up by name, so one the game does
+// not have (an Asset Studio monster without its D3_SNO_DIR) is skipped and logged once.
+void D3ModZoneSpawn(SNO snoLevelArea, int32 eRarity, SNOName & snoname)
+{
+    const Zone * pt = eRarity == 0 && snoname.snoGroup == ACTOR_SNO ? ZoneByLevelArea(snoLevelArea) : NULL;
+    if (!pt || pt->tLayout.aMonsters.empty())
+    {
+        return;
+    }
+    static std::set<std::string> sMissing;
+    static uint32 sCount;
+    uint32 u = ++sCount * 2654435761u ^ (uint32)snoname.snoHandle * 40503u;
+    u ^= u >> 15;
+    float flRoll = (float)((u * 3266489917u >> 16) % 10000) / 100.0f;
+    for (const auto & m : pt->tLayout.aMonsters)
+    {
+        if (flRoll >= m.second)
+        {
+            flRoll -= m.second;
+            continue;
+        }
+        const SNO snoActor = SNOFileLookupGUID(ACTOR_SNO, m.first.c_str());
+        if (snoActor == SNO_NONE || ActorGetType(SNOName(ACTOR_SNO, snoActor)) != ACTORTYPE_MONSTER)
+        {
+            if (sMissing.insert(m.first).second)
+            {
+                fprintf(stderr, "zone: %s: no monster %s in this game's data\n", pt->sName.c_str(), m.first.c_str());
+            }
+            return;
+        }
+        fprintf(stderr, "zone: %s: %s in place of %d\n", pt->sName.c_str(), m.first.c_str(), (int)snoname.snoHandle);
+        snoname.snoHandle = snoActor;
+        return;
+    }
+}
+
 // Whether a zone with fewer monsters goes without one of its tiles' own groups. It is the same ones
 // each time they are looked at.
 bool D3ModZoneSkips(SWorldID idSWorld, SSceneID idSScene, SNO snoMarkerSet, int32 nMarker, const SNOName & snoname)
@@ -3338,6 +3390,10 @@ std::string ZoneText(const Layout & tLayout, const std::string & sWorld)
     if (tLayout.bPin)
     {
         s << "pin " << tLayout.nPinX << " " << tLayout.nPinY << "\n";
+    }
+    for (const auto & m : tLayout.aMonsters)
+    {
+        s << "monster " << m.first << " " << m.second << "\n";
     }
     s << "\n";
     for (const Scene & t : tLayout.aScenes)
