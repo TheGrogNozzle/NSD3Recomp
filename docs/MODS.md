@@ -478,8 +478,8 @@ the stash. Choose mods in the game.
   speed: a scripted fight lasts the same 85 to 88 seconds at 60 and at 130. `D3_FPS_CAP=N`
   when starting the game overrides it.
 - `-DD3_MOD_VSYNC=1`: show each frame in step with the display, so the picture doesn't tear.
-  The display then sets the frame rate (a steady 120 on a ProMotion MacBook Pro) unless
-  `D3_MOD_FPS_CAP` asks for another. `D3_VSYNC=0` or `1` when starting the game overrides it.
+  The frame cap still applies (60 unless `D3_MOD_FPS_CAP` asks for another); with a cap of
+  `0` ("none") the display sets the frame rate (a steady 120 on a ProMotion MacBook Pro). `D3_VSYNC=0` or `1` when starting the game overrides it.
 - `-DD3_MOD_FPS=1`: a frame-rate counter in the window's top-left corner: frames per
   second, the time per frame, and how much of it the game's own work (CPU) and drawing
   (GPU) took, averaged over half a second and printed every ten seconds. `D3_FPS=0` or `1`
