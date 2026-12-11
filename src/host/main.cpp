@@ -183,7 +183,8 @@ static bool prepare_desktop_save()
     // Holding only the host's own settings counts as empty: RecompLauncher writes mods.txt
     // there when a player changes a setting before the game's first start, and the mods'
     // safe start keeps mods-starting.txt, mods-lastgood.txt and mods-failed.txt beside it
-    // (src/host/mod_settings.cpp; a write cut short leaves a .tmp).
+    // (src/host/mod_settings.cpp; a write cut short leaves a .tmp). A test launch (the Asset
+    // Studio's) may also have put its zones (zones/) and cheat commands (cheats/) there.
     for (fs::directory_iterator it(save, ec), end; !ec && it != end; it.increment(ec))
     {
         std::string name = it->path().filename().string();
@@ -191,7 +192,8 @@ static bool prepare_desktop_save()
             name.resize(name.size() - 4);
         const bool mods = name == "mods.txt" || name == "mods-starting.txt" || name == "mods-lastgood.txt" ||
                           name == "mods-failed.txt";
-        if (!mods && name != "window.txt" && name != "controller.txt")
+        const bool tools = (name == "zones" || name == "cheats") && it->is_directory(ec);
+        if (!mods && !tools && name != "window.txt" && name != "controller.txt")
             return false;
     }
     if (ec)
