@@ -429,6 +429,15 @@
     "pattern": "^1$"
   },
   {
+    "id": "D3_MOD_MENU_WRAP",
+    "title": "Menu wrap",
+    "group": "Extras",
+    "description": "In the Options, Mods and other menu lists, up on the first entry goes to the last and down on the last goes to the first. Holding the D-pad or stick still stops at the end. On by default.",
+    "type": "toggle",
+    "default": "1",
+    "pattern": "^1$"
+  },
+  {
     "id": "D3_MOD_VENDOR",
     "title": "Deckard Cain's gems",
     "group": "Extras",

@@ -279,6 +279,7 @@ static const char * const kD3ModHudRows[][3] = {
     {"PC Fonts", "on pc_fonts", "PC-style fonts for enemy names, damage and pickup text. (WIP)"},
     {"Anointed Item Level", "on anointed_item_level", "Show the real required level under Anointed."},
     {"Compact Inventory", "on compact_inventory", "Show five rows in the inventory instead of four."},
+    {"Menu Wrap", "on menu_wrap", "Up on the first entry of a menu goes to the last, and down on the last to the first."},
 };
 
 // Gameplay.

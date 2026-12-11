@@ -4324,6 +4324,99 @@ d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.c
         return;
     }]=])
 
+# D3_MOD_MENU_WRAP (setting menu_wrap, issue #275; on unless set empty or 0): in a vertical
+# console list (Options, the Mods pages, the main menu, inventory and stash lists), pressing
+# up on the first entry goes to the last and down on the last goes to the first. Only a new
+# press wraps: holding the D-pad or stick still stops at the end, so a held scroll doesn't
+# loop. Lists that hand the edge to another list (the party screen's lists set an
+# OnScrolledOff function) keep doing that. Disabled entries are skipped as the game does.
+set(D3_MOD_MENU_WRAP "1" CACHE STRING "Mod: menu lists wrap from the top to the bottom and back; 1 for on (the default), empty or 0 for off")
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[BOOL UIConsoleListBox::HandleStickInput(const BufferedInput & tInput)
+{]=]
+    [=[// Menu wrap (issue #275): whether the stick has been back in the dead zone since it last moved
+// a list up or down, so only a new push wraps.
+static BOOL s_bMenuWrapStickCentred = TRUE;
+static BOOL sMenuWrapOn() { return d3_mod_on("menu_wrap"); }
+// Selects the first (bBottom FALSE) or last enabled entry of a vertical list.
+#define D3_MENU_WRAP_TO(bBottom) { int32 nWrapTo = (bBottom) ? GetNumItems() - 1 : 0; while (nWrapTo >= 0 && nWrapTo < GetNumItems() && m_ptDataSource != NULL && !m_ptDataSource->IsItemEnabled(*this, nWrapTo)) nWrapTo += (bBottom) ? -1 : 1; if (nWrapTo >= 0 && nWrapTo < GetNumItems() && nWrapTo != GetSelectedIndex()) { m_nDirection = (bBottom) ? 1 : -1; SetSelectedIndex(nWrapTo); PlaySelectionSound(); } }
+BOOL UIConsoleListBox::HandleStickInput(const BufferedInput & tInput)
+{]=])
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[    if ((!bHasControllerFocus && m_bRequiresControllerFocus) || bInDeadZone)
+    {
+        return FALSE;
+    }]=]
+    [=[    if (bInDeadZone)
+    {
+        s_bMenuWrapStickCentred = TRUE;
+    }
+    if ((!bHasControllerFocus && m_bRequiresControllerFocus) || bInDeadZone)
+    {
+        return FALSE;
+    }
+    const BOOL bMenuWrapFreshPush = s_bMenuWrapStickCentred;]=])
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[                if (nPrevSelectedIndex == GetSelectedIndex() && m_pfnOnScrolledOffBottom != NULL)
+                {
+                    m_pfnOnScrolledOffBottom(GetID());
+                }]=]
+    [=[                if (nPrevSelectedIndex == GetSelectedIndex() && m_pfnOnScrolledOffBottom != NULL)
+                {
+                    m_pfnOnScrolledOffBottom(GetID());
+                }
+                else if (nPrevSelectedIndex == GetSelectedIndex() && bMenuWrapFreshPush &&
+                         m_eStyle == CONSOLE_LISTBOX_STYLE_LIST_VERTICAL && sMenuWrapOn())
+                {
+                    D3_MENU_WRAP_TO(FALSE);
+                }
+                s_bMenuWrapStickCentred = FALSE;]=])
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[                if (nPrevSelectedIndex == GetSelectedIndex() && m_pfnOnScrolledOffTop != NULL)
+                {
+                    m_pfnOnScrolledOffTop(GetID());
+                }]=]
+    [=[                if (nPrevSelectedIndex == GetSelectedIndex() && m_pfnOnScrolledOffTop != NULL)
+                {
+                    m_pfnOnScrolledOffTop(GetID());
+                }
+                else if (nPrevSelectedIndex == GetSelectedIndex() && bMenuWrapFreshPush &&
+                         m_eStyle == CONSOLE_LISTBOX_STYLE_LIST_VERTICAL && sMenuWrapOn())
+                {
+                    D3_MENU_WRAP_TO(TRUE);
+                }
+                s_bMenuWrapStickCentred = FALSE;]=])
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[                        if (nPreviousRow == GetRowForIndex(GetSelectedIndex()) && m_pfnOnScrolledOffTop != NULL)
+                        {
+                            m_pfnOnScrolledOffTop(GetID());
+                        }]=]
+    [=[                        if (nPreviousRow == GetRowForIndex(GetSelectedIndex()) && m_pfnOnScrolledOffTop != NULL)
+                        {
+                            m_pfnOnScrolledOffTop(GetID());
+                        }
+                        else if (nPreviousRow == GetRowForIndex(GetSelectedIndex()) &&
+                                 tInput.eInputMsg == INPUTMSG_CONTROLLERBUTTONDOWN &&
+                                 m_eStyle == CONSOLE_LISTBOX_STYLE_LIST_VERTICAL && sMenuWrapOn())
+                        {
+                            D3_MENU_WRAP_TO(TRUE);
+                        }]=])
+d3_patch_source_lines("X/Client/UserInterface/Controls/UIConsoleListboxControl.cpp"
+    [=[                        if (nPreviousRow == GetRowForIndex(GetSelectedIndex()) && m_pfnOnScrolledOffBottom != NULL)
+                        {
+                            m_pfnOnScrolledOffBottom(GetID());
+                        }]=]
+    [=[                        if (nPreviousRow == GetRowForIndex(GetSelectedIndex()) && m_pfnOnScrolledOffBottom != NULL)
+                        {
+                            m_pfnOnScrolledOffBottom(GetID());
+                        }
+                        else if (nPreviousRow == GetRowForIndex(GetSelectedIndex()) &&
+                                 tInput.eInputMsg == INPUTMSG_CONTROLLERBUTTONDOWN &&
+                                 m_eStyle == CONSOLE_LISTBOX_STYLE_LIST_VERTICAL && sMenuWrapOn())
+                        {
+                            D3_MENU_WRAP_TO(FALSE);
+                        }]=])
+
 # Same compact treatment for the BAG category tiles (same listbox, own datasource).
 d3_patch_source_lines("X/Client/UserInterface/Console/UIConsoleInventoryCategoryView.cpp"
     [=[#include "../UIStoryboard.h"]=]
