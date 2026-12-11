@@ -11,7 +11,7 @@ This branch's desktop v1 work is experimental. Do not use it with real saves.
   decoding for flagged zlib packets. The one exception to not reading PS4 executables:
   it looks for the game's text colour and error sound tables in the copy's own `eboot.bin`
   (as stored, no decryption) by SHA-256 and stages them as `font-colors.bin` and
-  `error-sounds.bin` (issues 245, 252). Nothing else.
+  `error-sounds.bin`, and the actor particle table as `actor-particles.bin` (issues 245, 252). Nothing else.
   `--allow-missing-coretoc` creates a names-only catalog for SNO previews. It is
   not a standalone runtime asset pack or a complete CoreTOC.
 - Use `tools/ps4/ps4game.py --ps4 /path/to/PS4 --out /path/to/runtime-assets`

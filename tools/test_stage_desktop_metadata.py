@@ -124,3 +124,25 @@ class ErrorSoundsTest(unittest.TestCase):
             (patch / "eboot.bin").write_bytes(b"\0" * 64 + self.TABLE)
             self.assertEqual(sdm.error_sounds([Path(d, "game"), patch]), (self.TABLE, patch / "eboot.bin"))
 
+
+class ActorParticlesTest(unittest.TestCase):
+    # Synthetic rows only.
+    TABLE = b"".join(struct.pack("<iiiI", 300 + i, -1 if i % 2 else i, -1 if i % 3 else 40 + i,
+                                 0xffffffff if i % 3 == 0 else 0x1000 + i) for i in range(51))
+
+    def setUp(self):
+        self.saved = sdm.ACTOR_PARTICLES_SHA256
+        sdm.ACTOR_PARTICLES_SHA256 = hashlib.sha256(self.TABLE).hexdigest()
+
+    def tearDown(self):
+        sdm.ACTOR_PARTICLES_SHA256 = self.saved
+
+    def test_found_among_look_alikes(self):
+        for lead in (0, 2, 5, 16):
+            data = b"\0" * 3000 + b"\xff" * 3000 + b"q" * lead + self.TABLE + b"\0" * 100
+            self.assertEqual(sdm.find_actor_particles(data), self.TABLE)
+
+    def test_absent(self):
+        self.assertIsNone(sdm.find_actor_particles(b"\0" * 5000 + b"\xff" * 5000))
+        self.assertIsNone(sdm.find_actor_particles(self.TABLE[:-16]))
+

@@ -186,6 +186,30 @@ def find_error_sounds(data):
     return None
 
 
+# The game's table of effects drawn on actors in a given state (RActors.cpp
+# cgarAppearanceAttribParticles: 51 rows of attribute, parameter, global SNO, effect tag),
+# found and kept the same way. The hand-made fallback misses 7 of the console's effects.
+ACTOR_PARTICLES_SHA256 = "16e0aa39b752c183398562e7f8ecf03f46f9592b4d79c2f5ab5b34c9f8044410"
+ACTOR_PARTICLES_ROWS = 51
+ACTOR_PARTICLES_FILE = "actor-particles.bin"
+# A row: a non-zero attribute below 2^16, a parameter and a global SNO that are each -1 or
+# below 2^16, and an effect tag that is none or below 2^24.
+_SMALL = rb"(?:\xff\xff\xff\xff|[\x00-\xff][\x00-\xff]\x00\x00)"
+_PARTICLE_ROW = (rb"(?!\x00\x00)[\x00-\xff][\x00-\xff]\x00\x00" + _SMALL + _SMALL +
+                 rb"(?:\xff\xff\xff\xff|[\x00-\xff][\x00-\xff][\x00-\xff]\x00)")
+_PARTICLE_TABLE = re.compile(rb"(?=(?:" + _PARTICLE_ROW + rb"){%d})" % ACTOR_PARTICLES_ROWS, re.S)
+
+
+def find_actor_particles(data):
+    """The actor particle table in an executable's bytes, or None."""
+    size = ACTOR_PARTICLES_ROWS * 16
+    for match in _PARTICLE_TABLE.finditer(data):
+        window = data[match.start():match.start() + size]
+        if hashlib.sha256(window).hexdigest() == ACTOR_PARTICLES_SHA256:
+            return window
+    return None
+
+
 def eboot_table(folders, find):
     """A table from the copy's eboot.bin: the update's first (the base game's 1.0x executable
     has none), then an update inside the game folder, then each folder's own (a merged copy)."""
@@ -206,6 +230,10 @@ def font_colors(folders):
 
 def error_sounds(folders):
     return eboot_table(folders, find_error_sounds)
+
+
+def actor_particles(folders):
+    return eboot_table(folders, find_actor_particles)
 
 
 def stage(folders, output, allow_missing_coretoc=False, locale=None):
@@ -230,7 +258,8 @@ def stage(folders, output, allow_missing_coretoc=False, locale=None):
     count = len(files)
     for what, find, file, fallback in (
             ("Text colours", font_colors, FONT_COLORS_FILE, "item names use stand-in colours"),
-            ("Error voice lines", error_sounds, ERROR_SOUNDS_FILE, "the hero stays silent for some errors")):
+            ("Error voice lines", error_sounds, ERROR_SOUNDS_FILE, "the hero stays silent for some errors"),
+            ("Actor effects", actor_particles, ACTOR_PARTICLES_FILE, "some monster effects are stand-ins")):
         table, source = find(folders)
         if table:
             (output / file).write_bytes(table)
