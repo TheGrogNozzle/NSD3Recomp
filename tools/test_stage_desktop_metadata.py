@@ -3,6 +3,10 @@ import io
 import struct
 import unittest
 import zlib
+import hashlib
+import tempfile
+from pathlib import Path
+import stage_desktop_metadata as sdm
 from stage_desktop_metadata import MetadataCPK, canonical_name, wanted
 
 
@@ -46,6 +50,45 @@ class DesktopMetadataTest(unittest.TestCase):
         self.assertEqual(wanted(canonical_name(r"GameBalance\Hero.gam")), "gamebalance/hero.gam")
         self.assertIsNone(wanted(canonical_name(r"..\CoreTOC.dat")))
         self.assertIsNone(wanted(canonical_name("eboot.bin")))
+
+
+
+class FontColorsTest(unittest.TestCase):
+    # Synthetic colours only: 40 entries whose alpha is 0xff.
+    TABLE = b"".join(bytes([i, 255 - i, i * 3 % 256, 0xff]) for i in range(40))
+
+    def setUp(self):
+        self.saved = sdm.FONT_COLORS_SHA256
+        sdm.FONT_COLORS_SHA256 = hashlib.sha256(self.TABLE).hexdigest()
+
+    def tearDown(self):
+        sdm.FONT_COLORS_SHA256 = self.saved
+
+    def test_found_at_any_offset_among_padding(self):
+        for lead in (0, 1, 2, 3, 4, 7):
+            data = b"\xff" * 300 + b"x" * lead + self.TABLE + b"\xff" * 200
+            self.assertEqual(sdm.find_font_colors(data), self.TABLE)
+
+    def test_absent_or_altered_table(self):
+        self.assertIsNone(sdm.find_font_colors(b"\xff" * 1000))
+        altered = bytearray(self.TABLE)
+        altered[5] ^= 1
+        self.assertIsNone(sdm.find_font_colors(bytes(altered)))
+
+    def test_update_eboot_wins_and_base_alone_has_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            base, patch = Path(d, "game"), Path(d, "game-patch")
+            base.mkdir(), patch.mkdir()
+            (base / "eboot.bin").write_bytes(b"\0" * 64)
+            self.assertEqual(sdm.font_colors([base, patch]), (None, None))
+            (patch / "eboot.bin").write_bytes(b"\0" * 64 + self.TABLE)
+            table, source = sdm.font_colors([base, patch])
+            self.assertEqual((table, source), (self.TABLE, patch / "eboot.bin"))
+            # An update kept inside the game folder.
+            (patch / "eboot.bin").unlink()
+            (base / "Update").mkdir()
+            (base / "Update" / "eboot.bin").write_bytes(self.TABLE)
+            self.assertEqual(sdm.font_colors([base])[0], self.TABLE)
 
 
 if __name__ == "__main__":
