@@ -3,6 +3,7 @@
 """Stage selected metadata from local PS4 CPKs."""
 import argparse
 import fnmatch
+import hashlib
 from contextlib import closing
 from pathlib import Path
 import re
@@ -140,6 +141,43 @@ def select(folders, locale=None):
     return result, catalog
 
 
+# The game's 40-entry text colour table (FONTCOLOR_ order, RGBA bytes), found in the player's
+# own 2.7.7 eboot.bin by its SHA-256 (the same in NSDiablo3Decomp's desktop_small_tables.py,
+# which reads the staged copy). Only the hash is kept in the repository. Without it the
+# decomp falls back to a made-up palette, which washed out item text (issue 245).
+FONT_COLORS_SHA256 = "0db7c202285fd1af5be1b2149bdeb2feefc69b1fa4f7170dd01e76c640805d45"
+FONT_COLORS_SIZE = 160
+FONT_COLORS_FILE = "font-colors.bin"
+
+
+def find_font_colors(data):
+    """The colour table in an executable's bytes, or None. Every entry's alpha is 0xff, so only
+    windows of 40 such entries are hashed."""
+    for start in range(4):
+        alphas = data[start + 3::4]
+        for run in re.finditer(rb"\xff{40,}", alphas):
+            for entry in range(run.start(), run.end() - 39):
+                at = start + entry * 4
+                window = data[at:at + FONT_COLORS_SIZE]
+                if hashlib.sha256(window).hexdigest() == FONT_COLORS_SHA256:
+                    return window
+    return None
+
+
+def font_colors(folders):
+    """The table from the copy's eboot.bin: the update's first (the base game's 1.0x executable
+    has none), then an update inside the game folder, then each folder's own (a merged copy)."""
+    for folder in [*reversed(folders)]:
+        for path in (folder / "eboot.bin", folder / "Update" / "eboot.bin"):
+            if not zar.isfile(path):
+                continue
+            with closing(zar.open_file(path)) as f:
+                table = find_font_colors(f.read())
+            if table:
+                return table, path
+    return None, None
+
+
 def stage(folders, output, allow_missing_coretoc=False, locale=None):
     files, catalog = select(folders, locale)
     required = {"ui/gamehudpc.ui"} if allow_missing_coretoc else {"coretoc.dat", "ui/gamehudpc.ui"}
@@ -159,6 +197,12 @@ def stage(folders, output, allow_missing_coretoc=False, locale=None):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     (output / "archive-catalog.txt").write_text("\n".join(sorted(catalog)) + "\n")
+    table, source = font_colors(folders)
+    if table:
+        (output / FONT_COLORS_FILE).write_bytes(table)
+        print(f"Text colours: the game's own, from {source.name} in {source.parent.name}.")
+        return len(files) + 1
+    print("Text colours: not found in the copy's eboot.bin (the 2.7.7 update's); item names use stand-in colours.")
     return len(files)
 
 
