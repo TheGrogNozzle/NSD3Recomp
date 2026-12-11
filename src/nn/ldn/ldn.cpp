@@ -201,7 +201,10 @@ const uint8_t kVersion = 3;
 // Which game data this copy runs. A Switch build and a PS4-only build number the game's
 // data differently (generated from different files), so one cannot play in the other's
 // game: scans leave out games of the other kind, and hosts refuse their players.
-#ifdef D3_NO_SWITCH
+// A PS4-only build made with the console's own message formats (read from the copy's
+// eboot.bin, cmake/Decomp.cmake) numbers its messages and saved heroes as the Switch builds do,
+// so it plays with them; one made with the desktop v1 formats plays only with its own kind.
+#if defined(D3_NO_SWITCH) && !defined(D3_CONSOLE_FORMATS)
 const char kBuildBase[] = "PS4-only";
 #else
 const char kBuildBase[] = "Switch";

@@ -9,6 +9,13 @@ program can read it.
 This route is **experimental** (the "desktop v1" profile, `D3_NO_SWITCH`). Use it with a new,
 empty save folder. It never imports Switch, PS4 or earlier NSD3Recomp saves.
 
+With the 2.7.7 update, the build uses the game's own save and message formats, read from your
+copy's `eboot.bin` (below): its saves are laid out as the console's, and its LAN games are the
+Switch builds' kind, so the two can play together. Saves made by an earlier PS4-only build
+(the renumbered "desktop v1" format) are upgraded once when the game starts; the old files are
+kept in `desktop-v1-backup` in the save folder. Without the update (a base 1.0x copy), the
+build keeps the desktop v1 format.
+
 If you also have the Switch dump, the main [README](../README.md) setup is the better-tested
 route. Its optional [PS4 pack](MODS.md#ps4-pack) adds the PS4's larger textures,
 films and fonts on top of the Switch data.
@@ -18,8 +25,11 @@ films and fonts on top of the Switch data.
 - Nothing from the game goes into either repository. Everything below writes into folders
   you choose; keep them outside the checkouts (or in their ignored `build/`, `game/` and
   `save/` folders), and never commit, upload or share them.
-- Only the game's archives (`.cpk`) are read. Never open or decrypt the PS4's executable
-  (`eboot.bin`) or its modules (`sce_module`); nothing here needs them. Some archive chunks
+- Only the game's archives (`.cpk`) are read, plus a few tables the staging tool finds by
+  their SHA-256 in the update's `eboot.bin` as it is stored (no decryption): text colours,
+  error voice lines, actor effects, and the game's save and message formats (its protobuf
+  descriptors and saved-attribute tables). Only the hashes are in the repositories. Never
+  decrypt the PS4's executable or open its modules (`sce_module`). Some archive chunks
   are coded with the game's own XOR scheme, which the game undoes itself when it runs; the
   tools read those the same way.
 - This project does not explain how to copy a game off a PS4, and gives out no keys. Use
