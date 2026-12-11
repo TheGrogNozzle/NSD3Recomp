@@ -6,7 +6,48 @@ player's own PS4 or Switch copy. Android and iOS/iPadOS follow as betas, built o
 own computer from their Switch copy; iOS is sideload only and will never be on the App Store. The `2.6.2` branch, which builds the cartridge version, is kept
 as it is.
 
-## Latest release: v0.4.47
+## Latest release: v0.4.48
+
+Released on 2026-12-11. New since v0.4.47:
+
+**PS4 players: run setup again after updating to this release** to get the PS4 game's own save
+and message formats (below). Your save is upgraded once and a copy of the old one is kept.
+
+- **Dark patches on the ground in the Highlands**
+  ([#270](https://github.com/loremipsum1077/NSD3Recomp/pull/270), for
+  [#231](https://github.com/loremipsum1077/NSD3Recomp/issues/231)). In some layouts of Southern
+  and Northern Highlands, ground tiles were drawn with hard-edged dark patches and long straight
+  dark bands. Their baked lighting textures came out partly black: for some texture heights (such
+  as 512x280 and 512x292) the code that unpacks Switch textures picked the wrong tile height and
+  read empty padding as picture. The rule now matches the layout recorded in every texture of the
+  Switch's 2.7.7. 36 textures were affected: 29 ground lightmaps and 7 small UI pictures
+  (text-box edges, two menu bars, the low-health overlay and the dye colour ramp). Any GPU, Mac
+  included. Thanks to alsettt for the logs and screenshots.
+- **PS4-only builds use the PS4 game's own save and message formats**
+  ([#261](https://github.com/loremipsum1077/NSD3Recomp/pull/261),
+  [#262](https://github.com/loremipsum1077/NSD3Recomp/pull/262)). Builds set up from a PS4 copy
+  with the 2.7.7 update now save and talk in the same formats as the PS4 game itself. Run setup
+  again to get them. At the first start the save folder is upgraded once, with the old files kept
+  in `desktop-v1-backup`; older releases won't open an upgraded folder. These builds now play LAN
+  co-op with Switch-data builds, and the Greater Rift picker remembers the last level. Copies
+  without the update keep the old format.
+- **LAN play with the PS4 version**
+  ([#264](https://github.com/loremipsum1077/NSD3Recomp/pull/264), for
+  [#86](https://github.com/loremipsum1077/NSD3Recomp/issues/86)). PC builds, PS4-only and
+  Switch-data, can find, host and join LAN games with Diablo III on PS4 (update 1.47). Pick
+  **LAN Play (PS4)** in Network Settings. Tested against the PS4 game's own code, not yet on a
+  physical PS4.
+- **Hideout obelisk in Campaign games**
+  ([#269](https://github.com/loremipsum1077/NSD3Recomp/pull/269), for
+  [#265](https://github.com/loremipsum1077/NSD3Recomp/issues/265)). Nephalem Rifts only exist in
+  Adventure Mode. In a Campaign game, the hideout's obelisk opened a portal to an empty rift that
+  was cancelled after a loading screen. It now just says "Nephalem Rifts are only open in
+  Adventure Mode."
+- For mod makers: an `asset` cheat command to test actors made with D3 Asset Studio
+  ([#263](https://github.com/loremipsum1077/NSD3Recomp/pull/263)). It does nothing unless
+  `D3_ASSET_STUDIO=1` is set.
+
+## v0.4.47
 
 Released on 2026-12-11. New since v0.4.46:
 
@@ -1043,7 +1084,7 @@ passes on a clean checkout, not before. Last reviewed 2026-12-05.
 | 5 | In game | Create a hero, enter the first area, move and fight | Done: campaign played into Act V, Adventure Mode and rifts work |
 | 6 | Sound | Music, effects and voice play | Done, with reverb and effects; no voice priorities |
 | 7 | Keeps progress | Saves and settings survive a restart | Done |
-| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.47 released |
+| 8 | Release quality | A full act played without a crash; packaged for players | In progress: releases for every system, installable from RecompLauncher; v0.4.48 released |
 | 9 | More platforms | Linux, then Windows, then phones and tablets | In progress: Windows plays; Linux and the Steam Deck draw in a container, not yet played on real hardware (the Linux setup in v0.4.2 and v0.4.3 was broken, [#27](https://github.com/loremipsum1077/NSD3Recomp/issues/27), fixed in v0.4.4); Android (beta) reaches hero creation in the emulator; iOS (beta, sideload only) runs on an iPhone 18 Pro |
 
 ## 0. Foundations
