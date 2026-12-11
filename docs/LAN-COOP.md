@@ -24,8 +24,12 @@ before, and nothing listens on the network.
 Every player needs:
 
 - a build of the same game version (2.7.7) and release, with LAN play on (the default);
-- the same kind of build: a Switch build and a PS4-only build cannot play together (they
-  number the game's data differently). Each lists only games of its own kind;
+- the same kind of build. Switch builds and PS4-only builds set up from a copy with the
+  2.7.7 update play together: the PS4-only build then uses the game's own message and save
+  formats, read from the update's `eboot.bin` (see [PS4-ONLY.md](PS4-ONLY.md)), so it counts
+  as the Switch kind. A PS4-only build set up without the update (desktop v1 formats)
+  numbers the game's data differently and plays only with builds like it. Each lists only
+  games of its own kind;
 - the same choice for the mods that add items: **Deckard Cain's gems** and **Kanai's Cube
   corruption** (the Mods rows whose items are saved with heroes) must be on for every
   player or off for every player. A copy with one of them on counts as another kind of
@@ -92,7 +96,7 @@ The game prints what it does in lines starting with `ldn:` (on the terminal; a r
 |---|---|
 | `hosting 'Name' on port 41750` | this copy is in Local Communication and can be joined |
 | `scan found 1 game` | how many games the last look found |
-| `not listing 'Name' at ...: it is a PS4-only build, and this is a Switch build` | a game of the other kind of build was found and left out |
+| `not listing 'Name' at ...: it is a PS4-only build, and this is a Switch build` | a game of the other kind of build was found and left out: a PS4-only build set up without the 2.7.7 update. Run its setup again from a copy with the update |
 | `not listing 'Name' at ...: it is a PS4-only build with Deckard Cain's gems on, and this is a PS4-only build` | the host has a mod that adds items on and this copy has it off (or the other way round); turn it the same way on both |
 | `not listing a game at ...: it runs an older build of this game` | a copy of another release was found and left out |
 | `joined 'Name' at ... as node 1` | the join worked |
@@ -122,7 +126,8 @@ those addresses over UDP, encrypted with a key in the advertised party data.
 
 - Hosting listens on the control port: UDP to answer scans, TCP for players joining. Each
   scan reply carries the host's network information (with the game's advertised party
-  data) and the kind of build: Switch or PS4-only, and which of the mods that add items
+  data) and the kind of build: Switch (Switch builds, and PS4-only builds with the console's
+  formats) or PS4-only (desktop v1 formats), and which of the mods that add items
   are on ("PS4-only+V" for a PS4-only build with Cain's gems).
 - Joining connects over TCP. The host checks the kind of build, the passphrase, the
   local-wireless version and room in the party, then gives the player a node number and
@@ -196,7 +201,10 @@ Rites. `src/nn/socket/ps4_lan.cpp`; build without it with `-DD3_MOD_PS4_LAN=OFF`
 - A Mac and a Windows PC on one home network (PS4-only builds): finding each other,
   joining, and clearing a Nephalem Rift together.
 - A Switch build and a PS4-only build leave each other's games out, and a host refuses the
-  other kind (tested against a stand-in peer).
+  other kind (tested against a stand-in peer; desktop v1 PS4-only builds).
+- A PS4-only build with the console's formats and a Switch build on one Windows PC, each
+  hosting in turn: finding the game, joining, moving, killing monsters, picking up gold and
+  items, and leaving.
 
 - Two copies of a default PS4-only build on one Mac (no LAN option given when configuring),
   with the checks above: each hosting, finding the other, joining the party, playing in one
