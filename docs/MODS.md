@@ -143,7 +143,8 @@ The pages:
   text instead of the console sans-serif one. (WIP) **Anointed Item Level** shows the item's real required
   level in parentheses when Anointed lowers it to 1 (`Required Level 1 (65)`). **Compact Inventory**
   shows five shorter rows at a time in the player, follower and stash lists and the BAG category
-  tiles, instead of four; it applies live without a restart. All off by default;
+  tiles, instead of four; it applies live without a restart. The BAG Cosmetics categories keep
+  their stock four full-height rows, and the rift entry lists are unaffected. All off by default;
   settings `buff_countdown`, `buff_countdown_color`, `buff_countdown_inside`, `xbox_art`, `pc_fonts`,
   `pcf_corner_info`, `pcf_corner_show_time`, `pcf_corner_time_format`, `anointed_item_level`,
   `compact_inventory`.
